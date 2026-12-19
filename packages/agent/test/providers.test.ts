@@ -58,6 +58,7 @@ import { portableAgentWorkflowRunId } from "../src/invocation/workflow-binding.t
 import { resolveInputAgentInvoker } from "../src/invoker.ts"
 import { getMessageText } from "../src/messages.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
+import type { AgentWorkflowTurn } from "../src/runtime/workflow.ts"
 import { createDiscordGatewayRouteHandler, createTelegramPollingRouteHandler } from "../src/server.ts"
 import { postChatErrorFallback } from "../src/server/chat-delivery.ts"
 import { recordTranscriptsOfThread } from "../src/server/chat-transcripts.ts"
@@ -170,12 +171,25 @@ function githubWebhookAgent(run: AgentRunHandler, prompt = "preserve execution")
   })
 }
 
-function helloChatRequest() {
+function githubDeliveryAgent(run: AgentRunHandler, secret: false | (() => string) = () => "secret-token") {
+  return defineAgent({
+    channels: {
+      github: github({
+        triggers: { webhook: { invoke: () => ({ input: { prompt: "github delivery" } }) } },
+        webhooks: { secret },
+      }),
+    },
+    driver: { run },
+  })
+}
+
+function helloChatRequest(body: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
   return new Request("https://example.com/_vitehub/agents/support/chat", {
     body: JSON.stringify({
+      ...body,
       messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
     }),
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     method: "POST",
   })
 }
@@ -184,10 +198,46 @@ function telegramChat<const TOptions extends Omit<NonNullable<Parameters<typeof 
   return defineChatCapability({ platforms: { telegram: () => adapter as never }, webhooks: { telegram: {} }, ...options })
 }
 
+function resumeReview(agent: unknown, webhookState: unknown) {
+  return createChannelWebhookRouteHandler(agent as never).resume({ agentName: "review", webhookState: webhookState as never })
+}
+
 function mutedConsole(method: "error" | "info") {
   const spy = vi.spyOn(console, method).mockImplementation(() => undefined)
   onTestFinished(() => spy.mockRestore())
   return spy
+}
+
+function fakeTimers(config?: Parameters<typeof vi.useFakeTimers>[0]) {
+  vi.useFakeTimers(config)
+  onTestFinished(() => void vi.useRealTimers())
+}
+
+type WebhookRuntime = NonNullable<Parameters<ReturnType<typeof createChannelWebhookRouteHandler>>[2]>
+
+function caloriesRuntime(env: Record<string, unknown> = {}, extra: Partial<WebhookRuntime> = {}): WebhookRuntime {
+  return { agentIdentity: { name: "calories" }, cloudflare: { env }, ...extra }
+}
+
+function caloriesEnv(createBatch: unknown) {
+  return { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
+}
+
+function caloriesTurn(id: string, payload: AgentWorkflowTurn["payload"]) {
+  return { id, name: "calories", payload, driver: "cloudflare" as const }
+}
+
+async function steeredRun(context: AgentRunContext, sendInput: Parameters<typeof registerAgentInvocationInputHandler>[1]["sendInput"], gate: PromiseLike<unknown>, reply = "Steered reply", started?: { resolve: () => void }) {
+  const runId = context.run?.runId
+  if (!runId) throw new Error("Expected an invocation run ID")
+  const unregister = registerAgentInvocationInputHandler(runId, { sendInput, support: { steer: true } })
+  started?.resolve()
+  try {
+    await gate
+    return reply
+  } finally {
+    unregister()
+  }
 }
 
 function deferred<T>() {
@@ -755,37 +805,34 @@ describe("agent Vite plugin", () => {
   it("bundles the provider runtime into hosted Vite server output", async () => {
     const root = await mkdtemp(join(import.meta.dirname, ".vitehub-agent-hosted-vite-output-"))
     const outDir = join(root, "dist")
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "support.ts"), "export default {}\n", "utf8")
-      await writeFile(
-        join(root, "server.ts"),
-        'export { getHarness } from "ai-harnesses"\n',
-        "utf8",
-      )
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    await mkdir(join(root, "server", "agents"), { recursive: true })
+    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}\n", "utf8")
+    await writeFile(
+      join(root, "server.ts"),
+      'export { getHarness } from "ai-harnesses"\n',
+      "utf8",
+    )
 
-      await viteBuild({
-        build: {
-          minify: false,
-          outDir,
-          ssr: join(root, "server.ts"),
-        },
-        configFile: false,
-        logLevel: "silent",
-        plugins: [hubAgent({ providers: { state: { driver: "memory" } } })],
-        root,
-      })
+    await viteBuild({
+      build: {
+        minify: false,
+        outDir,
+        ssr: join(root, "server.ts"),
+      },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [hubAgent({ providers: { state: { driver: "memory" } } })],
+      root,
+    })
 
-      const output = (await Promise.all(
-        (await readdir(outDir, { recursive: true }))
-          .filter(path => /\.[cm]?js$/.test(path))
-          .map(path => readFile(join(outDir, path), "utf8")),
-      )).join("\n")
-      expect(output).toContain("getHarness")
-      expect(output).not.toMatch(/\bfrom\s*["']ai-harnesses["']/)
-    } finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const output = (await Promise.all(
+      (await readdir(outDir, { recursive: true }))
+        .filter(path => /\.[cm]?js$/.test(path))
+        .map(path => readFile(join(outDir, path), "utf8")),
+    )).join("\n")
+    expect(output).toContain("getHarness")
+    expect(output).not.toMatch(/\bfrom\s*["']ai-harnesses["']/)
   }, 60_000)
 
   it.each(rolldownExternalCases)("normalizes $name externals in the final server environment", async ({ external, expected }) => {
@@ -827,30 +874,26 @@ describe("agent Vite plugin", () => {
 
   it("adds the Agent turn queue when the host passes the Queue module", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-turn-queue-"))
-    try {
-      await mkdir(join(root, "server", "agents", "digest"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "digest", "agent.ts"), "export default {}", "utf8")
-      const workflowModules = { index: "vite-hub/workflow", state: "/workflow/dist/runtime/state.js" }
-      const plugin = hubAgent({ workflowModules: { ...workflowModules, queue: "vite-hub/queue" } } as never)
-      const configResolvedHook: unknown = plugin.configResolved
-      const configResolved = configResolvedHook as (config: { command: "serve", plugins: Array<{ name: string }>, root: string }) => Promise<void>
-      await configResolved({ command: "serve", plugins: [], root })
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    await mkdir(join(root, "server", "agents", "digest"), { recursive: true })
+    await writeFile(join(root, "server", "agents", "digest", "agent.ts"), "export default {}", "utf8")
+    const workflowModules = { index: "vite-hub/workflow", state: "/workflow/dist/runtime/state.js" }
+    const plugin = hubAgent({ workflowModules: { ...workflowModules, queue: "vite-hub/queue" } } as never)
+    const configResolvedHook: unknown = plugin.configResolved
+    const configResolved = configResolvedHook as (config: { command: "serve", plugins: Array<{ name: string }>, root: string }) => Promise<void>
+    await configResolved({ command: "serve", plugins: [], root })
 
-      expect(await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8"))
-        .toContain('turnQueue: async (message, options) => (await import("vite-hub/queue")).useQueue("vitehub/agent-turns").send(message, options),')
-      const queues = await plugin.vitehub?.queues?.({ projectRoot: root, root })
-      expect(queues).toEqual([{ definition: { module: join(root, ".vitehub/agent/turn-queue.mjs") }, name: "vitehub/agent-turns", reason: expect.any(String) }])
-      const definition = await readFile(join(root, ".vitehub/agent/turn-queue.mjs"), "utf8")
-      expect(definition).toContain('import { defineQueue } from "vite-hub/queue"')
-      expect(definition).toContain(`import { runQueuedAgentTurn } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
-      expect(definition).toContain("callbackOptions: { visibilityTimeoutSeconds: 60 },")
-      expect(definition).toContain("retries: { backoff: \"constant\", delay: \"120 seconds\", limit: 3 },")
+    expect(await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8"))
+      .toContain('turnQueue: async (message, options) => (await import("vite-hub/queue")).useQueue("vitehub/agent-turns").send(message, options),')
+    const queues = await plugin.vitehub?.queues?.({ projectRoot: root, root })
+    expect(queues).toEqual([{ definition: { module: join(root, ".vitehub/agent/turn-queue.mjs") }, name: "vitehub/agent-turns", reason: expect.any(String) }])
+    const definition = await readFile(join(root, ".vitehub/agent/turn-queue.mjs"), "utf8")
+    expect(definition).toContain('import { defineQueue } from "vite-hub/queue"')
+    expect(definition).toContain(`import { runQueuedAgentTurn } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
+    expect(definition).toContain("callbackOptions: { visibilityTimeoutSeconds: 60 },")
+    expect(definition).toContain("retries: { backoff: \"constant\", delay: \"120 seconds\", limit: 3 },")
 
-      expect(await hubAgent({ workflowModules } as never).vitehub?.queues?.({ projectRoot: root, root })).toEqual([])
-    }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    expect(await hubAgent({ workflowModules } as never).vitehub?.queues?.({ projectRoot: root, root })).toEqual([])
   })
 
   it("imports generated runtime Capabilities in hosted Agent routes", async () => {
@@ -1908,41 +1951,40 @@ describe("agent Vite plugin", () => {
     const serverDir = join(root, "server")
     const existingModule = { setup: vi.fn() }
     let close: (() => Promise<void>) | undefined
-    try {
-      const filename = join(serverDir, file)
-      await mkdir(dirname(filename), { recursive: true })
-      await writeFile(filename, "export default () => new Response('application route')")
-      const plugin = hubAgent()
-      if (typeof plugin.config !== "function") throw new Error("Expected an Agent config hook")
-      const config = {
-        [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
-        root: hostedAgentRoot,
-        nitro: { modules: [existingModule] },
-      } as never
-      await plugin.config.call({} as never, config, { command, mode: command === "serve" ? "development" : "production" })
-      const generated = (config as { nitro: { modules: unknown[], handlers: unknown[] } }).nitro
-      const options = {
-        rootDir: root,
-        serverDir,
-        scanDirs: [serverDir],
-        dev: command === "serve",
-        compatibilityDate: "2026-01-01" as const,
-        imports: false as const,
-        logLevel: 0,
-        modules: generated.modules as NonNullable<Parameters<typeof import("nitro/builder").createNitro>[0]>["modules"],
-        handlers: generated.handlers as Array<{ handler: string, route: string }>,
-      }
-      const nitro = await createNitro(options)
-      close = () => nitro.close()
-      expect(existingModule.setup).toHaveBeenCalledOnce()
-      expect(nitro.scannedHandlers).toContainEqual(expect.objectContaining({ handler: filename }))
-      const check = Promise.resolve().then(() => nitro.hooks.callHook("build:before", nitro))
-      if (conflict) await expect(check).rejects.toThrow("development invocation route conflicts")
-      else await expect(check).resolves.toBeUndefined()
-    } finally {
+    onTestFinished(async () => {
       await close?.()
       await rm(root, { recursive: true, force: true })
+    })
+    const filename = join(serverDir, file)
+    await mkdir(dirname(filename), { recursive: true })
+    await writeFile(filename, "export default () => new Response('application route')")
+    const plugin = hubAgent()
+    if (typeof plugin.config !== "function") throw new Error("Expected an Agent config hook")
+    const config = {
+      [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
+      root: hostedAgentRoot,
+      nitro: { modules: [existingModule] },
+    } as never
+    await plugin.config.call({} as never, config, { command, mode: command === "serve" ? "development" : "production" })
+    const generated = (config as { nitro: { modules: unknown[], handlers: unknown[] } }).nitro
+    const options = {
+      rootDir: root,
+      serverDir,
+      scanDirs: [serverDir],
+      dev: command === "serve",
+      compatibilityDate: "2026-01-01" as const,
+      imports: false as const,
+      logLevel: 0,
+      modules: generated.modules as NonNullable<Parameters<typeof import("nitro/builder").createNitro>[0]>["modules"],
+      handlers: generated.handlers as Array<{ handler: string, route: string }>,
     }
+    const nitro = await createNitro(options)
+    close = () => nitro.close()
+    expect(existingModule.setup).toHaveBeenCalledOnce()
+    expect(nitro.scannedHandlers).toContainEqual(expect.objectContaining({ handler: filename }))
+    const check = Promise.resolve().then(() => nitro.hooks.callHook("build:before", nitro))
+    if (conflict) await expect(check).rejects.toThrow("development invocation route conflicts")
+    else await expect(check).resolves.toBeUndefined()
   })
 
   it("preserves Nitro middleware alongside the development invocation route", async () => {
@@ -2653,11 +2695,11 @@ describe("agent Vite plugin", () => {
 
   it("writes generated Nitro handlers that compile with checked indexed access", async () => {
     const root = await mkdtemp(join(import.meta.dirname, ".vitehub-agent-routes-types-"))
-    try {
-      await mkdir(join(root, "server", "agents", "calories"), { recursive: true })
-      await writeFile(
-        join(root, "server", "agents", "calories", "agent.ts"),
-        `
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    await mkdir(join(root, "server", "agents", "calories"), { recursive: true })
+    await writeFile(
+      join(root, "server", "agents", "calories", "agent.ts"),
+      `
 import { defineAgent } from "@vite-hub/agent"
 import { telegram } from "@vite-hub/channels/adapters"
 
@@ -2678,16 +2720,16 @@ export default defineAgent({
   },
 })
 `,
-        "utf8",
-      )
-      for (const [stateProvider, command] of [
-        ["cloudflare", "build"],
-        ["libsql", "build"],
-        ["libsql", "serve"],
-      ] as const) {
-        await writeFile(
-          join(root, "tsconfig.json"),
-          `${JSON.stringify(
+      "utf8",
+    )
+    for (const [stateProvider, command] of [
+      ["cloudflare", "build"],
+      ["libsql", "build"],
+      ["libsql", "serve"],
+    ] as const) {
+      await writeFile(
+        join(root, "tsconfig.json"),
+        `${JSON.stringify(
             {
               extends: resolve(import.meta.dirname, "../tsconfig.json"),
               compilerOptions: {
@@ -2699,40 +2741,37 @@ export default defineAgent({
             null,
             2,
           )}\n`,
-          "utf8",
-        )
-        const routes = {
-          inspection: true,
-          ...(command === "build" ? { aliases: { "/api/telegram/webhook": { agent: "calories", webhook: "telegram" } } } : {}),
-        }
-        const plugin = hubAgent(
-          stateProvider === "libsql"
-            ? {
-                providers: { state: { driver: "libsql" } },
-                routes,
-              }
-            : { routes },
-        )
-        await runConfigResolved(plugin, { command, vitehub: { host: "cloudflare" }, root })
-
-        const generatedRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
-        expect(generatedRoute).not.toContain("@ts-nocheck")
-        expect(generatedRoute).toContain("abortSignal: request.signal")
-        expect(generatedRoute).toContain(command === "serve" ? "runtime: 'vite'" : "runtime: runtimeFromContext(request)")
-        if (stateProvider === "libsql") {
-          expect(generatedRoute).toContain("const viteHubChatStateOptions: Parameters<typeof createLibsqlAgentState>[0] = {}")
-          expect(generatedRoute).toContain("let viteHubChatState: ReturnType<typeof createLibsqlAgentState> | undefined")
-        }
-        await execFileAsync(
-          process.execPath,
-          [resolve(import.meta.dirname, "../../../node_modules/typescript/bin/tsc"), "--noEmit", "-p", join(root, "tsconfig.json")],
-          { cwd: root },
-        ).catch((error: { stderr?: string; stdout?: string }) => {
-          throw new Error([error.stdout, error.stderr].filter(Boolean).join("\n"))
-        })
+        "utf8",
+      )
+      const routes = {
+        inspection: true,
+        ...(command === "build" ? { aliases: { "/api/telegram/webhook": { agent: "calories", webhook: "telegram" } } } : {}),
       }
-    } finally {
-      await rm(root, { force: true, recursive: true })
+      const plugin = hubAgent(
+        stateProvider === "libsql"
+          ? {
+              providers: { state: { driver: "libsql" } },
+              routes,
+            }
+          : { routes },
+      )
+      await runConfigResolved(plugin, { command, vitehub: { host: "cloudflare" }, root })
+
+      const generatedRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
+      expect(generatedRoute).not.toContain("@ts-nocheck")
+      expect(generatedRoute).toContain("abortSignal: request.signal")
+      expect(generatedRoute).toContain(command === "serve" ? "runtime: 'vite'" : "runtime: runtimeFromContext(request)")
+      if (stateProvider === "libsql") {
+        expect(generatedRoute).toContain("const viteHubChatStateOptions: Parameters<typeof createLibsqlAgentState>[0] = {}")
+        expect(generatedRoute).toContain("let viteHubChatState: ReturnType<typeof createLibsqlAgentState> | undefined")
+      }
+      await execFileAsync(
+        process.execPath,
+        [resolve(import.meta.dirname, "../../../node_modules/typescript/bin/tsc"), "--noEmit", "-p", join(root, "tsconfig.json")],
+        { cwd: root },
+      ).catch((error: { stderr?: string; stdout?: string }) => {
+        throw new Error([error.stdout, error.stderr].filter(Boolean).join("\n"))
+      })
     }
   }, 60_000)
 
@@ -3450,24 +3489,7 @@ describe("server helpers", () => {
     })
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          id: "portal-thread",
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
-        }),
-        headers: {
-          "content-type": "application/json",
-          "x-customer": "acme",
-          "x-user": "portal-user",
-        },
-        method: "POST",
-      }),
+      helloChatRequest({ id: "portal-thread" }, { "x-customer": "acme", "x-user": "portal-user" }),
       { agentName: "support" },
     )
 
@@ -3524,14 +3546,7 @@ describe("server helpers", () => {
     })
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          id: "portal-thread",
-          messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
-        }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-      }),
+      helloChatRequest({ id: "portal-thread" }),
       { agentName: "support" },
     )
 
@@ -3641,76 +3656,73 @@ describe("server helpers", () => {
         method: "POST",
       })
 
-    try {
-      const stateSet = vi.spyOn(state, "set")
-      const requested = await handler(request(), { agentName: "support", state })
-      expect(requested.status).toBe(201)
-      expect(requested.headers.get("x-agent")).toBe("approval")
-      await requested.text()
-      expect(stateSet).toHaveBeenCalledWith(
-        expect.stringMatching(/:approval:approval-1$/),
-        expect.objectContaining({ id: "approval-1", toolCallId: "call-1" }),
-        60_000,
-      )
-      stateSet.mockClear()
+    onTestFinished(() => streamAgentTrigger.mockRestore())
+    const stateSet = vi.spyOn(state, "set")
+    const requested = await handler(request(), { agentName: "support", state })
+    expect(requested.status).toBe(201)
+    expect(requested.headers.get("x-agent")).toBe("approval")
+    await requested.text()
+    expect(stateSet).toHaveBeenCalledWith(
+      expect.stringMatching(/:approval:approval-1$/),
+      expect.objectContaining({ id: "approval-1", toolCallId: "call-1" }),
+      60_000,
+    )
+    stateSet.mockClear()
 
-      const otherUser = await handler(request("approval-1", "user-2"), {
-        agentName: "support",
-        state,
-      })
-      expect(otherUser.status).toBe(400)
-      expect(run).not.toHaveBeenCalled()
+    const otherUser = await handler(request("approval-1", "user-2"), {
+      agentName: "support",
+      state,
+    })
+    expect(otherUser.status).toBe(400)
+    expect(run).not.toHaveBeenCalled()
 
-      const otherSession = await handler(request("approval-1", "user-1", "session-2"), {
-        agentName: "support",
-        state,
-      })
-      expect(otherSession.status).toBe(400)
-      expect(run).not.toHaveBeenCalled()
+    const otherSession = await handler(request("approval-1", "user-1", "session-2"), {
+      agentName: "support",
+      state,
+    })
+    expect(otherSession.status).toBe(400)
+    expect(run).not.toHaveBeenCalled()
 
-      const approved = await handler(request("approval-1"), { agentName: "support", state })
-      expect(approved.status).toBe(200)
-      await expect(approved.text()).resolves.toContain("approved")
-      expect(stateSet).toHaveBeenCalledWith(
-        expect.stringMatching(/^chat:support:http:invoker:user-1:session:.*:manual:session-1:boundary$/),
-        expect.stringMatching(/^session-1:manual:[A-Za-z0-9_-]+$/),
-        60_000,
-      )
-      expect(stateSet).not.toHaveBeenCalledWith(expect.any(String), "session-1:manual:user-1", expect.any(Number))
-      expect(chatApprovedTools(run.mock.calls[0]![0])).toEqual(["github__createOrUpdateFile"])
-      const selectedChatSessionId = run.mock.calls[0]?.[0].input.context?.["chat.sessionId"]
-      expect(selectedChatSessionId).toMatch(/^http:support:portal-thread:chat-session:session-1:manual:/)
+    const approved = await handler(request("approval-1"), { agentName: "support", state })
+    expect(approved.status).toBe(200)
+    await expect(approved.text()).resolves.toContain("approved")
+    expect(stateSet).toHaveBeenCalledWith(
+      expect.stringMatching(/^chat:support:http:invoker:user-1:session:.*:manual:session-1:boundary$/),
+      expect.stringMatching(/^session-1:manual:[A-Za-z0-9_-]+$/),
+      60_000,
+    )
+    expect(stateSet).not.toHaveBeenCalledWith(expect.any(String), "session-1:manual:user-1", expect.any(Number))
+    expect(chatApprovedTools(run.mock.calls[0]![0])).toEqual(["github__createOrUpdateFile"])
+    const selectedChatSessionId = run.mock.calls[0]?.[0].input.context?.["chat.sessionId"]
+    expect(selectedChatSessionId).toMatch(/^http:support:portal-thread:chat-session:session-1:manual:/)
 
-      const continued = await handler(request("approval-1", "user-1", "session-1", true, false), {
-        agentName: "support",
-        state,
-      })
-      expect(continued.status).toBe(200)
-      await expect(continued.text()).resolves.toContain("approved")
-      expect(run.mock.calls[1]?.[0].input.context?.["chat.sessionId"]).toBe(selectedChatSessionId)
+    const continued = await handler(request("approval-1", "user-1", "session-1", true, false), {
+      agentName: "support",
+      state,
+    })
+    expect(continued.status).toBe(200)
+    await expect(continued.text()).resolves.toContain("approved")
+    expect(run.mock.calls[1]?.[0].input.context?.["chat.sessionId"]).toBe(selectedChatSessionId)
 
-      const expiredHistorical = await handler(request("expired-approval", "user-1", "session-1", true), { agentName: "support", state })
-      const expiredBody = await expiredHistorical.text()
-      expect({ body: expiredBody, status: expiredHistorical.status }).toEqual({
-        body: expect.stringContaining("approved"),
-        status: 200,
-      })
+    const expiredHistorical = await handler(request("expired-approval", "user-1", "session-1", true), { agentName: "support", state })
+    const expiredBody = await expiredHistorical.text()
+    expect({ body: expiredBody, status: expiredHistorical.status }).toEqual({
+      body: expect.stringContaining("approved"),
+      status: 200,
+    })
 
-      const freshSession = await handler(request(undefined, "user-1", "session-2"), {
-        agentName: "support",
-        state,
-      })
-      expect(freshSession.status).toBe(200)
-      await expect(freshSession.text()).resolves.toContain("fresh")
-      expect(chatApprovedTools(run.mock.calls[3]![0])).toEqual([])
-      expect(run.mock.calls[3]?.[0].input.context?.["chat.sessionId"]).not.toBe(selectedChatSessionId)
+    const freshSession = await handler(request(undefined, "user-1", "session-2"), {
+      agentName: "support",
+      state,
+    })
+    expect(freshSession.status).toBe(200)
+    await expect(freshSession.text()).resolves.toContain("fresh")
+    expect(chatApprovedTools(run.mock.calls[3]![0])).toEqual([])
+    expect(run.mock.calls[3]?.[0].input.context?.["chat.sessionId"]).not.toBe(selectedChatSessionId)
 
-      const replayed = await handler(request("approval-1"), { agentName: "support", state })
-      expect(replayed.status).toBe(400)
-      expect(run).toHaveBeenCalledTimes(4)
-    } finally {
-      streamAgentTrigger.mockRestore()
-    }
+    const replayed = await handler(request("approval-1"), { agentName: "support", state })
+    expect(replayed.status).toBe(400)
+    expect(run).toHaveBeenCalledTimes(4)
   }, 15_000)
 
   it("does not reuse durable Eve approvals for anonymous HTTP callers", async () => {
@@ -3851,19 +3863,7 @@ describe("server helpers", () => {
     )
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
-        }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-      }),
+      helloChatRequest(),
       { agentName: "support" },
     )
 
@@ -3947,19 +3947,7 @@ describe("server helpers", () => {
     )
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
-        }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-      }),
+      helloChatRequest(),
       { agentName: "support" },
     )
 
@@ -3985,19 +3973,7 @@ describe("server helpers", () => {
     )
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
-        }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-      }),
+      helloChatRequest(),
       { agentName: "support" },
     )
 
@@ -4033,19 +4009,7 @@ describe("server helpers", () => {
     )
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
-        }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-      }),
+      helloChatRequest(),
       { agentName: "support" },
     )
 
@@ -5351,63 +5315,62 @@ describe("server helpers", () => {
       return new Response("unexpected Telegram request", { status: 500 })
     }) as typeof fetch
 
-    try {
-      const agent = defineAgent({
-        channels: {
-          telegram: telegram({
-            allowedUserIds: [123],
-            botToken: "test-token",
-            mode: "webhook",
-            webhookSecret: false,
-          }),
-        },
-        driver: {
-          run: async ({ messages }) => {
-            const input = messages[0]?.parts.find(part => part.id === "reply-input-attachment-1")
-            if (input?.type !== "image" || !input.fetchData) throw new Error("missing replied photo input")
-            const data = await input.fetchData()
-            const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data
-            if (!(bytes instanceof Uint8Array)) throw new TypeError("replied photo input must resolve to bytes")
-            resolvedBytes.push([...bytes])
-            return "ok"
-          },
-        },
-      })
-      const response = await createChannelWebhookRouteHandler(agent as never)(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body: JSON.stringify({
-            message: {
-              chat: { id: 456, type: "private" },
-              date: telegramDate,
-              from: { first_name: "Maxi", id: 123, is_bot: false },
-              message_id: 8_009,
-              reply_to_message: {
-                chat: { id: 456, type: "private" },
-                date: telegramDate - 400,
-                from: { first_name: "Maxi", id: 123, is_bot: false },
-                message_id: 8_007,
-                photo: [{ file_id: "reply-photo", file_size: 3, file_unique_id: "reply-photo-unique", height: 480, width: 640 }],
-              },
-              text: "inspect this",
-            },
-            update_id: 4_200,
-          }),
-          method: "POST",
-        }),
-        "telegram",
-        {
-          agentName: "telegram-reply-input",
-          waitUntil: task => backgroundTasks.push(Promise.resolve(task)),
-        },
-      )
-
-      expect(response.status).toBe(200)
-      await Promise.all(backgroundTasks)
-      expect(downloaded).toBe(true)
-      expect(resolvedBytes).toEqual([[1, 2, 3]])
-    } finally {
+    onTestFinished(() => {
       globalThis.fetch = originalFetch
-    }
+    })
+    const agent = defineAgent({
+      channels: {
+        telegram: telegram({
+          allowedUserIds: [123],
+          botToken: "test-token",
+          mode: "webhook",
+          webhookSecret: false,
+        }),
+      },
+      driver: {
+        run: async ({ messages }) => {
+          const input = messages[0]?.parts.find(part => part.id === "reply-input-attachment-1")
+          if (input?.type !== "image" || !input.fetchData) throw new Error("missing replied photo input")
+          const data = await input.fetchData()
+          const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data
+          if (!(bytes instanceof Uint8Array)) throw new TypeError("replied photo input must resolve to bytes")
+          resolvedBytes.push([...bytes])
+          return "ok"
+        },
+      },
+    })
+    const response = await createChannelWebhookRouteHandler(agent as never)(
+      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        body: JSON.stringify({
+          message: {
+            chat: { id: 456, type: "private" },
+            date: telegramDate,
+            from: { first_name: "Maxi", id: 123, is_bot: false },
+            message_id: 8_009,
+            reply_to_message: {
+              chat: { id: 456, type: "private" },
+              date: telegramDate - 400,
+              from: { first_name: "Maxi", id: 123, is_bot: false },
+              message_id: 8_007,
+              photo: [{ file_id: "reply-photo", file_size: 3, file_unique_id: "reply-photo-unique", height: 480, width: 640 }],
+            },
+            text: "inspect this",
+          },
+          update_id: 4_200,
+        }),
+        method: "POST",
+      }),
+      "telegram",
+      {
+        agentName: "telegram-reply-input",
+        waitUntil: task => backgroundTasks.push(Promise.resolve(task)),
+      },
+    )
+
+    expect(response.status).toBe(200)
+    await Promise.all(backgroundTasks)
+    expect(downloaded).toBe(true)
+    expect(resolvedBytes).toEqual([[1, 2, 3]])
   })
 
   it("ignores unsupported current content even when it replies to a message", async () => {
@@ -5937,34 +5900,33 @@ describe("server helpers", () => {
     const tasks: Promise<unknown>[] = []
     const options = { agentName: "support", waitUntil: (task: Promise<unknown>) => { tasks.push(task) } }
     const deliveries = async () => Object.fromEntries((await readAgentChannelDeliveries(state)).map(delivery => [delivery.sourceId, delivery]))
-    try {
-      for (const response of [
-        await handler(request(3401, { chat: 802, isMention: true }), "telegram", options),
-        await handler(request(3402, { chat: 803, isMention: false }), "telegram", options),
-        await handler(request(3403), "telegram", options),
-        await handler(request(3404, { chat: 804, isMention: true }), "telegram", options),
-      ]) expect(response.status).toBe(200)
-      const acknowledged = await deliveries()
-      expect(acknowledged["3401"]).toMatchObject({ status: "acknowledged" })
-      expect(acknowledged["3402"]).toMatchObject({ status: "acknowledged" })
-      expect(acknowledged["3401"]?.events.map(event => event.type)).toEqual(["received", "acknowledged"])
-      expect(acknowledged["3401"]?.events.at(-1)).toMatchObject({ status: 200, type: "acknowledged" })
-
-      handlersMayRun.resolve()
-      while (tasks.length) await Promise.all(tasks.splice(0))
-      const settled = await deliveries()
-      expect(run).toHaveBeenCalledOnce()
-      const accepted = settled["3401"]!.events.map(event => event.type)
-      expect(settled["3401"]?.status).toBe("completed")
-      expect(accepted.indexOf("acknowledged")).toBeLessThan(accepted.indexOf("accepted"))
-      expect(accepted).toContain("invocation.started")
-      expect(settled["3402"]).toMatchObject({ status: "rejected", events: expect.arrayContaining([expect.objectContaining({ reason: "not-addressed", type: "rejected" })]) })
-      expect(settled["3403"]).toMatchObject({ status: "rejected", events: expect.arrayContaining([expect.objectContaining({ reason: "unhandled", type: "rejected" })]) })
-      expect(settled["3404"]).toMatchObject({ status: "failed", events: expect.arrayContaining([expect.objectContaining({ error: "Subscription read failed", type: "failed" })]) })
-    } finally {
+    onTestFinished(async () => {
       handlersMayRun.resolve()
       await Promise.allSettled(tasks)
-    }
+    })
+    for (const response of [
+      await handler(request(3401, { chat: 802, isMention: true }), "telegram", options),
+      await handler(request(3402, { chat: 803, isMention: false }), "telegram", options),
+      await handler(request(3403), "telegram", options),
+      await handler(request(3404, { chat: 804, isMention: true }), "telegram", options),
+    ]) expect(response.status).toBe(200)
+    const acknowledged = await deliveries()
+    expect(acknowledged["3401"]).toMatchObject({ status: "acknowledged" })
+    expect(acknowledged["3402"]).toMatchObject({ status: "acknowledged" })
+    expect(acknowledged["3401"]?.events.map(event => event.type)).toEqual(["received", "acknowledged"])
+    expect(acknowledged["3401"]?.events.at(-1)).toMatchObject({ status: 200, type: "acknowledged" })
+
+    handlersMayRun.resolve()
+    while (tasks.length) await Promise.all(tasks.splice(0))
+    const settled = await deliveries()
+    expect(run).toHaveBeenCalledOnce()
+    const accepted = settled["3401"]!.events.map(event => event.type)
+    expect(settled["3401"]?.status).toBe("completed")
+    expect(accepted.indexOf("acknowledged")).toBeLessThan(accepted.indexOf("accepted"))
+    expect(accepted).toContain("invocation.started")
+    expect(settled["3402"]).toMatchObject({ status: "rejected", events: expect.arrayContaining([expect.objectContaining({ reason: "not-addressed", type: "rejected" })]) })
+    expect(settled["3403"]).toMatchObject({ status: "rejected", events: expect.arrayContaining([expect.objectContaining({ reason: "unhandled", type: "rejected" })]) })
+    expect(settled["3404"]).toMatchObject({ status: "failed", events: expect.arrayContaining([expect.objectContaining({ error: "Subscription read failed", type: "failed" })]) })
   })
 
   it("claims the mentions of every message Chat batches into one delivery", async () => {
@@ -6073,31 +6035,30 @@ describe("server helpers", () => {
     })
     const options = { agentName: "support" }
     let first: ReturnType<typeof handler> | undefined
-    try {
-      await state.connect()
-      first = handler(request(2030, true), "telegram", options)
-      void first.catch(() => undefined)
-      await started.promise
-      await expect(handler(request(2031, false), "telegram", options)).resolves.toMatchObject({ status: 200 })
-      await expect(handler(request(2032, true), "telegram", options)).resolves.toMatchObject({ status: 200 })
-      release.resolve()
-      await expect(first).resolves.toMatchObject({ status: 200 })
-      await expect(handler(request(2033, false), "telegram", options)).resolves.toMatchObject({ status: 200 })
-      expect(run).toHaveBeenCalledTimes(2)
-      const deliveries = await handler.deliveries(request(2033, false), "telegram", options)
-      for (const id of ["2031", "2033"]) {
-        const delivery = deliveries.find(delivery => delivery.sourceId === id)
-        expect(delivery?.status).toBe("rejected")
-        expect(delivery?.events.filter(event => ["rejected", "completed", "failed"].includes(event.type)).map(event => event.type)).toEqual(["rejected"])
-      }
-      for (const id of ["2030", "2032"]) {
-        const delivery = deliveries.find(delivery => delivery.sourceId === id)
-        expect(delivery?.status).toBe("completed")
-        expect(delivery?.events.some(event => event.type === "rejected")).toBe(false)
-      }
-    } finally {
+    onTestFinished(async () => {
       release.resolve()
       if (first) await Promise.allSettled([first])
+    })
+    await state.connect()
+    first = handler(request(2030, true), "telegram", options)
+    void first.catch(() => undefined)
+    await started.promise
+    await expect(handler(request(2031, false), "telegram", options)).resolves.toMatchObject({ status: 200 })
+    await expect(handler(request(2032, true), "telegram", options)).resolves.toMatchObject({ status: 200 })
+    release.resolve()
+    await expect(first).resolves.toMatchObject({ status: 200 })
+    await expect(handler(request(2033, false), "telegram", options)).resolves.toMatchObject({ status: 200 })
+    expect(run).toHaveBeenCalledTimes(2)
+    const deliveries = await handler.deliveries(request(2033, false), "telegram", options)
+    for (const id of ["2031", "2033"]) {
+      const delivery = deliveries.find(delivery => delivery.sourceId === id)
+      expect(delivery?.status).toBe("rejected")
+      expect(delivery?.events.filter(event => ["rejected", "completed", "failed"].includes(event.type)).map(event => event.type)).toEqual(["rejected"])
+    }
+    for (const id of ["2030", "2032"]) {
+      const delivery = deliveries.find(delivery => delivery.sourceId === id)
+      expect(delivery?.status).toBe("completed")
+      expect(delivery?.events.some(event => event.type === "rejected")).toBe(false)
     }
   })
 
@@ -6173,14 +6134,7 @@ describe("server helpers", () => {
     expect(adapter.editMessage).not.toHaveBeenCalled()
 
     const streamResponse = await createChannelChatRouteHandler(agent as never)(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          id: "portal-thread",
-          messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
-        }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-      }),
+      helloChatRequest({ id: "portal-thread" }),
     )
     expect(streamResponse.headers.get("x-vercel-ai-ui-message-stream")).toBe("v1")
     await expect(streamResponse.text()).resolves.toContain("final answer")
@@ -7028,29 +6982,26 @@ describe("server helpers", () => {
       },
     }))
 
-    try {
-      await expect(handler(
-        telegramUpdateRequest(222044, {
-          messageId: 2221012,
-          text: null,
-          message: {
-            document: {
-              content: "# Notes\n",
-              file_id: "foreign-notes-file",
-              file_name: "notes.md",
-              file_size: 8,
-              mime_type: "text/markdown",
-            },
+    onTestFinished(() => void vi.unstubAllGlobals())
+    await expect(handler(
+      telegramUpdateRequest(222044, {
+        messageId: 2221012,
+        text: null,
+        message: {
+          document: {
+            content: "# Notes\n",
+            file_id: "foreign-notes-file",
+            file_name: "notes.md",
+            file_size: 8,
+            mime_type: "text/markdown",
           },
-        }),
-        "telegram",
-      )).rejects.toThrow("[vitehub] Chat text attachment exceeds 8388608 bytes.")
+        },
+      }),
+      "telegram",
+    )).rejects.toThrow("[vitehub] Chat text attachment exceeds 8388608 bytes.")
 
-      expect(copyAttachment).not.toHaveBeenCalled()
-      expect(run).not.toHaveBeenCalled()
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    expect(copyAttachment).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -7425,84 +7376,81 @@ describe("server helpers", () => {
     const webhookHandler = createChannelWebhookRouteHandler(agent as never)
     const gatewayHandler = createDiscordGatewayRouteHandler(agent as never)
 
-    try {
-      const response = await gatewayHandler(new Request("https://example.com/_vitehub/agents/support/discord/gateway"), {
-        webhookUrl: (webhook) => `https://example.com/_vitehub/agents/support/webhooks/${webhook}`,
-      })
+    onTestFinished(() => fetch.mockRestore())
+    const response = await gatewayHandler(new Request("https://example.com/_vitehub/agents/support/discord/gateway"), {
+      webhookUrl: (webhook) => `https://example.com/_vitehub/agents/support/webhooks/${webhook}`,
+    })
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ ok: true })
-      expect(adapter.startGatewayListener).toHaveBeenCalledOnce()
-      expect(fetch).not.toHaveBeenCalled()
-      expect(run).toHaveBeenCalledWith(
-        expect.objectContaining({
-          messages: [
-            expect.objectContaining({
-              parts: [
-                chatMessageHeader,
-                expect.objectContaining({
-                  mediaType: "text/plain",
-                  name: "message.txt",
-                  type: "file",
-                  url: "https://cdn.example/message.txt",
-                }),
-              ],
-            }),
-          ],
-        }),
-      )
-
-      document = {
-        file_name: "denied.txt",
-        mime_type: "text/plain",
-        url: "https://cdn.example/denied.txt",
-      }
-      messageId = "msg-denied"
-      admitChat.mockClear()
-      admitChat.mockReturnValueOnce(false)
-      fetch.mockClear()
-      run.mockClear()
-
-      const deniedResponse = await webhookHandler(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/discord-events", {
-          body: JSON.stringify({
-            message: {
-              chat: { id: "support" },
-              document,
-              from: { id: "42", username: "maxi" },
-              message_id: messageId,
-            },
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true })
+    expect(adapter.startGatewayListener).toHaveBeenCalledOnce()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: [
+          expect.objectContaining({
+            parts: [
+              chatMessageHeader,
+              expect.objectContaining({
+                mediaType: "text/plain",
+                name: "message.txt",
+                type: "file",
+                url: "https://cdn.example/message.txt",
+              }),
+            ],
           }),
-          method: "POST",
-        }),
-        "discord-events",
-      )
-      expect(deniedResponse.status).toBe(200)
-      expect(admitChat).toHaveBeenCalledOnce()
-      expect(fetch).not.toHaveBeenCalled()
-      expect(run).not.toHaveBeenCalled()
+        ],
+      }),
+    )
 
-      document = {
-        file_name: "large.log",
-        file_size: 8 * 1024 * 1024 + 1,
-        mime_type: "text/plain",
-        url: "https://cdn.example/large.log",
-      }
-      messageId = "msg-oversized"
-      admitChat.mockClear()
-      run.mockClear()
-
-      await expect(
-        gatewayHandler(new Request("https://example.com/_vitehub/agents/support/discord/gateway"), {
-          webhookUrl: (webhook) => `https://example.com/_vitehub/agents/support/webhooks/${webhook}`,
-        }),
-      ).rejects.toThrow("[vitehub] Chat text attachment exceeds 8388608 bytes.")
-      expect(fetch).not.toHaveBeenCalled()
-      expect(admitChat).toHaveBeenCalledOnce()
-      expect(run).not.toHaveBeenCalled()
-    } finally {
-      fetch.mockRestore()
+    document = {
+      file_name: "denied.txt",
+      mime_type: "text/plain",
+      url: "https://cdn.example/denied.txt",
     }
+    messageId = "msg-denied"
+    admitChat.mockClear()
+    admitChat.mockReturnValueOnce(false)
+    fetch.mockClear()
+    run.mockClear()
+
+    const deniedResponse = await webhookHandler(
+      new Request("https://example.com/_vitehub/agents/support/webhooks/discord-events", {
+        body: JSON.stringify({
+          message: {
+            chat: { id: "support" },
+            document,
+            from: { id: "42", username: "maxi" },
+            message_id: messageId,
+          },
+        }),
+        method: "POST",
+      }),
+      "discord-events",
+    )
+    expect(deniedResponse.status).toBe(200)
+    expect(admitChat).toHaveBeenCalledOnce()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+
+    document = {
+      file_name: "large.log",
+      file_size: 8 * 1024 * 1024 + 1,
+      mime_type: "text/plain",
+      url: "https://cdn.example/large.log",
+    }
+    messageId = "msg-oversized"
+    admitChat.mockClear()
+    run.mockClear()
+
+    await expect(
+      gatewayHandler(new Request("https://example.com/_vitehub/agents/support/discord/gateway"), {
+        webhookUrl: (webhook) => `https://example.com/_vitehub/agents/support/webhooks/${webhook}`,
+      }),
+    ).rejects.toThrow("[vitehub] Chat text attachment exceeds 8388608 bytes.")
+    expect(fetch).not.toHaveBeenCalled()
+    expect(admitChat).toHaveBeenCalledOnce()
+    expect(run).not.toHaveBeenCalled()
   })
 
   it("starts Discord Gateway listeners for every Discord channel", async () => {
@@ -7803,26 +7751,25 @@ describe("server helpers", () => {
       method: "POST",
     })
 
-    try {
-      const response = await createTelegramPollingRouteHandler(agent as never)(
-        new Request("https://example.com/_vitehub/agents/support/telegram/polling"),
-        { agentName: "support" },
-      )
-      expect(response.status).toBe(200)
-      await adapter.handleWebhook(request(91_140, true))
-      await adapter.handleWebhook(request(91_141, false))
-
-      expect(run).toHaveBeenCalledOnce()
-      const deliveries = await readAgentChannelDeliveries(state)
-      const rejected = deliveries.filter(delivery => delivery.sourceId === "91141")
-      expect(rejected).toHaveLength(1)
-      expect(rejected[0]).toMatchObject({ agentName: "support", channelId: "telegram", provider: "telegram", status: "rejected" })
-      expect(rejected[0]?.events.filter(event => event.type === "rejected")).toHaveLength(1)
-      expect(adapter.postMessage).not.toHaveBeenCalled()
-    } finally {
+    onTestFinished(async () => {
       const chat = adapter._chatInstance()
       if (chat instanceof Chat) await chat.shutdown()
-    }
+    })
+    const response = await createTelegramPollingRouteHandler(agent as never)(
+      new Request("https://example.com/_vitehub/agents/support/telegram/polling"),
+      { agentName: "support" },
+    )
+    expect(response.status).toBe(200)
+    await adapter.handleWebhook(request(91_140, true))
+    await adapter.handleWebhook(request(91_141, false))
+
+    expect(run).toHaveBeenCalledOnce()
+    const deliveries = await readAgentChannelDeliveries(state)
+    const rejected = deliveries.filter(delivery => delivery.sourceId === "91141")
+    expect(rejected).toHaveLength(1)
+    expect(rejected[0]).toMatchObject({ agentName: "support", channelId: "telegram", provider: "telegram", status: "rejected" })
+    expect(rejected[0]?.events.filter(event => event.type === "rejected")).toHaveLength(1)
+    expect(adapter.postMessage).not.toHaveBeenCalled()
   })
 
   it.each(["steer", "queue"] as const)("ignores unmentioned polling listener messages when evidence State fails with %s concurrency", async (concurrency) => {
@@ -7851,29 +7798,28 @@ describe("server helpers", () => {
       method: "POST",
     })
 
-    try {
-      const response = await createTelegramPollingRouteHandler(agent as never)(
-        new Request("https://example.com/_vitehub/agents/support/telegram/polling"),
-        { agentName: "support" },
-      )
-      expect(response.status).toBe(200)
-      await adapter.handleWebhook(request(91_140, true))
-      const setIfNotExists = state.setIfNotExists.bind(state)
-      const rejectEvidence = vi.fn(() => { throw new Error("Delivery State unavailable") })
-      const openEvidence = vi.spyOn(state, "setIfNotExists").mockImplementation((key, value, ttl) => {
-        if (key.startsWith("deliveries:source:")) return rejectEvidence()
-        return setIfNotExists(key, value, ttl)
-      })
-      await expect(adapter.handleWebhook(request(91_141, false))).resolves.toBeDefined()
-      expect(rejectEvidence).toHaveBeenCalledOnce()
-      openEvidence.mockRestore()
-
-      expect(run).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).not.toHaveBeenCalled()
-    } finally {
+    onTestFinished(async () => {
       const chat = adapter._chatInstance()
       if (chat instanceof Chat) await chat.shutdown()
-    }
+    })
+    const response = await createTelegramPollingRouteHandler(agent as never)(
+      new Request("https://example.com/_vitehub/agents/support/telegram/polling"),
+      { agentName: "support" },
+    )
+    expect(response.status).toBe(200)
+    await adapter.handleWebhook(request(91_140, true))
+    const setIfNotExists = state.setIfNotExists.bind(state)
+    const rejectEvidence = vi.fn(() => { throw new Error("Delivery State unavailable") })
+    const openEvidence = vi.spyOn(state, "setIfNotExists").mockImplementation((key, value, ttl) => {
+      if (key.startsWith("deliveries:source:")) return rejectEvidence()
+      return setIfNotExists(key, value, ttl)
+    })
+    await expect(adapter.handleWebhook(request(91_141, false))).resolves.toBeDefined()
+    expect(rejectEvidence).toHaveBeenCalledOnce()
+    openEvidence.mockRestore()
+
+    expect(run).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).not.toHaveBeenCalled()
   })
 
   it("rejects generated GitHub webhooks without configured secrets", async () => {
@@ -7919,18 +7865,15 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     vi.stubGlobal("process", undefined)
-    try {
-      const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/github", {
-          body: "{}",
-          method: "POST",
-        }),
-        "github",
-      )
-      expect(response.status).toBe(401)
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    onTestFinished(() => void vi.unstubAllGlobals())
+    const response = await handler(
+      new Request("https://example.com/_vitehub/agents/support/webhooks/github", {
+        body: "{}",
+        method: "POST",
+      }),
+      "github",
+    )
+    expect(response.status).toBe(401)
   })
 
   it("handles signed GitHub channel webhooks without a chat adapter", async () => {
@@ -8058,21 +8001,7 @@ describe("server helpers", () => {
 
   it("handles direct single-agent GitHub channel webhook routes", async () => {
     const run = vi.fn(() => "accepted")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => ({ input: { prompt: "github delivery" } }),
-            },
-          },
-          webhooks: { secret: () => "secret-token" },
-        }),
-      },
-      driver: {
-        run,
-      },
-    })
+    const agent = githubDeliveryAgent(run)
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const body = JSON.stringify({ action: "opened" })
@@ -8145,21 +8074,7 @@ describe("server helpers", () => {
       completed = true
       return "accepted"
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => ({ input: { prompt: "github delivery" } }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: {
-        run,
-      },
-    })
+    const agent = githubDeliveryAgent(run, false)
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const responsePromise = handler(
@@ -8203,21 +8118,7 @@ describe("server helpers", () => {
       )
       return { provider: "github", status: "queued" }
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => ({ input: { prompt: "github delivery" } }),
-            },
-          },
-          webhooks: { secret: () => "secret-token" },
-        }),
-      },
-      driver: {
-        run,
-      },
-    })
+    const agent = githubDeliveryAgent(run)
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const body = JSON.stringify({ action: "opened" })
@@ -8277,40 +8178,39 @@ describe("server helpers", () => {
     const body = JSON.stringify({ action: "opened" })
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      const responsePromise = handler(
-        new Request("https://example.com/api/github/webhook", {
-          body,
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-workflow",
-            "x-github-event": "pull_request",
-            "x-hub-signature-256": githubSignature("secret-token", body),
-          },
-          method: "POST",
-        }),
-        "",
-        { waitUntil: (task) => waitUntilTasks.push(task) },
-      )
-      const response = await withDeadline(responsePromise, 3_000, "Workflow webhook response waited for deferred workflow completion.")
-      const json = await response.json()
-
-      expect(response.status).toBe(200)
-      expect(json).toEqual({ accepted: true, ok: true })
-      await Promise.all(waitUntilTasks)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      releaseRun()
-      await vi.waitFor(async () => {
-        const [, completedRun] = await useWorkflow("support-agent").get(await portableAgentWorkflowRunId("github:delivery-workflow"))
-        expect(completedRun).toMatchObject({
-          result: "accepted github delivery",
-          status: "completed",
-        })
-      })
-    } finally {
+    onTestFinished(() => {
       releaseRun()
       resetWorkflowRuntime()
-    }
+    })
+    const responsePromise = handler(
+      new Request("https://example.com/api/github/webhook", {
+        body,
+        headers: {
+          "content-type": "application/json",
+          "x-github-delivery": "delivery-workflow",
+          "x-github-event": "pull_request",
+          "x-hub-signature-256": githubSignature("secret-token", body),
+        },
+        method: "POST",
+      }),
+      "",
+      { waitUntil: (task) => waitUntilTasks.push(task) },
+    )
+    const response = await withDeadline(responsePromise, 3_000, "Workflow webhook response waited for deferred workflow completion.")
+    const json = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(json).toEqual({ accepted: true, ok: true })
+    await Promise.all(waitUntilTasks)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    releaseRun()
+    await vi.waitFor(async () => {
+      const [, completedRun] = await useWorkflow("support-agent").get(await portableAgentWorkflowRunId("github:delivery-workflow"))
+      expect(completedRun).toMatchObject({
+        result: "accepted github delivery",
+        status: "completed",
+      })
+    })
   })
 
   it("lets signed GitHub channel webhooks return a handled response without running the agent", async () => {
@@ -8420,48 +8320,45 @@ describe("server helpers", () => {
     const request = (deliveryId: string, number: number) => pullRequestWebhook(deliveryId, { number })
     const options = { agentName: "review", webhookState: state }
 
-    try {
-      const responses = await Promise.all([
-        handler(request("delivery-1", 1), "github", options),
-        handler(request("delivery-2", 2), "github", options),
-        handler(request("delivery-3", 3), "github", options),
-        handler(request("delivery-4", 4), "github", options),
-      ])
-      expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200])
-      expect(enqueue).toHaveBeenCalledTimes(4)
-      expect(enqueue.mock.calls.every(([delivery]) => delivery.invocation === undefined)).toBe(true)
-      expect(enqueue.mock.calls.map(([delivery]) => delivery.concurrencyKey).sort()).toEqual([
-        "review:reviews%3Apriority:pr%3A1",
-        "review:reviews%3Apriority:pr%3A2",
-        "review:reviews%3Apriority:pr%3A3",
-        "review:reviews%3Apriority:pr%3A4",
-      ])
-      await expect(Promise.all(responses.map((response) => response.json()))).resolves.toEqual([
-        { accepted: true, duplicate: false, ok: true, queued: true },
-        { accepted: true, duplicate: false, ok: true, queued: true },
-        { accepted: true, duplicate: false, ok: true, queued: true },
-        { accepted: true, duplicate: false, ok: true, queued: true },
-      ])
-      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
-      expect(maxActive).toBe(2)
+    onTestFinished(() => releases.splice(0).forEach((release) => release()))
+    const responses = await Promise.all([
+      handler(request("delivery-1", 1), "github", options),
+      handler(request("delivery-2", 2), "github", options),
+      handler(request("delivery-3", 3), "github", options),
+      handler(request("delivery-4", 4), "github", options),
+    ])
+    expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200])
+    expect(enqueue).toHaveBeenCalledTimes(4)
+    expect(enqueue.mock.calls.every(([delivery]) => delivery.invocation === undefined)).toBe(true)
+    expect(enqueue.mock.calls.map(([delivery]) => delivery.concurrencyKey).sort()).toEqual([
+      "review:reviews%3Apriority:pr%3A1",
+      "review:reviews%3Apriority:pr%3A2",
+      "review:reviews%3Apriority:pr%3A3",
+      "review:reviews%3Apriority:pr%3A4",
+    ])
+    await expect(Promise.all(responses.map((response) => response.json()))).resolves.toEqual([
+      { accepted: true, duplicate: false, ok: true, queued: true },
+      { accepted: true, duplicate: false, ok: true, queued: true },
+      { accepted: true, duplicate: false, ok: true, queued: true },
+      { accepted: true, duplicate: false, ok: true, queued: true },
+    ])
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    expect(maxActive).toBe(2)
 
-      const duplicate = await handler(request("delivery-4", 4), "github", options)
-      await expect(duplicate.json()).resolves.toEqual({
-        accepted: false,
-        duplicate: true,
-        ok: true,
-        queued: false,
-      })
+    const duplicate = await handler(request("delivery-4", 4), "github", options)
+    await expect(duplicate.json()).resolves.toEqual({
+      accepted: false,
+      duplicate: true,
+      ok: true,
+      queued: false,
+    })
 
-      releases.splice(0).forEach((release) => release())
-      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(4), { timeout: 10_000 })
-      expect(maxActive).toBe(2)
-      releases.splice(0).forEach((release) => release())
-      await vi.waitFor(() => expect(active).toBe(0))
-      expect(invoke).toHaveBeenCalledTimes(9)
-    } finally {
-      releases.splice(0).forEach((release) => release())
-    }
+    releases.splice(0).forEach((release) => release())
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(4), { timeout: 10_000 })
+    expect(maxActive).toBe(2)
+    releases.splice(0).forEach((release) => release())
+    await vi.waitFor(() => expect(active).toBe(0))
+    expect(invoke).toHaveBeenCalledTimes(9)
   }, 15_000)
 
   it("preserves persisted webhook handoff and execution when custody progress writes fail", async () => {
@@ -8690,33 +8587,32 @@ describe("server helpers", () => {
       headers: { "content-type": "application/json", "x-github-delivery": `delivery-${id}`, "x-github-event": event },
       method: "POST",
     })
-    try {
-      const admitted = await handler(request(1), "github", { agentName: "review", webhookState: state })
-      expect(admitted.status).toBe(200)
-      await expect(admitted.json()).resolves.toMatchObject({ accepted: true, queued: true })
-      await firstStarted.promise
-      expect((await handler(request(2), "github", { agentName: "review", webhookState: state })).status).toBe(200)
-      expect(run).toHaveBeenCalledOnce()
-      fetcher.mockClear()
-      draft = false
-      head = "b".repeat(40)
-      first.resolve()
-      await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2), { timeout: 5_000 })
-      await Promise.all(complete.mock.results.map(result => result.value))
-      expect(fetcher).toHaveBeenCalledTimes(3)
-      expect(run.mock.calls[1]?.[0].input.context?.github).toMatchObject({ deliveryId: "delivery-2", event })
-      expect(run.mock.calls[1]?.[0].input.context?.pullRequest).toMatchObject({
-        pullRequest: { head: { sha: head }, comments: [expect.objectContaining({ body: "new marker" })] },
-      })
-      expect(run.mock.calls[1]?.[0].input.context?.pullRequest?.pullRequest.files).toBeUndefined()
-      expect(run.mock.calls[1]?.[0].input.prompt).toContain(head)
-      const filtered = await handler(request(3), "github", { agentName: "review", webhookState: state })
-      await expect(filtered.json()).resolves.toMatchObject({ accepted: false })
-      expect(run).toHaveBeenCalledTimes(2)
-    } finally {
+    onTestFinished(async () => {
       first.resolve()
       await stop()
-    }
+    })
+    const admitted = await handler(request(1), "github", { agentName: "review", webhookState: state })
+    expect(admitted.status).toBe(200)
+    await expect(admitted.json()).resolves.toMatchObject({ accepted: true, queued: true })
+    await firstStarted.promise
+    expect((await handler(request(2), "github", { agentName: "review", webhookState: state })).status).toBe(200)
+    expect(run).toHaveBeenCalledOnce()
+    fetcher.mockClear()
+    draft = false
+    head = "b".repeat(40)
+    first.resolve()
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2), { timeout: 5_000 })
+    await Promise.all(complete.mock.results.map(result => result.value))
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(run.mock.calls[1]?.[0].input.context?.github).toMatchObject({ deliveryId: "delivery-2", event })
+    expect(run.mock.calls[1]?.[0].input.context?.pullRequest).toMatchObject({
+      pullRequest: { head: { sha: head }, comments: [expect.objectContaining({ body: "new marker" })] },
+    })
+    expect(run.mock.calls[1]?.[0].input.context?.pullRequest?.pullRequest.files).toBeUndefined()
+    expect(run.mock.calls[1]?.[0].input.prompt).toContain(head)
+    const filtered = await handler(request(3), "github", { agentName: "review", webhookState: state })
+    await expect(filtered.json()).resolves.toMatchObject({ accepted: false })
+    expect(run).toHaveBeenCalledTimes(2)
   })
 
   it("rehydrates queued webhook invocations before running the agent", async () => {
@@ -8817,36 +8713,35 @@ describe("server helpers", () => {
     const options = { agentName: "review", webhookState: state }
     const stop = handler.resume(options)
 
-    try {
-      const response = await handler(pullRequestWebhook("delivery-rehydrate-response"), "github", options)
-
-      expect(response.status).toBe(200)
-      expect(enqueue.mock.calls[0]?.[0]).toMatchObject({
-        invocation: { input: { prompt: "saved source data" } },
-        rehydrate: true,
-      })
-      await vi.waitFor(() => expect(rehydrate).toHaveBeenCalledOnce())
-      expect(complete).not.toHaveBeenCalled()
-      expect(run).not.toHaveBeenCalled()
-      releaseDeferredWork()
-      await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce())
-      await Promise.all(complete.mock.results.map(result => result.value))
-      expect(rehydrate).toHaveBeenCalledOnce()
-      expect(deferredWork).toHaveBeenCalledOnce()
-      expect(retry).not.toHaveBeenCalled()
-      expect(run).not.toHaveBeenCalled()
-      const deliveries = await handler.deliveries(new Request("https://example.com/api/github/webhook"), "github", options)
-      const delivery = deliveries.find(item => item.sourceId === "delivery-rehydrate-response")
-      expect(delivery?.status).toBe(status === 204 ? "completed" : "rejected")
-      expect(delivery?.events.filter(event => event.type.startsWith("invocation."))).toEqual([])
-    } finally {
+    onTestFinished(async () => {
       releaseDeferredWork()
       await stop()
-    }
+    })
+    const response = await handler(pullRequestWebhook("delivery-rehydrate-response"), "github", options)
+
+    expect(response.status).toBe(200)
+    expect(enqueue.mock.calls[0]?.[0]).toMatchObject({
+      invocation: { input: { prompt: "saved source data" } },
+      rehydrate: true,
+    })
+    await vi.waitFor(() => expect(rehydrate).toHaveBeenCalledOnce())
+    expect(complete).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+    releaseDeferredWork()
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce())
+    await Promise.all(complete.mock.results.map(result => result.value))
+    expect(rehydrate).toHaveBeenCalledOnce()
+    expect(deferredWork).toHaveBeenCalledOnce()
+    expect(retry).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+    const deliveries = await handler.deliveries(new Request("https://example.com/api/github/webhook"), "github", options)
+    const delivery = deliveries.find(item => item.sourceId === "delivery-rehydrate-response")
+    expect(delivery?.status).toBe(status === 204 ? "completed" : "rejected")
+    expect(delivery?.events.filter(event => event.type.startsWith("invocation."))).toEqual([])
   })
 
   it.each(["stream", "503", "body error", "exhausted", "timeout", "recovery"] as const)("observes handled webhook rehydration %s within durable custody", async kind => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-rehydrate-outcome-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const complete = vi.spyOn(state, "completeWebhookDelivery")
@@ -8894,44 +8789,7 @@ describe("server helpers", () => {
     let recoveryState: ReturnType<typeof createLibsqlAgentState> | undefined
     let clock: ReturnType<typeof vi.spyOn> | undefined
     const request = () => pullRequestWebhook("delivery-rehydrate-outcome")
-    try {
-      expect((await handler(request(), "github", options)).status).toBe(200)
-      await vi.waitFor(() => expect(rehydrate).toHaveBeenCalled())
-      if (kind === "stream") {
-        await vi.waitFor(() => expect(streamingResponse.body?.locked).toBe(true))
-        expect(complete).not.toHaveBeenCalled()
-        streamController.enqueue(new TextEncoder().encode("handled"))
-        streamController.close()
-      }
-      await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce(), { timeout: 15_000 })
-      if (kind === "recovery") {
-        await expect(complete.mock.results[0]?.value).rejects.toThrow("completion outage")
-        expect(failed).toHaveBeenCalledOnce()
-        await stop()
-        const [scope] = await state.webhookDeliveryScopes()
-        const [pending] = await state.webhookDeliveries(scope!)
-        expect(pending?.failure).toMatchObject({ invocationStarted: false, notificationStarted: true })
-        clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + pending!.leaseTtlMs + 1)
-        recoveryState = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
-        await recoveryState.connect()
-        stopRecovery = handler.resume({ ...options, webhookState: recoveryState })
-        await vi.waitFor(async () => expect(await recoveryState!.webhookDeliveries(scope!)).toEqual([]), { timeout: 5_000 })
-      } else await Promise.all(complete.mock.results.map(result => result.value))
-      const expectedAttempts = kind === "exhausted" || kind === "recovery" ? 3 : kind === "503" || kind === "body error" ? 2 : 1
-      expect(rehydrate).toHaveBeenCalledTimes(expectedAttempts)
-      expect(retry).toHaveBeenCalledTimes(kind === "timeout" ? 0 : expectedAttempts - 1)
-      expect(failed).toHaveBeenCalledTimes(kind === "exhausted" || kind === "timeout" || kind === "recovery" ? 1 : 0)
-      if (failed.mock.calls.length) {
-        expect(failed.mock.calls[0]?.[0]).not.toHaveProperty("invocation")
-        expect(failed.mock.calls[0]?.[0]).not.toHaveProperty("run")
-      }
-      if (kind === "timeout") expect(cancelBody).toHaveBeenCalledOnce()
-      expect(run).not.toHaveBeenCalled()
-      const delivery = (await handler.deliveries(request(), "github", options)).find(item => item.sourceId === "delivery-rehydrate-outcome")
-      expect(delivery?.status).toBe(kind === "exhausted" || kind === "timeout" || kind === "recovery" ? "failed" : "completed")
-      expect(delivery?.events.filter(event => event.type.startsWith("invocation."))).toEqual([])
-      expect(delivery?.events.filter(event => event.type === "retrying").every(event => event.runId === undefined)).toBe(true)
-    } finally {
+    onTestFinished(async () => {
       if (kind === "timeout" && !cancelBody.mock.calls.length) streamController.close()
       clock?.mockRestore()
       await stopRecovery?.()
@@ -8939,8 +8797,43 @@ describe("server helpers", () => {
       await recoveryState?.disconnect()
       await state.disconnect()
       await rm(stateDir, { force: true, recursive: true })
-      consoleError.mockRestore()
+    })
+    expect((await handler(request(), "github", options)).status).toBe(200)
+    await vi.waitFor(() => expect(rehydrate).toHaveBeenCalled())
+    if (kind === "stream") {
+      await vi.waitFor(() => expect(streamingResponse.body?.locked).toBe(true))
+      expect(complete).not.toHaveBeenCalled()
+      streamController.enqueue(new TextEncoder().encode("handled"))
+      streamController.close()
     }
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce(), { timeout: 15_000 })
+    if (kind === "recovery") {
+      await expect(complete.mock.results[0]?.value).rejects.toThrow("completion outage")
+      expect(failed).toHaveBeenCalledOnce()
+      await stop()
+      const [scope] = await state.webhookDeliveryScopes()
+      const [pending] = await state.webhookDeliveries(scope!)
+      expect(pending?.failure).toMatchObject({ invocationStarted: false, notificationStarted: true })
+      clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + pending!.leaseTtlMs + 1)
+      recoveryState = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+      await recoveryState.connect()
+      stopRecovery = handler.resume({ ...options, webhookState: recoveryState })
+      await vi.waitFor(async () => expect(await recoveryState!.webhookDeliveries(scope!)).toEqual([]), { timeout: 5_000 })
+    } else await Promise.all(complete.mock.results.map(result => result.value))
+    const expectedAttempts = kind === "exhausted" || kind === "recovery" ? 3 : kind === "503" || kind === "body error" ? 2 : 1
+    expect(rehydrate).toHaveBeenCalledTimes(expectedAttempts)
+    expect(retry).toHaveBeenCalledTimes(kind === "timeout" ? 0 : expectedAttempts - 1)
+    expect(failed).toHaveBeenCalledTimes(kind === "exhausted" || kind === "timeout" || kind === "recovery" ? 1 : 0)
+    if (failed.mock.calls.length) {
+      expect(failed.mock.calls[0]?.[0]).not.toHaveProperty("invocation")
+      expect(failed.mock.calls[0]?.[0]).not.toHaveProperty("run")
+    }
+    if (kind === "timeout") expect(cancelBody).toHaveBeenCalledOnce()
+    expect(run).not.toHaveBeenCalled()
+    const delivery = (await handler.deliveries(request(), "github", options)).find(item => item.sourceId === "delivery-rehydrate-outcome")
+    expect(delivery?.status).toBe(kind === "exhausted" || kind === "timeout" || kind === "recovery" ? "failed" : "completed")
+    expect(delivery?.events.filter(event => event.type.startsWith("invocation."))).toEqual([])
+    expect(delivery?.events.filter(event => event.type === "retrying").every(event => event.runId === undefined)).toBe(true)
   }, 20_000)
 
   it("recovers handled webhook rehydration failure without adding Invocation evidence", async () => {
@@ -8978,16 +8871,13 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     const options = { agentName: "review", webhookState: state }
     const stop = handler.resume(options)
-    try {
-      await vi.waitFor(async () => expect(await state.webhookDeliveries(scope)).toEqual([]), { timeout: 5_000 })
-      const delivery = (await handler.deliveries(request(), "github", options)).find(item => item.sourceId === sourceId)
-      expect(delivery?.status).toBe("failed")
-      expect(delivery?.events.filter(event => event.type.startsWith("invocation."))).toEqual([])
-      expect(failed).not.toHaveBeenCalled()
-      expect(run).not.toHaveBeenCalled()
-    } finally {
-      await stop()
-    }
+    onTestFinished(() => stop())
+    await vi.waitFor(async () => expect(await state.webhookDeliveries(scope)).toEqual([]), { timeout: 5_000 })
+    const delivery = (await handler.deliveries(request(), "github", options)).find(item => item.sourceId === sourceId)
+    expect(delivery?.status).toBe("failed")
+    expect(delivery?.events.filter(event => event.type.startsWith("invocation."))).toEqual([])
+    expect(failed).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
   })
 
   it.each(["foreign abort", "foreign canceled", "dom abort", "plain abort", "tagged abort", "hostile tag", "unrelated", "unrequested foreign abort", "remote abort", "remote canceled", "remote dom abort"] as const)("settles queued webhook cancellation from its journal for %s", async failureKind => {
@@ -9055,20 +8945,16 @@ describe("server helpers", () => {
       driver: { run },
     })
     const cancelled = ["foreign abort", "foreign canceled", "dom abort"].includes(failureKind)
-    try {
-      const response = await createChannelWebhookRouteHandler(agent as never)(new Request("https://example.com/api/github/webhook", {
-        body: "{}", method: "POST", headers: { "content-type": "application/json", "x-github-delivery": "delivery-journal-cancel", "x-github-event": "pull_request" },
-      }), "github", { agentName: "review", webhookState: state })
-      expect(response.status).toBe(200)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 10_000 })
-      await vi.waitFor(() => expect(cancelled ? complete : retry).toHaveBeenCalledOnce(), { timeout: 1_000 })
-      expect(run).toHaveBeenCalledOnce()
-      expect(cancelled ? retry : complete).not.toHaveBeenCalled()
-      expect((await invocations.getSummary(id))?.status).toBe(cancelled ? "cancelled" : "failed")
-    }
-    finally {
-      releaseOwner()
-    }
+    onTestFinished(() => releaseOwner())
+    const response = await createChannelWebhookRouteHandler(agent as never)(new Request("https://example.com/api/github/webhook", {
+      body: "{}", method: "POST", headers: { "content-type": "application/json", "x-github-delivery": "delivery-journal-cancel", "x-github-event": "pull_request" },
+    }), "github", { agentName: "review", webhookState: state })
+    expect(response.status).toBe(200)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 10_000 })
+    await vi.waitFor(() => expect(cancelled ? complete : retry).toHaveBeenCalledOnce(), { timeout: 1_000 })
+    expect(run).toHaveBeenCalledOnce()
+    expect(cancelled ? retry : complete).not.toHaveBeenCalled()
+    expect((await invocations.getSummary(id))?.status).toBe(cancelled ? "cancelled" : "failed")
   })
 
   it.each(["own", "child", "wrapped child", "aggregate own", "aggregate child", "foreign wrapped own", "foreign wrapped child", "foreign aggregate own", "foreign aggregate child"] as const)("scopes queued webhook cancellation to its %s invocation", async cancellationScope => {
@@ -9213,160 +9099,159 @@ describe("server helpers", () => {
       webhookState: state,
     }
     let stop: () => void | Promise<void> = () => undefined
-    try {
-      stop = handler.resume(options)
-      const first = await withDeadline(
-        handler(request("delivery-1"), "github", options),
-        3_000,
-        "First queued webhook admission did not finish.",
-      )
-      await expect(first.json()).resolves.toEqual({
-        accepted: true,
-        duplicate: false,
-        ok: true,
-        queued: true,
-      })
-      await withDeadline(runStarted[0]!.promise, 3_000, "First queued webhook Agent Invocation did not start.")
-      expect(run).toHaveBeenCalledOnce()
-      expect(rehydrate).toHaveBeenCalledWith("delivery-1")
-      expect(run.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ run: expect.objectContaining({ runId: "delivery-1" }) }))
-
-      const waitUntilCount = waitUntilTasks.length
-      const steering = handler(request("delivery-2"), "github", options)
-      await vi.waitFor(() => expect(steeredInputs).toHaveLength(1))
-      await new Promise<void>((resolve) => setNodeTimeout(resolve, 1_100))
-      const concurrentDelivery = await handler(request("delivery-6"), "github", options)
-      expect(concurrentDelivery.status).toBe(503)
-      await expect(concurrentDelivery.json()).resolves.toEqual({
-        accepted: false,
-        busy: true,
-        ok: true,
-      })
-      expect(steeredInputs).toHaveLength(1)
-      const inFlightDuplicate = await handler(request("delivery-2"), "github", options)
-      expect(inFlightDuplicate.status).toBe(202)
-      expect(inFlightDuplicate.headers.get("x-vitehub-webhook-duplicate")).toBe("1")
-      await expect(inFlightDuplicate.json()).resolves.toEqual({ accepted: true, deferred: true, ok: true })
-      expect(steeredInputs).toHaveLength(1)
-
-      releaseSteer()
-      const steered = await steering
-      await expect(steered.json()).resolves.toEqual({ accepted: true, ok: true, steered: true })
-      expect(waitUntilTasks.length).toBeGreaterThan(waitUntilCount)
-      expect(waitUntilTasks.at(-1)).toBeInstanceOf(Promise)
-      const steeringSettlement = waitUntilTasks.at(-1)!
-      expect(steeredInputs).toEqual([expect.objectContaining({ prompt: "delivery-2" })])
-
-      const duplicate = await handler(request("delivery-2"), "github", options)
-      await expect(duplicate.json()).resolves.toEqual({
-        accepted: false,
-        duplicate: true,
-        ok: true,
-        steered: true,
-      })
-      expect(steeredInputs).toHaveLength(1)
-
-      ambiguousSteer = true
-      const retriesBeforeAmbiguous = retryDelivery.mock.calls.length
-      let ambiguousCompletionFailed = false
-      completeDelivery.mockImplementation((scope, deliveryId, leaseToken) => {
-        if (!completionSucceeds && deliveryId === "delivery-ambiguous" && !ambiguousCompletionFailed) {
-          ambiguousCompletionFailed = true
-          return Promise.resolve(false)
-        }
-        return completeWebhookDelivery(scope, deliveryId, leaseToken)
-      })
-      const ambiguous = await handler(request("delivery-ambiguous"), "github", options)
-      await expect(ambiguous.json()).resolves.toEqual({ accepted: false, ok: false, outcome: "invalid-state" })
-      expect(completeDelivery.mock.calls.filter(([, id]) => id === "delivery-ambiguous")).toHaveLength(0)
-      await expect(state.get("webhook:review:github:github:steer:delivery-ambiguous")).resolves.toBe("invalid-state")
-      ambiguousSteer = false
-      const ambiguousReplay = await handler(request("delivery-ambiguous"), "github", options)
-      await expect(ambiguousReplay.json()).resolves.toEqual({ accepted: false, duplicate: true, ok: false, outcome: "invalid-state" })
-      expect(retryDelivery).toHaveBeenCalledTimes(retriesBeforeAmbiguous)
-      expect(steeredInputs).toHaveLength(1)
-      expect(run).toHaveBeenCalledOnce()
-
-      rejectSteer = true
-      const rejected = await handler(request("delivery-3"), "github", options)
-      await expect(rejected.json()).resolves.toEqual({
-        accepted: true,
-        duplicate: false,
-        ok: true,
-        queued: true,
-      })
-      expect(retryDelivery).toHaveBeenCalledWith("webhook:review:github:github:", "delivery-3", expect.any(String), expect.any(Number), {
-        incrementAttempts: false,
-      })
-      rejectSteer = false
-      const rejectedReplay = await handler(request("delivery-3"), "github", options)
-      await expect(rejectedReplay.json()).resolves.toEqual({
-        accepted: false,
-        duplicate: true,
-        ok: true,
-        queued: false,
-      })
-      expect(steeredInputs).toHaveLength(1)
-
-      expect(run).toHaveBeenCalledOnce()
-      expect(closeControls).toHaveLength(1)
-      closeControls[0]!()
-      const queued = await handler(request("delivery-4"), "github", options)
-      await expect(queued.json()).resolves.toEqual({
-        accepted: true,
-        duplicate: false,
-        ok: true,
-        queued: true,
-      })
-      expect(steeredInputs).toHaveLength(1)
-      expect(run).toHaveBeenCalledOnce()
-
-      const stopped = stop()
-      failFlush = true
-      releases.shift()!()
-      await withDeadline(runCompleted[0]!.promise, 3_000, "First queued webhook Agent Invocation did not finish.")
-      await stopped
-      await withDeadline(steeringSettlement, 3_000, "Steered webhook settlement did not finish.")
-      expect(completedRuns).toBe(1)
-      failFlush = false
-      await expect(state.get("webhook:review:github:github:steer:delivery-2")).resolves.toBeNull()
-      const absent = await handler(request("delivery-2"), "github", options)
-      await expect(absent.json()).resolves.toEqual({
-        accepted: false,
-        duplicate: true,
-        ok: true,
-        queued: false,
-      })
-      expect(steeredInputs).toHaveLength(1)
-      expect(run).toHaveBeenCalledOnce()
-      stop = handler.resume(options)
-
-      await withDeadline(runStarted[1]!.promise, 3_000, "Second queued webhook Agent Invocation did not start.")
-      expect(run).toHaveBeenCalledTimes(2)
-      releases.shift()!()
-      await withDeadline(runStarted[2]!.promise, 3_000, "Third queued webhook Agent Invocation did not start.")
-      expect(run).toHaveBeenCalledTimes(3)
-      releases.shift()!()
-      await withDeadline(runStarted[3]!.promise, 3_000, "Fourth queued webhook Agent Invocation did not start.")
-      expect(run).toHaveBeenCalledTimes(4)
-      releases.shift()!()
-      await withDeadline(runStarted[4]!.promise, 3_000, "Fifth queued webhook Agent Invocation did not start.")
-      expect(run).toHaveBeenCalledTimes(5)
-      releases.shift()!()
-      await withDeadline(runCompleted[4]!.promise, 3_000, "Fifth queued webhook Agent Invocation did not finish.")
-      expect(completedRuns).toBe(5)
-      await vi.waitFor(() => {
-        expect(completeDelivery.mock.calls.filter(([, id]) => id === "delivery-ambiguous")).toHaveLength(completionSucceeds ? 1 : 2)
-      }, { timeout: 3_000 })
-      const completionIndex = completeDelivery.mock.calls.findLastIndex(([, id]) => id === "delivery-ambiguous")
-      await expect(completeDelivery.mock.results[completionIndex]?.value).resolves.toBe(true)
-      expect(run.mock.calls.some(([context]) => context.run?.runId === "delivery-ambiguous")).toBe(false)
-    } finally {
+    onTestFinished(async () => {
       const stopping = stop()
       releaseSteer()
       releases.splice(0).forEach((release) => release())
       await stopping
-    }
+    })
+    stop = handler.resume(options)
+    const first = await withDeadline(
+      handler(request("delivery-1"), "github", options),
+      3_000,
+      "First queued webhook admission did not finish.",
+    )
+    await expect(first.json()).resolves.toEqual({
+      accepted: true,
+      duplicate: false,
+      ok: true,
+      queued: true,
+    })
+    await withDeadline(runStarted[0]!.promise, 3_000, "First queued webhook Agent Invocation did not start.")
+    expect(run).toHaveBeenCalledOnce()
+    expect(rehydrate).toHaveBeenCalledWith("delivery-1")
+    expect(run.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ run: expect.objectContaining({ runId: "delivery-1" }) }))
+
+    const waitUntilCount = waitUntilTasks.length
+    const steering = handler(request("delivery-2"), "github", options)
+    await vi.waitFor(() => expect(steeredInputs).toHaveLength(1))
+    await new Promise<void>((resolve) => setNodeTimeout(resolve, 1_100))
+    const concurrentDelivery = await handler(request("delivery-6"), "github", options)
+    expect(concurrentDelivery.status).toBe(503)
+    await expect(concurrentDelivery.json()).resolves.toEqual({
+      accepted: false,
+      busy: true,
+      ok: true,
+    })
+    expect(steeredInputs).toHaveLength(1)
+    const inFlightDuplicate = await handler(request("delivery-2"), "github", options)
+    expect(inFlightDuplicate.status).toBe(202)
+    expect(inFlightDuplicate.headers.get("x-vitehub-webhook-duplicate")).toBe("1")
+    await expect(inFlightDuplicate.json()).resolves.toEqual({ accepted: true, deferred: true, ok: true })
+    expect(steeredInputs).toHaveLength(1)
+
+    releaseSteer()
+    const steered = await steering
+    await expect(steered.json()).resolves.toEqual({ accepted: true, ok: true, steered: true })
+    expect(waitUntilTasks.length).toBeGreaterThan(waitUntilCount)
+    expect(waitUntilTasks.at(-1)).toBeInstanceOf(Promise)
+    const steeringSettlement = waitUntilTasks.at(-1)!
+    expect(steeredInputs).toEqual([expect.objectContaining({ prompt: "delivery-2" })])
+
+    const duplicate = await handler(request("delivery-2"), "github", options)
+    await expect(duplicate.json()).resolves.toEqual({
+      accepted: false,
+      duplicate: true,
+      ok: true,
+      steered: true,
+    })
+    expect(steeredInputs).toHaveLength(1)
+
+    ambiguousSteer = true
+    const retriesBeforeAmbiguous = retryDelivery.mock.calls.length
+    let ambiguousCompletionFailed = false
+    completeDelivery.mockImplementation((scope, deliveryId, leaseToken) => {
+      if (!completionSucceeds && deliveryId === "delivery-ambiguous" && !ambiguousCompletionFailed) {
+        ambiguousCompletionFailed = true
+        return Promise.resolve(false)
+      }
+      return completeWebhookDelivery(scope, deliveryId, leaseToken)
+    })
+    const ambiguous = await handler(request("delivery-ambiguous"), "github", options)
+    await expect(ambiguous.json()).resolves.toEqual({ accepted: false, ok: false, outcome: "invalid-state" })
+    expect(completeDelivery.mock.calls.filter(([, id]) => id === "delivery-ambiguous")).toHaveLength(0)
+    await expect(state.get("webhook:review:github:github:steer:delivery-ambiguous")).resolves.toBe("invalid-state")
+    ambiguousSteer = false
+    const ambiguousReplay = await handler(request("delivery-ambiguous"), "github", options)
+    await expect(ambiguousReplay.json()).resolves.toEqual({ accepted: false, duplicate: true, ok: false, outcome: "invalid-state" })
+    expect(retryDelivery).toHaveBeenCalledTimes(retriesBeforeAmbiguous)
+    expect(steeredInputs).toHaveLength(1)
+    expect(run).toHaveBeenCalledOnce()
+
+    rejectSteer = true
+    const rejected = await handler(request("delivery-3"), "github", options)
+    await expect(rejected.json()).resolves.toEqual({
+      accepted: true,
+      duplicate: false,
+      ok: true,
+      queued: true,
+    })
+    expect(retryDelivery).toHaveBeenCalledWith("webhook:review:github:github:", "delivery-3", expect.any(String), expect.any(Number), {
+      incrementAttempts: false,
+    })
+    rejectSteer = false
+    const rejectedReplay = await handler(request("delivery-3"), "github", options)
+    await expect(rejectedReplay.json()).resolves.toEqual({
+      accepted: false,
+      duplicate: true,
+      ok: true,
+      queued: false,
+    })
+    expect(steeredInputs).toHaveLength(1)
+
+    expect(run).toHaveBeenCalledOnce()
+    expect(closeControls).toHaveLength(1)
+    closeControls[0]!()
+    const queued = await handler(request("delivery-4"), "github", options)
+    await expect(queued.json()).resolves.toEqual({
+      accepted: true,
+      duplicate: false,
+      ok: true,
+      queued: true,
+    })
+    expect(steeredInputs).toHaveLength(1)
+    expect(run).toHaveBeenCalledOnce()
+
+    const stopped = stop()
+    failFlush = true
+    releases.shift()!()
+    await withDeadline(runCompleted[0]!.promise, 3_000, "First queued webhook Agent Invocation did not finish.")
+    await stopped
+    await withDeadline(steeringSettlement, 3_000, "Steered webhook settlement did not finish.")
+    expect(completedRuns).toBe(1)
+    failFlush = false
+    await expect(state.get("webhook:review:github:github:steer:delivery-2")).resolves.toBeNull()
+    const absent = await handler(request("delivery-2"), "github", options)
+    await expect(absent.json()).resolves.toEqual({
+      accepted: false,
+      duplicate: true,
+      ok: true,
+      queued: false,
+    })
+    expect(steeredInputs).toHaveLength(1)
+    expect(run).toHaveBeenCalledOnce()
+    stop = handler.resume(options)
+
+    await withDeadline(runStarted[1]!.promise, 3_000, "Second queued webhook Agent Invocation did not start.")
+    expect(run).toHaveBeenCalledTimes(2)
+    releases.shift()!()
+    await withDeadline(runStarted[2]!.promise, 3_000, "Third queued webhook Agent Invocation did not start.")
+    expect(run).toHaveBeenCalledTimes(3)
+    releases.shift()!()
+    await withDeadline(runStarted[3]!.promise, 3_000, "Fourth queued webhook Agent Invocation did not start.")
+    expect(run).toHaveBeenCalledTimes(4)
+    releases.shift()!()
+    await withDeadline(runStarted[4]!.promise, 3_000, "Fifth queued webhook Agent Invocation did not start.")
+    expect(run).toHaveBeenCalledTimes(5)
+    releases.shift()!()
+    await withDeadline(runCompleted[4]!.promise, 3_000, "Fifth queued webhook Agent Invocation did not finish.")
+    expect(completedRuns).toBe(5)
+    await vi.waitFor(() => {
+      expect(completeDelivery.mock.calls.filter(([, id]) => id === "delivery-ambiguous")).toHaveLength(completionSucceeds ? 1 : 2)
+    }, { timeout: 3_000 })
+    const completionIndex = completeDelivery.mock.calls.findLastIndex(([, id]) => id === "delivery-ambiguous")
+    await expect(completeDelivery.mock.results[completionIndex]?.value).resolves.toBe(true)
+    expect(run.mock.calls.some(([context]) => context.run?.runId === "delivery-ambiguous")).toBe(false)
   }, 15_000)
 
   it("retries an unrelated webhook failure after a historical cancellation request", async () => {
@@ -9494,31 +9379,7 @@ describe("server helpers", () => {
       },
     }
 
-    try {
-      await handler(request("first-run", "first"), "github", options)
-      await withDeadline(runStarted[0]!.promise, 3_000, "First state-scoped webhook Agent Invocation did not start.")
-      expect(run).toHaveBeenCalledOnce()
-      await expect(states[0]?.get("webhook:backend-id")).resolves.toEqual(expect.any(String))
-
-      const sameBackend = await handler(request("same-backend-steer", "first"), "github", options)
-      await expect(sameBackend.json()).resolves.toEqual({
-        accepted: true,
-        ok: true,
-        steered: true,
-      })
-      expect(steeredInputs).toEqual(["same-backend-steer"])
-
-      const otherBackend = await handler(request("other-backend-run", "second"), "github", options)
-      await expect(otherBackend.json()).resolves.toEqual({
-        accepted: true,
-        duplicate: false,
-        ok: true,
-        queued: true,
-      })
-      await withDeadline(runStarted[1]!.promise, 3_000, "Second state-scoped webhook Agent Invocation did not start.")
-      expect(run).toHaveBeenCalledTimes(2)
-      expect(steeredInputs).toEqual(["same-backend-steer"])
-    } finally {
+    onTestFinished(async () => {
       releases.splice(0).forEach((release) => release())
       try {
         await Promise.all(runCompleted.slice(0, startedRuns).map(({ promise }) => promise))
@@ -9527,7 +9388,30 @@ describe("server helpers", () => {
         await Promise.all(states.map((state) => state.disconnect().catch(() => undefined)))
         await rm(stateDir, { force: true, recursive: true })
       }
-    }
+    })
+    await handler(request("first-run", "first"), "github", options)
+    await withDeadline(runStarted[0]!.promise, 3_000, "First state-scoped webhook Agent Invocation did not start.")
+    expect(run).toHaveBeenCalledOnce()
+    await expect(states[0]?.get("webhook:backend-id")).resolves.toEqual(expect.any(String))
+
+    const sameBackend = await handler(request("same-backend-steer", "first"), "github", options)
+    await expect(sameBackend.json()).resolves.toEqual({
+      accepted: true,
+      ok: true,
+      steered: true,
+    })
+    expect(steeredInputs).toEqual(["same-backend-steer"])
+
+    const otherBackend = await handler(request("other-backend-run", "second"), "github", options)
+    await expect(otherBackend.json()).resolves.toEqual({
+      accepted: true,
+      duplicate: false,
+      ok: true,
+      queued: true,
+    })
+    await withDeadline(runStarted[1]!.promise, 3_000, "Second state-scoped webhook Agent Invocation did not start.")
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(steeredInputs).toEqual(["same-backend-steer"])
   }, 15_000)
 
   it("resumes persisted webhook deliveries after a process restart", async () => {
@@ -9582,36 +9466,32 @@ describe("server helpers", () => {
       driver: { run },
     })
     const restoredState = createLibsqlAgentState({ url })
-    const stop = createChannelWebhookRouteHandler(agent as never).resume({
-      agentName: "review",
-      webhookState: restoredState,
-    })
+    const stop = resumeReview(agent, restoredState)
 
-    try {
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      await vi.waitFor(async () => {
-        await expect(
-          restoredState.enqueueWebhookDelivery({
-            concurrencyGroup: "review:reviews",
-            concurrencyLimit: 2,
-            deliveryId: "delivery-restart",
-            enqueuedAt: Date.now(),
-            leaseTtlMs: 1_000,
-            request: { body, headers: {}, method: "POST", url: "https://example.com" },
-            scope,
-            webhookId: "github",
-          }),
-        ).resolves.toBe(false)
-      })
-    } finally {
+    onTestFinished(async () => {
       stop()
       await restoredState.disconnect()
       await rm(stateDir, { force: true, recursive: true })
-    }
+    })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    await vi.waitFor(async () => {
+      await expect(
+        restoredState.enqueueWebhookDelivery({
+          concurrencyGroup: "review:reviews",
+          concurrencyLimit: 2,
+          deliveryId: "delivery-restart",
+          enqueuedAt: Date.now(),
+          leaseTtlMs: 1_000,
+          request: { body, headers: {}, method: "POST", url: "https://example.com" },
+          scope,
+          webhookId: "github",
+        }),
+      ).resolves.toBe(false)
+    })
   })
 
   it("retries webhook queue discovery after a transient startup failure", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-discovery-retry-"))
     const url = `file:${join(stateDir, "state.sqlite")}`
     const scope = "webhook:review:github:github:"
@@ -9621,46 +9501,41 @@ describe("server helpers", () => {
     const agent = githubWebhookAgent(run, "resumed")
     let stop: () => void | Promise<void> = () => undefined
 
-    try {
-      vi.useFakeTimers()
-      await state.connect()
-      await state.enqueueWebhookDelivery({
-        concurrencyGroup: "review:default",
-        concurrencyLimit: 1,
-        deliveryId: "delivery-discovery-retry",
-        enqueuedAt: Date.now(),
-        leaseTtlMs: 1_000,
-        request: {
-          body,
-          headers: {
-            "content-type": "application/json",
-            "x-github-delivery": "delivery-discovery-retry",
-            "x-github-event": "pull_request",
-          },
-          method: "POST",
-          url: "https://example.com/api/github/webhook",
-        },
-        scope,
-        webhookId: "github",
-      })
-      const resolveState = vi.fn().mockRejectedValueOnce(new Error("database unavailable")).mockResolvedValue(state)
-      stop = createChannelWebhookRouteHandler(agent as never).resume({
-        agentName: "review",
-        webhookState: resolveState,
-      })
-      await vi.waitFor(() => expect(resolveState).toHaveBeenCalledOnce())
-      expect(run).not.toHaveBeenCalled()
-
-      await vi.advanceTimersByTimeAsync(1_000)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      expect(resolveState).toHaveBeenCalledTimes(2)
-    } finally {
+    onTestFinished(async () => {
       stop()
-      consoleError.mockRestore()
       vi.useRealTimers()
       await state.disconnect()
       await rm(stateDir, { force: true, recursive: true })
-    }
+    })
+    vi.useFakeTimers()
+    await state.connect()
+    await state.enqueueWebhookDelivery({
+      concurrencyGroup: "review:default",
+      concurrencyLimit: 1,
+      deliveryId: "delivery-discovery-retry",
+      enqueuedAt: Date.now(),
+      leaseTtlMs: 1_000,
+      request: {
+        body,
+        headers: {
+          "content-type": "application/json",
+          "x-github-delivery": "delivery-discovery-retry",
+          "x-github-event": "pull_request",
+        },
+        method: "POST",
+        url: "https://example.com/api/github/webhook",
+      },
+      scope,
+      webhookId: "github",
+    })
+    const resolveState = vi.fn().mockRejectedValueOnce(new Error("database unavailable")).mockResolvedValue(state)
+    stop = resumeReview(agent, resolveState)
+    await vi.waitFor(() => expect(resolveState).toHaveBeenCalledOnce())
+    expect(run).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    expect(resolveState).toHaveBeenCalledTimes(2)
   })
 
   it("stops queue claims and heartbeat ownership during shutdown", async () => {
@@ -9699,40 +9574,37 @@ describe("server helpers", () => {
     const request = (deliveryId: string) => pullRequestWebhook(deliveryId)
     let stop: () => void | Promise<void> = () => undefined
 
-    try {
-      await handler(request("delivery-stop-1"), "github", {
-        agentName: "review",
-        webhookState: queueState,
-      })
-      stop = handler.resume({ agentName: "review", webhookState: queueState })
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 3_000 })
-      blockClaims = true
-      await handler(request("delivery-stop-2"), "github", {
-        agentName: "review",
-        webhookState: queueState,
-      })
-      await vi.waitFor(() => expect(claimBlocked).toHaveBeenCalled())
+    onTestFinished(() => stop())
+    await handler(request("delivery-stop-1"), "github", {
+      agentName: "review",
+      webhookState: queueState,
+    })
+    stop = handler.resume({ agentName: "review", webhookState: queueState })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 3_000 })
+    blockClaims = true
+    await handler(request("delivery-stop-2"), "github", {
+      agentName: "review",
+      webhookState: queueState,
+    })
+    await vi.waitFor(() => expect(claimBlocked).toHaveBeenCalled())
 
-      let stopped = false
-      const stopping = Promise.resolve(stop()).then(() => {
-        stopped = true
-      })
-      await Promise.resolve()
-      expect(stopped).toBe(false)
-      releaseClaim()
-      await stopping
-      expect(activeSignal?.aborted).toBe(true)
-      expect(run).toHaveBeenCalledOnce()
+    let stopped = false
+    const stopping = Promise.resolve(stop()).then(() => {
+      stopped = true
+    })
+    await Promise.resolve()
+    expect(stopped).toBe(false)
+    releaseClaim()
+    await stopping
+    expect(activeSignal?.aborted).toBe(true)
+    expect(run).toHaveBeenCalledOnce()
 
-      const first = await state.claimWebhookDelivery("webhook:review:github:github:")
-      expect(first?.deliveryId).toBe("delivery-stop-1")
-      await state.completeWebhookDelivery(first!.scope, first!.deliveryId, first!.leaseToken)
-      await expect(state.claimWebhookDelivery(first!.scope)).resolves.toMatchObject({
-        deliveryId: "delivery-stop-2",
-      })
-    } finally {
-      stop()
-    }
+    const first = await state.claimWebhookDelivery("webhook:review:github:github:")
+    expect(first?.deliveryId).toBe("delivery-stop-1")
+    await state.completeWebhookDelivery(first!.scope, first!.deliveryId, first!.leaseToken)
+    await expect(state.claimWebhookDelivery(first!.scope)).resolves.toMatchObject({
+      deliveryId: "delivery-stop-2",
+    })
   })
 
   it("retries transient webhook lease heartbeat contention without aborting the run", async () => {
@@ -9776,35 +9648,34 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     let stop: () => void | Promise<void> = () => undefined
 
-    try {
-      vi.useFakeTimers()
-      vi.setSystemTime(new Date("2026-08-04T12:00:00.000Z"))
-      stop = handler.resume({ agentName: "review", webhookState: busyState })
-      const response = await handler(
-        pullRequestWebhook("delivery-busy"),
-        "github",
-        { agentName: "review", webhookState: busyState },
-      )
-      expect(response.status).toBe(200)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-
-      await vi.advanceTimersByTimeAsync(500)
-      expect(extendLease).toHaveBeenCalledOnce()
-      expect(abortSignal?.aborted).toBe(false)
-
-      await vi.advanceTimersByTimeAsync(250)
-      expect(extendLease).toHaveBeenCalledTimes(2)
-      expect(abortSignal?.aborted).toBe(false)
-    } finally {
+    onTestFinished(async () => {
       releaseRun()
       await stop()
       vi.clearAllTimers()
       vi.useRealTimers()
-    }
+    })
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-08-04T12:00:00.000Z"))
+    stop = handler.resume({ agentName: "review", webhookState: busyState })
+    const response = await handler(
+      pullRequestWebhook("delivery-busy"),
+      "github",
+      { agentName: "review", webhookState: busyState },
+    )
+    expect(response.status).toBe(200)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+
+    await vi.advanceTimersByTimeAsync(500)
+    expect(extendLease).toHaveBeenCalledOnce()
+    expect(abortSignal?.aborted).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(250)
+    expect(extendLease).toHaveBeenCalledTimes(2)
+    expect(abortSignal?.aborted).toBe(false)
   }, 15_000)
 
   it("retries a failed queued webhook delivery", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const consoleError = mutedConsole("error")
     const state = await createChannelState()
     const completeDelivery = vi.spyOn(state, "completeWebhookDelivery")
     const retryDelivery = vi.spyOn(state, "retryWebhookDelivery")
@@ -9814,48 +9685,46 @@ describe("server helpers", () => {
     let stop: () => void = () => undefined
     const request = () => pullRequestWebhook("delivery-retry")
 
-    try {
-      vi.useFakeTimers()
-      vi.setSystemTime(new Date("2026-08-04T12:00:00.000Z"))
-      stop = handler.resume({ agentName: "review", webhookState: state })
-      await expect(handler(request(), "github", { agentName: "review", webhookState: state })).resolves.toMatchObject({ status: 200 })
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      await vi.waitFor(() => expect(retryDelivery).toHaveBeenCalledOnce())
-      await expect(retryDelivery.mock.results[0]?.value).resolves.toBe(true)
-      await vi.waitFor(() =>
-        expect(
-          consoleError.mock.calls.filter(
-            ([message]) =>
-              typeof message === "string" && message.includes('"event":"retry.scheduled"') && message.includes('"providerDeliveryId":"delivery-retry"'),
-          ),
-        ).toHaveLength(1),
-      )
-
-      await vi.advanceTimersByTimeAsync(0)
-      await vi.advanceTimersByTimeAsync(3_000)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
-      await vi.waitFor(() => expect(completeDelivery).toHaveBeenCalledOnce())
-      await expect(completeDelivery.mock.results[0]?.value).resolves.toBe(true)
-
-      const duplicate = await handler(request(), "github", {
-        agentName: "review",
-        webhookState: state,
-      })
-      await expect(duplicate.json()).resolves.toEqual({
-        accepted: false,
-        duplicate: true,
-        ok: true,
-        queued: false,
-      })
-    } finally {
+    onTestFinished(() => {
       stop()
-      consoleError.mockRestore()
       vi.useRealTimers()
-    }
+    })
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-08-04T12:00:00.000Z"))
+    stop = handler.resume({ agentName: "review", webhookState: state })
+    await expect(handler(request(), "github", { agentName: "review", webhookState: state })).resolves.toMatchObject({ status: 200 })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(retryDelivery).toHaveBeenCalledOnce())
+    await expect(retryDelivery.mock.results[0]?.value).resolves.toBe(true)
+    await vi.waitFor(() =>
+      expect(
+        consoleError.mock.calls.filter(
+          ([message]) =>
+            typeof message === "string" && message.includes('"event":"retry.scheduled"') && message.includes('"providerDeliveryId":"delivery-retry"'),
+        ),
+      ).toHaveLength(1),
+    )
+
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(3_000)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(completeDelivery).toHaveBeenCalledOnce())
+    await expect(completeDelivery.mock.results[0]?.value).resolves.toBe(true)
+
+    const duplicate = await handler(request(), "github", {
+      agentName: "review",
+      webhookState: state,
+    })
+    await expect(duplicate.json()).resolves.toEqual({
+      accepted: false,
+      duplicate: true,
+      ok: true,
+      queued: false,
+    })
   })
 
   it("terminally completes a queued webhook delivery after three failed attempts", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const consoleError = mutedConsole("error")
     const state = await createChannelState()
     const completeDelivery = vi.spyOn(state, "completeWebhookDelivery")
     const retryDelivery = vi.spyOn(state, "retryWebhookDelivery")
@@ -9867,64 +9736,62 @@ describe("server helpers", () => {
     const request = () => pullRequestWebhook("delivery-terminal")
     let stop: () => void | Promise<void> = () => undefined
 
-    try {
-      vi.useFakeTimers()
-      vi.setSystemTime(new Date("2026-08-04T12:00:00.000Z"))
-      stop = handler.resume({ agentName: "review", webhookState: state })
-      await handler(request(), "github", { agentName: "review", webhookState: state })
-      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
-      await vi.waitFor(() => expect(retryDelivery).toHaveBeenCalledTimes(1))
-      await expect(retryDelivery.mock.results[0]?.value).resolves.toBe(true)
-      await vi.waitFor(() =>
-        expect(
-          consoleError.mock.calls.filter(
-            ([message]) =>
-              typeof message === "string" && message.includes('"event":"retry.scheduled"') && message.includes('"providerDeliveryId":"delivery-terminal"'),
-          ),
-        ).toHaveLength(1),
-      )
-      await vi.advanceTimersByTimeAsync(0)
-
-      await vi.advanceTimersByTimeAsync(3_000)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
-      await vi.waitFor(() => expect(retryDelivery).toHaveBeenCalledTimes(2))
-      await expect(retryDelivery.mock.results[1]?.value).resolves.toBe(true)
-      await vi.waitFor(() =>
-        expect(
-          consoleError.mock.calls.filter(
-            ([message]) =>
-              typeof message === "string" && message.includes('"event":"retry.scheduled"') && message.includes('"providerDeliveryId":"delivery-terminal"'),
-          ),
-        ).toHaveLength(2),
-      )
-      await vi.advanceTimersByTimeAsync(0)
-      await vi.advanceTimersByTimeAsync(3_000)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3))
-      await vi.waitFor(() => expect(completeDelivery).toHaveBeenCalledOnce())
-      await expect(completeDelivery.mock.results[0]?.value).resolves.toBe(true)
-
-      await vi.advanceTimersByTimeAsync(120_000)
-      expect(run).toHaveBeenCalledTimes(3)
-      await expect(handler.deliveries(request(), "github", { agentName: "review", webhookState: state })).resolves.toEqual([
-        expect.objectContaining({ sourceId: "delivery-terminal", status: "failed" }),
-      ])
-      const resent = await handler(request(), "github", {
-        agentName: "review",
-        webhookState: state,
-      })
-      await expect(resent.json()).resolves.toEqual({
-        accepted: true,
-        duplicate: false,
-        ok: true,
-        queued: true,
-      })
-      await vi.advanceTimersByTimeAsync(0)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(4))
-    } finally {
+    onTestFinished(async () => {
       await stop()
-      consoleError.mockRestore()
       vi.useRealTimers()
-    }
+    })
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-08-04T12:00:00.000Z"))
+    stop = handler.resume({ agentName: "review", webhookState: state })
+    await handler(request(), "github", { agentName: "review", webhookState: state })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(retryDelivery).toHaveBeenCalledTimes(1))
+    await expect(retryDelivery.mock.results[0]?.value).resolves.toBe(true)
+    await vi.waitFor(() =>
+      expect(
+        consoleError.mock.calls.filter(
+          ([message]) =>
+            typeof message === "string" && message.includes('"event":"retry.scheduled"') && message.includes('"providerDeliveryId":"delivery-terminal"'),
+        ),
+      ).toHaveLength(1),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+
+    await vi.advanceTimersByTimeAsync(3_000)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(retryDelivery).toHaveBeenCalledTimes(2))
+    await expect(retryDelivery.mock.results[1]?.value).resolves.toBe(true)
+    await vi.waitFor(() =>
+      expect(
+        consoleError.mock.calls.filter(
+          ([message]) =>
+            typeof message === "string" && message.includes('"event":"retry.scheduled"') && message.includes('"providerDeliveryId":"delivery-terminal"'),
+        ),
+      ).toHaveLength(2),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(3_000)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3))
+    await vi.waitFor(() => expect(completeDelivery).toHaveBeenCalledOnce())
+    await expect(completeDelivery.mock.results[0]?.value).resolves.toBe(true)
+
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(run).toHaveBeenCalledTimes(3)
+    await expect(handler.deliveries(request(), "github", { agentName: "review", webhookState: state })).resolves.toEqual([
+      expect.objectContaining({ sourceId: "delivery-terminal", status: "failed" }),
+    ])
+    const resent = await handler(request(), "github", {
+      agentName: "review",
+      webhookState: state,
+    })
+    await expect(resent.json()).resolves.toEqual({
+      accepted: true,
+      duplicate: false,
+      ok: true,
+      queued: true,
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(4))
   }, 30_000)
 
   async function failedTriggerFixture(options: {
@@ -9981,39 +9848,36 @@ describe("server helpers", () => {
   }
 
   it.each(["last attempt", "execution leases"] as const)("calls the trigger failed callback once after the %s", async (terminal) => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { review: "https://agents.example.test" } })
     const failed = vi.fn()
     const run = vi.fn(async () => {
       throw new Error("persistent failure")
     })
     const fixture = await failedTriggerFixture({ failed, run, startAttempts: terminal === "last attempt" ? 2 : 3 })
-    try {
-      await expect(fixture.send()).resolves.toMatchObject({ status: 200 })
-      await vi.waitFor(() => expect(fixture.complete).toHaveBeenCalledOnce(), { timeout: 10_000 })
-      await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce())
-      expect(fixture.retry).not.toHaveBeenCalled()
-      expect(run).toHaveBeenCalledTimes(terminal === "last attempt" ? 1 : 0)
-      const id = await agentInvocationId("failed-webhook-run", "review")
-      expect(failed).toHaveBeenCalledWith({
-        attempts: 3,
-        deliveryId: "delivery-failed",
-        error: expect.objectContaining({ message: terminal === "last attempt" ? "persistent failure" : expect.stringContaining("exhausted 3 execution leases") }),
-        input: expect.objectContaining({ prompt: "Review the pull request." }),
-        invocation: { consoleUrl: hostedConsoleLink("https://agents.example.test", `/agents/review/invocations/${encodeURIComponent(id)}`), id },
-        publicError: expect.objectContaining({ code: "INTERNAL" }),
-        run: expect.objectContaining({ runId: "failed-webhook-run" }),
-      })
-    }
-    finally {
-      consoleError.mockRestore()
+    onTestFinished(async () => {
       vi.unstubAllGlobals()
       await fixture.cleanup()
-    }
+    })
+    await expect(fixture.send()).resolves.toMatchObject({ status: 200 })
+    await vi.waitFor(() => expect(fixture.complete).toHaveBeenCalledOnce(), { timeout: 10_000 })
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce())
+    expect(fixture.retry).not.toHaveBeenCalled()
+    expect(run).toHaveBeenCalledTimes(terminal === "last attempt" ? 1 : 0)
+    const id = await agentInvocationId("failed-webhook-run", "review")
+    expect(failed).toHaveBeenCalledWith({
+      attempts: 3,
+      deliveryId: "delivery-failed",
+      error: expect.objectContaining({ message: terminal === "last attempt" ? "persistent failure" : expect.stringContaining("exhausted 3 execution leases") }),
+      input: expect.objectContaining({ prompt: "Review the pull request." }),
+      invocation: { consoleUrl: hostedConsoleLink("https://agents.example.test", `/agents/review/invocations/${encodeURIComponent(id)}`), id },
+      publicError: expect.objectContaining({ code: "INTERNAL" }),
+      run: expect.objectContaining({ runId: "failed-webhook-run" }),
+    })
   })
 
   it.each(["last attempt", "execution leases", "recovered"] as const)("durably fences the %s failure callback beyond lease expiry", async (terminal) => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     let settle!: () => void
     const blocked = new Promise<void>(resolve => { settle = resolve })
     const failed = vi.fn(() => blocked)
@@ -10025,53 +9889,50 @@ describe("server helpers", () => {
     const otherWorker = createLibsqlAgentState({ url: fixture.stateUrl })
     let stopRecovery: (() => Promise<void>) | undefined
     let clock: ReturnType<typeof vi.spyOn> | undefined
-    try {
-      if (terminal === "recovered") vi.spyOn(fixture.state, "beginWebhookFailureNotification").mockResolvedValueOnce(false)
-      await fixture.send()
-      if (terminal === "recovered") {
-        await vi.waitFor(async () => {
-          const [scope] = await fixture.state.webhookDeliveryScopes()
-          const [pending] = await fixture.state.webhookDeliveries(scope!)
-          expect(pending?.failure).toBeDefined()
-        })
-        expect(failed).not.toHaveBeenCalled()
-        const [scope] = await fixture.state.webhookDeliveryScopes()
-        const [pending] = await fixture.state.webhookDeliveries(scope!)
-        clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + pending!.leaseTtlMs + 1)
-        await otherWorker.connect()
-        vi.spyOn(otherWorker, "completeWebhookDelivery").mockImplementation(fixture.complete)
-        stopRecovery = fixture.resume(otherWorker)
-      }
-      await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce(), { timeout: 10_000 })
-      const scopes = await fixture.state.webhookDeliveryScopes()
-      const scope = scopes[0]!
-      const [delivery] = await fixture.state.webhookDeliveries(scope)
-      expect(delivery?.failure?.notificationStarted).toBe(true)
-      const expired = Date.now() + delivery!.leaseTtlMs + 1
-      clock = vi.spyOn(Date, "now").mockReturnValue(expired)
-      await otherWorker.connect()
-      const finalizer = (await otherWorker.claimWebhookDelivery(scope))!
-      expect(finalizer.failure?.notificationStarted).toBe(true)
-      await expect(otherWorker.beginWebhookFailureNotification(scope, finalizer.deliveryId, finalizer.leaseToken)).resolves.toBe(false)
-      expect(failed).toHaveBeenCalledOnce()
-      expect(fixture.complete).not.toHaveBeenCalled()
-      await expect(otherWorker.completeWebhookDelivery(scope, finalizer.deliveryId, finalizer.leaseToken)).resolves.toBe(true)
-      const completedBeforeSettlement = fixture.complete.mock.calls.length
-      settle()
-      await vi.waitFor(() => expect(fixture.complete).toHaveBeenCalledTimes(completedBeforeSettlement + 1))
-      await expect(fixture.complete.mock.results.at(-1)?.value).resolves.toBe(false)
-      await expect(otherWorker.claimWebhookDelivery(scope)).resolves.toBeNull()
-      await expect(otherWorker.webhookDeliveries(scope)).resolves.toEqual([])
-      expect(failed).toHaveBeenCalledOnce()
-    }
-    finally {
+    onTestFinished(async () => {
       settle()
       clock?.mockRestore()
       await stopRecovery?.()
       await otherWorker.disconnect()
       await fixture.cleanup()
-      consoleError.mockRestore()
+    })
+    if (terminal === "recovered") vi.spyOn(fixture.state, "beginWebhookFailureNotification").mockResolvedValueOnce(false)
+    await fixture.send()
+    if (terminal === "recovered") {
+      await vi.waitFor(async () => {
+        const [scope] = await fixture.state.webhookDeliveryScopes()
+        const [pending] = await fixture.state.webhookDeliveries(scope!)
+        expect(pending?.failure).toBeDefined()
+      })
+      expect(failed).not.toHaveBeenCalled()
+      const [scope] = await fixture.state.webhookDeliveryScopes()
+      const [pending] = await fixture.state.webhookDeliveries(scope!)
+      clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + pending!.leaseTtlMs + 1)
+      await otherWorker.connect()
+      vi.spyOn(otherWorker, "completeWebhookDelivery").mockImplementation(fixture.complete)
+      stopRecovery = fixture.resume(otherWorker)
     }
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce(), { timeout: 10_000 })
+    const scopes = await fixture.state.webhookDeliveryScopes()
+    const scope = scopes[0]!
+    const [delivery] = await fixture.state.webhookDeliveries(scope)
+    expect(delivery?.failure?.notificationStarted).toBe(true)
+    const expired = Date.now() + delivery!.leaseTtlMs + 1
+    clock = vi.spyOn(Date, "now").mockReturnValue(expired)
+    await otherWorker.connect()
+    const finalizer = (await otherWorker.claimWebhookDelivery(scope))!
+    expect(finalizer.failure?.notificationStarted).toBe(true)
+    await expect(otherWorker.beginWebhookFailureNotification(scope, finalizer.deliveryId, finalizer.leaseToken)).resolves.toBe(false)
+    expect(failed).toHaveBeenCalledOnce()
+    expect(fixture.complete).not.toHaveBeenCalled()
+    await expect(otherWorker.completeWebhookDelivery(scope, finalizer.deliveryId, finalizer.leaseToken)).resolves.toBe(true)
+    const completedBeforeSettlement = fixture.complete.mock.calls.length
+    settle()
+    await vi.waitFor(() => expect(fixture.complete).toHaveBeenCalledTimes(completedBeforeSettlement + 1))
+    await expect(fixture.complete.mock.results.at(-1)?.value).resolves.toBe(false)
+    await expect(otherWorker.claimWebhookDelivery(scope)).resolves.toBeNull()
+    await expect(otherWorker.webhookDeliveries(scope)).resolves.toEqual([])
+    expect(failed).toHaveBeenCalledOnce()
   })
 
   it.each([
@@ -10080,68 +9941,62 @@ describe("server helpers", () => {
     { terminal: "execution leases", completion: "reject", startAttempts: 3 },
     { terminal: "execution leases", completion: "false", startAttempts: 3 },
   ])("recovers $terminal finalization after a $completion completion without replaying failed", async ({ completion, startAttempts }) => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const failed = vi.fn()
     const run = vi.fn(async () => { throw new Error("persistent failure") })
     const fixture = await failedTriggerFixture({ failed, run, startAttempts })
     const otherWorker = createLibsqlAgentState({ url: fixture.stateUrl })
     let stopRecovery: (() => Promise<void>) | undefined
     let clock: ReturnType<typeof vi.spyOn> | undefined
-    try {
-      fixture.complete.mockImplementation(async () => {
-        if (completion === "reject") throw new Error("temporary completion outage")
-        return false
-      })
-      await fixture.send()
-      await vi.waitFor(() => expect(fixture.complete).toHaveBeenCalled(), { timeout: 10_000 })
-      expect(failed).toHaveBeenCalledOnce()
-      const [scope] = await fixture.state.webhookDeliveryScopes()
-      const [pending] = await fixture.state.webhookDeliveries(scope!)
-      expect(pending?.failure?.notificationStarted).toBe(true)
-      clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + pending!.leaseTtlMs + 1)
-      await otherWorker.connect()
-      stopRecovery = fixture.resume(otherWorker)
-      await vi.waitFor(async () => {
-        await expect(otherWorker.webhookDeliveries(scope!)).resolves.toEqual([])
-        await expect(fixture.deliveries()).resolves.toEqual([
-          expect.objectContaining({ sourceId: "delivery-failed", status: "failed", events: expect.arrayContaining([
-            expect.objectContaining({ type: "invocation.failed", attempt: 3 }),
-            expect.objectContaining({ type: "failed", attempt: 3 }),
-          ]) }),
-        ])
-      }, { timeout: 10_000 })
-      expect(failed).toHaveBeenCalledOnce()
-      expect(run).toHaveBeenCalledTimes(startAttempts === 2 ? 1 : 0)
-    }
-    finally {
+    onTestFinished(async () => {
       clock?.mockRestore()
       await stopRecovery?.()
       await otherWorker.disconnect()
       await fixture.cleanup()
-      consoleError.mockRestore()
-    }
+    })
+    fixture.complete.mockImplementation(async () => {
+      if (completion === "reject") throw new Error("temporary completion outage")
+      return false
+    })
+    await fixture.send()
+    await vi.waitFor(() => expect(fixture.complete).toHaveBeenCalled(), { timeout: 10_000 })
+    expect(failed).toHaveBeenCalledOnce()
+    const [scope] = await fixture.state.webhookDeliveryScopes()
+    const [pending] = await fixture.state.webhookDeliveries(scope!)
+    expect(pending?.failure?.notificationStarted).toBe(true)
+    clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + pending!.leaseTtlMs + 1)
+    await otherWorker.connect()
+    stopRecovery = fixture.resume(otherWorker)
+    await vi.waitFor(async () => {
+      await expect(otherWorker.webhookDeliveries(scope!)).resolves.toEqual([])
+      await expect(fixture.deliveries()).resolves.toEqual([
+        expect.objectContaining({ sourceId: "delivery-failed", status: "failed", events: expect.arrayContaining([
+          expect.objectContaining({ type: "invocation.failed", attempt: 3 }),
+          expect.objectContaining({ type: "failed", attempt: 3 }),
+        ]) }),
+      ])
+    }, { timeout: 10_000 })
+    expect(failed).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenCalledTimes(startAttempts === 2 ? 1 : 0)
   }, 20_000)
 
   it("does not call the trigger failed callback for a retried delivery", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const failed = vi.fn()
     const run = vi.fn().mockRejectedValueOnce(new Error("temporary failure")).mockResolvedValue("accepted")
     const fixture = await failedTriggerFixture({ failed, run })
-    try {
-      await expect(fixture.send()).resolves.toMatchObject({ status: 200 })
-      await vi.waitFor(() => expect(fixture.retry).toHaveBeenCalledOnce(), { timeout: 10_000 })
-      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2), { timeout: 10_000 })
-      await vi.waitFor(() => expect(fixture.complete).toHaveBeenCalledOnce())
-      expect(failed).not.toHaveBeenCalled()
-    }
-    finally {
-      consoleError.mockRestore()
+    onTestFinished(async () => {
       await fixture.cleanup()
-    }
+    })
+    await expect(fixture.send()).resolves.toMatchObject({ status: 200 })
+    await vi.waitFor(() => expect(fixture.retry).toHaveBeenCalledOnce(), { timeout: 10_000 })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2), { timeout: 10_000 })
+    await vi.waitFor(() => expect(fixture.complete).toHaveBeenCalledOnce())
+    expect(failed).not.toHaveBeenCalled()
   }, 15_000)
 
   it("keeps the terminal delivery outcome when the trigger failed callback throws", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const consoleError = mutedConsole("error")
     const failed = vi.fn(async () => {
       throw new Error("callback failure")
     })
@@ -10149,54 +10004,46 @@ describe("server helpers", () => {
       throw new Error("persistent failure")
     })
     const fixture = await failedTriggerFixture({ failed, run, startAttempts: 2 })
-    try {
-      await expect(fixture.send()).resolves.toMatchObject({ status: 200 })
-      await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce(), { timeout: 10_000 })
-      await expect(fixture.complete.mock.results[0]?.value).resolves.toBe(true)
-      expect(fixture.retry).not.toHaveBeenCalled()
-      await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith(
-        expect.stringContaining('The failed callback of webhook delivery "delivery-failed" threw an error.'),
-        expect.objectContaining({ message: "callback failure" }),
-      ))
-      await expect(fixture.deliveries()).resolves.toEqual([
-        expect.objectContaining({ sourceId: "delivery-failed", status: "failed" }),
-      ])
-    }
-    finally {
-      consoleError.mockRestore()
+    onTestFinished(async () => {
       await fixture.cleanup()
-    }
+    })
+    await expect(fixture.send()).resolves.toMatchObject({ status: 200 })
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce(), { timeout: 10_000 })
+    await expect(fixture.complete.mock.results[0]?.value).resolves.toBe(true)
+    expect(fixture.retry).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith(
+      expect.stringContaining('The failed callback of webhook delivery "delivery-failed" threw an error.'),
+      expect.objectContaining({ message: "callback failure" }),
+    ))
+    await expect(fixture.deliveries()).resolves.toEqual([
+      expect.objectContaining({ sourceId: "delivery-failed", status: "failed" }),
+    ])
   })
 
   it("retries a failed queued webhook delivery without the startup pump", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const state = await createChannelState()
     const run = vi.fn().mockRejectedValueOnce(new Error("temporary failure")).mockResolvedValue("accepted")
     const agent = githubWebhookAgent(run, "retry")
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntil = vi.fn((_task: Promise<unknown>) => undefined)
 
-    try {
-      vi.useFakeTimers()
-      vi.setSystemTime(new Date("2026-08-04T12:00:00.000Z"))
-      await handler(
-        pullRequestWebhook("delivery-route-retry"),
-        "github",
-        { agentName: "review", webhookState: state, waitUntil },
-      )
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      await vi.waitFor(() => expect(waitUntil.mock.calls.length).toBeGreaterThanOrEqual(3))
+    fakeTimers()
+    vi.setSystemTime(new Date("2026-08-04T12:00:00.000Z"))
+    await handler(
+      pullRequestWebhook("delivery-route-retry"),
+      "github",
+      { agentName: "review", webhookState: state, waitUntil },
+    )
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(waitUntil.mock.calls.length).toBeGreaterThanOrEqual(3))
 
-      await vi.advanceTimersByTimeAsync(1_000)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
-      await vi.waitFor(() => expect(waitUntil.mock.calls.length).toBeGreaterThanOrEqual(3))
-      const settledWaitUntilCount = waitUntil.mock.calls.length
-      await vi.advanceTimersByTimeAsync(1_000)
-      expect(waitUntil).toHaveBeenCalledTimes(settledWaitUntilCount)
-    } finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(waitUntil.mock.calls.length).toBeGreaterThanOrEqual(3))
+    const settledWaitUntilCount = waitUntil.mock.calls.length
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(waitUntil).toHaveBeenCalledTimes(settledWaitUntilCount)
   })
 
   it("rejects webhook steering without keyed concurrency ownership", async () => {
@@ -10286,57 +10133,56 @@ describe("server helpers", () => {
       waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task),
     }
 
-    try {
-      vi.useFakeTimers()
-      const accepted = await handler(request("delivery-1"), "github", options)
-      await expect(accepted.json()).resolves.toEqual({ accepted: true, ok: true })
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      expect(acquireLock).toHaveBeenCalledWith("webhook:review:github:github:lease:acme/app:42:head-sha", 30_000)
-      await vi.advanceTimersByTimeAsync(15_000)
-
-      const concurrentDuplicate = await handler(request("delivery-1"), "github", options)
-      await expect(concurrentDuplicate.json()).resolves.toEqual({
-        accepted: false,
-        duplicate: true,
-        ok: true,
-      })
-
-      const busy = await handler(request("delivery-2"), "github", options)
-      expect(busy.status).toBe(503)
-      await expect(busy.json()).resolves.toEqual({ accepted: false, busy: true, ok: true })
-      expect(extendLock).toHaveBeenCalled()
-      expect(run).toHaveBeenCalledOnce()
-
-      releaseFirstRun()
-      await Promise.all(waitUntilTasks.splice(0))
-
-      const duplicate = await handler(request("delivery-1"), "github", options)
-      await expect(duplicate.json()).resolves.toEqual({
-        accepted: false,
-        duplicate: true,
-        ok: true,
-      })
-
-      const rerun = await handler(request("delivery-2"), "github", options)
-      await expect(rerun.json()).resolves.toEqual({ accepted: true, ok: true })
-      await Promise.all(waitUntilTasks)
-      expect(run).toHaveBeenCalledTimes(2)
-      await expect(state.get("webhook:review:github:github:delivery:delivery-1")).resolves.toBe(true)
-      await expect(state.get("webhook:review:github:github:delivery:delivery-2")).resolves.toBe(true)
-      expect(webhookStateContexts[0]).toMatchObject({
-        webhook: {
-          agentName: "review",
-          channelId: "github",
-          provider: "github",
-          stateKeyPrefix: "webhook:review:github:github:",
-        },
-      })
-      expect(getState).not.toHaveBeenCalledWith("webhook:backend-id")
-    } finally {
+    onTestFinished(async () => {
       releaseFirstRun()
       await Promise.allSettled(waitUntilTasks)
       vi.useRealTimers()
-    }
+    })
+    vi.useFakeTimers()
+    const accepted = await handler(request("delivery-1"), "github", options)
+    await expect(accepted.json()).resolves.toEqual({ accepted: true, ok: true })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    expect(acquireLock).toHaveBeenCalledWith("webhook:review:github:github:lease:acme/app:42:head-sha", 30_000)
+    await vi.advanceTimersByTimeAsync(15_000)
+
+    const concurrentDuplicate = await handler(request("delivery-1"), "github", options)
+    await expect(concurrentDuplicate.json()).resolves.toEqual({
+      accepted: false,
+      duplicate: true,
+      ok: true,
+    })
+
+    const busy = await handler(request("delivery-2"), "github", options)
+    expect(busy.status).toBe(503)
+    await expect(busy.json()).resolves.toEqual({ accepted: false, busy: true, ok: true })
+    expect(extendLock).toHaveBeenCalled()
+    expect(run).toHaveBeenCalledOnce()
+
+    releaseFirstRun()
+    await Promise.all(waitUntilTasks.splice(0))
+
+    const duplicate = await handler(request("delivery-1"), "github", options)
+    await expect(duplicate.json()).resolves.toEqual({
+      accepted: false,
+      duplicate: true,
+      ok: true,
+    })
+
+    const rerun = await handler(request("delivery-2"), "github", options)
+    await expect(rerun.json()).resolves.toEqual({ accepted: true, ok: true })
+    await Promise.all(waitUntilTasks)
+    expect(run).toHaveBeenCalledTimes(2)
+    await expect(state.get("webhook:review:github:github:delivery:delivery-1")).resolves.toBe(true)
+    await expect(state.get("webhook:review:github:github:delivery:delivery-2")).resolves.toBe(true)
+    expect(webhookStateContexts[0]).toMatchObject({
+      webhook: {
+        agentName: "review",
+        channelId: "github",
+        provider: "github",
+        stateKeyPrefix: "webhook:review:github:github:",
+      },
+    })
+    expect(getState).not.toHaveBeenCalledWith("webhook:backend-id")
   })
 
   it("aborts an inline webhook run when its ownership lease is lost", async () => {
@@ -10389,26 +10235,22 @@ describe("server helpers", () => {
       waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task),
     }
 
-    try {
-      vi.useFakeTimers()
-      const accepted = await handler(request("delivery-1"), "github", options)
-      await expect(accepted.json()).resolves.toEqual({ accepted: true, ok: true })
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      await vi.advanceTimersByTimeAsync(500)
-      await Promise.all(waitUntilTasks.splice(0))
+    fakeTimers()
+    const accepted = await handler(request("delivery-1"), "github", options)
+    await expect(accepted.json()).resolves.toEqual({ accepted: true, ok: true })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(500)
+    await Promise.all(waitUntilTasks.splice(0))
 
-      expect(
-        extendLock.mock.calls.filter(([lock]) => !lock.threadId.endsWith("deliveries:index:lock") && !lock.threadId.endsWith(":journal-lock")),
-      ).toHaveLength(1)
-      expect(abortSignal?.aborted).toBe(true)
+    expect(
+      extendLock.mock.calls.filter(([lock]) => !lock.threadId.endsWith("deliveries:index:lock") && !lock.threadId.endsWith(":journal-lock")),
+    ).toHaveLength(1)
+    expect(abortSignal?.aborted).toBe(true)
 
-      const rerun = await handler(request("delivery-2"), "github", options)
-      await expect(rerun.json()).resolves.toEqual({ accepted: true, ok: true })
-      await Promise.all(waitUntilTasks)
-      expect(run).toHaveBeenCalledTimes(2)
-    } finally {
-      vi.useRealTimers()
-    }
+    const rerun = await handler(request("delivery-2"), "github", options)
+    await expect(rerun.json()).resolves.toEqual({ accepted: true, ok: true })
+    await Promise.all(waitUntilTasks)
+    expect(run).toHaveBeenCalledTimes(2)
   })
 
   it("fails closed when webhook ownership has no durable state", async () => {
@@ -10514,17 +10356,11 @@ describe("server helpers", () => {
       scope: "webhook:review:github:github:",
       webhookId: "github",
     })
-    const stop = createChannelWebhookRouteHandler(agent as never).resume({
-      agentName: "review",
-      webhookState: state,
-    })
+    const stop = resumeReview(agent, state)
 
-    try {
-      await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce())
-      expect(run).not.toHaveBeenCalled()
-    } finally {
-      await stop()
-    }
+    onTestFinished(() => stop())
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce())
+    expect(run).not.toHaveBeenCalled()
   })
 
   it.each(["adapter", "shared resolver"])("fails interrupted invocations before it resumes queued deliveries with a %s", async (stateKind) => {
@@ -10581,19 +10417,16 @@ describe("server helpers", () => {
       webhookState: stateKind === "shared resolver" ? resolver : state,
     })
 
-    try {
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 5_000 })
-      if (stateKind === "shared resolver") expect(resolver).toHaveBeenCalled()
-      expect(statusesAtRun).toEqual({ "orphaned": "failed", [resumedId]: "running", "other-agent": "running" })
-      await expect(invocations.get("orphaned")).resolves.toMatchObject({
-        error: { message: "The host stopped before this Agent Invocation finished." },
-        status: "failed",
-      })
-      await vi.waitFor(async () => expect(await invocations.get(resumedId)).toMatchObject({ status: "completed" }))
-      await expect(invocations.get("other-agent")).resolves.toMatchObject({ status: "running" })
-    } finally {
-      await stop()
-    }
+    onTestFinished(() => stop())
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 5_000 })
+    if (stateKind === "shared resolver") expect(resolver).toHaveBeenCalled()
+    expect(statusesAtRun).toEqual({ "orphaned": "failed", [resumedId]: "running", "other-agent": "running" })
+    await expect(invocations.get("orphaned")).resolves.toMatchObject({
+      error: { message: "The host stopped before this Agent Invocation finished." },
+      status: "failed",
+    })
+    await vi.waitFor(async () => expect(await invocations.get(resumedId)).toMatchObject({ status: "completed" }))
+    await expect(invocations.get("other-agent")).resolves.toMatchObject({ status: "running" })
   })
 
   it.each([
@@ -10603,8 +10436,8 @@ describe("server helpers", () => {
     { timeout: 2_147_483_648, inputTimeout: undefined, deadline: 900_000 },
     { timeout: 1_800_000, inputTimeout: 2_147_483_648, deadline: 900_000 },
   ])("expires a queued webhook invocation at its configured deadline $deadline", { timeout: 15_000 }, async ({ timeout, inputTimeout, deadline }) => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    mutedConsole("error")
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-execution-timeout-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const retry = vi.spyOn(state, "retryWebhookDelivery")
@@ -10628,31 +10461,25 @@ describe("server helpers", () => {
       scope: "webhook:review:github:timeout:",
       webhookId: "missing-registration",
     })
-    const stop = createChannelWebhookRouteHandler(agent as never).resume({
-      agentName: "review",
-      webhookState: state,
-    })
+    const stop = resumeReview(agent, state)
 
-    try {
-      await expect.poll(() => vi.getTimerCount(), { interval: 0, timeout: 5_000 }).toBeGreaterThan(0)
-      await vi.advanceTimersByTimeAsync(1_000)
-      await expect.poll(() => run.mock.calls.length, { interval: 0, timeout: 5_000 }).toBe(1)
-      await vi.advanceTimersByTimeAsync(899_000)
-      expect(complete).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(1_000)
-      if (deadline > 900_000) {
-        expect(complete).not.toHaveBeenCalled()
-        await vi.advanceTimersByTimeAsync(deadline - 900_000)
-      }
-      await expect.poll(() => complete.mock.calls.length, { interval: 0, timeout: 5_000 }).toBe(1)
-      expect(retry).not.toHaveBeenCalled()
-    } finally {
+    onTestFinished(async () => {
       await stop()
       await state.disconnect()
       await rm(stateDir, { force: true, recursive: true })
-      consoleError.mockRestore()
-      vi.useRealTimers()
+    })
+    await expect.poll(() => vi.getTimerCount(), { interval: 0, timeout: 5_000 }).toBeGreaterThan(0)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await expect.poll(() => run.mock.calls.length, { interval: 0, timeout: 5_000 }).toBe(1)
+    await vi.advanceTimersByTimeAsync(899_000)
+    expect(complete).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    if (deadline > 900_000) {
+      expect(complete).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(deadline - 900_000)
     }
+    await expect.poll(() => complete.mock.calls.length, { interval: 0, timeout: 5_000 }).toBe(1)
+    expect(retry).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -10662,8 +10489,8 @@ describe("server helpers", () => {
     { rehydrate: false, deadline: 120_000, setupMs: 60_000 },
     { rehydrate: true, deadline: 30_000, setupMs: 60_000 },
   ])("honors replayed webhook timeout $deadline after $setupMs setup (rehydrate: $rehydrate)", { timeout: 15_000 }, async ({ rehydrate, deadline, setupMs }) => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const consoleError = mutedConsole("error")
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-replay-timeout-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const complete = vi.spyOn(state, "completeWebhookDelivery")
@@ -10715,31 +10542,28 @@ describe("server helpers", () => {
       webhookId: "github",
     })
     const stop = createChannelWebhookRouteHandler(agent as never).resume({ agentName: "review", webhookState: state })
-    try {
-      await expect.poll(() => vi.getTimerCount(), { interval: 0, timeout: 5_000 }).toBeGreaterThan(0)
-      await vi.advanceTimersByTimeAsync(1_000)
-      if (deadline > setupMs) {
-        await expect.poll(() => run.mock.calls.length, { interval: 0, timeout: 5_000 }).toBe(1)
-        await vi.advanceTimersByTimeAsync(replayStartedAt + deadline - Date.now() - 1_000)
-        expect(complete).not.toHaveBeenCalled()
-        await vi.advanceTimersByTimeAsync(1_000)
-      }
-      await expect.poll(() => complete.mock.calls.length, { interval: 0, timeout: 5_000 }).toBe(1)
-      if (deadline <= setupMs) expect(run).not.toHaveBeenCalled()
-      expect(retry).not.toHaveBeenCalled()
-      expect(consoleError.mock.calls.flat().map(String).join(" ")).toContain(`timed out after ${deadline}ms`)
-    } finally {
+    onTestFinished(async () => {
       await stop()
       await state.disconnect()
       await rm(stateDir, { force: true, recursive: true })
-      consoleError.mockRestore()
-      vi.useRealTimers()
+    })
+    await expect.poll(() => vi.getTimerCount(), { interval: 0, timeout: 5_000 }).toBeGreaterThan(0)
+    await vi.advanceTimersByTimeAsync(1_000)
+    if (deadline > setupMs) {
+      await expect.poll(() => run.mock.calls.length, { interval: 0, timeout: 5_000 }).toBe(1)
+      await vi.advanceTimersByTimeAsync(replayStartedAt + deadline - Date.now() - 1_000)
+      expect(complete).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1_000)
     }
+    await expect.poll(() => complete.mock.calls.length, { interval: 0, timeout: 5_000 }).toBe(1)
+    if (deadline <= setupMs) expect(run).not.toHaveBeenCalled()
+    expect(retry).not.toHaveBeenCalled()
+    expect(consoleError.mock.calls.flat().map(String).join(" ")).toContain(`timed out after ${deadline}ms`)
   })
 
   it("yields while it reconciles a late webhook invocation until the reconciliation deadline", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    const consoleError = mutedConsole("error")
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-late-reconciliation-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const releaseLock = vi.spyOn(state, "releaseLock")
@@ -10758,10 +10582,7 @@ describe("server helpers", () => {
       scope: "webhook:review:github:late:",
       webhookId: "missing-registration",
     })
-    const stop = createChannelWebhookRouteHandler(agent as never).resume({
-      agentName: "review",
-      webhookState: state,
-    })
+    const stop = resumeReview(agent, state)
     const race = Promise.race.bind(Promise)
     const races = new Map<unknown, number>()
     const raceSpy = vi.spyOn(Promise, "race").mockImplementation((values) => {
@@ -10771,34 +10592,31 @@ describe("server helpers", () => {
       return count < 1_000 ? race(entries) : new Promise(() => undefined)
     })
 
-    try {
-      await vi.advanceTimersByTimeAsync(1_000)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
-      await vi.advanceTimersByTimeAsync(900_000)
-      const scheduled = vi.fn()
-      setTimeout(scheduled, 5_000)
-      await vi.advanceTimersByTimeAsync(5_000)
-      expect(scheduled).toHaveBeenCalledOnce()
-      expect(Math.max(...races.values())).toBeLessThan(100)
-      expect(consoleError).not.toHaveBeenCalledWith(expect.stringContaining("did not reach a terminal state"))
-      expect(releaseLock).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(55_000)
-      await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith(
-        '[vitehub] Late webhook invocation "delivery-late-reconciliation" did not reach a terminal state within 60000ms; releasing its retained concurrency fence.',
-      ))
-      await vi.waitFor(() => expect(releaseLock).toHaveBeenCalled())
-    } finally {
+    onTestFinished(async () => {
       raceSpy.mockRestore()
       await stop()
       await state.disconnect()
       await rm(stateDir, { force: true, recursive: true })
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    })
+    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(900_000)
+    const scheduled = vi.fn()
+    setTimeout(scheduled, 5_000)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scheduled).toHaveBeenCalledOnce()
+    expect(Math.max(...races.values())).toBeLessThan(100)
+    expect(consoleError).not.toHaveBeenCalledWith(expect.stringContaining("did not reach a terminal state"))
+    expect(releaseLock).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(55_000)
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith(
+      '[vitehub] Late webhook invocation "delivery-late-reconciliation" did not reach a terminal state within 60000ms; releasing its retained concurrency fence.',
+    ))
+    await vi.waitFor(() => expect(releaseLock).toHaveBeenCalled())
   })
 
   it("retries a rehydration-required delivery when replay handles the request", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const state = await createChannelState()
     const retry = vi.spyOn(state, "retryWebhookDelivery")
     const run = vi.fn(() => "unexpected")
@@ -10832,18 +10650,13 @@ describe("server helpers", () => {
       scope: "webhook:review:github:github:",
       webhookId: "github",
     })
-    const stop = createChannelWebhookRouteHandler(agent as never).resume({
-      agentName: "review",
-      webhookState: state,
-    })
+    const stop = resumeReview(agent, state)
 
-    try {
-      await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce())
-      expect(run).not.toHaveBeenCalled()
-    } finally {
+    onTestFinished(async () => {
       await stop()
-      consoleError.mockRestore()
-    }
+    })
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce())
+    expect(run).not.toHaveBeenCalled()
   })
 
   it("resumes persisted invocations after the final webhook registration is removed", async () => {
@@ -10862,30 +10675,16 @@ describe("server helpers", () => {
       scope: "webhook:review:github:removed-registration:",
       webhookId: "removed-registration",
     })
-    const stop = createChannelWebhookRouteHandler(agent as never).resume({
-      agentName: "review",
-      webhookState: state,
-    })
+    const stop = resumeReview(agent, state)
 
-    try {
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 5_000 })
-    } finally {
-      await stop()
-    }
+    onTestFinished(() => stop())
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 5_000 })
   })
 
   it("periodically discovers persisted scopes only for the exact resumed Agent", async () => {
     const state = await createChannelState()
     const run = vi.fn(() => "unexpected")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: { webhook: { invoke: () => ({ input: { prompt: "github delivery" } }) } },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubDeliveryAgent(run, false)
     await state.connect()
     await state.enqueueWebhookDelivery({
       concurrencyGroup: "other:default",
@@ -10909,25 +10708,22 @@ describe("server helpers", () => {
       webhookState: state,
     })
 
-    try {
-      await vi.waitFor(() => expect(claim).toHaveBeenCalledWith("webhook:review%3Atriage:github:github:"))
-      expect(claim).not.toHaveBeenCalledWith("webhook:review%3Atriage%3Achild:github:github:")
-      await state.enqueueWebhookDelivery({
-        concurrencyGroup: "review:default",
-        concurrencyLimit: 1,
-        deliveryId: "delivery-created-after-discovery",
-        enqueuedAt: Date.now(),
-        invocation: { input: { prompt: "persisted" } },
-        leaseTtlMs: 30_000,
-        request: { body: "{}", headers: {}, method: "POST", url: "https://example.com" },
-        scope: "webhook:review%3Atriage:github:removed-registration:",
-        webhookId: "removed-registration",
-      })
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 4_000 })
-      expect(claim).not.toHaveBeenCalledWith("webhook:review%3Atriage%3Achild:github:github:")
-    } finally {
-      await stop()
-    }
+    onTestFinished(() => stop())
+    await vi.waitFor(() => expect(claim).toHaveBeenCalledWith("webhook:review%3Atriage:github:github:"))
+    expect(claim).not.toHaveBeenCalledWith("webhook:review%3Atriage%3Achild:github:github:")
+    await state.enqueueWebhookDelivery({
+      concurrencyGroup: "review:default",
+      concurrencyLimit: 1,
+      deliveryId: "delivery-created-after-discovery",
+      enqueuedAt: Date.now(),
+      invocation: { input: { prompt: "persisted" } },
+      leaseTtlMs: 30_000,
+      request: { body: "{}", headers: {}, method: "POST", url: "https://example.com" },
+      scope: "webhook:review%3Atriage:github:removed-registration:",
+      webhookId: "removed-registration",
+    })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { timeout: 4_000 })
+    expect(claim).not.toHaveBeenCalledWith("webhook:review%3Atriage%3Achild:github:github:")
   })
 
   it("keeps capability-bound default Workflow webhook runs inline", async () => {
@@ -10955,25 +10751,22 @@ describe("server helpers", () => {
     const waitUntilTasks: Promise<unknown>[] = []
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      const response = await createChannelWebhookRouteHandler(agent as never)(
-        pullRequestWebhook("delivery-1", { action: "labeled" }),
-        "github",
-        {
-          agentIdentity: { name: "review" },
-          capabilities: { kv: {} as never },
-          webhookState: state,
-          waitUntil: (task) => waitUntilTasks.push(task),
-        },
-      )
+    onTestFinished(() => resetWorkflowRuntime())
+    const response = await createChannelWebhookRouteHandler(agent as never)(
+      pullRequestWebhook("delivery-1", { action: "labeled" }),
+      "github",
+      {
+        agentIdentity: { name: "review" },
+        capabilities: { kv: {} as never },
+        webhookState: state,
+        waitUntil: (task) => waitUntilTasks.push(task),
+      },
+    )
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ accepted: true, ok: true })
-      await Promise.all(waitUntilTasks)
-      expect(run).toHaveBeenCalledOnce()
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ accepted: true, ok: true })
+    await Promise.all(waitUntilTasks)
+    expect(run).toHaveBeenCalledOnce()
   })
 
   it("does not route channel webhook arrays by unsuffixed channel id", async () => {
@@ -11309,33 +11102,30 @@ describe("server helpers", () => {
         }) as never,
       )
 
-    try {
-      const first = createHandler()
-      await expect(first(chatWebhookRequest(101, 456, "first"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
-      await expect(first(chatWebhookRequest(102, 456, "second"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
-      expect(run).toHaveBeenCalledTimes(2)
-      expect(execute).toHaveBeenCalledTimes(journaled ? 2 : 1)
-      expect(setThreadTitle).toHaveBeenCalledOnce()
-      expect(finish.mock.calls[0]![0].extensions.get("title")).toEqual({ title: "Title: first" })
-      expect(finish.mock.calls[1]![0].extensions.get("title")).toEqual(journaled ? { title: "Title: second" } : undefined)
+    onTestFinished(() => state.disconnect())
+    const first = createHandler()
+    await expect(first(chatWebhookRequest(101, 456, "first"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    await expect(first(chatWebhookRequest(102, 456, "second"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(execute).toHaveBeenCalledTimes(journaled ? 2 : 1)
+    expect(setThreadTitle).toHaveBeenCalledOnce()
+    expect(finish.mock.calls[0]![0].extensions.get("title")).toEqual({ title: "Title: first" })
+    expect(finish.mock.calls[1]![0].extensions.get("title")).toEqual(journaled ? { title: "Title: second" } : undefined)
 
-      const recreated = createHandler()
-      await expect(recreated(chatWebhookRequest(103, 456, "third"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
-      await expect(recreated(chatWebhookRequest(104, 789, "other thread"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    const recreated = createHandler()
+    await expect(recreated(chatWebhookRequest(103, 456, "third"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
+    await expect(recreated(chatWebhookRequest(104, 789, "other thread"), "channel", { agentName: "mini" })).resolves.toMatchObject({ status: 200 })
 
-      expect(setThreadTitle).toHaveBeenCalledTimes(2)
-      expect(setThreadTitle).toHaveBeenNthCalledWith(1, "telegram:456", "Title: first")
-      expect(setThreadTitle).toHaveBeenNthCalledWith(2, "telegram:789", "Title: other thread")
-      expect(execute).toHaveBeenCalledTimes(journaled ? 4 : 2)
-      if (journaled) {
-        const { invocations: records } = await invocations.list()
-        expect(records.map(record => record.title).sort()).toEqual(["Title: first", "Title: second", "Title: third", "Title: other thread"].sort())
-      }
-      await expect(state.get("chat:mini:channel:channel-title:telegram:456:delivered")).resolves.toBe(true)
-      await expect(state.get("chat:mini:channel:channel-title:telegram:789:delivered")).resolves.toBe(true)
-    } finally {
-      await state.disconnect()
+    expect(setThreadTitle).toHaveBeenCalledTimes(2)
+    expect(setThreadTitle).toHaveBeenNthCalledWith(1, "telegram:456", "Title: first")
+    expect(setThreadTitle).toHaveBeenNthCalledWith(2, "telegram:789", "Title: other thread")
+    expect(execute).toHaveBeenCalledTimes(journaled ? 4 : 2)
+    if (journaled) {
+      const { invocations: records } = await invocations.list()
+      expect(records.map(record => record.title).sort()).toEqual(["Title: first", "Title: second", "Title: third", "Title: other thread"].sort())
     }
+    await expect(state.get("chat:mini:channel:channel-title:telegram:456:delivered")).resolves.toBe(true)
+    await expect(state.get("chat:mini:channel:channel-title:telegram:789:delivered")).resolves.toBe(true)
   })
 
   it("releases a Title claim when the post-lock marker read fails", async () => {
@@ -11459,26 +11249,23 @@ describe("server helpers", () => {
     const firstHandler = createHandler("first", firstAdapter)
     const secondHandler = createHandler("second", secondAdapter)
 
-    try {
-      const first = firstHandler(chatWebhookRequest(121, 456, "first"), "channel", {
-        agentName: "mini",
-      })
-      await vi.waitFor(() => expect(setThreadTitle).toHaveBeenCalledOnce())
-      const second = secondHandler(chatWebhookRequest(122, 456, "second"), "channel", {
-        agentName: "mini",
-      })
-      await vi.waitFor(() => expect(secondAdapter.postMessage).toHaveBeenCalled())
-      expect(setThreadTitle).toHaveBeenCalledOnce()
-      expect(execute).toHaveBeenCalledOnce()
+    onTestFinished(() => releaseDelivery())
+    const first = firstHandler(chatWebhookRequest(121, 456, "first"), "channel", {
+      agentName: "mini",
+    })
+    await vi.waitFor(() => expect(setThreadTitle).toHaveBeenCalledOnce())
+    const second = secondHandler(chatWebhookRequest(122, 456, "second"), "channel", {
+      agentName: "mini",
+    })
+    await vi.waitFor(() => expect(secondAdapter.postMessage).toHaveBeenCalled())
+    expect(setThreadTitle).toHaveBeenCalledOnce()
+    expect(execute).toHaveBeenCalledOnce()
 
-      releaseDelivery()
-      await expect(Promise.all([first, second])).resolves.toHaveLength(2)
-      expect(setThreadTitle).toHaveBeenCalledOnce()
-      expect(execute).toHaveBeenCalledOnce()
-      await expect(state.get("chat:mini:channel:channel-title:telegram:456:delivered")).resolves.toBe(true)
-    } finally {
-      releaseDelivery()
-    }
+    releaseDelivery()
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2)
+    expect(setThreadTitle).toHaveBeenCalledOnce()
+    expect(execute).toHaveBeenCalledOnce()
+    await expect(state.get("chat:mini:channel:channel-title:telegram:456:delivered")).resolves.toBe(true)
   })
 
   it("isolates title delivery by agent and channel on shared explicit state", async () => {
@@ -11627,7 +11414,7 @@ describe("server helpers", () => {
   })
 
   it("continues refreshing typing status after a hung typing request", async () => {
-    vi.useFakeTimers()
+    fakeTimers()
     const adapter = createTestChatAdapter()
     let finishRun: () => void = () => {}
     const { promise: runStartedPromise, resolve: runStarted } = deferred<void>()
@@ -11649,33 +11436,29 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responsePromise = handler(
-        telegramUpdateRequest(244),
-        "telegram",
-      )
+    onTestFinished(() => finishRun())
+    const responsePromise = handler(
+      telegramUpdateRequest(244),
+      "telegram",
+    )
 
-      await runStartedPromise
-      await Promise.resolve()
-      expect(adapter.startTyping).toHaveBeenCalledTimes(1)
+    await runStartedPromise
+    await Promise.resolve()
+    expect(adapter.startTyping).toHaveBeenCalledTimes(1)
 
-      await vi.advanceTimersByTimeAsync(6000)
-      expect(adapter.startTyping).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(adapter.startTyping).toHaveBeenCalledTimes(2)
 
-      finishRun()
-      const response = await responsePromise
+    finishRun()
+    const response = await responsePromise
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ ok: true })
-      await vi.advanceTimersByTimeAsync(2000)
-    } finally {
-      finishRun()
-      vi.useRealTimers()
-    }
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true })
+    await vi.advanceTimersByTimeAsync(2000)
   })
 
   it("refreshes typing status until the streamed chat response is committed", async () => {
-    vi.useFakeTimers()
+    fakeTimers()
     const adapter = createTestChatAdapter()
     let finishRun: () => void = () => {}
     let commitResponse: () => void = () => {}
@@ -11711,49 +11494,47 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responsePromise = handler(
-        telegramUpdateRequest(144),
-        "telegram",
-      )
-
-      await runStartedPromise
-      await Promise.resolve()
-      expect(adapter.startTyping).toHaveBeenCalledTimes(1)
-
-      await vi.advanceTimersByTimeAsync(4000)
-      expect(adapter.startTyping).toHaveBeenCalledTimes(2)
-
-      await vi.advanceTimersByTimeAsync(4000)
-      expect(adapter.startTyping).toHaveBeenCalledTimes(3)
-
-      finishRun()
-      await commitStartedPromise
-      expect(adapter.stream).toHaveBeenCalledWith(
-        "telegram:456",
-        expect.any(Object),
-        expect.objectContaining({
-          updateIntervalMs: 1,
-        }),
-      )
-      await vi.advanceTimersByTimeAsync(4000)
-      expect(adapter.startTyping).toHaveBeenCalledTimes(4)
-
-      commitResponse()
-      const response = await responsePromise
-      const callsAfterCommit = adapter.startTyping.mock.calls.length
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ ok: true })
-      expect(adapter.editMessage).not.toHaveBeenCalled()
-
-      await vi.advanceTimersByTimeAsync(4000)
-      expect(adapter.startTyping).toHaveBeenCalledTimes(callsAfterCommit)
-      await vi.runOnlyPendingTimersAsync()
-    } finally {
+    onTestFinished(() => {
       finishRun()
       commitResponse()
-      vi.useRealTimers()
-    }
+    })
+    const responsePromise = handler(
+      telegramUpdateRequest(144),
+      "telegram",
+    )
+
+    await runStartedPromise
+    await Promise.resolve()
+    expect(adapter.startTyping).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(adapter.startTyping).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(adapter.startTyping).toHaveBeenCalledTimes(3)
+
+    finishRun()
+    await commitStartedPromise
+    expect(adapter.stream).toHaveBeenCalledWith(
+      "telegram:456",
+      expect.any(Object),
+      expect.objectContaining({
+        updateIntervalMs: 1,
+      }),
+    )
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(adapter.startTyping).toHaveBeenCalledTimes(4)
+
+    commitResponse()
+    const response = await responsePromise
+    const callsAfterCommit = adapter.startTyping.mock.calls.length
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true })
+    expect(adapter.editMessage).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(adapter.startTyping).toHaveBeenCalledTimes(callsAfterCommit)
+    await vi.runOnlyPendingTimersAsync()
   })
 
   it.each([
@@ -11892,16 +11673,15 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const response = handler(chatWebhookRequest(91_400 + Number(native) * 10 + ["text", "array", "resolver"].indexOf(form) * 2 + Number(option === "fallback")), "telegram")
-    try {
-      await started.promise
-      await vi.waitFor(() => expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Working. [source link unavailable]"))
-      expect(JSON.stringify(adapter.postMessage.mock.calls)).not.toContain("cite")
-      finish.resolve()
-      expect((await response).status).toBe(200)
-    } finally {
+    onTestFinished(async () => {
       finish.resolve()
       await response.catch(() => undefined)
-    }
+    })
+    await started.promise
+    await vi.waitFor(() => expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Working. [source link unavailable]"))
+    expect(JSON.stringify(adapter.postMessage.mock.calls)).not.toContain("cite")
+    finish.resolve()
+    expect((await response).status).toBe(200)
   })
 
   it("hands the configured fallback back to Chat SDK when native streaming declines", async () => {
@@ -12074,7 +11854,7 @@ describe("server helpers", () => {
   })
 
   it.each(["normal", "stale recovery", "slow recovery fallback", "citation notice", "cutoff", "initialize failure", "retry failure", "slow persistence", "second restart", "concurrent recovery", "expired recovery lease", "claim lease loss", "cleanup lease loss", "replacement recovery owner", "index contention"])("tells the thread about a host restart and retries the interrupted inline chat once: %s", async (scenario) => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const consoleError = mutedConsole("error")
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-inline-chat-restart-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const persistenceGate = deferred<void>()
@@ -12135,202 +11915,200 @@ describe("server helpers", () => {
     const firstHandler = createChannelWebhookRouteHandler(createAgent(firstAdapter) as never)
     let stop: (() => Promise<void>) | undefined
 
-    try {
-      await state.connect()
-      const response = await firstHandler(
-        telegramUpdateRequest(2001, { text: "review the pull request", chatId: 2001456 }),
-        "telegram",
-        { agentIdentity: { name: "support" }, state, waitUntil: task => waitUntilTasks.push(task) },
-      )
-      expect(response.status).toBe(200)
-      await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 10_000 })
-
-      if (scenario === "cutoff") {
-        stop = firstHandler.resume({ agentIdentity: { name: "support" }, recoverInterruptedBefore: processStartedAt, state, webhookState: state })
-        await new Promise(resolveWait => setTimeout(resolveWait, 250))
-        expect(prompts).toHaveLength(1)
-        await stop()
-      }
-      const drain = drainInlineChatInvocations({ timeoutMs: 0 })
-      if (scenario === "slow persistence") {
-        let settled = false
-        void drain.then(() => { settled = true })
-        await Promise.allSettled(waitUntilTasks)
-        await new Promise(resolveWait => setTimeout(resolveWait, 50))
-        expect(delayedWrite).toBe(true)
-        expect(settled).toBe(false)
-        persistenceGate.resolve()
-      }
-      await expect(drain).resolves.toEqual({ active: 1, interrupted: 1, unsettled: 0 })
-      await Promise.allSettled(waitUntilTasks)
-      const interrupted = await state.get<Record<string, { transcriptUserKey?: string | null }>>("chat:support:telegram:vitehub:interrupted-chat")
-      expect(Object.values(interrupted ?? {}).map(record => record.transcriptUserKey)).toEqual(["telegram:123"])
-      if (scenario === "stale recovery") {
-        const stale = Object.entries(interrupted ?? {}).map(([id, record]) => [id, { ...record, recoveryToken: "dead", startedAt: new Date(0).toISOString() }])
-        await state.set("chat:support:telegram:vitehub:interrupted-chat", Object.fromEntries(stale))
-      }
-      const restartNotice = scenario === "citation notice" ? "Restarted. [source link unavailable]" : "The server restarted while I was working on this. I'll retry it automatically."
-      expect([...firstAdapter.postMessage.mock.calls, ...firstAdapter.editMessage.mock.calls].flat()).toContainEqual(expect.stringContaining(restartNotice))
-
-      if (scenario === "slow recovery fallback") {
-        const key = "chat:support:telegram:vitehub:interrupted-chat"
-        const saved = Object.entries(interrupted ?? {}).map(([id, record]) => [id, { ...record, recoveryNoticeId: "sent" }])
-        await state.set(key, Object.fromEntries(saved))
-        const boot = () => createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
-          agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now() + 1, state, webhookState: state,
-        })
-        let dispatchedAt = 0
-        const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(async () => {
-          dispatchedAt = Date.now()
-        })
-        pauseFallback = true
-        stop = boot()
-        let stopSecond: typeof stop | undefined
-        try {
-          await fallbackStarted.promise
-          const claims = await state.get<Record<string, Record<string, unknown>>>(key)
-          const startedAt = new Date(Date.now() - 29_000).toISOString()
-          await state.set(key, Object.fromEntries(Object.entries(claims ?? {}).map(([id, record]) => [id, { ...record, startedAt }])))
-          stopSecond = boot()
-          await vi.waitFor(async () => expect(await state.get(key)).toBeNull(), { timeout: 5_000 })
-          expect(dispatch).toHaveBeenCalledTimes(1)
-          expect(dispatchedAt).toBeGreaterThanOrEqual(Date.parse(startedAt) + 30_000)
-          const resumed = deferred<void>()
-          observeMutation = () => resumed.resolve()
-          releaseFallback.resolve()
-          await resumed.promise
-          expect(dispatch).toHaveBeenCalledTimes(1)
-        }
-        finally {
-          releaseFallback.resolve()
-          await stopSecond?.()
-          dispatch.mockRestore()
-        }
-        return
-      }
-
-      if (scenario === "concurrent recovery" || scenario === "expired recovery lease" || scenario === "claim lease loss" || scenario === "cleanup lease loss" || scenario === "replacement recovery owner" || scenario === "index contention") {
-        const indexKey = setSpy.mock.calls.flatMap(([, mutations]) => mutations).find(mutation => mutation.key.endsWith("vitehub:interrupted-chat"))!.key
-        const originalRecord = await state.get(indexKey)
-        expireMutation = scenario === "claim lease loss" || scenario === "cleanup lease loss"
-        const replayGate = deferred<void>()
-        const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(() => replayGate.promise)
-        const initialize = vi.spyOn(Chat.prototype, "initialize")
-        const acquire = state.acquireLock.bind(state)
-        let replacement: unknown
-        const acquireSpy = vi.spyOn(state, "acquireLock").mockImplementation(async (key, ttl) => {
-          if (scenario === "index contention" && key === `${indexKey}:lock`) return null
-          const lock = await acquire(key, ttl)
-          if (lock && scenario === "replacement recovery owner" && key === `${indexKey}:lock` && dispatch.mock.calls.length) {
-            const current = await state.get<Record<string, Record<string, unknown>>>(indexKey)
-            replacement = Object.fromEntries(Object.entries(current ?? {}).map(([id, record]) => [id, { ...record, recoveryToken: "replacement" }]))
-            await state.set(indexKey, replacement)
-          }
-          return lock
-        })
-        const stops: (() => Promise<void>)[] = []
-        try {
-          for (let index = 0; index < (scenario === "concurrent recovery" ? 2 : 1); index++) {
-            stops.push(createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
-              agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now(), state, webhookState: state,
-            }))
-          }
-          await vi.waitFor(() => expect(initialize).toHaveBeenCalledTimes(stops.length))
-          if (scenario !== "index contention" && scenario !== "claim lease loss") await vi.waitFor(() => expect(dispatch).toHaveBeenCalled())
-          await new Promise(resolveWait => setTimeout(resolveWait, 250))
-          expect(dispatch).toHaveBeenCalledTimes(scenario === "index contention" || scenario === "claim lease loss" ? 0 : 1)
-          if (scenario === "expired recovery lease") {
-            const records = await state.get<Record<string, { runId: string }>>(indexKey)
-            for (const record of Object.values(records ?? {})) await state.forceReleaseLock(`${indexKey}:recovery:${record.runId}`)
-            stops.push(createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
-              agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now() + 1, state, webhookState: state,
-            }))
-            await vi.waitFor(() => expect(initialize).toHaveBeenCalledTimes(2))
-            await new Promise(resolveWait => setTimeout(resolveWait, 250))
-            expect(dispatch).toHaveBeenCalledTimes(1)
-          }
-          const beforeCleanup = await state.get(indexKey)
-          const cleanupCommitted = deferred<void>()
-          if (scenario === "replacement recovery owner") observeMutation = () => cleanupCommitted.resolve()
-          replayGate.resolve()
-          if (scenario === "replacement recovery owner") {
-            await cleanupCommitted.promise
-            expect(replacement).toBeDefined()
-            expect(await state.get(indexKey)).toEqual(replacement)
-            return
-          }
-          if (scenario === "claim lease loss" || scenario === "cleanup lease loss") {
-            await vi.waitFor(() => expect(consoleError.mock.calls.some(call => call.some(value => value instanceof Error && value.message.includes("Lost the interrupted chat index lock")))).toBe(true))
-            expect(await state.get(indexKey)).toEqual(scenario === "claim lease loss" ? originalRecord : beforeCleanup)
-            return
-          }
-          if (scenario === "index contention") {
-            await vi.waitFor(() => expect(consoleError.mock.calls.some(call => call.some(value => value instanceof Error && value.message.includes("interrupted chat index lock")))).toBe(true), { timeout: 8_000 })
-            expect(await state.get(indexKey)).toEqual(originalRecord)
-          }
-          else {
-            await vi.waitFor(async () => expect(await state.get(indexKey)).toBeNull())
-            return
-          }
-        }
-        finally {
-          replayGate.resolve()
-          await Promise.all(stops.map(stop => stop()))
-          acquireSpy.mockRestore()
-          initialize.mockRestore()
-          dispatch.mockRestore()
-        }
-      }
-      if (scenario === "initialize failure" || scenario === "retry failure") {
-        const failure = new Error("temporary recovery failure")
-        const method = scenario === "initialize failure" ? "initialize" : "processMessage"
-        const failing = vi.spyOn(Chat.prototype, method).mockRejectedValueOnce(failure)
-        stop = createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
-          agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now(), state, webhookState: state,
-        })
-        await vi.waitFor(() => expect(consoleError.mock.calls.some(call => call.includes(failure))).toBe(true))
-        await stop()
-        failing.mockRestore()
-        expect(prompts).toHaveLength(1)
-      }
-      const secondAdapter = createTestChatAdapter({ deferMessageProcessing: true })
-      stop = createChannelWebhookRouteHandler(createAgent(secondAdapter) as never).resume({
-        agentIdentity: { name: "support" },
-        recoverInterruptedBefore: Date.now(),
-        state,
-        webhookState: state,
-      })
-
-      await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 })
-      expect(prompts[1]).toContain("[Retry after interruption]")
-      expect(prompts[1]).toContain("review the pull request")
-      const noticeCalls = [...secondAdapter.postMessage.mock.calls, ...secondAdapter.editMessage.mock.calls].flat()
-      if (scenario === "retry failure") expect(noticeCalls).not.toContainEqual(expect.stringContaining(restartNotice))
-      else expect(noticeCalls).toContainEqual(expect.stringContaining(restartNotice))
-      if (scenario === "second restart") {
-        await drainInlineChatInvocations({ timeoutMs: 0 })
-      }
-      await stop()
-      const thirdAdapter = createTestChatAdapter({ deferMessageProcessing: true })
-      stop = createChannelWebhookRouteHandler(createAgent(thirdAdapter) as never).resume({
-        agentIdentity: { name: "support" },
-        recoverInterruptedBefore: Date.now(),
-        state,
-        webhookState: state,
-      })
-      await new Promise(resolveWait => setTimeout(resolveWait, 500))
-      expect(prompts).toHaveLength(2)
-      if (scenario === "second restart") {
-        expect([...thirdAdapter.postMessage.mock.calls, ...thirdAdapter.editMessage.mock.calls].flat()).toContainEqual(expect.stringContaining("The server restarted twice"))
-      }
-    } finally {
+    onTestFinished(async () => {
       persistenceGate.resolve()
       setSpy.mockRestore()
       await drainInlineChatInvocations({ timeoutMs: 0 })
       await stop?.()
       await state.disconnect()
       await rm(stateDir, { force: true, recursive: true })
-      consoleError.mockRestore()
+    })
+    await state.connect()
+    const response = await firstHandler(
+      telegramUpdateRequest(2001, { text: "review the pull request", chatId: 2001456 }),
+      "telegram",
+      { agentIdentity: { name: "support" }, state, waitUntil: task => waitUntilTasks.push(task) },
+    )
+    expect(response.status).toBe(200)
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 10_000 })
+
+    if (scenario === "cutoff") {
+      stop = firstHandler.resume({ agentIdentity: { name: "support" }, recoverInterruptedBefore: processStartedAt, state, webhookState: state })
+      await new Promise(resolveWait => setTimeout(resolveWait, 250))
+      expect(prompts).toHaveLength(1)
+      await stop()
+    }
+    const drain = drainInlineChatInvocations({ timeoutMs: 0 })
+    if (scenario === "slow persistence") {
+      let settled = false
+      void drain.then(() => { settled = true })
+      await Promise.allSettled(waitUntilTasks)
+      await new Promise(resolveWait => setTimeout(resolveWait, 50))
+      expect(delayedWrite).toBe(true)
+      expect(settled).toBe(false)
+      persistenceGate.resolve()
+    }
+    await expect(drain).resolves.toEqual({ active: 1, interrupted: 1, unsettled: 0 })
+    await Promise.allSettled(waitUntilTasks)
+    const interrupted = await state.get<Record<string, { transcriptUserKey?: string | null }>>("chat:support:telegram:vitehub:interrupted-chat")
+    expect(Object.values(interrupted ?? {}).map(record => record.transcriptUserKey)).toEqual(["telegram:123"])
+    if (scenario === "stale recovery") {
+      const stale = Object.entries(interrupted ?? {}).map(([id, record]) => [id, { ...record, recoveryToken: "dead", startedAt: new Date(0).toISOString() }])
+      await state.set("chat:support:telegram:vitehub:interrupted-chat", Object.fromEntries(stale))
+    }
+    const restartNotice = scenario === "citation notice" ? "Restarted. [source link unavailable]" : "The server restarted while I was working on this. I'll retry it automatically."
+    expect([...firstAdapter.postMessage.mock.calls, ...firstAdapter.editMessage.mock.calls].flat()).toContainEqual(expect.stringContaining(restartNotice))
+
+    if (scenario === "slow recovery fallback") {
+      const key = "chat:support:telegram:vitehub:interrupted-chat"
+      const saved = Object.entries(interrupted ?? {}).map(([id, record]) => [id, { ...record, recoveryNoticeId: "sent" }])
+      await state.set(key, Object.fromEntries(saved))
+      const boot = () => createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
+        agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now() + 1, state, webhookState: state,
+      })
+      let dispatchedAt = 0
+      const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(async () => {
+        dispatchedAt = Date.now()
+      })
+      pauseFallback = true
+      stop = boot()
+      let stopSecond: typeof stop | undefined
+      try {
+        await fallbackStarted.promise
+        const claims = await state.get<Record<string, Record<string, unknown>>>(key)
+        const startedAt = new Date(Date.now() - 29_000).toISOString()
+        await state.set(key, Object.fromEntries(Object.entries(claims ?? {}).map(([id, record]) => [id, { ...record, startedAt }])))
+        stopSecond = boot()
+        await vi.waitFor(async () => expect(await state.get(key)).toBeNull(), { timeout: 5_000 })
+        expect(dispatch).toHaveBeenCalledTimes(1)
+        expect(dispatchedAt).toBeGreaterThanOrEqual(Date.parse(startedAt) + 30_000)
+        const resumed = deferred<void>()
+        observeMutation = () => resumed.resolve()
+        releaseFallback.resolve()
+        await resumed.promise
+        expect(dispatch).toHaveBeenCalledTimes(1)
+      }
+      finally {
+        releaseFallback.resolve()
+        await stopSecond?.()
+        dispatch.mockRestore()
+      }
+      return
+    }
+
+    if (scenario === "concurrent recovery" || scenario === "expired recovery lease" || scenario === "claim lease loss" || scenario === "cleanup lease loss" || scenario === "replacement recovery owner" || scenario === "index contention") {
+      const indexKey = setSpy.mock.calls.flatMap(([, mutations]) => mutations).find(mutation => mutation.key.endsWith("vitehub:interrupted-chat"))!.key
+      const originalRecord = await state.get(indexKey)
+      expireMutation = scenario === "claim lease loss" || scenario === "cleanup lease loss"
+      const replayGate = deferred<void>()
+      const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(() => replayGate.promise)
+      const initialize = vi.spyOn(Chat.prototype, "initialize")
+      const acquire = state.acquireLock.bind(state)
+      let replacement: unknown
+      const acquireSpy = vi.spyOn(state, "acquireLock").mockImplementation(async (key, ttl) => {
+        if (scenario === "index contention" && key === `${indexKey}:lock`) return null
+        const lock = await acquire(key, ttl)
+        if (lock && scenario === "replacement recovery owner" && key === `${indexKey}:lock` && dispatch.mock.calls.length) {
+          const current = await state.get<Record<string, Record<string, unknown>>>(indexKey)
+          replacement = Object.fromEntries(Object.entries(current ?? {}).map(([id, record]) => [id, { ...record, recoveryToken: "replacement" }]))
+          await state.set(indexKey, replacement)
+        }
+        return lock
+      })
+      const stops: (() => Promise<void>)[] = []
+      try {
+        for (let index = 0; index < (scenario === "concurrent recovery" ? 2 : 1); index++) {
+          stops.push(createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
+            agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now(), state, webhookState: state,
+          }))
+        }
+        await vi.waitFor(() => expect(initialize).toHaveBeenCalledTimes(stops.length))
+        if (scenario !== "index contention" && scenario !== "claim lease loss") await vi.waitFor(() => expect(dispatch).toHaveBeenCalled())
+        await new Promise(resolveWait => setTimeout(resolveWait, 250))
+        expect(dispatch).toHaveBeenCalledTimes(scenario === "index contention" || scenario === "claim lease loss" ? 0 : 1)
+        if (scenario === "expired recovery lease") {
+          const records = await state.get<Record<string, { runId: string }>>(indexKey)
+          for (const record of Object.values(records ?? {})) await state.forceReleaseLock(`${indexKey}:recovery:${record.runId}`)
+          stops.push(createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
+            agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now() + 1, state, webhookState: state,
+          }))
+          await vi.waitFor(() => expect(initialize).toHaveBeenCalledTimes(2))
+          await new Promise(resolveWait => setTimeout(resolveWait, 250))
+          expect(dispatch).toHaveBeenCalledTimes(1)
+        }
+        const beforeCleanup = await state.get(indexKey)
+        const cleanupCommitted = deferred<void>()
+        if (scenario === "replacement recovery owner") observeMutation = () => cleanupCommitted.resolve()
+        replayGate.resolve()
+        if (scenario === "replacement recovery owner") {
+          await cleanupCommitted.promise
+          expect(replacement).toBeDefined()
+          expect(await state.get(indexKey)).toEqual(replacement)
+          return
+        }
+        if (scenario === "claim lease loss" || scenario === "cleanup lease loss") {
+          await vi.waitFor(() => expect(consoleError.mock.calls.some(call => call.some(value => value instanceof Error && value.message.includes("Lost the interrupted chat index lock")))).toBe(true))
+          expect(await state.get(indexKey)).toEqual(scenario === "claim lease loss" ? originalRecord : beforeCleanup)
+          return
+        }
+        if (scenario === "index contention") {
+          await vi.waitFor(() => expect(consoleError.mock.calls.some(call => call.some(value => value instanceof Error && value.message.includes("interrupted chat index lock")))).toBe(true), { timeout: 8_000 })
+          expect(await state.get(indexKey)).toEqual(originalRecord)
+        }
+        else {
+          await vi.waitFor(async () => expect(await state.get(indexKey)).toBeNull())
+          return
+        }
+      }
+      finally {
+        replayGate.resolve()
+        await Promise.all(stops.map(stop => stop()))
+        acquireSpy.mockRestore()
+        initialize.mockRestore()
+        dispatch.mockRestore()
+      }
+    }
+    if (scenario === "initialize failure" || scenario === "retry failure") {
+      const failure = new Error("temporary recovery failure")
+      const method = scenario === "initialize failure" ? "initialize" : "processMessage"
+      const failing = vi.spyOn(Chat.prototype, method).mockRejectedValueOnce(failure)
+      stop = createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
+        agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now(), state, webhookState: state,
+      })
+      await vi.waitFor(() => expect(consoleError.mock.calls.some(call => call.includes(failure))).toBe(true))
+      await stop()
+      failing.mockRestore()
+      expect(prompts).toHaveLength(1)
+    }
+    const secondAdapter = createTestChatAdapter({ deferMessageProcessing: true })
+    stop = createChannelWebhookRouteHandler(createAgent(secondAdapter) as never).resume({
+      agentIdentity: { name: "support" },
+      recoverInterruptedBefore: Date.now(),
+      state,
+      webhookState: state,
+    })
+
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), { timeout: 10_000 })
+    expect(prompts[1]).toContain("[Retry after interruption]")
+    expect(prompts[1]).toContain("review the pull request")
+    const noticeCalls = [...secondAdapter.postMessage.mock.calls, ...secondAdapter.editMessage.mock.calls].flat()
+    if (scenario === "retry failure") expect(noticeCalls).not.toContainEqual(expect.stringContaining(restartNotice))
+    else expect(noticeCalls).toContainEqual(expect.stringContaining(restartNotice))
+    if (scenario === "second restart") {
+      await drainInlineChatInvocations({ timeoutMs: 0 })
+    }
+    await stop()
+    const thirdAdapter = createTestChatAdapter({ deferMessageProcessing: true })
+    stop = createChannelWebhookRouteHandler(createAgent(thirdAdapter) as never).resume({
+      agentIdentity: { name: "support" },
+      recoverInterruptedBefore: Date.now(),
+      state,
+      webhookState: state,
+    })
+    await new Promise(resolveWait => setTimeout(resolveWait, 500))
+    expect(prompts).toHaveLength(2)
+    if (scenario === "second restart") {
+      expect([...thirdAdapter.postMessage.mock.calls, ...thirdAdapter.editMessage.mock.calls].flat()).toContainEqual(expect.stringContaining("The server restarted twice"))
     }
   }, 30_000)
 
@@ -12442,7 +12220,7 @@ describe("server helpers", () => {
   })
 
   it("processes retained serial messages in queue order after an earlier failure", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const state = await createChannelState()
     const extendLock = vi.spyOn(state, "extendLock")
     const adapter = createTestChatAdapter()
@@ -12489,48 +12267,46 @@ describe("server helpers", () => {
       })
     }
 
-    try {
-      vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
-      await state.connect()
-      const firstResponse = handler(await serialRequest(91_010, "A"), "telegram", {
-        agentName: "support",
-      })
-      await firstStartedPromise
-      await expect(handler(await serialRequest(91_011, "B"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      const ignoredRequest = (updateId: number) =>
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body: JSON.stringify({ update_id: updateId }),
-          headers: { "content-type": "application/json" },
-          method: "POST",
-        })
-      await expect(handler(ignoredRequest(92_010), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      await expect(handler(ignoredRequest(92_014), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      const queuedDeliveries = await handler.deliveries(await serialRequest(91_011, "B"), "telegram", { agentName: "support" })
-      expect(queuedDeliveries.find((delivery) => delivery.sourceId === "92011")?.status).toBe("accepted")
-      expect(queuedDeliveries.find((delivery) => delivery.sourceId === "92010")?.status).not.toBe("completed")
-      expect(queuedDeliveries.find((delivery) => delivery.sourceId === "92014")).toMatchObject({ events: expect.arrayContaining([expect.objectContaining({ reason: "unhandled", type: "rejected" })]), status: "rejected" })
-      await vi.advanceTimersByTimeAsync(31_000)
-      expect(extendLock).toHaveBeenCalled()
-      await expect(handler(await serialRequest(91_012, "C"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      await expect(handler(await serialRequest(91_013, "D"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      expect(order).toEqual(["A"])
-
+    onTestFinished(() => {
       releaseFirst()
-      await expect(firstResponse).resolves.toMatchObject({ status: 200 })
-      expect(order).toEqual(["A", "B", "C", "D"])
-      expect(run).toHaveBeenCalledTimes(4)
-      expect(histories).toEqual([["A"], ["A", "B"], ["B", "C"], ["C", "D"]])
-      const deliveries = await handler.deliveries(await serialRequest(91_013, "D"), "telegram", {
-        agentName: "support",
-      })
-      expect(deliveries).toHaveLength(5)
-      expect(deliveries.map((delivery) => delivery.sourceId).sort()).toEqual(["92010", "92011", "92012", "92013", "92014"])
-      expect(deliveries.every((delivery) => delivery.status === "completed" || delivery.status === "failed" || (delivery.sourceId === "92014" && delivery.status === "rejected"))).toBe(true)
-    } finally {
-      releaseFirst()
-      consoleError.mockRestore()
       vi.useRealTimers()
-    }
+    })
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+    await state.connect()
+    const firstResponse = handler(await serialRequest(91_010, "A"), "telegram", {
+      agentName: "support",
+    })
+    await firstStartedPromise
+    await expect(handler(await serialRequest(91_011, "B"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    const ignoredRequest = (updateId: number) =>
+      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        body: JSON.stringify({ update_id: updateId }),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      })
+    await expect(handler(ignoredRequest(92_010), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler(ignoredRequest(92_014), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    const queuedDeliveries = await handler.deliveries(await serialRequest(91_011, "B"), "telegram", { agentName: "support" })
+    expect(queuedDeliveries.find((delivery) => delivery.sourceId === "92011")?.status).toBe("accepted")
+    expect(queuedDeliveries.find((delivery) => delivery.sourceId === "92010")?.status).not.toBe("completed")
+    expect(queuedDeliveries.find((delivery) => delivery.sourceId === "92014")).toMatchObject({ events: expect.arrayContaining([expect.objectContaining({ reason: "unhandled", type: "rejected" })]), status: "rejected" })
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(extendLock).toHaveBeenCalled()
+    await expect(handler(await serialRequest(91_012, "C"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler(await serialRequest(91_013, "D"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    expect(order).toEqual(["A"])
+
+    releaseFirst()
+    await expect(firstResponse).resolves.toMatchObject({ status: 200 })
+    expect(order).toEqual(["A", "B", "C", "D"])
+    expect(run).toHaveBeenCalledTimes(4)
+    expect(histories).toEqual([["A"], ["A", "B"], ["B", "C"], ["C", "D"]])
+    const deliveries = await handler.deliveries(await serialRequest(91_013, "D"), "telegram", {
+      agentName: "support",
+    })
+    expect(deliveries).toHaveLength(5)
+    expect(deliveries.map((delivery) => delivery.sourceId).sort()).toEqual(["92010", "92011", "92012", "92013", "92014"])
+    expect(deliveries.every((delivery) => delivery.status === "completed" || delivery.status === "failed" || (delivery.sourceId === "92014" && delivery.status === "rejected"))).toBe(true)
   })
 
   it("delivers serial messages when raw payload fingerprinting is unsupported", async () => {
@@ -12594,21 +12370,18 @@ describe("server helpers", () => {
         method: "POST",
       })
 
-    try {
-      await state.connect()
-      const firstResponse = handler(request(91_015, 456, "A"), "telegram", {
-        agentName: "support",
-      })
-      await firstStartedPromise
-      await expect(handler(request(91_016, 789, "B"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      releaseFirst()
-      await expect(firstResponse).resolves.toMatchObject({ status: 200 })
+    onTestFinished(() => releaseFirst())
+    await state.connect()
+    const firstResponse = handler(request(91_015, 456, "A"), "telegram", {
+      agentName: "support",
+    })
+    await firstStartedPromise
+    await expect(handler(request(91_016, 789, "B"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    releaseFirst()
+    await expect(firstResponse).resolves.toMatchObject({ status: 200 })
 
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", { markdown: "ok" })
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:789", { markdown: "ok" })
-    } finally {
-      releaseFirst()
-    }
+    expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", { markdown: "ok" })
+    expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:789", { markdown: "ok" })
   })
 
   it.each(["none", "filter", "access"] as const)("keeps queue concurrency coalesced with rejected earlier message=%s", async (rejection) => {
@@ -12636,29 +12409,26 @@ describe("server helpers", () => {
       }) as never,
     )
 
-    try {
-      await state.connect()
-      const firstResponse = handler(chatWebhookRequest(91_020, 456, "A"), "telegram", {
-        agentName: "support",
-      })
-      await firstStartedPromise
-      await expect(handler(chatWebhookRequest(91_021, 456, "B"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      await expect(handler(chatWebhookRequest(91_022, 456, "C"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    onTestFinished(() => releaseFirst())
+    await state.connect()
+    const firstResponse = handler(chatWebhookRequest(91_020, 456, "A"), "telegram", {
+      agentName: "support",
+    })
+    await firstStartedPromise
+    await expect(handler(chatWebhookRequest(91_021, 456, "B"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    await expect(handler(chatWebhookRequest(91_022, 456, "C"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
 
-      releaseFirst()
-      await expect(firstResponse).resolves.toMatchObject({ status: 200 })
-      await vi.waitFor(() => expect(order).toEqual(["A", "C"]))
-      expect(run).toHaveBeenCalledTimes(2)
-      expect(filter.mock.calls.map(([input]) => input.message.parts.find(part => part.type === "text")?.text)).toEqual(rejection === "access" ? ["A", "C"] : ["A", "B", "C"])
-      const deliveries = await readAgentChannelDeliveries(state)
-      const queuedDelivery = await resumeAgentChannelDeliveryMessage(state, "telegram", "telegram:456", "91021")
-      expect(deliveries.find(delivery => delivery.id === queuedDelivery?.delivery.id)?.status).toBe(rejectEarlier ? "rejected" : "completed")
-      expect(run.mock.calls[1]?.[0].messages).toEqual((rejectEarlier ? ["C"] : ["B", "C"]).map(text => expect.objectContaining({
-        parts: expect.arrayContaining([expect.objectContaining({ type: "text", text })]),
-      })))
-    } finally {
-      releaseFirst()
-    }
+    releaseFirst()
+    await expect(firstResponse).resolves.toMatchObject({ status: 200 })
+    await vi.waitFor(() => expect(order).toEqual(["A", "C"]))
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(filter.mock.calls.map(([input]) => input.message.parts.find(part => part.type === "text")?.text)).toEqual(rejection === "access" ? ["A", "C"] : ["A", "B", "C"])
+    const deliveries = await readAgentChannelDeliveries(state)
+    const queuedDelivery = await resumeAgentChannelDeliveryMessage(state, "telegram", "telegram:456", "91021")
+    expect(deliveries.find(delivery => delivery.id === queuedDelivery?.delivery.id)?.status).toBe(rejectEarlier ? "rejected" : "completed")
+    expect(run.mock.calls[1]?.[0].messages).toEqual((rejectEarlier ? ["C"] : ["B", "C"]).map(text => expect.objectContaining({
+      parts: expect.arrayContaining([expect.objectContaining({ type: "text", text })]),
+    })))
   })
 
   it.each([false, true])("settles every coalesced direct-message receipt with failure=%s", async (failInvocation) => {
@@ -12674,31 +12444,28 @@ describe("server helpers", () => {
         driver: { run },
       }) as never,
     )
-    try {
-      await state.connect()
-      const lock = await state.acquireLock("telegram:456", 60_000)
-      if (!lock) throw new Error("Expected the test lock to be acquired.")
-      for (const [id, text] of [[91_040, "A"], [91_041, "B"]] as const) {
-        await expect(handler(chatWebhookRequest(id, 456, text), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
-      }
-      expect(run).not.toHaveBeenCalled()
-      await state.releaseLock(lock)
-      const drained = handler(chatWebhookRequest(91_042, 456, "C"), "telegram", { agentName: "support" })
-      if (failInvocation) await expect(drained).rejects.toThrow("coalesced invocation failed")
-      else await expect(drained).resolves.toMatchObject({ status: 200 })
-      expect(run).toHaveBeenCalledTimes(2)
-      expect(run).toHaveBeenCalledWith(expect.objectContaining({
-        messages: ["A", "B"].map(text => expect.objectContaining({
-          parts: expect.arrayContaining([expect.objectContaining({ type: "text", text })]),
-        })),
-      }))
-      const deliveries = await readAgentChannelDeliveries(state)
-      for (const messageId of ["91040", "91041"]) {
-        const delivery = await resumeAgentChannelDeliveryMessage(state, "telegram", "telegram:456", messageId)
-        expect(deliveries.find(item => item.id === delivery?.delivery.id)?.status).toBe(failInvocation ? "failed" : "completed")
-      }
-    } finally {
-      await state.disconnect()
+    onTestFinished(() => state.disconnect())
+    await state.connect()
+    const lock = await state.acquireLock("telegram:456", 60_000)
+    if (!lock) throw new Error("Expected the test lock to be acquired.")
+    for (const [id, text] of [[91_040, "A"], [91_041, "B"]] as const) {
+      await expect(handler(chatWebhookRequest(id, 456, text), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
+    }
+    expect(run).not.toHaveBeenCalled()
+    await state.releaseLock(lock)
+    const drained = handler(chatWebhookRequest(91_042, 456, "C"), "telegram", { agentName: "support" })
+    if (failInvocation) await expect(drained).rejects.toThrow("coalesced invocation failed")
+    else await expect(drained).resolves.toMatchObject({ status: 200 })
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({
+      messages: ["A", "B"].map(text => expect.objectContaining({
+        parts: expect.arrayContaining([expect.objectContaining({ type: "text", text })]),
+      })),
+    }))
+    const deliveries = await readAgentChannelDeliveries(state)
+    for (const messageId of ["91040", "91041"]) {
+      const delivery = await resumeAgentChannelDeliveryMessage(state, "telegram", "telegram:456", messageId)
+      expect(deliveries.find(item => item.id === delivery?.delivery.id)?.status).toBe(failInvocation ? "failed" : "completed")
     }
   })
 
@@ -13125,42 +12892,37 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      await state.connect()
-      const response = await handler(chatWebhookRequest(91_100), "telegram", {
-        agentIdentity: { name: "calories" },
-        cloudflare: { env: {} },
-        waitUntil: (task) => waitUntilTasks.push(task),
-      })
-      expect(response.status).toBe(200)
-      expect(adapter.postMessage).not.toHaveBeenCalled()
-      expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91100" })
-      release()
-      await Promise.all(waitUntilTasks)
-      await vi.waitFor(() => {
-        expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
-          markdown: "Durable reply",
-        })
-      })
-      await expect(
-        handler.deliveries(chatWebhookRequest(91_100), "telegram", {
-          agentIdentity: { name: "calories" },
-        }),
-      ).resolves.toEqual([
-        expect.objectContaining({
-          events: expect.arrayContaining([
-            expect.objectContaining({ type: "queued" }),
-            expect.objectContaining({ type: "outbound.completed" }),
-            expect.objectContaining({ type: "failed" }),
-          ]),
-          status: "failed",
-        }),
-      ])
-      expect(observedTimeout).toBeUndefined()
-    } finally {
+    onTestFinished(() => {
       release()
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    const response = await handler(chatWebhookRequest(91_100), "telegram", caloriesRuntime({}, { waitUntil: (task) => waitUntilTasks.push(task) }))
+    expect(response.status).toBe(200)
+    expect(adapter.postMessage).not.toHaveBeenCalled()
+    expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91100" })
+    release()
+    await Promise.all(waitUntilTasks)
+    await vi.waitFor(() => {
+      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
+        markdown: "Durable reply",
+      })
+    })
+    await expect(
+      handler.deliveries(chatWebhookRequest(91_100), "telegram", {
+        agentIdentity: { name: "calories" },
+      }),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        events: expect.arrayContaining([
+          expect.objectContaining({ type: "queued" }),
+          expect.objectContaining({ type: "outbound.completed" }),
+          expect.objectContaining({ type: "failed" }),
+        ]),
+        status: "failed",
+      }),
+    ])
+    expect(observedTimeout).toBeUndefined()
   })
 
   it.each([false, true])("posts the final text from a durable Agent Workflow with a loading message, automatic post fails: %s", { timeout: 60_000 }, async (automaticPostFails) => {
@@ -13178,25 +12940,18 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      await state.connect()
-      const response = await handler(chatWebhookRequest(91_219), "telegram", {
-        agentIdentity: { name: "calories" },
-        cloudflare: { env: {} },
-        waitUntil: (task) => waitUntilTasks.push(task),
-      })
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    const response = await handler(chatWebhookRequest(91_219), "telegram", caloriesRuntime({}, { waitUntil: (task) => waitUntilTasks.push(task) }))
 
-      expect(response.status).toBe(200)
-      await Promise.all(waitUntilTasks)
-      await vi.waitFor(() => {
-        expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "Durable follow-up" })
-      })
-      expect(adapter.postMessage).toHaveBeenCalledTimes(automaticPostFails ? 3 : 2)
-      if (automaticPostFails) expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", { markdown: "Durable answer" })
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", { markdown: "Durable answer" })
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(response.status).toBe(200)
+    await Promise.all(waitUntilTasks)
+    await vi.waitFor(() => {
+      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "Durable follow-up" })
+    })
+    expect(adapter.postMessage).toHaveBeenCalledTimes(automaticPostFails ? 3 : 2)
+    if (automaticPostFails) expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", { markdown: "Durable answer" })
+    expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", { markdown: "Durable answer" })
   })
 
   it("detaches an accepted steered Workflow when queued evidence cannot be journaled", async () => {
@@ -13234,27 +12989,17 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      const response = await handler(chatWebhookRequest(91_129), "telegram", {
-        agentIdentity: { name: "calories" },
-        cloudflare: {
-          env: {
-            [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-          },
-        },
-      })
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    const response = await handler(chatWebhookRequest(91_129), "telegram", caloriesRuntime(caloriesEnv(createBatch)))
 
-      expect(response.status).toBe(200)
-      expect(createBatch).toHaveBeenCalledOnce()
-      expect(queuedJournalFailures).toBe(1)
-      expect(adapter.postMessage).not.toHaveBeenCalled()
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      expect(await state.acquireLock(ownershipKey!, 1_000)).toBeNull()
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(response.status).toBe(200)
+    expect(createBatch).toHaveBeenCalledOnce()
+    expect(queuedJournalFailures).toBe(1)
+    expect(adapter.postMessage).not.toHaveBeenCalled()
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    expect(await state.acquireLock(ownershipKey!, 1_000)).toBeNull()
   })
 
   it("detaches persisted steer input when startup ownership is lost", async () => {
@@ -13284,33 +13029,29 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      vi.useFakeTimers()
-      const response = handler(chatWebhookRequest(91_167), "telegram", {
-        agentIdentity: { name: "calories" },
-        cloudflare: { env: { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } } },
-      })
-      await workflowStarted
-      await vi.advanceTimersByTimeAsync(150_000)
-      acceptWorkflow()
-      await expect(response).resolves.toMatchObject({ status: 200 })
-
-      expect(createBatch).toHaveBeenCalledOnce()
-      expect(extendLock).toHaveBeenCalled()
-      expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "Workflow failed.")
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
-      const deliveries = await handler.deliveries(chatWebhookRequest(91_167), "telegram", { agentIdentity: { name: "calories" } })
-      const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91167"]')))
-      expect(delivery?.events.some((event) => event.type === "queued")).toBe(true)
-      expect(delivery?.events.some((event) => event.type === "failed")).toBe(false)
-    } finally {
+    onTestFinished(() => {
       acceptWorkflow()
       vi.useRealTimers()
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    vi.useFakeTimers()
+    const response = handler(chatWebhookRequest(91_167), "telegram", caloriesRuntime(caloriesEnv(createBatch)))
+    await workflowStarted
+    await vi.advanceTimersByTimeAsync(150_000)
+    acceptWorkflow()
+    await expect(response).resolves.toMatchObject({ status: 200 })
+
+    expect(createBatch).toHaveBeenCalledOnce()
+    expect(extendLock).toHaveBeenCalled()
+    expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "Workflow failed.")
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
+    const deliveries = await handler.deliveries(chatWebhookRequest(91_167), "telegram", { agentIdentity: { name: "calories" } })
+    const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91167"]')))
+    expect(delivery?.events.some((event) => event.type === "queued")).toBe(true)
+    expect(delivery?.events.some((event) => event.type === "failed")).toBe(false)
   })
 
   it.each([
@@ -13371,41 +13112,37 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      vi.useFakeTimers()
-      const response = handler(chatWebhookRequest(91_168), "telegram", {
-        agentIdentity: { name: "calories" },
-        cloudflare: { env: { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } } },
-      })
-      await vi.waitFor(() => expect(createBatch).toHaveBeenCalledOnce())
-      await vi.advanceTimersByTimeAsync(150_000)
-      rejectWorkflow()
-      await expect(response).resolves.toMatchObject({ status: 200 })
-
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      await state.forceReleaseLock(ownershipKey!)
-      await vi.advanceTimersByTimeAsync(persistentStateFailure ? 300_500 : 500)
-
-      if (persistentStateFailure) {
-        const replacementAttempts = vi.mocked(state.queueReplaceHead).mock.calls.length
-        await vi.advanceTimersByTimeAsync(1_000)
-        expect(vi.mocked(state.queueReplaceHead)).toHaveBeenCalledTimes(replacementAttempts)
-      } else {
-        await vi.waitFor(() => expect(interruptRecoveryReplacement).toBe(false))
-        expect(interruptRecoveryPeek).toBe(false)
-        expect(ownerVerificationAttempts).toBe(5)
-        expect(createBatch).toHaveBeenCalledTimes(2)
-        expect(recoveryWorkflowClaimIds).toHaveLength(1)
-      }
-      expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "Workflow failed.")
-      expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
-    } finally {
+    onTestFinished(() => {
       rejectWorkflow()
       vi.useRealTimers()
       resetWorkflowRuntime()
+    })
+    await state.connect()
+    vi.useFakeTimers()
+    const response = handler(chatWebhookRequest(91_168), "telegram", caloriesRuntime(caloriesEnv(createBatch)))
+    await vi.waitFor(() => expect(createBatch).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(150_000)
+    rejectWorkflow()
+    await expect(response).resolves.toMatchObject({ status: 200 })
+
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    await state.forceReleaseLock(ownershipKey!)
+    await vi.advanceTimersByTimeAsync(persistentStateFailure ? 300_500 : 500)
+
+    if (persistentStateFailure) {
+      const replacementAttempts = vi.mocked(state.queueReplaceHead).mock.calls.length
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(vi.mocked(state.queueReplaceHead)).toHaveBeenCalledTimes(replacementAttempts)
+    } else {
+      await vi.waitFor(() => expect(interruptRecoveryReplacement).toBe(false))
+      expect(interruptRecoveryPeek).toBe(false)
+      expect(ownerVerificationAttempts).toBe(5)
+      expect(createBatch).toHaveBeenCalledTimes(2)
+      expect(recoveryWorkflowClaimIds).toHaveLength(1)
     }
+    expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "Workflow failed.")
+    expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
   })
 
   it("keeps overlapping steer input accepted when queued evidence cannot be journaled", async () => {
@@ -13445,62 +13182,46 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
-    const cloudflareEnv = {
-      [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-    }
+    const cloudflareEnv = caloriesEnv(createBatch)
     setActiveCloudflareEnv(cloudflareEnv)
-    const runtime = {
-      agentIdentity: { name: "calories" },
-      cloudflare: { env: cloudflareEnv },
-    }
+    const runtime = caloriesRuntime(cloudflareEnv)
     const request = (messageId: number, origin: string) =>
       new Request(`${origin}/_vitehub/agents/support/webhooks/channel?message=${messageId}`, chatWebhookRequest(messageId))
 
-    try {
-      await state.connect()
-      await expect(handler(request(91_154, "https://first.example"), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
-      await expect(handler(request(91_155, "https://second.example"), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
-
-      expect(queuedJournalWrites).toBe(2)
-      expect(workflowPayloads).toHaveLength(1)
-      expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "Workflow failed.")
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "accepted-before-overlap-journal-failure",
-            name: "calories",
-            payload: workflowPayloads[0],
-            driver: "cloudflare",
-          },
-          sideEffect,
-        ),
-      ).resolves.toBe("completed")
-      expect(workflowPayloads).toHaveLength(2)
-      expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91155"])
-      expect(workflowPayloads[1]?.requestUrl).toBe("https://second.example/_vitehub/agents/support/webhooks/channel?message=91155")
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "overlap-after-journal-failure",
-            name: "calories",
-            payload: workflowPayloads[1],
-            driver: "cloudflare",
-          },
-          sideEffect,
-        ),
-      ).resolves.toBe("completed")
-      expect(sideEffect).toHaveBeenCalledTimes(2)
-      const deliveries = await handler.deliveries(request(91_154, "https://first.example"), "telegram", runtime)
-      const overlapping = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91155"]')))
-      expect(overlapping?.events.some((event) => event.type === "failed")).toBe(false)
-      expect(overlapping?.status).toBe("completed")
-    } finally {
+    onTestFinished(() => {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    await expect(handler(request(91_154, "https://first.example"), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
+    await expect(handler(request(91_155, "https://second.example"), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
+
+    expect(queuedJournalWrites).toBe(2)
+    expect(workflowPayloads).toHaveLength(1)
+    expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "Workflow failed.")
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("accepted-before-overlap-journal-failure", workflowPayloads[0]),
+        sideEffect,
+      ),
+    ).resolves.toBe("completed")
+    expect(workflowPayloads).toHaveLength(2)
+    expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91155"])
+    expect(workflowPayloads[1]?.requestUrl).toBe("https://second.example/_vitehub/agents/support/webhooks/channel?message=91155")
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("overlap-after-journal-failure", workflowPayloads[1]),
+        sideEffect,
+      ),
+    ).resolves.toBe("completed")
+    expect(sideEffect).toHaveBeenCalledTimes(2)
+    const deliveries = await handler.deliveries(request(91_154, "https://first.example"), "telegram", runtime)
+    const overlapping = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91155"]')))
+    expect(overlapping?.events.some((event) => event.type === "failed")).toBe(false)
+    expect(overlapping?.status).toBe("completed")
   })
 
   it("releases steer ownership when pending Workflow input cannot be persisted", async () => {
@@ -13516,28 +13237,18 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(createSteerAgent(adapter, state) as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      await expect(
-        handler(chatWebhookRequest(91_128), "telegram", {
-          agentIdentity: { name: "calories" },
-          cloudflare: {
-            env: {
-              [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-            },
-          },
-        }),
-      ).rejects.toThrow("pending ownership changed")
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    await expect(
+      handler(chatWebhookRequest(91_128), "telegram", caloriesRuntime(caloriesEnv(createBatch))),
+    ).rejects.toThrow("pending ownership changed")
 
-      expect(createBatch).not.toHaveBeenCalled()
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      const reacquired = await state.acquireLock(ownershipKey!, 1_000)
-      expect(reacquired).not.toBeNull()
-      if (reacquired) await state.releaseLock(reacquired)
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(createBatch).not.toHaveBeenCalled()
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    const reacquired = await state.acquireLock(ownershipKey!, 1_000)
+    expect(reacquired).not.toBeNull()
+    if (reacquired) await state.releaseLock(reacquired)
   })
 
   it("serializes steered manual delivery across durable Agent Workflows", async () => {
@@ -13564,42 +13275,37 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      await state.connect()
-      const runtime = {
-        agentIdentity: { name: "calories" },
-        cloudflare: { env: {} },
-        waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task),
-      }
-      await handler(chatWebhookRequest(91_120), "telegram", runtime)
-      await vi.waitFor(() => expect(inputs).toHaveLength(1))
-      await handler(chatWebhookRequest(91_121), "telegram", runtime)
-      await handler(chatWebhookRequest(91_125), "telegram", runtime)
-      await new Promise((resolve) => setTimeout(resolve, 25))
-      expect(inputs).toHaveLength(1)
-
-      pending = undefined
-      releasePending()
-      await vi.waitFor(() => expect(inputs).toHaveLength(2))
-      expect(inputs[1]?.messages?.map((message) => message.id)).toEqual(["91121", "91125"])
-
-      pending = new Promise<void>((resolve) => {
-        releasePending = resolve
-      })
-      await handler(chatWebhookRequest(91_122), "telegram", runtime)
-      await vi.waitFor(() => expect(inputs).toHaveLength(3))
-      await handler(chatWebhookRequest(91_123), "telegram", runtime)
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      await state.forceReleaseLock(ownershipKey!)
-      await handler(chatWebhookRequest(91_124), "telegram", runtime)
-      await vi.waitFor(() => expect(inputs).toHaveLength(4))
-      expect(inputs[3]?.messages?.map((message) => message.id)).toEqual(["91122", "91123", "91124"])
-    } finally {
+    onTestFinished(() => {
       pending = undefined
       releasePending()
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    const runtime = caloriesRuntime({}, { waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task) })
+    await handler(chatWebhookRequest(91_120), "telegram", runtime)
+    await vi.waitFor(() => expect(inputs).toHaveLength(1))
+    await handler(chatWebhookRequest(91_121), "telegram", runtime)
+    await handler(chatWebhookRequest(91_125), "telegram", runtime)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(inputs).toHaveLength(1)
+
+    pending = undefined
+    releasePending()
+    await vi.waitFor(() => expect(inputs).toHaveLength(2))
+    expect(inputs[1]?.messages?.map((message) => message.id)).toEqual(["91121", "91125"])
+
+    pending = new Promise<void>((resolve) => {
+      releasePending = resolve
+    })
+    await handler(chatWebhookRequest(91_122), "telegram", runtime)
+    await vi.waitFor(() => expect(inputs).toHaveLength(3))
+    await handler(chatWebhookRequest(91_123), "telegram", runtime)
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    await state.forceReleaseLock(ownershipKey!)
+    await handler(chatWebhookRequest(91_124), "telegram", runtime)
+    await vi.waitFor(() => expect(inputs).toHaveLength(4))
+    expect(inputs[3]?.messages?.map((message) => message.id)).toEqual(["91122", "91123", "91124"])
   }, 10_000)
 
   it("hands a debounced burst to the durable Agent Workflow and queues a later burst behind it", async () => {
@@ -13643,42 +13349,37 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      await state.connect()
-      const runtime = {
-        agentIdentity: { name: "calories" },
-        cloudflare: { env: {} },
-        waitUntil: () => undefined,
-      }
-      await Promise.all([
-        handler(chatWebhookRequest(91_140), "telegram", runtime),
-        handler(chatWebhookRequest(91_141), "telegram", runtime),
-      ])
-      await vi.waitFor(() => expect(inputs).toHaveLength(1))
-      expect(inputs[0]?.messages?.map((message) => message.id).sort()).toEqual(["91140", "91141"])
-
-      await Promise.all([
-        handler(chatWebhookRequest(91_142), "telegram", runtime),
-        handler(chatWebhookRequest(91_143), "telegram", runtime),
-      ])
-      await vi.waitFor(() => expect(queues.at(-1)).toMatch(/:durable-steer:.*:queue$/))
-      expect(inputs).toHaveLength(1)
-
-      pending = undefined
-      releasePending()
-      await vi.waitFor(() => expect(inputs).toHaveLength(2), { timeout: 5_000 })
-      expect(inputs[1]?.messages?.map((message) => message.id).sort()).toEqual(["91142", "91143"])
-      await vi.waitFor(async () => {
-        const deliveries = await handler.deliveries(chatWebhookRequest(91_143), "telegram", runtime)
-        expect(deliveries).toHaveLength(4)
-        expect(deliveries.every(delivery => delivery.invocationId && ["completed", "failed"].includes(delivery.status))).toBe(true)
-        expect(new Set(deliveries.map(delivery => delivery.invocationId)).size).toBe(2)
-      })
-    } finally {
+    onTestFinished(() => {
       pending = undefined
       releasePending()
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    const runtime = caloriesRuntime({}, { waitUntil: () => undefined })
+    await Promise.all([
+      handler(chatWebhookRequest(91_140), "telegram", runtime),
+      handler(chatWebhookRequest(91_141), "telegram", runtime),
+    ])
+    await vi.waitFor(() => expect(inputs).toHaveLength(1))
+    expect(inputs[0]?.messages?.map((message) => message.id).sort()).toEqual(["91140", "91141"])
+
+    await Promise.all([
+      handler(chatWebhookRequest(91_142), "telegram", runtime),
+      handler(chatWebhookRequest(91_143), "telegram", runtime),
+    ])
+    await vi.waitFor(() => expect(queues.at(-1)).toMatch(/:durable-steer:.*:queue$/))
+    expect(inputs).toHaveLength(1)
+
+    pending = undefined
+    releasePending()
+    await vi.waitFor(() => expect(inputs).toHaveLength(2), { timeout: 5_000 })
+    expect(inputs[1]?.messages?.map((message) => message.id).sort()).toEqual(["91142", "91143"])
+    await vi.waitFor(async () => {
+      const deliveries = await handler.deliveries(chatWebhookRequest(91_143), "telegram", runtime)
+      expect(deliveries).toHaveLength(4)
+      expect(deliveries.every(delivery => delivery.invocationId && ["completed", "failed"].includes(delivery.status))).toBe(true)
+      expect(new Set(deliveries.map(delivery => delivery.invocationId)).size).toBe(2)
+    })
   }, 10_000)
 
   it("preserves shared history and distinct id-less messages while deduplicating a replayed durable steer delivery", async () => {
@@ -13733,31 +13434,26 @@ describe("server helpers", () => {
       return webhook
     }
 
-    try {
-      await state.connect()
-      const runtime = {
-        agentIdentity: { name: "calories" },
-        cloudflare: { env: {} },
-        waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task),
-      }
-      await handler(request(91_160, "blocking", "blocking"), "telegram", runtime)
-      await vi.waitFor(() => expect(inputs).toHaveLength(1))
-      await handler(request(91_161, "different", "different"), "telegram", runtime)
-      await handler(request(91_162, "identical-a", "identical"), "telegram", runtime)
-      await handler(request(91_163, "identical-b", "identical"), "telegram", runtime)
-      await handler(request(91_163, "identical-b", "identical"), "telegram", runtime)
-
-      release()
-      await vi.waitFor(() => expect(inputs).toHaveLength(2), { timeout: 5_000 })
-      expect(inputs[1]?.texts).toEqual(["shared history", "different", "identical", "identical"])
-      expect(new Set(inputs[1]?.ids ?? [])).toHaveLength(4)
-      expect(inputs[1]?.ids.at(0)).toBe("ui-0")
-      expect(inputs[1]?.ids.slice(1)).toEqual(hookHistoryIds.slice(1, 4).map(ids => ids.at(-1)))
-      expect(hookHistoryIds[4]?.at(-1)).toBe(hookHistoryIds[3]?.at(-1))
-    } finally {
+    onTestFinished(() => {
       release()
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    const runtime = caloriesRuntime({}, { waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task) })
+    await handler(request(91_160, "blocking", "blocking"), "telegram", runtime)
+    await vi.waitFor(() => expect(inputs).toHaveLength(1))
+    await handler(request(91_161, "different", "different"), "telegram", runtime)
+    await handler(request(91_162, "identical-a", "identical"), "telegram", runtime)
+    await handler(request(91_163, "identical-b", "identical"), "telegram", runtime)
+    await handler(request(91_163, "identical-b", "identical"), "telegram", runtime)
+
+    release()
+    await vi.waitFor(() => expect(inputs).toHaveLength(2), { timeout: 5_000 })
+    expect(inputs[1]?.texts).toEqual(["shared history", "different", "identical", "identical"])
+    expect(new Set(inputs[1]?.ids ?? [])).toHaveLength(4)
+    expect(inputs[1]?.ids.at(0)).toBe("ui-0")
+    expect(inputs[1]?.ids.slice(1)).toEqual(hookHistoryIds.slice(1, 4).map(ids => ids.at(-1)))
+    expect(hookHistoryIds[4]?.at(-1)).toBe(hookHistoryIds[3]?.at(-1))
   }, 10_000)
 
   it("restores the queued portable Capability mask from persistent State", async () => {
@@ -13788,32 +13484,31 @@ describe("server helpers", () => {
     setAgentWorkflowCapabilityLoaders({ blob: () => blobPrimitive })
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      await state.connect()
-      const runtime = {
-        agentIdentity: { name: "calories" },
-        capabilities: { blob: false },
-        cloudflare: { env: {} },
-        waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task),
-      }
-      await handler(chatWebhookRequest(91_126), "telegram", runtime)
-      await vi.waitFor(() => expect(inputs).toHaveLength(1))
-      await handler(chatWebhookRequest(91_127), "telegram", {
-        agentIdentity: runtime.agentIdentity,
-        capabilities: { blob: blobPrimitive },
-        cloudflare: runtime.cloudflare,
-        waitUntil: runtime.waitUntil,
-      })
-
-      release()
-      await vi.waitFor(() => expect(inputs).toHaveLength(2), { timeout: 5_000 })
-      expect(inputs[1]).toEqual(["91127"])
-      expect(blobList).toHaveBeenCalledOnce()
-    } finally {
+    onTestFinished(() => {
       release()
       setAgentWorkflowCapabilityLoaders({})
       resetWorkflowRuntime()
+    })
+    await state.connect()
+    const runtime = {
+      agentIdentity: { name: "calories" },
+      capabilities: { blob: false },
+      cloudflare: { env: {} },
+      waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task),
     }
+    await handler(chatWebhookRequest(91_126), "telegram", runtime)
+    await vi.waitFor(() => expect(inputs).toHaveLength(1))
+    await handler(chatWebhookRequest(91_127), "telegram", {
+      agentIdentity: runtime.agentIdentity,
+      capabilities: { blob: blobPrimitive },
+      cloudflare: runtime.cloudflare,
+      waitUntil: runtime.waitUntil,
+    })
+
+    release()
+    await vi.waitFor(() => expect(inputs).toHaveLength(2), { timeout: 5_000 })
+    expect(inputs[1]).toEqual(["91127"])
+    expect(blobList).toHaveBeenCalledOnce()
   }, 10_000)
 
   it("keeps different resolved invokers in the durable steer queue", async () => {
@@ -13840,40 +13535,30 @@ describe("server helpers", () => {
       return webhook
     }
 
-    try {
-      await state.connect()
-      const runtime = {
-        agentIdentity: { name: "calories" },
-        cloudflare: {
-          env: {
-            [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-          },
-        },
-      }
-      await handler(request(91_130, "alpha"), "telegram", runtime)
-      await handler(request(91_131, "beta"), "telegram", runtime)
-      await handler(request(91_132, "gamma"), "telegram", runtime)
-      await handler(request(91_133, "beta"), "telegram", runtime)
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    const runtime = caloriesRuntime(caloriesEnv(createBatch))
+    await handler(request(91_130, "alpha"), "telegram", runtime)
+    await handler(request(91_131, "beta"), "telegram", runtime)
+    await handler(request(91_132, "gamma"), "telegram", runtime)
+    await handler(request(91_133, "beta"), "telegram", runtime)
 
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      const queue = `${ownershipKey}:queue`
-      expect(await state.queueDepth(queue)).toBe(3)
-      await state.forceReleaseLock(ownershipKey!)
-      await handler(request(91_134, "alpha"), "telegram", runtime)
-      expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91130"])
-      expect(await state.queueDepth(queue)).toBe(4)
-      const first = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
-      const second = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
-      expect(first?.message?.input?.messages?.map((message) => message.id)).toEqual(["91131"])
-      expect(second?.message?.input?.messages?.at(-1)?.id).toBe("91132")
-      const third = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
-      expect(third?.message?.input?.messages?.map((message) => message.id)).toEqual(["91133"])
-      const fourth = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
-      expect(fourth?.message?.input?.messages?.map((message) => message.id)).toEqual(["91134"])
-    } finally {
-      resetWorkflowRuntime()
-    }
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    const queue = `${ownershipKey}:queue`
+    expect(await state.queueDepth(queue)).toBe(3)
+    await state.forceReleaseLock(ownershipKey!)
+    await handler(request(91_134, "alpha"), "telegram", runtime)
+    expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91130"])
+    expect(await state.queueDepth(queue)).toBe(4)
+    const first = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
+    const second = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
+    expect(first?.message?.input?.messages?.map((message) => message.id)).toEqual(["91131"])
+    expect(second?.message?.input?.messages?.at(-1)?.id).toBe("91132")
+    const third = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
+    expect(third?.message?.input?.messages?.map((message) => message.id)).toEqual(["91133"])
+    const fourth = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
+    expect(fourth?.message?.input?.messages?.map((message) => message.id)).toEqual(["91134"])
   })
 
   it("starts the recovered steer head with its request before a reclaiming different invoker", async () => {
@@ -13900,52 +13585,37 @@ describe("server helpers", () => {
       return webhook
     }
 
-    try {
-      await state.connect()
-      const runtime = {
-        agentIdentity: { name: "calories" },
-        cloudflare: {
-          env: {
-            [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-          },
-        },
-      }
-      await handler(request(91_135, "alpha", "https://original.example"), "telegram", runtime)
-      await handler(request(91_137, "alpha", "https://recovered.example"), "telegram", runtime)
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    const runtime = caloriesRuntime(caloriesEnv(createBatch))
+    await handler(request(91_135, "alpha", "https://original.example"), "telegram", runtime)
+    await handler(request(91_137, "alpha", "https://recovered.example"), "telegram", runtime)
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
 
-      await state.forceReleaseLock(ownershipKey!)
-      await handler(request(91_136, "beta", "https://reclaimer.example"), "telegram", runtime)
+    await state.forceReleaseLock(ownershipKey!)
+    await handler(request(91_136, "beta", "https://reclaimer.example"), "telegram", runtime)
 
-      expect(workflowPayloads).toHaveLength(2)
-      expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91135", "91137"])
-      expect(workflowPayloads[1]?.requestUrl).toBe("https://recovered.example/api/agent/calories/channels/telegram")
-      expect(resolveInputAgentInvoker(workflowPayloads[1]?.input?.context)).toMatchObject({ id: "alpha" })
-      const queued = (await state.dequeue(`${ownershipKey}:queue`)) as { message?: { input?: AgentRunInput } } | null
-      expect(queued?.message?.input?.messages?.map((message) => message.id)).toEqual(["91136"])
-      expect(resolveInputAgentInvoker(queued?.message?.input?.context)).toMatchObject({ id: "beta" })
+    expect(workflowPayloads).toHaveLength(2)
+    expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91135", "91137"])
+    expect(workflowPayloads[1]?.requestUrl).toBe("https://recovered.example/api/agent/calories/channels/telegram")
+    expect(resolveInputAgentInvoker(workflowPayloads[1]?.input?.context)).toMatchObject({ id: "alpha" })
+    const queued = (await state.dequeue(`${ownershipKey}:queue`)) as { message?: { input?: AgentRunInput } } | null
+    expect(queued?.message?.input?.messages?.map((message) => message.id)).toEqual(["91136"])
+    expect(resolveInputAgentInvoker(queued?.message?.input?.context)).toMatchObject({ id: "beta" })
 
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "recovered-alpha",
-            name: "calories",
-            payload: workflowPayloads[1],
-            driver: "cloudflare",
-          },
-          async () => "completed",
-        ),
-      ).resolves.toBe("completed")
-      const deliveries = await handler.deliveries(request(91_135, "alpha", "https://original.example"), "telegram", runtime)
-      for (const messageId of ["91135", "91137"]) {
-        const recovered = deliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(`,"telegram:456","telegram:${messageId}"]`)))
-        expect(recovered?.events.filter((event) => event.type === "invocation.completed")).toHaveLength(1)
-        expect(recovered?.events.filter((event) => event.type === "completed")).toHaveLength(1)
-      }
-    } finally {
-      resetWorkflowRuntime()
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("recovered-alpha", workflowPayloads[1]),
+        async () => "completed",
+      ),
+    ).resolves.toBe("completed")
+    const deliveries = await handler.deliveries(request(91_135, "alpha", "https://original.example"), "telegram", runtime)
+    for (const messageId of ["91135", "91137"]) {
+      const recovered = deliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(`,"telegram:456","telegram:${messageId}"]`)))
+      expect(recovered?.events.filter((event) => event.type === "invocation.completed")).toHaveLength(1)
+      expect(recovered?.events.filter((event) => event.type === "completed")).toHaveLength(1)
     }
   })
 
@@ -13967,66 +13637,60 @@ describe("server helpers", () => {
     })
     const agent = createSteerAgent(adapter, state)
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const env = { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
+    const env = caloriesEnv(createBatch)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      const runtime = { agentIdentity: { name: "calories" }, cloudflare: { env } }
-      await handler(chatWebhookRequest(91_165), "telegram", runtime)
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      if (!ownershipKey) throw new Error("Expected durable steer ownership lock")
-      await state.forceReleaseLock(ownershipKey)
-      setActiveCloudflareEnv(env)
-
-      const staleWorkflow = {
-        id: "expired-steer-start-retry",
-        name: "calories",
-        payload: workflowPayloads[0],
-        driver: "cloudflare" as const,
-      }
-      const sideEffect = vi.fn(async () => "completed")
-      await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).rejects.toThrow("Workflow driver failed during create.")
-      expect(sideEffect).not.toHaveBeenCalled()
-      expect(await state.queueDepth(`${ownershipKey}:queue`)).toBe(0)
-      expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
-      expect(
-        replaceQueueHead.mock.calls.some(([queue, , replacement]) => queue === `${ownershipKey}:queue:pending` && replacement.length === 1),
-      ).toBe(true)
-
-      const recoveredAttempt = expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect))
-      if (persistentOutage) {
-        await recoveredAttempt.rejects.toThrow("Workflow driver failed during create.")
-      } else {
-        await recoveredAttempt.resolves.toBeUndefined()
-      }
-      expect(sideEffect).not.toHaveBeenCalled()
-      expect(createBatch).toHaveBeenCalledTimes(5)
-      const handedOffDeliveries = await handler.deliveries(chatWebhookRequest(91_165), "telegram", runtime)
-      const handedOffDelivery = handedOffDeliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91165"]')))
-      expect(handedOffDelivery?.events).not.toEqual(expect.arrayContaining([expect.objectContaining({ type: "completed" })]))
-
-      if (persistentOutage) {
-        expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
-        await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).resolves.toBeUndefined()
-        expect(createBatch).toHaveBeenCalledTimes(6)
-      }
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          { id: "recovered-steer", name: "calories", payload: workflowPayloads.at(-1), driver: "cloudflare" },
-          sideEffect,
-        ),
-      ).resolves.toBe("completed")
-      expect(sideEffect).toHaveBeenCalledTimes(1)
-      expect(await state.queueDepth(`${ownershipKey}:queue`)).toBe(0)
-      expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(0)
-    } finally {
+    onTestFinished(() => {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
+    })
+    await state.connect()
+    const runtime = caloriesRuntime(env)
+    await handler(chatWebhookRequest(91_165), "telegram", runtime)
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    if (!ownershipKey) throw new Error("Expected durable steer ownership lock")
+    await state.forceReleaseLock(ownershipKey)
+    setActiveCloudflareEnv(env)
+
+    const staleWorkflow = caloriesTurn("expired-steer-start-retry", workflowPayloads[0])
+    const sideEffect = vi.fn(async () => "completed")
+    await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).rejects.toThrow("Workflow driver failed during create.")
+    expect(sideEffect).not.toHaveBeenCalled()
+    expect(await state.queueDepth(`${ownershipKey}:queue`)).toBe(0)
+    expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
+    expect(
+      replaceQueueHead.mock.calls.some(([queue, , replacement]) => queue === `${ownershipKey}:queue:pending` && replacement.length === 1),
+    ).toBe(true)
+
+    const recoveredAttempt = expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect))
+    if (persistentOutage) {
+      await recoveredAttempt.rejects.toThrow("Workflow driver failed during create.")
+    } else {
+      await recoveredAttempt.resolves.toBeUndefined()
     }
+    expect(sideEffect).not.toHaveBeenCalled()
+    expect(createBatch).toHaveBeenCalledTimes(5)
+    const handedOffDeliveries = await handler.deliveries(chatWebhookRequest(91_165), "telegram", runtime)
+    const handedOffDelivery = handedOffDeliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91165"]')))
+    expect(handedOffDelivery?.events).not.toEqual(expect.arrayContaining([expect.objectContaining({ type: "completed" })]))
+
+    if (persistentOutage) {
+      expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
+      await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).resolves.toBeUndefined()
+      expect(createBatch).toHaveBeenCalledTimes(6)
+    }
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("recovered-steer", workflowPayloads.at(-1)),
+        sideEffect,
+      ),
+    ).resolves.toBe("completed")
+    expect(sideEffect).toHaveBeenCalledTimes(1)
+    expect(await state.queueDepth(`${ownershipKey}:queue`)).toBe(0)
+    expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(0)
   })
 
   it("retains recovered steer ownership when only its handoff lease is lost after accepted startup", async () => {
@@ -14040,47 +13704,46 @@ describe("server helpers", () => {
     })
     const agent = createSteerAgent(adapter, state)
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const env = { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
+    const env = caloriesEnv(createBatch)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      const runtime = { agentIdentity: { name: "calories" }, cloudflare: { env } }
-      await handler(chatWebhookRequest(91_166), "telegram", runtime)
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      await state.forceReleaseLock(ownershipKey!)
-      const originalExtendLock = state.extendLock.bind(state)
-      let loseRecoveryHandoff = true
-      const extendLock = vi.spyOn(state, "extendLock").mockImplementation(async (lock, ttlMs) => {
-        if (loseRecoveryHandoff && lock.threadId.endsWith(":handoff")) {
-          loseRecoveryHandoff = false
-          return false
-        }
-        return await originalExtendLock(lock, ttlMs)
-      })
-      setActiveCloudflareEnv(env)
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          { id: "expired-steer-handoff-loss", name: "calories", payload: workflowPayloads[0], driver: "cloudflare" },
-          vi.fn(async () => "must not run"),
-        ),
-      ).resolves.toBeUndefined()
-      expect(loseRecoveryHandoff).toBe(false)
-      expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
-      await handler(chatWebhookRequest(91_167), "telegram", runtime)
-      expect(createBatch).toHaveBeenCalledTimes(2)
-      expect(await state.queueDepth(`${ownershipKey}:queue`)).toBe(1)
-      const reacquired = await state.acquireLock(ownershipKey!, 1_000)
-      expect(reacquired).toBeNull()
-      if (reacquired) await state.releaseLock(reacquired)
-      extendLock.mockRestore()
-    } finally {
+    onTestFinished(() => {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    const runtime = caloriesRuntime(env)
+    await handler(chatWebhookRequest(91_166), "telegram", runtime)
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    await state.forceReleaseLock(ownershipKey!)
+    const originalExtendLock = state.extendLock.bind(state)
+    let loseRecoveryHandoff = true
+    const extendLock = vi.spyOn(state, "extendLock").mockImplementation(async (lock, ttlMs) => {
+      if (loseRecoveryHandoff && lock.threadId.endsWith(":handoff")) {
+        loseRecoveryHandoff = false
+        return false
+      }
+      return await originalExtendLock(lock, ttlMs)
+    })
+    setActiveCloudflareEnv(env)
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("expired-steer-handoff-loss", workflowPayloads[0]),
+        vi.fn(async () => "must not run"),
+      ),
+    ).resolves.toBeUndefined()
+    expect(loseRecoveryHandoff).toBe(false)
+    expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
+    await handler(chatWebhookRequest(91_167), "telegram", runtime)
+    expect(createBatch).toHaveBeenCalledTimes(2)
+    expect(await state.queueDepth(`${ownershipKey}:queue`)).toBe(1)
+    const reacquired = await state.acquireLock(ownershipKey!, 1_000)
+    expect(reacquired).toBeNull()
+    if (reacquired) await state.releaseLock(reacquired)
+    extendLock.mockRestore()
   })
 
   it.each(["completed", "failed"] as const)("retries a restored primary %s journal before settling ownership", { timeout: 30_000 }, async (settlementStatus) => {
@@ -14102,99 +13765,77 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      const runtime = {
-        agentIdentity: { name: "calories" },
-        cloudflare: {
-          env: {
-            [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-          },
-        },
-      }
-      setActiveCloudflareEnv(runtime.cloudflare.env)
-      await handler(chatWebhookRequest(91_150), "telegram", runtime)
-      await handler(chatWebhookRequest(91_151), "telegram", runtime)
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      await state.forceReleaseLock(ownershipKey!)
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "stale-before-restore",
-            name: "calories",
-            payload: workflowPayloads[0],
-            driver: "cloudflare",
-          },
-          async () => "stale",
-        ),
-      ).resolves.toBeUndefined()
-      await vi.waitFor(() => expect(createBatch).toHaveBeenCalledTimes(2), { timeout: 10_000 })
-      expect(workflowIds[1]).not.toBe(workflowIds[0])
-      const recoveredRunId = workflowPayloads[1]?.run?.runId
-      expect(recoveredRunId).toEqual(expect.stringMatching(/,"telegram:456","telegram:91151"\]$/))
-      expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91150", "91151"])
-      const recoveredRunIds: Array<string | undefined> = []
-      const executionError = new Error("restored primary failed")
-      const originalAppendToList = state.appendToList.bind(state)
-      let rejectPrimaryTerminal = true
-      const appendToList = vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
-        const event = value as { runId?: string; type?: string }
-        if (rejectPrimaryTerminal && key.startsWith("deliveries:") && key.endsWith(":events") && event.type === settlementStatus && event.runId === recoveredRunId) {
-          rejectPrimaryTerminal = false
-          throw new Error("primary terminal journal unavailable")
-        }
-        return await originalAppendToList(key, value, options)
-      })
-      const execution = runAgentWorkflowDefinition(
-        agent as never,
-        {
-          id: "restored-primary",
-          name: "calories",
-          payload: workflowPayloads[1],
-          driver: "cloudflare",
-        },
-        async (_agent, context) => {
-          recoveredRunIds.push(context.run?.runId)
-          if (settlementStatus === "failed") throw executionError
-          return "completed"
-        },
-      )
-      await expect(execution).rejects.toThrow("primary terminal journal unavailable")
-      expect(rejectPrimaryTerminal).toBe(false)
-      expect(recoveredRunIds).toEqual([recoveredRunId])
-      const pending = (await state.queuePeek(`${ownershipKey}:queue:pending`)) as { message?: { settlementStatus?: string } } | null
-      expect(pending?.message?.settlementStatus).toBe(settlementStatus)
-      appendToList.mockRestore()
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "restored-primary-retry",
-            name: "calories",
-            payload: workflowPayloads[1],
-            driver: "cloudflare",
-          },
-          async () => {
-            recoveredRunIds.push("unexpected retry")
-            return "completed"
-          },
-        ),
-      ).resolves.toBeUndefined()
-      expect(recoveredRunIds).toEqual([recoveredRunId])
-
-      const deliveries = await handler.deliveries(chatWebhookRequest(91_151), "telegram", runtime)
-      for (const messageId of ["91150", "91151"]) {
-        const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(`,"telegram:456","telegram:${messageId}"]`)))
-        expect(delivery?.events.filter((event) => event.type === `invocation.${settlementStatus}`)).toHaveLength(1)
-        expect(delivery?.events.filter((event) => event.type === settlementStatus)).toHaveLength(1)
-      }
-    } finally {
+    onTestFinished(() => {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
+    })
+    await state.connect()
+    const env = caloriesEnv(createBatch)
+    const runtime = caloriesRuntime(env)
+    setActiveCloudflareEnv(env)
+    await handler(chatWebhookRequest(91_150), "telegram", runtime)
+    await handler(chatWebhookRequest(91_151), "telegram", runtime)
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    await state.forceReleaseLock(ownershipKey!)
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("stale-before-restore", workflowPayloads[0]),
+        async () => "stale",
+      ),
+    ).resolves.toBeUndefined()
+    await vi.waitFor(() => expect(createBatch).toHaveBeenCalledTimes(2), { timeout: 10_000 })
+    expect(workflowIds[1]).not.toBe(workflowIds[0])
+    const recoveredRunId = workflowPayloads[1]?.run?.runId
+    expect(recoveredRunId).toEqual(expect.stringMatching(/,"telegram:456","telegram:91151"\]$/))
+    expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91150", "91151"])
+    const recoveredRunIds: Array<string | undefined> = []
+    const executionError = new Error("restored primary failed")
+    const originalAppendToList = state.appendToList.bind(state)
+    let rejectPrimaryTerminal = true
+    const appendToList = vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
+      const event = value as { runId?: string; type?: string }
+      if (rejectPrimaryTerminal && key.startsWith("deliveries:") && key.endsWith(":events") && event.type === settlementStatus && event.runId === recoveredRunId) {
+        rejectPrimaryTerminal = false
+        throw new Error("primary terminal journal unavailable")
+      }
+      return await originalAppendToList(key, value, options)
+    })
+    const execution = runAgentWorkflowDefinition(
+      agent as never,
+      caloriesTurn("restored-primary", workflowPayloads[1]),
+      async (_agent, context) => {
+        recoveredRunIds.push(context.run?.runId)
+        if (settlementStatus === "failed") throw executionError
+        return "completed"
+      },
+    )
+    await expect(execution).rejects.toThrow("primary terminal journal unavailable")
+    expect(rejectPrimaryTerminal).toBe(false)
+    expect(recoveredRunIds).toEqual([recoveredRunId])
+    const pending = (await state.queuePeek(`${ownershipKey}:queue:pending`)) as { message?: { settlementStatus?: string } } | null
+    expect(pending?.message?.settlementStatus).toBe(settlementStatus)
+    appendToList.mockRestore()
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("restored-primary-retry", workflowPayloads[1]),
+        async () => {
+          recoveredRunIds.push("unexpected retry")
+          return "completed"
+        },
+      ),
+    ).resolves.toBeUndefined()
+    expect(recoveredRunIds).toEqual([recoveredRunId])
+
+    const deliveries = await handler.deliveries(chatWebhookRequest(91_151), "telegram", runtime)
+    for (const messageId of ["91150", "91151"]) {
+      const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(`,"telegram:456","telegram:${messageId}"]`)))
+      expect(delivery?.events.filter((event) => event.type === `invocation.${settlementStatus}`)).toHaveLength(1)
+      expect(delivery?.events.filter((event) => event.type === settlementStatus)).toHaveLength(1)
     }
   })
 
@@ -14217,81 +13858,68 @@ describe("server helpers", () => {
       return "completed"
     })
 
-    try {
-      await state.connect()
-      const env = {
-        [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-      }
-      const runtime = {
-        agentIdentity: { name: "calories" },
-        cloudflare: { env },
-      }
-      setActiveCloudflareEnv(env)
-      await handler(chatWebhookRequest(91_152), "telegram", runtime)
-      const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
-        | {
-            steer?: { pendingQueue: string; queue: string }
-          }
-        | undefined
-      expect(binding?.steer).toBeDefined()
-      await handler(chatWebhookRequest(91_153), "telegram", runtime)
-      expect(workflowPayloads).toHaveLength(1)
-
-      const originalPeek = state.queuePeek.bind(state)
-      let throwSuccessorRead = true
-      const queuePeek = vi.spyOn(state, "queuePeek").mockImplementation(async (queue) => {
-        if (throwSuccessorRead && queue === binding!.steer!.queue) {
-          throwSuccessorRead = false
-          throw new Error("successor queue unavailable")
-        }
-        return await originalPeek(queue)
-      })
-
-      const execution = runAgentWorkflowDefinition(
-        agent as never,
-        {
-          id: "completed-before-ack-failure",
-          name: "calories",
-          payload: workflowPayloads[0],
-          driver: "cloudflare",
-        },
-        sideEffect,
-      )
-      if (settlementStatus === "failed") await expect(execution).rejects.toThrow(executionError)
-      else await expect(execution).resolves.toBe("completed")
-      expect(sideEffect).toHaveBeenCalledOnce()
-      expect(throwSuccessorRead).toBe(false)
-      expect(workflowPayloads).toHaveLength(2)
-      expect(workflowIds[1]).not.toBe(workflowIds[0])
-      expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91152"])
-
-      const pending = (await state.queuePeek(binding!.steer!.pendingQueue)) as { message?: { settlementStatus?: string } } | null
-      expect(pending?.message?.settlementStatus).toBe(settlementStatus)
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "settlement-only-replay",
-            name: "calories",
-            payload: workflowPayloads[1],
-            driver: "cloudflare",
-          },
-          sideEffect,
-        ),
-      ).resolves.toBeUndefined()
-      expect(sideEffect).toHaveBeenCalledOnce()
-      expect(workflowPayloads[2]?.input?.messages?.map((message) => message.id)).toEqual(["91153"])
-
-      const deliveries = await handler.deliveries(chatWebhookRequest(91_152), "telegram", runtime)
-      const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91152"]')))
-      expect(delivery?.events.filter((event) => event.type === `invocation.${settlementStatus}`)).toHaveLength(1)
-      expect(delivery?.events.filter((event) => event.type === settlementStatus)).toHaveLength(1)
-      queuePeek.mockRestore()
-    } finally {
+    onTestFinished(() => {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
+    })
+    await state.connect()
+    const env = caloriesEnv(createBatch)
+    const runtime = {
+      agentIdentity: { name: "calories" },
+      cloudflare: { env },
     }
+    setActiveCloudflareEnv(env)
+    await handler(chatWebhookRequest(91_152), "telegram", runtime)
+    const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
+      | {
+          steer?: { pendingQueue: string; queue: string }
+        }
+      | undefined
+    expect(binding?.steer).toBeDefined()
+    await handler(chatWebhookRequest(91_153), "telegram", runtime)
+    expect(workflowPayloads).toHaveLength(1)
+
+    const originalPeek = state.queuePeek.bind(state)
+    let throwSuccessorRead = true
+    const queuePeek = vi.spyOn(state, "queuePeek").mockImplementation(async (queue) => {
+      if (throwSuccessorRead && queue === binding!.steer!.queue) {
+        throwSuccessorRead = false
+        throw new Error("successor queue unavailable")
+      }
+      return await originalPeek(queue)
+    })
+
+    const execution = runAgentWorkflowDefinition(
+      agent as never,
+      caloriesTurn("completed-before-ack-failure", workflowPayloads[0]),
+      sideEffect,
+    )
+    if (settlementStatus === "failed") await expect(execution).rejects.toThrow(executionError)
+    else await expect(execution).resolves.toBe("completed")
+    expect(sideEffect).toHaveBeenCalledOnce()
+    expect(throwSuccessorRead).toBe(false)
+    expect(workflowPayloads).toHaveLength(2)
+    expect(workflowIds[1]).not.toBe(workflowIds[0])
+    expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91152"])
+
+    const pending = (await state.queuePeek(binding!.steer!.pendingQueue)) as { message?: { settlementStatus?: string } } | null
+    expect(pending?.message?.settlementStatus).toBe(settlementStatus)
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("settlement-only-replay", workflowPayloads[1]),
+        sideEffect,
+      ),
+    ).resolves.toBeUndefined()
+    expect(sideEffect).toHaveBeenCalledOnce()
+    expect(workflowPayloads[2]?.input?.messages?.map((message) => message.id)).toEqual(["91153"])
+
+    const deliveries = await handler.deliveries(chatWebhookRequest(91_152), "telegram", runtime)
+    const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91152"]')))
+    expect(delivery?.events.filter((event) => event.type === `invocation.${settlementStatus}`)).toHaveLength(1)
+    expect(delivery?.events.filter((event) => event.type === settlementStatus)).toHaveLength(1)
+    queuePeek.mockRestore()
   })
 
   it("retains completed steer settlement until owner release succeeds", async () => {
@@ -14308,70 +13936,57 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      const env = {
-        [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-      }
-      const runtime = { agentIdentity: { name: "calories" }, cloudflare: { env } }
-      setActiveCloudflareEnv(env)
-      await handler(chatWebhookRequest(91_156), "telegram", runtime)
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      const originalRelease = state.releaseLock.bind(state)
-      let rejectOwnerRelease = true
-      vi.spyOn(state, "releaseLock").mockImplementation(async (lock) => {
-        if (rejectOwnerRelease && lock.threadId === ownershipKey) {
-          rejectOwnerRelease = false
-          throw new Error("owner release unavailable")
-        }
-        return await originalRelease(lock)
-      })
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "completed-before-owner-release-failure",
-            name: "calories",
-            payload: workflowPayloads[0],
-            driver: "cloudflare",
-          },
-          sideEffect,
-        ),
-      ).resolves.toBe("completed")
-      expect(rejectOwnerRelease).toBe(false)
-      expect(workflowPayloads).toHaveLength(2)
-      const pendingQueue = `${ownershipKey}:queue:pending`
-      const pending = (await state.queuePeek(pendingQueue)) as { message?: { settlementStatus?: string } } | null
-      expect(pending?.message?.settlementStatus).toBe("completed")
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "owner-release-settlement-retry",
-            name: "calories",
-            payload: workflowPayloads[1],
-            driver: "cloudflare",
-          },
-          sideEffect,
-        ),
-      ).resolves.toBeUndefined()
-      expect(sideEffect).toHaveBeenCalledOnce()
-      expect(await state.queuePeek(pendingQueue)).toBeNull()
-      const reacquired = await state.acquireLock(ownershipKey!, 1_000)
-      expect(reacquired).not.toBeNull()
-      if (reacquired) await state.releaseLock(reacquired)
-
-      const deliveries = await handler.deliveries(chatWebhookRequest(91_156), "telegram", runtime)
-      const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91156"]')))
-      expect(delivery?.events.filter((event) => event.type === "invocation.completed")).toHaveLength(1)
-      expect(delivery?.events.filter((event) => event.type === "completed")).toHaveLength(1)
-    } finally {
+    onTestFinished(() => {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    const env = caloriesEnv(createBatch)
+    const runtime = caloriesRuntime(env)
+    setActiveCloudflareEnv(env)
+    await handler(chatWebhookRequest(91_156), "telegram", runtime)
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    const originalRelease = state.releaseLock.bind(state)
+    let rejectOwnerRelease = true
+    vi.spyOn(state, "releaseLock").mockImplementation(async (lock) => {
+      if (rejectOwnerRelease && lock.threadId === ownershipKey) {
+        rejectOwnerRelease = false
+        throw new Error("owner release unavailable")
+      }
+      return await originalRelease(lock)
+    })
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("completed-before-owner-release-failure", workflowPayloads[0]),
+        sideEffect,
+      ),
+    ).resolves.toBe("completed")
+    expect(rejectOwnerRelease).toBe(false)
+    expect(workflowPayloads).toHaveLength(2)
+    const pendingQueue = `${ownershipKey}:queue:pending`
+    const pending = (await state.queuePeek(pendingQueue)) as { message?: { settlementStatus?: string } } | null
+    expect(pending?.message?.settlementStatus).toBe("completed")
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("owner-release-settlement-retry", workflowPayloads[1]),
+        sideEffect,
+      ),
+    ).resolves.toBeUndefined()
+    expect(sideEffect).toHaveBeenCalledOnce()
+    expect(await state.queuePeek(pendingQueue)).toBeNull()
+    const reacquired = await state.acquireLock(ownershipKey!, 1_000)
+    expect(reacquired).not.toBeNull()
+    if (reacquired) await state.releaseLock(reacquired)
+
+    const deliveries = await handler.deliveries(chatWebhookRequest(91_156), "telegram", runtime)
+    const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91156"]')))
+    expect(delivery?.events.filter((event) => event.type === "invocation.completed")).toHaveLength(1)
+    expect(delivery?.events.filter((event) => event.type === "completed")).toHaveLength(1)
   })
 
   it("checkpoints merged steer deliveries before settlement retry", async () => {
@@ -14387,123 +14002,100 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      const env = {
-        [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-      }
-      const runtime = { agentIdentity: { name: "calories" }, cloudflare: { env } }
-      setActiveCloudflareEnv(env)
-      await handler(chatWebhookRequest(91_157), "telegram", runtime)
-      await handler(chatWebhookRequest(91_158), "telegram", runtime)
-      await handler(chatWebhookRequest(91_159), "telegram", runtime)
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "before-merged-settlement",
-            name: "calories",
-            payload: workflowPayloads[0],
-            driver: "cloudflare",
-          },
-          sideEffect,
-        ),
-      ).resolves.toBe("completed")
-      expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91158", "91159"])
-      const binding = workflowPayloads[1]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
-        | {
-            steer?: { deliveryIds?: string[]; pendingQueue: string; queue: string }
-          }
-        | undefined
-      expect(binding?.steer?.deliveryIds).toHaveLength(1)
-
-      await handler(chatWebhookRequest(91_160), "telegram", runtime)
-      const originalAppendToList = state.appendToList.bind(state)
-      let rejectMergedJournal = true
-      const appendToList = vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
-        const event = value as { runId?: string; type?: string }
-        if (
-          rejectMergedJournal &&
-          key.startsWith("deliveries:") &&
-          key.endsWith(":events") &&
-          event.type === "invocation.completed" &&
-          event.runId === undefined
-        ) {
-          rejectMergedJournal = false
-          throw new Error("merged delivery journal unavailable")
-        }
-        return await originalAppendToList(key, value, options)
-      })
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "merged-before-journal-failure",
-            name: "calories",
-            payload: workflowPayloads[1],
-            driver: "cloudflare",
-          },
-          sideEffect,
-        ),
-      ).resolves.toBe("completed")
-      expect(rejectMergedJournal).toBe(false)
-      expect(workflowPayloads[2]?.input?.messages?.map((message) => message.id)).toEqual(["91158", "91159"])
-      const uncheckpointed = (await state.queuePeek(binding!.steer!.pendingQueue)) as { message?: { settledDeliveryIds?: string[] } } | null
-      expect(uncheckpointed?.message?.settledDeliveryIds).toBeUndefined()
-      appendToList.mockRestore()
-
-      const originalPeek = state.queuePeek.bind(state)
-      let rejectSuccessorRead = true
-      const queuePeek = vi.spyOn(state, "queuePeek").mockImplementation(async (queue) => {
-        if (rejectSuccessorRead && queue === binding!.steer!.queue) {
-          rejectSuccessorRead = false
-          throw new Error("successor queue unavailable after merged settlement")
-        }
-        return await originalPeek(queue)
-      })
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "merged-before-successor-read-failure",
-            name: "calories",
-            payload: workflowPayloads[2],
-            driver: "cloudflare",
-          },
-          sideEffect,
-        ),
-      ).resolves.toBeUndefined()
-      expect(rejectSuccessorRead).toBe(false)
-      expect(workflowPayloads[3]?.input?.messages?.map((message) => message.id)).toEqual(["91158", "91159"])
-      const pending = (await state.queuePeek(binding!.steer!.pendingQueue)) as { message?: { settledDeliveryIds?: string[] } } | null
-      expect(pending?.message?.settledDeliveryIds).toEqual(binding!.steer!.deliveryIds)
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "merged-settlement-only-retry",
-            name: "calories",
-            payload: workflowPayloads[3],
-            driver: "cloudflare",
-          },
-          sideEffect,
-        ),
-      ).resolves.toBeUndefined()
-      expect(sideEffect).toHaveBeenCalledTimes(2)
-      expect(workflowPayloads[4]?.input?.messages?.map((message) => message.id)).toEqual(["91160"])
-
-      const deliveries = await handler.deliveries(chatWebhookRequest(91_157), "telegram", runtime)
-      const merged = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91158"]')))
-      expect(merged?.events.filter((event) => event.type === "invocation.completed")).toHaveLength(1)
-      expect(merged?.events.filter((event) => event.type === "completed")).toHaveLength(1)
-      queuePeek.mockRestore()
-    } finally {
+    onTestFinished(() => {
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    const env = caloriesEnv(createBatch)
+    const runtime = caloriesRuntime(env)
+    setActiveCloudflareEnv(env)
+    await handler(chatWebhookRequest(91_157), "telegram", runtime)
+    await handler(chatWebhookRequest(91_158), "telegram", runtime)
+    await handler(chatWebhookRequest(91_159), "telegram", runtime)
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("before-merged-settlement", workflowPayloads[0]),
+        sideEffect,
+      ),
+    ).resolves.toBe("completed")
+    expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91158", "91159"])
+    const binding = workflowPayloads[1]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
+      | {
+          steer?: { deliveryIds?: string[]; pendingQueue: string; queue: string }
+        }
+      | undefined
+    expect(binding?.steer?.deliveryIds).toHaveLength(1)
+
+    await handler(chatWebhookRequest(91_160), "telegram", runtime)
+    const originalAppendToList = state.appendToList.bind(state)
+    let rejectMergedJournal = true
+    const appendToList = vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
+      const event = value as { runId?: string; type?: string }
+      if (
+        rejectMergedJournal &&
+        key.startsWith("deliveries:") &&
+        key.endsWith(":events") &&
+        event.type === "invocation.completed" &&
+        event.runId === undefined
+      ) {
+        rejectMergedJournal = false
+        throw new Error("merged delivery journal unavailable")
+      }
+      return await originalAppendToList(key, value, options)
+    })
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("merged-before-journal-failure", workflowPayloads[1]),
+        sideEffect,
+      ),
+    ).resolves.toBe("completed")
+    expect(rejectMergedJournal).toBe(false)
+    expect(workflowPayloads[2]?.input?.messages?.map((message) => message.id)).toEqual(["91158", "91159"])
+    const uncheckpointed = (await state.queuePeek(binding!.steer!.pendingQueue)) as { message?: { settledDeliveryIds?: string[] } } | null
+    expect(uncheckpointed?.message?.settledDeliveryIds).toBeUndefined()
+    appendToList.mockRestore()
+
+    const originalPeek = state.queuePeek.bind(state)
+    let rejectSuccessorRead = true
+    const queuePeek = vi.spyOn(state, "queuePeek").mockImplementation(async (queue) => {
+      if (rejectSuccessorRead && queue === binding!.steer!.queue) {
+        rejectSuccessorRead = false
+        throw new Error("successor queue unavailable after merged settlement")
+      }
+      return await originalPeek(queue)
+    })
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("merged-before-successor-read-failure", workflowPayloads[2]),
+        sideEffect,
+      ),
+    ).resolves.toBeUndefined()
+    expect(rejectSuccessorRead).toBe(false)
+    expect(workflowPayloads[3]?.input?.messages?.map((message) => message.id)).toEqual(["91158", "91159"])
+    const pending = (await state.queuePeek(binding!.steer!.pendingQueue)) as { message?: { settledDeliveryIds?: string[] } } | null
+    expect(pending?.message?.settledDeliveryIds).toEqual(binding!.steer!.deliveryIds)
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("merged-settlement-only-retry", workflowPayloads[3]),
+        sideEffect,
+      ),
+    ).resolves.toBeUndefined()
+    expect(sideEffect).toHaveBeenCalledTimes(2)
+    expect(workflowPayloads[4]?.input?.messages?.map((message) => message.id)).toEqual(["91160"])
+
+    const deliveries = await handler.deliveries(chatWebhookRequest(91_157), "telegram", runtime)
+    const merged = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91158"]')))
+    expect(merged?.events.filter((event) => event.type === "invocation.completed")).toHaveLength(1)
+    expect(merged?.events.filter((event) => event.type === "completed")).toHaveLength(1)
+    queuePeek.mockRestore()
   })
 
   it.each([
@@ -14567,131 +14159,118 @@ describe("server helpers", () => {
         return webhook
       }
 
-      try {
-        await state.connect()
-        const env = {
-          [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-        }
-        const runtime = {
-          agentIdentity: { name: "calories" },
-          cloudflare: {
-            env,
-          },
-        }
-        const recoveredRuntime = { ...runtime, capabilities: { blob: false } }
-        const reclaimerRuntime = { ...runtime, capabilities: { email: false } }
-        await handler(request(91_146, "alpha", "https://recovered.example"), "telegram", recoveredRuntime)
-        const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-        expect(ownershipKey).toBeDefined()
-        await state.forceReleaseLock(ownershipKey!)
-
-        transcriptIdentity = "account:current"
-        await expect(handler(request(91_147, "beta"), "telegram", reclaimerRuntime)).resolves.toMatchObject({ status: 200 })
-        expect(createBatch.mock.calls.length).toBeGreaterThan(1)
-        const queue = `${ownershipKey}:queue`
-        if (persistentProgressFailure) {
-          expect(await state.queueDepth(queue)).toBe(1)
-          expect(await state.queueDepth(`${queue}:pending`)).toBe(1)
-          const recoveryBinding = workflowPayloads[3]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
-            | { steer?: { lock: { key: string; token: string; threadId: string }; ttlMs: number } }
-            | undefined
-          expect(recoveryBinding?.steer).toBeDefined()
-          const failedPending = (await state.queuePeek(`${queue}:pending`)) as
-            | { message?: { settlementError?: string; settlementStatus?: string } }
-            | null
-          expect(failedPending?.message).toMatchObject({
-            settlementError: expect.stringContaining("Workflow driver failed during create."),
-            settlementStatus: "failed",
-          })
-          const sideEffect = vi.fn(async () => "must not run")
-          setActiveCloudflareEnv(env)
-          await expect(
-            runAgentWorkflowDefinition(
-              agent as never,
-              {
-                id: "failed-steer-settlement-recovery",
-                name: "calories",
-                payload: workflowPayloads[3],
-                driver: "cloudflare",
-              },
-              sideEffect,
-            ),
-          ).resolves.toBeUndefined()
-          expect(sideEffect).not.toHaveBeenCalled()
-        }
-        expect(await state.queueDepth(queue)).toBe(0)
-        expect(await state.queueDepth(`${queue}:pending`)).toBe(0)
-        expect(errorFallbackText).toHaveBeenCalledTimes(2)
-        expect(adapter.postMessage).toHaveBeenCalledTimes(2)
-        const fallbackAdapterContexts = adapterContexts.filter(({ runId }) => runId !== undefined)
-        expect(fallbackAdapterContexts).toHaveLength(2)
-        expect(fallbackAdapterContexts).toEqual(
-          expect.arrayContaining([
-            {
-              capabilities: { blob: false },
-              runId: expect.stringMatching(/,"telegram:456","telegram:91146"\]$/),
-              url: "https://recovered.example/api/agent/calories/channels/telegram",
-            },
-            {
-              capabilities: { email: false },
-              runId: expect.stringMatching(/,"telegram:456","telegram:91147"\]$/),
-              url: "https://reclaimer.example/api/agent/calories/channels/telegram",
-            },
-          ]),
-        )
-        expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", "Could not process message.")
-        expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", "Could not process message.")
-        adapter.fetchMessages.mockResolvedValue({ messages: [] })
-        const conversation = await handler.conversation(request(91_147, "beta"), { channel: "telegram", threadId: "telegram:456" }, reclaimerRuntime)
-        const fallbacks = conversation.messages.filter(message => message.role === "assistant")
-        expect(fallbacks).toHaveLength(2)
-        expect(fallbacks.every(message => message.source === "transcript" && message.text === "Could not process message.")).toBe(true)
-        const chat = adapter._chatInstance()
-        if (!(chat instanceof Chat)) throw new Error("Expected the conversation's Chat client")
-        for (const userKey of ["account:original", "account:current"]) {
-          const entries = await chat.history.user.list({ threadId: "telegram:456", userKey })
-          expect(entries.filter(entry => entry.role === "assistant")).toEqual([
-            expect.objectContaining({ text: "Could not process message." }),
-          ])
-        }
-        expect(channelConversationArchive(conversation).messages.filter(message => message.role === "assistant")).toEqual(fallbacks)
-        expect(remainingFallbackProgressFailures).toBe(0)
-        expect(queueReplaceHead).toHaveBeenCalledWith(
-          expect.any(String),
-          expect.anything(),
-          [
-            expect.objectContaining({
-              message: expect.objectContaining({
-                errorDeliveries: expect.arrayContaining([expect.objectContaining({ fallbackStatus: "reserved" })]),
-              }),
-            }),
-          ],
-          expect.any(Number),
-        )
-        expect(
-          queueReplaceHead.mock.calls.filter(([, current, replacement]) => {
-            const currentEntry = current as {
-              message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
-            } | null
-            const replacementEntries = replacement as Array<{
-              message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
-            }>
-            const currentProgress = currentEntry?.message?.errorDeliveries?.filter((item) => item.fallbackStatus === "reserved").length ?? 0
-            const replacementProgress = replacementEntries[0]?.message?.errorDeliveries?.filter((item) => item.fallbackStatus === "reserved").length ?? 0
-            return replacementProgress > currentProgress
-          }),
-        ).toHaveLength(persistentProgressFailure ? 4 : 3)
-
-        const deliveries = await handler.deliveries(request(91_147, "beta"), "telegram", reclaimerRuntime)
-        for (const messageId of ["91146", "91147"]) {
-          const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(`,"telegram:456","telegram:${messageId}"]`)))
-          expect(delivery).toMatchObject({ status: "failed" })
-          expect(delivery?.events.filter((event) => event.type === "invocation.failed")).toHaveLength(1)
-          expect(delivery?.events.filter((event) => event.type === "failed")).toHaveLength(1)
-        }
-      } finally {
+      onTestFinished(() => {
         setActiveCloudflareEnv(undefined)
         resetWorkflowRuntime()
+      })
+      await state.connect()
+      const env = caloriesEnv(createBatch)
+      const runtime = caloriesRuntime(env)
+      const recoveredRuntime = { ...runtime, capabilities: { blob: false } }
+      const reclaimerRuntime = { ...runtime, capabilities: { email: false } }
+      await handler(request(91_146, "alpha", "https://recovered.example"), "telegram", recoveredRuntime)
+      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+      expect(ownershipKey).toBeDefined()
+      await state.forceReleaseLock(ownershipKey!)
+
+      transcriptIdentity = "account:current"
+      await expect(handler(request(91_147, "beta"), "telegram", reclaimerRuntime)).resolves.toMatchObject({ status: 200 })
+      expect(createBatch.mock.calls.length).toBeGreaterThan(1)
+      const queue = `${ownershipKey}:queue`
+      if (persistentProgressFailure) {
+        expect(await state.queueDepth(queue)).toBe(1)
+        expect(await state.queueDepth(`${queue}:pending`)).toBe(1)
+        const recoveryBinding = workflowPayloads[3]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
+          | { steer?: { lock: { key: string; token: string; threadId: string }; ttlMs: number } }
+          | undefined
+        expect(recoveryBinding?.steer).toBeDefined()
+        const failedPending = (await state.queuePeek(`${queue}:pending`)) as
+          | { message?: { settlementError?: string; settlementStatus?: string } }
+          | null
+        expect(failedPending?.message).toMatchObject({
+          settlementError: expect.stringContaining("Workflow driver failed during create."),
+          settlementStatus: "failed",
+        })
+        const sideEffect = vi.fn(async () => "must not run")
+        setActiveCloudflareEnv(env)
+        await expect(
+          runAgentWorkflowDefinition(
+            agent as never,
+            caloriesTurn("failed-steer-settlement-recovery", workflowPayloads[3]),
+            sideEffect,
+          ),
+        ).resolves.toBeUndefined()
+        expect(sideEffect).not.toHaveBeenCalled()
+      }
+      expect(await state.queueDepth(queue)).toBe(0)
+      expect(await state.queueDepth(`${queue}:pending`)).toBe(0)
+      expect(errorFallbackText).toHaveBeenCalledTimes(2)
+      expect(adapter.postMessage).toHaveBeenCalledTimes(2)
+      const fallbackAdapterContexts = adapterContexts.filter(({ runId }) => runId !== undefined)
+      expect(fallbackAdapterContexts).toHaveLength(2)
+      expect(fallbackAdapterContexts).toEqual(
+        expect.arrayContaining([
+          {
+            capabilities: { blob: false },
+            runId: expect.stringMatching(/,"telegram:456","telegram:91146"\]$/),
+            url: "https://recovered.example/api/agent/calories/channels/telegram",
+          },
+          {
+            capabilities: { email: false },
+            runId: expect.stringMatching(/,"telegram:456","telegram:91147"\]$/),
+            url: "https://reclaimer.example/api/agent/calories/channels/telegram",
+          },
+        ]),
+      )
+      expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", "Could not process message.")
+      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", "Could not process message.")
+      adapter.fetchMessages.mockResolvedValue({ messages: [] })
+      const conversation = await handler.conversation(request(91_147, "beta"), { channel: "telegram", threadId: "telegram:456" }, reclaimerRuntime)
+      const fallbacks = conversation.messages.filter(message => message.role === "assistant")
+      expect(fallbacks).toHaveLength(2)
+      expect(fallbacks.every(message => message.source === "transcript" && message.text === "Could not process message.")).toBe(true)
+      const chat = adapter._chatInstance()
+      if (!(chat instanceof Chat)) throw new Error("Expected the conversation's Chat client")
+      for (const userKey of ["account:original", "account:current"]) {
+        const entries = await chat.history.user.list({ threadId: "telegram:456", userKey })
+        expect(entries.filter(entry => entry.role === "assistant")).toEqual([
+          expect.objectContaining({ text: "Could not process message." }),
+        ])
+      }
+      expect(channelConversationArchive(conversation).messages.filter(message => message.role === "assistant")).toEqual(fallbacks)
+      expect(remainingFallbackProgressFailures).toBe(0)
+      expect(queueReplaceHead).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.anything(),
+        [
+          expect.objectContaining({
+            message: expect.objectContaining({
+              errorDeliveries: expect.arrayContaining([expect.objectContaining({ fallbackStatus: "reserved" })]),
+            }),
+          }),
+        ],
+        expect.any(Number),
+      )
+      expect(
+        queueReplaceHead.mock.calls.filter(([, current, replacement]) => {
+          const currentEntry = current as {
+            message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
+          } | null
+          const replacementEntries = replacement as Array<{
+            message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
+          }>
+          const currentProgress = currentEntry?.message?.errorDeliveries?.filter((item) => item.fallbackStatus === "reserved").length ?? 0
+          const replacementProgress = replacementEntries[0]?.message?.errorDeliveries?.filter((item) => item.fallbackStatus === "reserved").length ?? 0
+          return replacementProgress > currentProgress
+        }),
+      ).toHaveLength(persistentProgressFailure ? 4 : 3)
+
+      const deliveries = await handler.deliveries(request(91_147, "beta"), "telegram", reclaimerRuntime)
+      for (const messageId of ["91146", "91147"]) {
+        const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(`,"telegram:456","telegram:${messageId}"]`)))
+        expect(delivery).toMatchObject({ status: "failed" })
+        expect(delivery?.events.filter((event) => event.type === "invocation.failed")).toHaveLength(1)
+        expect(delivery?.events.filter((event) => event.type === "failed")).toHaveLength(1)
       }
     },
     10_000,
@@ -14724,85 +14303,79 @@ describe("server helpers", () => {
       driver: { run: () => "must not run" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const env = { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
+    const env = caloriesEnv(createBatch)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      const runtime = { agentIdentity: { name: "calories" }, cloudflare: { env } }
-      await expect(handler(chatWebhookRequest(91_164), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
-      expect(remainingPendingAcknowledgementFailures).toBe(1)
-      expect(createBatch).toHaveBeenCalledTimes(3)
-      const binding = workflowPayloads[2]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
-        | {
-            steer?: {
-              lock: { expiresAt: number; threadId: string; token: string }
-              pendingQueue: string
-              queue: string
-              ttlMs: number
-            }
-          }
-        | undefined
-      expect(binding?.steer).toBeDefined()
-      const pending = (await state.queuePeek(binding!.steer!.pendingQueue)) as
-        | { message?: { settlementError?: string; settlementStatus?: string } }
-        | null
-      expect(pending?.message).toMatchObject({
-        settlementError: expect.stringContaining("Workflow driver failed during create."),
-        settlementStatus: "failed",
-      })
-      expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
-      expect(adapter.postMessage).not.toHaveBeenCalled()
-
-      const sideEffect = vi.fn(async () => "must not run")
-      setActiveCloudflareEnv(env)
-      const recovery = {
-        id: "failed-start-settlement-recovery",
-        name: "calories",
-        payload: workflowPayloads[2],
-        driver: "cloudflare" as const,
-      }
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          recovery,
-          sideEffect,
-        ),
-      ).rejects.toThrow("settlement retry could not start")
-
-      expect(sideEffect).not.toHaveBeenCalled()
-      expect(errorFallbackText).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Could not start the queued delivery.")
-      expect(await state.queueDepth(binding!.steer!.queue)).toBe(0)
-      expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
-      expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
-      expect(remainingPendingAcknowledgementFailures).toBe(0)
-      expect(createBatch).toHaveBeenCalledTimes(5)
-
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          recovery,
-          sideEffect,
-        ),
-      ).resolves.toBeUndefined()
-      expect(sideEffect).not.toHaveBeenCalled()
-      expect(errorFallbackText).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
-      expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(0)
-      expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(false)
-      const deliveries = await handler.deliveries(chatWebhookRequest(91_164), "telegram", runtime)
-      const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91164"]')))
-      expect(delivery).toMatchObject({ status: "failed" })
-      expect(delivery?.events.filter((event) => event.type === "invocation.failed")).toHaveLength(1)
-      expect(delivery?.events.filter((event) => event.type === "failed")).toHaveLength(1)
-      queueReplaceHead.mockRestore()
-    } finally {
+    onTestFinished(() => {
       queueReplaceHead.mockRestore()
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    const runtime = caloriesRuntime(env)
+    await expect(handler(chatWebhookRequest(91_164), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
+    expect(remainingPendingAcknowledgementFailures).toBe(1)
+    expect(createBatch).toHaveBeenCalledTimes(3)
+    const binding = workflowPayloads[2]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
+      | {
+          steer?: {
+            lock: { expiresAt: number; threadId: string; token: string }
+            pendingQueue: string
+            queue: string
+            ttlMs: number
+          }
+        }
+      | undefined
+    expect(binding?.steer).toBeDefined()
+    const pending = (await state.queuePeek(binding!.steer!.pendingQueue)) as
+      | { message?: { settlementError?: string; settlementStatus?: string } }
+      | null
+    expect(pending?.message).toMatchObject({
+      settlementError: expect.stringContaining("Workflow driver failed during create."),
+      settlementStatus: "failed",
+    })
+    expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
+    expect(adapter.postMessage).not.toHaveBeenCalled()
+
+    const sideEffect = vi.fn(async () => "must not run")
+    setActiveCloudflareEnv(env)
+    const recovery = caloriesTurn("failed-start-settlement-recovery", workflowPayloads[2])
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        recovery,
+        sideEffect,
+      ),
+    ).rejects.toThrow("settlement retry could not start")
+
+    expect(sideEffect).not.toHaveBeenCalled()
+    expect(errorFallbackText).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Could not start the queued delivery.")
+    expect(await state.queueDepth(binding!.steer!.queue)).toBe(0)
+    expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
+    expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
+    expect(remainingPendingAcknowledgementFailures).toBe(0)
+    expect(createBatch).toHaveBeenCalledTimes(5)
+
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        recovery,
+        sideEffect,
+      ),
+    ).resolves.toBeUndefined()
+    expect(sideEffect).not.toHaveBeenCalled()
+    expect(errorFallbackText).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+    expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(0)
+    expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(false)
+    const deliveries = await handler.deliveries(chatWebhookRequest(91_164), "telegram", runtime)
+    const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91164"]')))
+    expect(delivery).toMatchObject({ status: "failed" })
+    expect(delivery?.events.filter((event) => event.type === "invocation.failed")).toHaveLength(1)
+    expect(delivery?.events.filter((event) => event.type === "failed")).toHaveLength(1)
+    queueReplaceHead.mockRestore()
   })
 
   it.each([
@@ -14996,7 +14569,7 @@ describe("server helpers", () => {
 
   it.each([true, false])("passes the failed Invocation to Chat error replies (consoleLink: %s)", async (consoleLink) => {
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { support: "https://agents.example.test" } })
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter({ deferMessageProcessing: true })
     const messageId = consoleLink ? 7731 : 7732
     const waitUntilTasks: Promise<unknown>[] = []
@@ -15014,32 +14587,27 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body: JSON.stringify({
-            update_id: messageId,
-            message: { chat: { id: 456, type: "private" }, date: 1781092800, from: { first_name: "Maxi", id: 123, username: "maxi" }, message_id: messageId, text: "hello" },
-          }),
-          method: "POST",
+    onTestFinished(() => void vi.unstubAllGlobals())
+    const response = await handler(
+      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        body: JSON.stringify({
+          update_id: messageId,
+          message: { chat: { id: 456, type: "private" }, date: 1781092800, from: { first_name: "Maxi", id: 123, username: "maxi" }, message_id: messageId, text: "hello" },
         }),
-        "telegram",
-        { waitUntil: (task) => waitUntilTasks.push(task) },
-      )
-      expect(response.status).toBe(200)
-      await Promise.all(waitUntilTasks)
+        method: "POST",
+      }),
+      "telegram",
+      { waitUntil: (task) => waitUntilTasks.push(task) },
+    )
+    expect(response.status).toBe(200)
+    await Promise.all(waitUntilTasks)
 
-      expect(errorFallbackText).toHaveBeenCalledOnce()
-      const args = errorFallbackText.mock.calls[0]![0]
-      const id = await agentInvocationId(args.run!.runId, "support")
-      const consoleUrl = hostedConsoleLink("https://agents.example.test", `/agents/support/invocations/${encodeURIComponent(id)}`)
-      expect(args.invocation).toEqual({ consoleUrl, id })
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", consoleLink ? `It failed.\n\nDetails: ${consoleUrl}` : "It failed.")
-    }
-    finally {
-      consoleError.mockRestore()
-      vi.unstubAllGlobals()
-    }
+    expect(errorFallbackText).toHaveBeenCalledOnce()
+    const args = errorFallbackText.mock.calls[0]![0]
+    const id = await agentInvocationId(args.run!.runId, "support")
+    const consoleUrl = hostedConsoleLink("https://agents.example.test", `/agents/support/invocations/${encodeURIComponent(id)}`)
+    expect(args.invocation).toEqual({ consoleUrl, id })
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", consoleLink ? `It failed.\n\nDetails: ${consoleUrl}` : "It failed.")
   })
 
   it("does not settle merged steer deliveries after ownership is reclaimed", async () => {
@@ -15066,39 +14634,29 @@ describe("server helpers", () => {
       return webhook
     }
 
-    try {
-      await state.connect()
-      const runtime = {
-        agentIdentity: { name: "calories" },
-        cloudflare: {
-          env: {
-            [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-          },
-        },
-      }
-      await handler(request(91_138, "alpha"), "telegram", runtime)
-      await handler(request(91_139, "alpha"), "telegram", runtime)
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      await state.forceReleaseLock(ownershipKey!)
-      await handler(request(91_140, "beta"), "telegram", runtime)
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    const runtime = caloriesRuntime(caloriesEnv(createBatch))
+    await handler(request(91_138, "alpha"), "telegram", runtime)
+    await handler(request(91_139, "alpha"), "telegram", runtime)
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    await state.forceReleaseLock(ownershipKey!)
+    await handler(request(91_140, "beta"), "telegram", runtime)
 
-      const binding = workflowPayloads[1]?.input?.context?.[agentChannelDeliveryWorkflowContextKey]
-      const ownership = await resumeAgentChannelDeliveryWorkflowOwnership(agent, { agentIdentity: { name: "calories" } } as never, binding as never)
-      expect(ownership).toBeDefined()
-      await state.forceReleaseLock(ownershipKey!)
-      await handler(request(91_141, "gamma"), "telegram", runtime)
-      await ownership!.settle("failed")
+    const binding = workflowPayloads[1]?.input?.context?.[agentChannelDeliveryWorkflowContextKey]
+    const ownership = await resumeAgentChannelDeliveryWorkflowOwnership(agent, { agentIdentity: { name: "calories" } } as never, binding as never)
+    expect(ownership).toBeDefined()
+    await state.forceReleaseLock(ownershipKey!)
+    await handler(request(91_141, "gamma"), "telegram", runtime)
+    await ownership!.settle("failed")
 
-      const deliveries = await handler.deliveries(request(91_138, "alpha"), "telegram", runtime)
-      for (const messageId of ["91138", "91139"]) {
-        const merged = deliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(`,"telegram:456","telegram:${messageId}"]`)))
-        expect(merged?.events).not.toEqual(
-          expect.arrayContaining([expect.objectContaining({ type: "invocation.failed" }), expect.objectContaining({ type: "failed" })]),
-        )
-      }
-    } finally {
-      resetWorkflowRuntime()
+    const deliveries = await handler.deliveries(request(91_138, "alpha"), "telegram", runtime)
+    for (const messageId of ["91138", "91139"]) {
+      const merged = deliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(`,"telegram:456","telegram:${messageId}"]`)))
+      expect(merged?.events).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ type: "invocation.failed" }), expect.objectContaining({ type: "failed" })]),
+      )
     }
   })
 
@@ -15114,54 +14672,44 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      const runtime = {
-        agentIdentity: { name: "calories" },
-        cloudflare: {
-          env: {
-            [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-          },
-        },
-      }
-      await handler(chatWebhookRequest(91_148), "telegram", runtime)
-      const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
-        | {
-            steer?: {
-              lock: { expiresAt: number; threadId: string; token: string }
-              ttlMs: number
-            }
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    const runtime = caloriesRuntime(caloriesEnv(createBatch))
+    await handler(chatWebhookRequest(91_148), "telegram", runtime)
+    const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
+      | {
+          steer?: {
+            lock: { expiresAt: number; threadId: string; token: string }
+            ttlMs: number
           }
-        | undefined
-      expect(binding?.steer).toBeDefined()
-      binding!.steer!.ttlMs = 5_000
-      binding!.steer!.lock.expiresAt = Date.now() - 1
-      const originalExtendLock = state.extendLock.bind(state)
-      let rejectOwnerHeartbeat = false
-      let ownerHeartbeatRejected = false
-      const extendLock = vi.spyOn(state, "extendLock").mockImplementation(async (lock, ttlMs) => {
-        if (rejectOwnerHeartbeat && !ownerHeartbeatRejected && lock.token === binding!.steer!.lock.token) {
-          ownerHeartbeatRejected = true
-          throw new Error("transient owner heartbeat failure")
         }
-        return await originalExtendLock(lock, ttlMs)
-      })
+      | undefined
+    expect(binding?.steer).toBeDefined()
+    binding!.steer!.ttlMs = 5_000
+    binding!.steer!.lock.expiresAt = Date.now() - 1
+    const originalExtendLock = state.extendLock.bind(state)
+    let rejectOwnerHeartbeat = false
+    let ownerHeartbeatRejected = false
+    const extendLock = vi.spyOn(state, "extendLock").mockImplementation(async (lock, ttlMs) => {
+      if (rejectOwnerHeartbeat && !ownerHeartbeatRejected && lock.token === binding!.steer!.lock.token) {
+        ownerHeartbeatRejected = true
+        throw new Error("transient owner heartbeat failure")
+      }
+      return await originalExtendLock(lock, ttlMs)
+    })
 
-      const ownership = await resumeAgentChannelDeliveryWorkflowOwnership(agent, { agentIdentity: { name: "calories" } } as never, binding as never)
-      expect(ownership).toBeDefined()
-      expect(binding!.steer!.lock.expiresAt).toBeGreaterThan(Date.now())
-      rejectOwnerHeartbeat = true
-      await vi.waitFor(() => expect(ownerHeartbeatRejected).toBe(true), { timeout: 6_000 })
-      expect(ownership!.abortSignal?.aborted).toBe(false)
-      ownerHeartbeatRejected = false
-      await expect(ownership!.verify!()).resolves.toBeUndefined()
-      expect(ownerHeartbeatRejected).toBe(true)
-      expect(ownership!.abortSignal?.aborted).toBe(false)
-      extendLock.mockRestore()
-      await ownership!.settle("failed")
-    } finally {
-      resetWorkflowRuntime()
-    }
+    const ownership = await resumeAgentChannelDeliveryWorkflowOwnership(agent, { agentIdentity: { name: "calories" } } as never, binding as never)
+    expect(ownership).toBeDefined()
+    expect(binding!.steer!.lock.expiresAt).toBeGreaterThan(Date.now())
+    rejectOwnerHeartbeat = true
+    await vi.waitFor(() => expect(ownerHeartbeatRejected).toBe(true), { timeout: 6_000 })
+    expect(ownership!.abortSignal?.aborted).toBe(false)
+    ownerHeartbeatRejected = false
+    await expect(ownership!.verify!()).resolves.toBeUndefined()
+    expect(ownerHeartbeatRejected).toBe(true)
+    expect(ownership!.abortSignal?.aborted).toBe(false)
+    extendLock.mockRestore()
+    await ownership!.settle("failed")
   }, 15_000)
 
   it("rejects request-scoped State before a Workflow custody handoff", async () => {
@@ -15175,17 +14723,14 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      await expect(
-        handler(chatWebhookRequest(91_101), "telegram", {
-          agentIdentity: { name: "calories" },
-          state: () => state,
-        }),
-      ).rejects.toThrow("requires reconstructable State across Agent Workflow custody")
-      expect(run).not.toHaveBeenCalled()
-    } finally {
-      resetWorkflowRuntime()
-    }
+    onTestFinished(() => resetWorkflowRuntime())
+    await expect(
+      handler(chatWebhookRequest(91_101), "telegram", {
+        agentIdentity: { name: "calories" },
+        state: () => state,
+      }),
+    ).rejects.toThrow("requires reconstructable State across Agent Workflow custody")
+    expect(run).not.toHaveBeenCalled()
   })
 
   it("rejects Channel State without reconstructable Workflow custody", async () => {
@@ -15199,17 +14744,14 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      await state.connect()
-      await expect(
-        handler(chatWebhookRequest(91_110), "telegram", {
-          agentIdentity: { name: "calories" },
-        }),
-      ).rejects.toThrow("requires reconstructable State across Agent Workflow custody")
-      expect(run).not.toHaveBeenCalled()
-    } finally {
-      resetWorkflowRuntime()
-    }
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    await expect(
+      handler(chatWebhookRequest(91_110), "telegram", {
+        agentIdentity: { name: "calories" },
+      }),
+    ).rejects.toThrow("requires reconstructable State across Agent Workflow custody")
+    expect(run).not.toHaveBeenCalled()
   })
 
   it("activates Cloudflare Workflow delivery for steered manual discovered Agents", async () => {
@@ -15244,83 +14786,7 @@ describe("server helpers", () => {
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     let replacementHandler: Promise<Response> | undefined
 
-    try {
-      await state.connect()
-      const response = await handler(chatWebhookRequest(91_106), "telegram", {
-        agentIdentity: { name: "calories" },
-        cloudflare: {
-          env: {
-            [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-          },
-        },
-        waitUntil: (task) => waitUntilTasks.push(task),
-      })
-
-      expect(response.status).toBe(200)
-      expect(createBatch).toHaveBeenCalledOnce()
-      expect(workflowPayloads[0]?.input?.timeout).toBeUndefined()
-      expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91106" })
-      expect(run).not.toHaveBeenCalled()
-      await Promise.all(waitUntilTasks)
-      await expect(
-        handler(chatWebhookRequest(91_107), "telegram", {
-          agentIdentity: { name: "calories" },
-          cloudflare: { env: {} },
-          waitUntil: (task) => waitUntilTasks.push(task),
-        }),
-      ).resolves.toMatchObject({ status: 200 })
-      expect(createBatch).toHaveBeenCalledOnce()
-
-      const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
-      const handoffKey = acquireLock.mock.calls.find(([key]) => key.endsWith(":handoff"))?.[0]
-      expect(ownershipKey).toBeDefined()
-      expect(handoffKey).toBeDefined()
-      await state.forceReleaseLock(ownershipKey!)
-      replacementHandler = handler(chatWebhookRequest(91_108), "telegram", {
-        agentIdentity: { name: "calories" },
-        cloudflare: {
-          env: { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } },
-        },
-        waitUntil: (task) => waitUntilTasks.push(task),
-      })
-      await withDeadline(replacementStarted.promise, 10_000, "Replacement Agent Workflow did not reach provider startup.")
-      expect(createBatch).toHaveBeenCalledTimes(2)
-      expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91106", "91107", "91108"])
-      const successorDelivery = workflowPayloads[1]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
-        | { steer?: { deliveryIds?: string[] } }
-        | undefined
-      expect([...new Set(successorDelivery?.steer?.deliveryIds)]).toHaveLength(2)
-      const staleWorkflow = runAgentWorkflowDefinition(
-        agent as never,
-        {
-          id: "late-original",
-          name: "calories",
-          payload: workflowPayloads[0],
-          driver: "cloudflare",
-        },
-        runAgentInline as never,
-      )
-      await state.forceReleaseLock(handoffKey!)
-      await expect(staleWorkflow).rejects.toThrow("lost ownership before its Agent Workflow started")
-      const newerInput = workflowPayloads[0]?.input
-      expect(newerInput?.messages?.[0]).toBeDefined()
-      await state.enqueue(
-        `${ownershipKey}:queue`,
-        {
-          enqueuedAt: Date.now(),
-          expiresAt: Number.MAX_SAFE_INTEGER,
-          message: {
-            input: { ...newerInput, messages: [{ ...newerInput!.messages![0]!, id: "91109" }] },
-            resolvedInvoker: true,
-          },
-        } as never,
-        1,
-      )
-      replacement.reject(Object.assign(new Error("Workflow handoff failed"), { status: 503 }))
-      await expect(replacementHandler).resolves.toMatchObject({ status: 200 })
-      expect(createBatch).toHaveBeenCalledTimes(3)
-      expect(workflowPayloads[2]?.input?.messages?.map((message) => message.id)).toEqual(["91106", "91107", "91108"])
-    } finally {
+    onTestFinished(async () => {
       if (replacementWaiting) replacement.reject(Object.assign(new Error("Test cleanup released the replacement Workflow."), { status: 503 }))
       try {
         if (replacementHandler) {
@@ -15331,7 +14797,71 @@ describe("server helpers", () => {
         await state.disconnect()
         await rm(stateDir, { force: true, recursive: true })
       }
-    }
+    })
+    await state.connect()
+    const response = await handler(chatWebhookRequest(91_106), "telegram", {
+      agentIdentity: { name: "calories" },
+      cloudflare: {
+        env: caloriesEnv(createBatch),
+      },
+      waitUntil: (task) => waitUntilTasks.push(task),
+    })
+
+    expect(response.status).toBe(200)
+    expect(createBatch).toHaveBeenCalledOnce()
+    expect(workflowPayloads[0]?.input?.timeout).toBeUndefined()
+    expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91106" })
+    expect(run).not.toHaveBeenCalled()
+    await Promise.all(waitUntilTasks)
+    await expect(
+      handler(chatWebhookRequest(91_107), "telegram", caloriesRuntime({}, { waitUntil: (task) => waitUntilTasks.push(task) })),
+    ).resolves.toMatchObject({ status: 200 })
+    expect(createBatch).toHaveBeenCalledOnce()
+
+    const ownershipKey = acquireLock.mock.calls.find(([key]) => key.includes("durable-steer") && !key.endsWith(":handoff"))?.[0]
+    const handoffKey = acquireLock.mock.calls.find(([key]) => key.endsWith(":handoff"))?.[0]
+    expect(ownershipKey).toBeDefined()
+    expect(handoffKey).toBeDefined()
+    await state.forceReleaseLock(ownershipKey!)
+    replacementHandler = handler(chatWebhookRequest(91_108), "telegram", {
+      agentIdentity: { name: "calories" },
+      cloudflare: {
+        env: caloriesEnv(createBatch),
+      },
+      waitUntil: (task) => waitUntilTasks.push(task),
+    })
+    await withDeadline(replacementStarted.promise, 10_000, "Replacement Agent Workflow did not reach provider startup.")
+    expect(createBatch).toHaveBeenCalledTimes(2)
+    expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91106", "91107", "91108"])
+    const successorDelivery = workflowPayloads[1]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
+      | { steer?: { deliveryIds?: string[] } }
+      | undefined
+    expect([...new Set(successorDelivery?.steer?.deliveryIds)]).toHaveLength(2)
+    const staleWorkflow = runAgentWorkflowDefinition(
+      agent as never,
+      caloriesTurn("late-original", workflowPayloads[0]),
+      runAgentInline as never,
+    )
+    await state.forceReleaseLock(handoffKey!)
+    await expect(staleWorkflow).rejects.toThrow("lost ownership before its Agent Workflow started")
+    const newerInput = workflowPayloads[0]?.input
+    expect(newerInput?.messages?.[0]).toBeDefined()
+    await state.enqueue(
+      `${ownershipKey}:queue`,
+      {
+        enqueuedAt: Date.now(),
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        message: {
+          input: { ...newerInput, messages: [{ ...newerInput!.messages![0]!, id: "91109" }] },
+          resolvedInvoker: true,
+        },
+      } as never,
+      1,
+    )
+    replacement.reject(Object.assign(new Error("Workflow handoff failed"), { status: 503 }))
+    await expect(replacementHandler).resolves.toMatchObject({ status: 200 })
+    expect(createBatch).toHaveBeenCalledTimes(3)
+    expect(workflowPayloads[2]?.input?.messages?.map((message) => message.id)).toEqual(["91106", "91107", "91108"])
   }, 15_000)
 
   it.each([
@@ -15421,88 +14951,77 @@ describe("server helpers", () => {
     const env = { [bindingName]: { createBatch, get: vi.fn() } }
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      const runtime = { agentIdentity: { name: "calories" }, capabilities: { blob: blobPrimitive }, cloudflare: { env } }
-      await handler(chatWebhookRequest(91_140), "telegram", runtime)
-      await handler(chatWebhookRequest(91_141), "telegram", runtime)
-      expect(createBatch).toHaveBeenCalledOnce()
-      const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
-        | { steer?: { lock: { threadId: string }; pendingQueue: string; queue: string } }
-        | undefined
-      expect(binding?.steer).toBeDefined()
-
-      setActiveCloudflareEnv(env)
-      const predecessorSideEffect = vi.fn(async () => "completed")
-      const predecessorWorkflow = {
-        id: "completed-predecessor",
-        name: "calories",
-        payload: workflowPayloads[0],
-        driver: "cloudflare" as const,
-      }
-      const predecessorExecution = runAgentWorkflowDefinition(
-        agent as never,
-        predecessorWorkflow,
-        predecessorSideEffect,
-      )
-      if (recoveryStartFailures) {
-        await expect(predecessorExecution).rejects.toThrow("terminal settlement retry could not start")
-      } else {
-        await expect(predecessorExecution).resolves.toBe("completed")
-      }
-      expect(predecessorSideEffect).toHaveBeenCalledOnce()
-      expect(createBatch).toHaveBeenCalledTimes(recoveryStartFailures ? 5 : fallbackReservationFailures > 0 ? 4 : 3)
-      if (fallbackReservationFailures > 0) {
-        expect(remainingFallbackReservationFailures).toBe(0)
-        expect(await state.queueDepth(binding!.steer!.queue)).toBe(0)
-        expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
-        expect(adapter.postMessage).not.toHaveBeenCalled()
-        if (recoveryStartFailures) await state.forceReleaseLock(binding!.steer!.lock.threadId)
-        const settlementSideEffect = vi.fn(async () => "must not run")
-        await expect(
-          runAgentWorkflowDefinition(
-            agent as never,
-            recoveryStartFailures
-              ? predecessorWorkflow
-              : {
-                  id: "successor-fallback-settlement-recovery",
-                  name: "calories",
-                  payload: workflowPayloads[3],
-                  driver: "cloudflare",
-                },
-            settlementSideEffect,
-          ),
-        ).resolves.toBeUndefined()
-        expect(settlementSideEffect).not.toHaveBeenCalled()
-      }
-
-      const deliveries = await handler.deliveries(chatWebhookRequest(91_141), "telegram", {
-        agentIdentity: { name: "calories" },
-      })
-      const successor = deliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91141"]')))
-      expect(successor).toMatchObject({ status: "failed" })
-      expect(successor?.events).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            error: expect.stringContaining("Workflow driver failed during create."),
-            type: "invocation.failed",
-          }),
-          expect.objectContaining({ error: expect.stringContaining("Workflow driver failed during create."), type: "failed" }),
-        ]),
-      )
-      expect(errorFallbackText).toHaveBeenCalledOnce()
-      if (stalledFallback === "resolution") {
-        expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Sorry, I couldn't process that message.")
-      } else expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Queued delivery failed.")
-      expect(await state.queueDepth(binding!.steer!.queue)).toBe(0)
-      expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(0)
-      expect(metadataParses).toBe(2)
-    } finally {
+    onTestFinished(() => {
       queueReplaceHead.mockRestore()
       setAgentWorkflowCapabilityLoaders({})
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
+    })
+    await state.connect()
+    const runtime = { agentIdentity: { name: "calories" }, capabilities: { blob: blobPrimitive }, cloudflare: { env } }
+    await handler(chatWebhookRequest(91_140), "telegram", runtime)
+    await handler(chatWebhookRequest(91_141), "telegram", runtime)
+    expect(createBatch).toHaveBeenCalledOnce()
+    const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
+      | { steer?: { lock: { threadId: string }; pendingQueue: string; queue: string } }
+      | undefined
+    expect(binding?.steer).toBeDefined()
+
+    setActiveCloudflareEnv(env)
+    const predecessorSideEffect = vi.fn(async () => "completed")
+    const predecessorWorkflow = caloriesTurn("completed-predecessor", workflowPayloads[0])
+    const predecessorExecution = runAgentWorkflowDefinition(
+      agent as never,
+      predecessorWorkflow,
+      predecessorSideEffect,
+    )
+    if (recoveryStartFailures) {
+      await expect(predecessorExecution).rejects.toThrow("terminal settlement retry could not start")
+    } else {
+      await expect(predecessorExecution).resolves.toBe("completed")
     }
+    expect(predecessorSideEffect).toHaveBeenCalledOnce()
+    expect(createBatch).toHaveBeenCalledTimes(recoveryStartFailures ? 5 : fallbackReservationFailures > 0 ? 4 : 3)
+    if (fallbackReservationFailures > 0) {
+      expect(remainingFallbackReservationFailures).toBe(0)
+      expect(await state.queueDepth(binding!.steer!.queue)).toBe(0)
+      expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
+      expect(adapter.postMessage).not.toHaveBeenCalled()
+      if (recoveryStartFailures) await state.forceReleaseLock(binding!.steer!.lock.threadId)
+      const settlementSideEffect = vi.fn(async () => "must not run")
+      await expect(
+        runAgentWorkflowDefinition(
+          agent as never,
+          recoveryStartFailures
+            ? predecessorWorkflow
+            : caloriesTurn("successor-fallback-settlement-recovery", workflowPayloads[3]),
+          settlementSideEffect,
+        ),
+      ).resolves.toBeUndefined()
+      expect(settlementSideEffect).not.toHaveBeenCalled()
+    }
+
+    const deliveries = await handler.deliveries(chatWebhookRequest(91_141), "telegram", {
+      agentIdentity: { name: "calories" },
+    })
+    const successor = deliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91141"]')))
+    expect(successor).toMatchObject({ status: "failed" })
+    expect(successor?.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          error: expect.stringContaining("Workflow driver failed during create."),
+          type: "invocation.failed",
+        }),
+        expect.objectContaining({ error: expect.stringContaining("Workflow driver failed during create."), type: "failed" }),
+      ]),
+    )
+    expect(errorFallbackText).toHaveBeenCalledOnce()
+    if (stalledFallback === "resolution") {
+      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Sorry, I couldn't process that message.")
+    } else expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Queued delivery failed.")
+    expect(await state.queueDepth(binding!.steer!.queue)).toBe(0)
+    expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(0)
+    expect(metadataParses).toBe(2)
   })
 
   it("keeps an ambiguously accepted steered Workflow input claimable across restarts", async () => {
@@ -15539,147 +15058,11 @@ describe("server helpers", () => {
       hooks: { "agent:finish": (event) => event.reply("stale reply") },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const env = {
-      [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-    }
+    const env = caloriesEnv(createBatch)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
 
-    try {
-      await state.connect()
-      const response = await handler(chatWebhookRequest(91_142), "telegram", {
-        agentIdentity: { name: "calories" },
-        cloudflare: { env },
-      })
-
-      expect(response.status).toBe(200)
-      const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
-        | {
-            steer?: {
-              claimId: string
-              lock: { threadId: string; token: string }
-              pendingQueue: string
-              queue: string
-              ttlMs: number
-            }
-          }
-        | undefined
-      expect(binding?.steer).toBeDefined()
-      binding!.steer!.ttlMs = 1_000
-      expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
-      expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
-
-      setActiveCloudflareEnv(env)
-      const workflow = {
-        id: "ambiguous-steer-execution",
-        name: "calories",
-        payload: workflowPayloads[0],
-        driver: "cloudflare" as const,
-      }
-      const inline = async (...args: Parameters<typeof runAgentInline>) => {
-        await runAgentInline(...args)
-        return "completed"
-      }
-      const handoffLock = `${binding!.steer!.lock.threadId}:handoff`
-      const originalAcquireLock = state.acquireLock.bind(state)
-      const handoffAcquisitions: Array<ReturnType<typeof originalAcquireLock>> = []
-      vi.spyOn(state, "acquireLock").mockImplementation((threadId, ttlMs) => {
-        const acquisition = originalAcquireLock(threadId, ttlMs)
-        if (threadId === handoffLock) handoffAcquisitions.push(acquisition)
-        void acquisition.then((lock) => {
-          if (lock) return
-          if (threadId.includes(":execution:")) replayBlocked.resolve()
-          if (threadId === handoffLock) overlappingHandoffBlocked.resolve()
-        }, () => undefined)
-        return acquisition
-      })
-      const firstExecution = runAgentWorkflowDefinition(agent as never, workflow, inline as never).then(
-        (value) => ({ value }),
-        (error) => ({ error }),
-      )
-      pending.push(firstExecution)
-      await driverStarted.promise
-      expect(runs).toHaveBeenCalledOnce()
-      const replay = runAgentWorkflowDefinition(agent as never, workflow, inline as never).then(
-        (value) => ({ value }),
-        (error) => ({ error }),
-      )
-      pending.push(replay)
-      await replayBlocked.promise
-      expect(runs).toHaveBeenCalledOnce()
-      const originalScopeToken = binding!.steer!.lock.token
-      let originalExecutionToken: string | undefined
-      const originalExtendLock = state.extendLock.bind(state)
-      const renewalWrites: Array<ReturnType<typeof originalExtendLock>> = []
-      const handoffRenewals: Array<ReturnType<typeof originalExtendLock>> = []
-      const extendLock = vi.spyOn(state, "extendLock").mockImplementation(async (lock, ttlMs) => {
-        if (lock.threadId.includes(":execution:") && originalExecutionToken === undefined) {
-          originalExecutionToken = lock.token
-        }
-        if (lock.token === originalExecutionToken || lock.token === originalScopeToken) {
-          await state.releaseLock(lock)
-          return false
-        }
-        const renewal = originalExtendLock(lock, ttlMs)
-        renewalWrites.push(renewal)
-        if (lock.threadId === handoffLock) handoffRenewals.push(renewal)
-        return await renewal
-      })
-      const ownershipLost = new Promise<void>(resolve => driverSignals[0]!.addEventListener("abort", () => resolve(), { once: true }))
-      await vi.advanceTimersByTimeAsync(binding!.steer!.ttlMs / 2)
-      await ownershipLost
-      expect(driverSignals[0]?.aborted).toBe(true)
-
-      await vi.advanceTimersByTimeAsync(10)
-      await recoveredRetryStarted.promise
-      expect(createBatch).toHaveBeenCalledTimes(3)
-      expect(handoffAcquisitions).toHaveLength(1)
-      await expect(handoffAcquisitions[0]).resolves.not.toBeNull()
-      const originalHandoffExpiresAt = (await handoffAcquisitions[0])!.expiresAt
-      for (let renewal = 0; renewal < 4; renewal++) {
-        const previousWrites = renewalWrites.length
-        const previousHandoffRenewals = handoffRenewals.length
-        await vi.advanceTimersByTimeAsync(binding!.steer!.ttlMs / 2)
-        await Promise.all(renewalWrites.slice(previousWrites))
-        expect(handoffRenewals).toHaveLength(previousHandoffRenewals + 1)
-        await expect(handoffRenewals.at(-1)).resolves.toBe(true)
-      }
-      expect(Date.now()).toBeGreaterThan(originalHandoffExpiresAt)
-      const overlappingDelivery = handler(chatWebhookRequest(91_145), "telegram", {
-        agentIdentity: { name: "calories" },
-        cloudflare: { env },
-      })
-      pending.push(overlappingDelivery)
-      void overlappingDelivery.catch(() => undefined)
-      await overlappingHandoffBlocked.promise
-      const acquisitions = await Promise.all(handoffAcquisitions)
-      expect(acquisitions.slice(1)).toContain(null)
-      acceptRecoveredRetry()
-      const replayOutcome = await replay
-      await vi.advanceTimersByTimeAsync(10)
-      await overlappingDelivery
-      expect(createBatch).toHaveBeenCalledTimes(3)
-      expect(await state.queueDepth(binding!.steer!.queue)).toBe(1)
-
-      expect(replayOutcome).toEqual({ value: undefined })
-      release()
-      const firstOutcome = await firstExecution
-      expect(firstOutcome).toHaveProperty("error")
-      expect((firstOutcome as { error: Error }).error.message).toContain("lost execution ownership")
-      expect(runs).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).not.toHaveBeenCalled()
-      expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
-      expect(await state.queueDepth(binding!.steer!.queue)).toBe(1)
-      extendLock.mockRestore()
-
-      expect(workflowPayloads.at(-1)?.input?.messages?.map((message) => message.id)).toEqual(["91142"])
-      expect(await state.queueDepth(binding!.steer!.queue)).toBe(1)
-
-      const deliveries = await handler.deliveries(chatWebhookRequest(91_142), "telegram", { agentIdentity: { name: "calories" } })
-      const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91142"]')))
-      expect(delivery).not.toMatchObject({ status: "failed" })
-      expect(delivery?.events).not.toEqual(expect.arrayContaining([expect.objectContaining({ type: "failed" })]))
-    } finally {
+    onTestFinished(async () => {
       acceptRecoveredRetry()
       release()
       try {
@@ -15692,7 +15075,135 @@ describe("server helpers", () => {
         await state.disconnect()
         await rm(stateDir, { force: true, recursive: true })
       }
+    })
+    await state.connect()
+    const response = await handler(chatWebhookRequest(91_142), "telegram", {
+      agentIdentity: { name: "calories" },
+      cloudflare: { env },
+    })
+
+    expect(response.status).toBe(200)
+    const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
+      | {
+          steer?: {
+            claimId: string
+            lock: { threadId: string; token: string }
+            pendingQueue: string
+            queue: string
+            ttlMs: number
+          }
+        }
+      | undefined
+    expect(binding?.steer).toBeDefined()
+    binding!.steer!.ttlMs = 1_000
+    expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
+    expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
+
+    setActiveCloudflareEnv(env)
+    const workflow = caloriesTurn("ambiguous-steer-execution", workflowPayloads[0])
+    const inline = async (...args: Parameters<typeof runAgentInline>) => {
+      await runAgentInline(...args)
+      return "completed"
     }
+    const handoffLock = `${binding!.steer!.lock.threadId}:handoff`
+    const originalAcquireLock = state.acquireLock.bind(state)
+    const handoffAcquisitions: Array<ReturnType<typeof originalAcquireLock>> = []
+    vi.spyOn(state, "acquireLock").mockImplementation((threadId, ttlMs) => {
+      const acquisition = originalAcquireLock(threadId, ttlMs)
+      if (threadId === handoffLock) handoffAcquisitions.push(acquisition)
+      void acquisition.then((lock) => {
+        if (lock) return
+        if (threadId.includes(":execution:")) replayBlocked.resolve()
+        if (threadId === handoffLock) overlappingHandoffBlocked.resolve()
+      }, () => undefined)
+      return acquisition
+    })
+    const firstExecution = runAgentWorkflowDefinition(agent as never, workflow, inline as never).then(
+      (value) => ({ value }),
+      (error) => ({ error }),
+    )
+    pending.push(firstExecution)
+    await driverStarted.promise
+    expect(runs).toHaveBeenCalledOnce()
+    const replay = runAgentWorkflowDefinition(agent as never, workflow, inline as never).then(
+      (value) => ({ value }),
+      (error) => ({ error }),
+    )
+    pending.push(replay)
+    await replayBlocked.promise
+    expect(runs).toHaveBeenCalledOnce()
+    const originalScopeToken = binding!.steer!.lock.token
+    let originalExecutionToken: string | undefined
+    const originalExtendLock = state.extendLock.bind(state)
+    const renewalWrites: Array<ReturnType<typeof originalExtendLock>> = []
+    const handoffRenewals: Array<ReturnType<typeof originalExtendLock>> = []
+    const extendLock = vi.spyOn(state, "extendLock").mockImplementation(async (lock, ttlMs) => {
+      if (lock.threadId.includes(":execution:") && originalExecutionToken === undefined) {
+        originalExecutionToken = lock.token
+      }
+      if (lock.token === originalExecutionToken || lock.token === originalScopeToken) {
+        await state.releaseLock(lock)
+        return false
+      }
+      const renewal = originalExtendLock(lock, ttlMs)
+      renewalWrites.push(renewal)
+      if (lock.threadId === handoffLock) handoffRenewals.push(renewal)
+      return await renewal
+    })
+    const ownershipLost = new Promise<void>(resolve => driverSignals[0]!.addEventListener("abort", () => resolve(), { once: true }))
+    await vi.advanceTimersByTimeAsync(binding!.steer!.ttlMs / 2)
+    await ownershipLost
+    expect(driverSignals[0]?.aborted).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(10)
+    await recoveredRetryStarted.promise
+    expect(createBatch).toHaveBeenCalledTimes(3)
+    expect(handoffAcquisitions).toHaveLength(1)
+    await expect(handoffAcquisitions[0]).resolves.not.toBeNull()
+    const originalHandoffExpiresAt = (await handoffAcquisitions[0])!.expiresAt
+    for (let renewal = 0; renewal < 4; renewal++) {
+      const previousWrites = renewalWrites.length
+      const previousHandoffRenewals = handoffRenewals.length
+      await vi.advanceTimersByTimeAsync(binding!.steer!.ttlMs / 2)
+      await Promise.all(renewalWrites.slice(previousWrites))
+      expect(handoffRenewals).toHaveLength(previousHandoffRenewals + 1)
+      await expect(handoffRenewals.at(-1)).resolves.toBe(true)
+    }
+    expect(Date.now()).toBeGreaterThan(originalHandoffExpiresAt)
+    const overlappingDelivery = handler(chatWebhookRequest(91_145), "telegram", {
+      agentIdentity: { name: "calories" },
+      cloudflare: { env },
+    })
+    pending.push(overlappingDelivery)
+    void overlappingDelivery.catch(() => undefined)
+    await overlappingHandoffBlocked.promise
+    const acquisitions = await Promise.all(handoffAcquisitions)
+    expect(acquisitions.slice(1)).toContain(null)
+    acceptRecoveredRetry()
+    const replayOutcome = await replay
+    await vi.advanceTimersByTimeAsync(10)
+    await overlappingDelivery
+    expect(createBatch).toHaveBeenCalledTimes(3)
+    expect(await state.queueDepth(binding!.steer!.queue)).toBe(1)
+
+    expect(replayOutcome).toEqual({ value: undefined })
+    release()
+    const firstOutcome = await firstExecution
+    expect(firstOutcome).toHaveProperty("error")
+    expect((firstOutcome as { error: Error }).error.message).toContain("lost execution ownership")
+    expect(runs).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).not.toHaveBeenCalled()
+    expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
+    expect(await state.queueDepth(binding!.steer!.queue)).toBe(1)
+    extendLock.mockRestore()
+
+    expect(workflowPayloads.at(-1)?.input?.messages?.map((message) => message.id)).toEqual(["91142"])
+    expect(await state.queueDepth(binding!.steer!.queue)).toBe(1)
+
+    const deliveries = await handler.deliveries(chatWebhookRequest(91_142), "telegram", { agentIdentity: { name: "calories" } })
+    const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91142"]')))
+    expect(delivery).not.toMatchObject({ status: "failed" })
+    expect(delivery?.events).not.toEqual(expect.arrayContaining([expect.objectContaining({ type: "failed" })]))
   }, 30_000)
 
   it("restarts pending steer input when terminal settlement cannot read its delivery", async () => {
@@ -15725,58 +15236,52 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setAgentWorkflowCapabilityLoaders({ blob: () => blobPrimitive })
-    const env = { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
+    const env = caloriesEnv(createBatch)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    try {
-      await state.connect()
-      const runtime = { agentIdentity: { name: "calories" }, capabilities: { blob: blobPrimitive }, cloudflare: { env } }
-      await handler(chatWebhookRequest(91_143), "telegram", runtime)
-      await handler(chatWebhookRequest(91_144), "telegram", runtime)
-      const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
-        | {
-            steer?: {
-              lock: { key: string; token: string }
-              pendingQueue: string
-              queue: string
-              ttlMs: number
-            }
-          }
-        | undefined
-      expect(binding?.steer).toBeDefined()
-
-      setActiveCloudflareEnv(env)
-      await expect(
-        runAgentWorkflowDefinition(
-          agent as never,
-          {
-            id: "completed-before-terminal-state-failure",
-            name: "calories",
-            payload: workflowPayloads[0],
-            driver: "cloudflare",
-          },
-          async () => "completed",
-        ),
-      ).resolves.toBe("completed")
-
-      expect(createBatch).toHaveBeenCalledTimes(4)
-      expect(failDeliveryRead).toBe(false)
-      expect(workflowPayloads[3]?.input?.messages?.map((message) => message.id)).toEqual(["91144"])
-      expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
-      expect(await state.queueDepth(binding!.steer!.queue)).toBe(0)
-      expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
-      get.mockRestore()
-      const deliveries = await handler.deliveries(chatWebhookRequest(91_144), "telegram", {
-        agentIdentity: { name: "calories" },
-      })
-      const successor = deliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91144"]')))
-      expect(successor).toMatchObject({ status: "queued" })
-    } finally {
+    onTestFinished(() => {
       get.mockRestore()
       setAgentWorkflowCapabilityLoaders({})
       setActiveCloudflareEnv(undefined)
       resetWorkflowRuntime()
-    }
+    })
+    await state.connect()
+    const runtime = { agentIdentity: { name: "calories" }, capabilities: { blob: blobPrimitive }, cloudflare: { env } }
+    await handler(chatWebhookRequest(91_143), "telegram", runtime)
+    await handler(chatWebhookRequest(91_144), "telegram", runtime)
+    const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
+      | {
+          steer?: {
+            lock: { key: string; token: string }
+            pendingQueue: string
+            queue: string
+            ttlMs: number
+          }
+        }
+      | undefined
+    expect(binding?.steer).toBeDefined()
+
+    setActiveCloudflareEnv(env)
+    await expect(
+      runAgentWorkflowDefinition(
+        agent as never,
+        caloriesTurn("completed-before-terminal-state-failure", workflowPayloads[0]),
+        async () => "completed",
+      ),
+    ).resolves.toBe("completed")
+
+    expect(createBatch).toHaveBeenCalledTimes(4)
+    expect(failDeliveryRead).toBe(false)
+    expect(workflowPayloads[3]?.input?.messages?.map((message) => message.id)).toEqual(["91144"])
+    expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
+    expect(await state.queueDepth(binding!.steer!.queue)).toBe(0)
+    expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
+    get.mockRestore()
+    const deliveries = await handler.deliveries(chatWebhookRequest(91_144), "telegram", {
+      agentIdentity: { name: "calories" },
+    })
+    const successor = deliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91144"]')))
+    expect(successor).toMatchObject({ status: "queued" })
   })
 
   it("preserves an explicit Workflow provider opt-out for durable discovered Agents", async () => {
@@ -15791,24 +15296,14 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig(false)
 
-    try {
-      await state.connect()
-      await expect(
-        handler(chatWebhookRequest(91_109), "telegram", {
-          agentIdentity: { name: "calories" },
-          cloudflare: {
-            env: {
-              [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
-            },
-          },
-        }),
-      ).rejects.toThrow("Durable Channel delivery requires this Agent invocation to start a Workflow")
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    await expect(
+      handler(chatWebhookRequest(91_109), "telegram", caloriesRuntime(caloriesEnv(createBatch))),
+    ).rejects.toThrow("Durable Channel delivery requires this Agent invocation to start a Workflow")
 
-      expect(createBatch).not.toHaveBeenCalled()
-      expect(run).not.toHaveBeenCalled()
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(createBatch).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
   })
 
   it("stops durable typing when the Workflow handoff fails", async () => {
@@ -15821,32 +15316,29 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await state.connect()
-      await expect(
-        handler(chatWebhookRequest(91_108), "telegram", {
-          agentIdentity: { name: "calories" },
-          cloudflare: {
-            env: {
-              [getCloudflareWorkflowBindingName("calories")]: {
-                createBatch: async () => {
-                  throw new Error("Workflow handoff failed")
-                },
-                get: vi.fn(),
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    await expect(
+      handler(chatWebhookRequest(91_108), "telegram", {
+        agentIdentity: { name: "calories" },
+        cloudflare: {
+          env: {
+            [getCloudflareWorkflowBindingName("calories")]: {
+              createBatch: async () => {
+                throw new Error("Workflow handoff failed")
               },
+              get: vi.fn(),
             },
           },
-          waitUntil: (task) => waitUntilTasks.push(task),
-        }),
-      ).rejects.toThrow("Workflow driver failed during create.")
+        },
+        waitUntil: (task) => waitUntilTasks.push(task),
+      }),
+    ).rejects.toThrow("Workflow driver failed during create.")
 
-      expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91108" })
-      await expect(
-        Promise.race([Promise.all(waitUntilTasks).then(() => "settled"), new Promise((resolve) => setTimeout(() => resolve("blocked"), 100))]),
-      ).resolves.toBe("settled")
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91108" })
+    await expect(
+      Promise.race([Promise.all(waitUntilTasks).then(() => "settled"), new Promise((resolve) => setTimeout(() => resolve("blocked"), 100))]),
+    ).resolves.toBe("settled")
   })
 
   it("keeps auto manual delivery inline when an explicit Agent Workflow is unavailable", async () => {
@@ -15883,20 +15375,17 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      const response = await handler(chatWebhookRequest(91_103), "telegram", {
-        agentIdentity: { name: "calories" },
-        capabilities: { email: {} as never },
-      })
+    onTestFinished(() => resetWorkflowRuntime())
+    const response = await handler(chatWebhookRequest(91_103), "telegram", {
+      agentIdentity: { name: "calories" },
+      capabilities: { email: {} as never },
+    })
 
-      expect(response.status).toBe(200)
-      expect(run).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
-        markdown: "Inline reply",
-      })
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(response.status).toBe(200)
+    expect(run).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
+      markdown: "Inline reply",
+    })
   })
 
   it("keeps durable: false manual delivery inline", async () => {
@@ -15919,22 +15408,19 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      const response = await handler(chatWebhookRequest(91_101), "telegram", {
-        agentIdentity: { name: "calories" },
-        state: () => state,
-        waitUntil: (task) => waitUntilTasks.push(task),
-      })
-      await Promise.all(waitUntilTasks)
+    onTestFinished(() => resetWorkflowRuntime())
+    const response = await handler(chatWebhookRequest(91_101), "telegram", {
+      agentIdentity: { name: "calories" },
+      state: () => state,
+      waitUntil: (task) => waitUntilTasks.push(task),
+    })
+    await Promise.all(waitUntilTasks)
 
-      expect(response.status).toBe(200)
-      expect(observedOrigin).toBe("telegram")
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
-        markdown: "Inline reply",
-      })
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(response.status).toBe(200)
+    expect(observedOrigin).toBe("telegram")
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
+      markdown: "Inline reply",
+    })
   })
 
   it.each(["transient", "expired", "lost", "pending"] as const)("handles %s inline Channel owner lease renewal", async (outcome) => {
@@ -15966,38 +15452,37 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     let pending: Promise<unknown> | undefined
-    try {
-      await state.connect()
-      vi.useFakeTimers()
-      pending = handler(chatWebhookRequest(91_100), "telegram", { agentIdentity: { name: "calories" } }).catch(error => error)
-      await vi.waitFor(() => expect(signal).toBeDefined())
-      await vi.advanceTimersByTimeAsync(15_000)
-      expect(ownerRenewals).toBe(1)
-      expect(signal?.aborted).toBe(outcome === "lost")
-      if (outcome === "pending") {
-        await vi.advanceTimersByTimeAsync(15_000)
-        expect(signal?.aborted).toBe(true)
-        expect(ownerRenewals).toBe(1)
-        renewal.resolve(true)
-        await vi.advanceTimersByTimeAsync(30_000)
-        expect(signal?.aborted).toBe(true)
-        expect(ownerRenewals).toBe(1)
-      } else if (outcome !== "lost") {
-        await vi.advanceTimersByTimeAsync(outcome === "expired" ? 15_000 : 250)
-        expect(ownerRenewals).toBeGreaterThan(1)
-        expect(signal?.aborted).toBe(outcome === "expired")
-      }
-      released.resolve()
-      await pending
-      const renewalsAtFinish = ownerRenewals
-      await vi.advanceTimersByTimeAsync(30_000)
-      expect(ownerRenewals).toBe(renewalsAtFinish)
-    } finally {
+    onTestFinished(async () => {
       renewal.resolve(true)
       released.resolve()
       await pending
       vi.useRealTimers()
+    })
+    await state.connect()
+    vi.useFakeTimers()
+    pending = handler(chatWebhookRequest(91_100), "telegram", { agentIdentity: { name: "calories" } }).catch(error => error)
+    await vi.waitFor(() => expect(signal).toBeDefined())
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(ownerRenewals).toBe(1)
+    expect(signal?.aborted).toBe(outcome === "lost")
+    if (outcome === "pending") {
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(signal?.aborted).toBe(true)
+      expect(ownerRenewals).toBe(1)
+      renewal.resolve(true)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(signal?.aborted).toBe(true)
+      expect(ownerRenewals).toBe(1)
+    } else if (outcome !== "lost") {
+      await vi.advanceTimersByTimeAsync(outcome === "expired" ? 15_000 : 250)
+      expect(ownerRenewals).toBeGreaterThan(1)
+      expect(signal?.aborted).toBe(outcome === "expired")
     }
+    released.resolve()
+    await pending
+    const renewalsAtFinish = ownerRenewals
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(ownerRenewals).toBe(renewalsAtFinish)
   })
 
   it.each([
@@ -16097,138 +15582,7 @@ describe("server helpers", () => {
       method: "POST",
     })
 
-    try {
-      await state.connect()
-      vi.useFakeTimers()
-      remoteOwner = await state.acquireLock("chat:calories:telegram:inline-steer:agent:owner", 60_000)
-      if (!remoteOwner) throw new Error("Expected a simulated remote inline owner lock")
-      const first = handler(request(91_106), "telegram", { agentIdentity: { name: "calories" } })
-      pending.push(first)
-      const firstResult = failInvocation
-        ? expect(first).rejects.toThrow("steered invocation failed")
-        : expect(first).resolves.toMatchObject({ status: 200 })
-      pending.push(firstResult)
-      void firstResult.catch(() => undefined)
-      await ownerBlocked.promise
-      await vi.advanceTimersByTimeAsync(0)
-      expect(runs).toBe(0)
-      await state.releaseLock(remoteOwner)
-      remoteOwner = null
-      await vi.advanceTimersByTimeAsync(50)
-      await driverStarted.promise
-      expect(runs).toBe(1)
-      const pollingTimer = vi.spyOn(globalThis, "setTimeout")
-      const otherInvoker = handler(new Request("https://example.com/_vitehub/agents/support/webhooks/channel", {
-        body: JSON.stringify({ update_id: 91_108, message: {
-          chat: { id: 458, type: "private" },
-          from: { id: 456, username: "other" },
-          message_id: 91_108,
-          text: "do not steer another user",
-        } }),
-        method: "POST",
-      }), "telegram", { agentIdentity: { name: "calories" } })
-      pending.push(otherInvoker)
-      let otherInvokerSettled = false
-      void otherInvoker.then(() => { otherInvokerSettled = true }, () => { otherInvokerSettled = true })
-      try {
-        await vi.waitFor(() => expect(pollingTimer.mock.calls.some(([, delay]) => delay === 50)).toBe(true), { interval: 1 })
-      } finally {
-        pollingTimer.mockRestore()
-      }
-      expect(otherInvokerSettled).toBe(false)
-      expect(runs).toBe(1)
-      expect(steeredPrompt).toBeUndefined()
-      const followUpStartedAt = Date.now()
-      const followUp = handler(request(91_107, 457), "telegram", {
-        agentIdentity: { name: "calories" },
-        ...(cloudflareDeadline ? { runtime: "cloudflare-agents" as const, cloudflare: { env: {} } } : {}),
-        ...(noHost ? {} : { waitUntil: (task: Promise<unknown>) => { reconciliationTasks.push(task) } }),
-      })
-      pending.push(followUp)
-      void followUp.catch(() => undefined)
-      await steeringStarted.promise
-      if (lateAcceptance) {
-        await firstResult
-        await expect(otherInvoker).resolves.toMatchObject({ status: 200 })
-        expect(steeredPrompt).toBe("hello")
-        if (timeoutAcceptance) {
-          await vi.advanceTimersByTimeAsync(cloudflareDeadline ? 15_000 : 500)
-          await expect(followUp).resolves.toMatchObject({ status: 200 })
-          const timedOut = await handler.deliveries(request(91_107, 457), "telegram", { agentIdentity: { name: "calories" } })
-          expect(timedOut.find(delivery => delivery.sourceId === "91107")?.status).toBe("failed")
-          if (noHost) {
-            expect(Date.now() - followUpStartedAt).toBe(500)
-            expect(reconciliationTasks).toHaveLength(0)
-          } else {
-            expect(reconciliationTasks.length).toBeGreaterThan(0)
-            let custodySettled = false
-            void Promise.all(reconciliationTasks).then(() => { custodySettled = true })
-            await vi.advanceTimersByTimeAsync(0)
-            expect(custodySettled).toBe(false)
-          }
-        }
-        if (cloudflareDeadline) {
-          expect(Date.now() - followUpStartedAt).toBeLessThan(20_000)
-          await vi.advanceTimersByTimeAsync(Math.max(0, followUpStartedAt + (delayedEvidence ? 27_500 : 26_000) - Date.now()))
-        }
-        if (afterReconciliationDeadline) {
-          await vi.advanceTimersByTimeAsync(Math.max(0, followUpStartedAt + 1_200 - Date.now()))
-          let custodySettled = false
-          void Promise.all(reconciliationTasks).then(() => { custodySettled = true })
-          await vi.advanceTimersByTimeAsync(0)
-          expect(custodySettled).toBe(false)
-        }
-        delayEvidenceWrites = delayedEvidence === true
-        if (!neverAccepts) acceptance.resolve()
-        if (delayedEvidence) {
-          await evidenceStarted.promise
-          let custodySettled = false
-          void Promise.all(reconciliationTasks).then(() => { custodySettled = true })
-          await vi.advanceTimersByTimeAsync(Math.max(0, followUpStartedAt + (cloudflareDeadline ? 29_000 : 1_250) - Date.now()))
-          expect(custodySettled).toBe(false)
-          evidenceReleased.resolve()
-        }
-      }
-      await expect(followUp).resolves.toMatchObject({ status: 200 })
-      if (!failInvocation && !lateAcceptance) {
-        const pending = await handler.deliveries(request(91_107, 457), "telegram", { agentIdentity: { name: "calories" } })
-        const followUpDelivery = pending.find(delivery => delivery.sourceId === "91107")
-        expect(followUpDelivery).toBeDefined()
-        expect(followUpDelivery?.status).toBe("running")
-        expect(followUpDelivery?.events.some(event => ["completed", "failed", "invocation.completed", "invocation.failed"].includes(event.type))).toBe(false)
-        releaseFirst()
-      }
-      await firstResult
-      await expect(otherInvoker).resolves.toMatchObject({ status: 200 })
-
-      if (neverAccepts) {
-        let custodySettled = false
-        void Promise.all(reconciliationTasks).then(() => { custodySettled = true })
-        await vi.advanceTimersByTimeAsync(cloudflareDeadline ? 0 : 600)
-        expect(custodySettled).toBe(false)
-        acceptance.reject(new Error("Driver stopped before confirmation"))
-      }
-      if (timeoutAcceptance) await Promise.all(reconciliationTasks)
-      if (cloudflareDeadline) expect(Date.now() - followUpStartedAt).toBeLessThan(30_000)
-      if (neverAccepts) {
-        expect(runs).toBe(2)
-        return
-      }
-      if (lateAcceptance) await vi.waitFor(async () => {
-        const settled = await handler.deliveries(request(91_107, 457), "telegram", { agentIdentity: { name: "calories" } })
-        expect(settled.find(delivery => delivery.sourceId === "91107")?.events.filter(event => event.type === "completed" || event.type === "failed").map(event => event.type)).toEqual(timeoutAcceptance ? ["failed", failInvocation ? "failed" : "completed"] : [failInvocation ? "failed" : "completed"])
-      }, { interval: 0 })
-      const deliveries = await handler.deliveries(request(91_107, 457), "telegram", { agentIdentity: { name: "calories" } })
-      const followUpDelivery = deliveries.find(delivery => delivery.sourceId === "91107")
-      const outcome = failInvocation ? "failed" : "completed"
-      expect(followUpDelivery?.status).toBe(outcome)
-      expect(followUpDelivery?.events.filter(event => event.type.startsWith("invocation.")).map(event => event.type)).toEqual(["invocation.started", `invocation.${outcome}`])
-      expect(followUpDelivery?.events.filter(event => event.type === "invocation.completed" || event.type === "invocation.failed").map(event => event.type)).toEqual([`invocation.${outcome}`])
-      expect(followUpDelivery?.events.filter(event => event.type === "completed" || event.type === "failed").map(event => event.type)).toEqual(timeoutAcceptance ? ["failed", outcome] : [outcome])
-      expect(runs).toBe(lateResult ? 3 : 2)
-      expect(steeredPrompt).toBe("hello")
-      if (lateResult) expect(followUpDelivery?.events.filter(event => event.type === "steer.deferred").map(({ reason, runId }) => ({ reason, runId }))).toEqual([{ reason: lateResult, runId: firstRunId }])
-    } finally {
+    onTestFinished(async () => {
       evidenceReleased.resolve()
       acceptance.resolve()
       releaseFirst()
@@ -16237,7 +15591,137 @@ describe("server helpers", () => {
       await Promise.allSettled(pending)
       await Promise.allSettled(reconciliationTasks)
       vi.useRealTimers()
+    })
+    await state.connect()
+    vi.useFakeTimers()
+    remoteOwner = await state.acquireLock("chat:calories:telegram:inline-steer:agent:owner", 60_000)
+    if (!remoteOwner) throw new Error("Expected a simulated remote inline owner lock")
+    const first = handler(request(91_106), "telegram", { agentIdentity: { name: "calories" } })
+    pending.push(first)
+    const firstResult = failInvocation
+      ? expect(first).rejects.toThrow("steered invocation failed")
+      : expect(first).resolves.toMatchObject({ status: 200 })
+    pending.push(firstResult)
+    void firstResult.catch(() => undefined)
+    await ownerBlocked.promise
+    await vi.advanceTimersByTimeAsync(0)
+    expect(runs).toBe(0)
+    await state.releaseLock(remoteOwner)
+    remoteOwner = null
+    await vi.advanceTimersByTimeAsync(50)
+    await driverStarted.promise
+    expect(runs).toBe(1)
+    const pollingTimer = vi.spyOn(globalThis, "setTimeout")
+    const otherInvoker = handler(new Request("https://example.com/_vitehub/agents/support/webhooks/channel", {
+      body: JSON.stringify({ update_id: 91_108, message: {
+        chat: { id: 458, type: "private" },
+        from: { id: 456, username: "other" },
+        message_id: 91_108,
+        text: "do not steer another user",
+      } }),
+      method: "POST",
+    }), "telegram", { agentIdentity: { name: "calories" } })
+    pending.push(otherInvoker)
+    let otherInvokerSettled = false
+    void otherInvoker.then(() => { otherInvokerSettled = true }, () => { otherInvokerSettled = true })
+    try {
+      await vi.waitFor(() => expect(pollingTimer.mock.calls.some(([, delay]) => delay === 50)).toBe(true), { interval: 1 })
+    } finally {
+      pollingTimer.mockRestore()
     }
+    expect(otherInvokerSettled).toBe(false)
+    expect(runs).toBe(1)
+    expect(steeredPrompt).toBeUndefined()
+    const followUpStartedAt = Date.now()
+    const followUp = handler(request(91_107, 457), "telegram", {
+      agentIdentity: { name: "calories" },
+      ...(cloudflareDeadline ? { runtime: "cloudflare-agents" as const, cloudflare: { env: {} } } : {}),
+      ...(noHost ? {} : { waitUntil: (task: Promise<unknown>) => { reconciliationTasks.push(task) } }),
+    })
+    pending.push(followUp)
+    void followUp.catch(() => undefined)
+    await steeringStarted.promise
+    if (lateAcceptance) {
+      await firstResult
+      await expect(otherInvoker).resolves.toMatchObject({ status: 200 })
+      expect(steeredPrompt).toBe("hello")
+      if (timeoutAcceptance) {
+        await vi.advanceTimersByTimeAsync(cloudflareDeadline ? 15_000 : 500)
+        await expect(followUp).resolves.toMatchObject({ status: 200 })
+        const timedOut = await handler.deliveries(request(91_107, 457), "telegram", { agentIdentity: { name: "calories" } })
+        expect(timedOut.find(delivery => delivery.sourceId === "91107")?.status).toBe("failed")
+        if (noHost) {
+          expect(Date.now() - followUpStartedAt).toBe(500)
+          expect(reconciliationTasks).toHaveLength(0)
+        } else {
+          expect(reconciliationTasks.length).toBeGreaterThan(0)
+          let custodySettled = false
+          void Promise.all(reconciliationTasks).then(() => { custodySettled = true })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(custodySettled).toBe(false)
+        }
+      }
+      if (cloudflareDeadline) {
+        expect(Date.now() - followUpStartedAt).toBeLessThan(20_000)
+        await vi.advanceTimersByTimeAsync(Math.max(0, followUpStartedAt + (delayedEvidence ? 27_500 : 26_000) - Date.now()))
+      }
+      if (afterReconciliationDeadline) {
+        await vi.advanceTimersByTimeAsync(Math.max(0, followUpStartedAt + 1_200 - Date.now()))
+        let custodySettled = false
+        void Promise.all(reconciliationTasks).then(() => { custodySettled = true })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(custodySettled).toBe(false)
+      }
+      delayEvidenceWrites = delayedEvidence === true
+      if (!neverAccepts) acceptance.resolve()
+      if (delayedEvidence) {
+        await evidenceStarted.promise
+        let custodySettled = false
+        void Promise.all(reconciliationTasks).then(() => { custodySettled = true })
+        await vi.advanceTimersByTimeAsync(Math.max(0, followUpStartedAt + (cloudflareDeadline ? 29_000 : 1_250) - Date.now()))
+        expect(custodySettled).toBe(false)
+        evidenceReleased.resolve()
+      }
+    }
+    await expect(followUp).resolves.toMatchObject({ status: 200 })
+    if (!failInvocation && !lateAcceptance) {
+      const pending = await handler.deliveries(request(91_107, 457), "telegram", { agentIdentity: { name: "calories" } })
+      const followUpDelivery = pending.find(delivery => delivery.sourceId === "91107")
+      expect(followUpDelivery).toBeDefined()
+      expect(followUpDelivery?.status).toBe("running")
+      expect(followUpDelivery?.events.some(event => ["completed", "failed", "invocation.completed", "invocation.failed"].includes(event.type))).toBe(false)
+      releaseFirst()
+    }
+    await firstResult
+    await expect(otherInvoker).resolves.toMatchObject({ status: 200 })
+
+    if (neverAccepts) {
+      let custodySettled = false
+      void Promise.all(reconciliationTasks).then(() => { custodySettled = true })
+      await vi.advanceTimersByTimeAsync(cloudflareDeadline ? 0 : 600)
+      expect(custodySettled).toBe(false)
+      acceptance.reject(new Error("Driver stopped before confirmation"))
+    }
+    if (timeoutAcceptance) await Promise.all(reconciliationTasks)
+    if (cloudflareDeadline) expect(Date.now() - followUpStartedAt).toBeLessThan(30_000)
+    if (neverAccepts) {
+      expect(runs).toBe(2)
+      return
+    }
+    if (lateAcceptance) await vi.waitFor(async () => {
+      const settled = await handler.deliveries(request(91_107, 457), "telegram", { agentIdentity: { name: "calories" } })
+      expect(settled.find(delivery => delivery.sourceId === "91107")?.events.filter(event => event.type === "completed" || event.type === "failed").map(event => event.type)).toEqual(timeoutAcceptance ? ["failed", failInvocation ? "failed" : "completed"] : [failInvocation ? "failed" : "completed"])
+    }, { interval: 0 })
+    const deliveries = await handler.deliveries(request(91_107, 457), "telegram", { agentIdentity: { name: "calories" } })
+    const followUpDelivery = deliveries.find(delivery => delivery.sourceId === "91107")
+    const outcome = failInvocation ? "failed" : "completed"
+    expect(followUpDelivery?.status).toBe(outcome)
+    expect(followUpDelivery?.events.filter(event => event.type.startsWith("invocation.")).map(event => event.type)).toEqual(["invocation.started", `invocation.${outcome}`])
+    expect(followUpDelivery?.events.filter(event => event.type === "invocation.completed" || event.type === "invocation.failed").map(event => event.type)).toEqual([`invocation.${outcome}`])
+    expect(followUpDelivery?.events.filter(event => event.type === "completed" || event.type === "failed").map(event => event.type)).toEqual(timeoutAcceptance ? ["failed", outcome] : [outcome])
+    expect(runs).toBe(lateResult ? 3 : 2)
+    expect(steeredPrompt).toBe("hello")
+    if (lateResult) expect(followUpDelivery?.events.filter(event => event.type === "steer.deferred").map(({ reason, runId }) => ({ reason, runId }))).toEqual([{ reason: lateResult, runId: firstRunId }])
   }, 40_000)
 
   it("steers a follow-up after the inline Driver becomes ready", { timeout: 30_000 }, async () => {
@@ -16279,34 +15763,33 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const pending: Promise<Response>[] = []
-    try {
-      await state.connect()
-      pending.push(handler(chatWebhookRequest(91_130), "telegram", { agentIdentity: { name: "calories" } }))
-      await withDeadline(started.promise, 10_000, "The first Driver did not start")
-      pending.push(handler(chatWebhookRequest(91_131, 456, "Use screenshots"), "telegram", { agentIdentity: { name: "calories" } }))
-      await withDeadline(readinessChecked.promise, 10_000, "The follow-up did not check steering readiness")
-      ready = true
-      await vi.waitFor(() => expect(sendInput).toHaveLastReturnedWith("accepted"))
-      await expect(pending[1]).resolves.toMatchObject({ status: 200 })
-      expect(sendInput).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.objectContaining({
-            parts: expect.arrayContaining([expect.objectContaining({ type: "text", text: "Use screenshots" })]),
-          }),
-        }),
-        { mode: "steer" },
-      )
-      expect(run).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).not.toHaveBeenCalled()
-      released.resolve()
-      await Promise.all(pending)
-      expect(run).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledExactlyOnceWith("telegram:456", { markdown: "Steered reply" })
-    } finally {
+    onTestFinished(async () => {
       released.resolve()
       await Promise.allSettled(pending)
       await state.disconnect()
-    }
+    })
+    await state.connect()
+    pending.push(handler(chatWebhookRequest(91_130), "telegram", { agentIdentity: { name: "calories" } }))
+    await withDeadline(started.promise, 10_000, "The first Driver did not start")
+    pending.push(handler(chatWebhookRequest(91_131, 456, "Use screenshots"), "telegram", { agentIdentity: { name: "calories" } }))
+    await withDeadline(readinessChecked.promise, 10_000, "The follow-up did not check steering readiness")
+    ready = true
+    await vi.waitFor(() => expect(sendInput).toHaveLastReturnedWith("accepted"))
+    await expect(pending[1]).resolves.toMatchObject({ status: 200 })
+    expect(sendInput).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.objectContaining({
+          parts: expect.arrayContaining([expect.objectContaining({ type: "text", text: "Use screenshots" })]),
+        }),
+      }),
+      { mode: "steer" },
+    )
+    expect(run).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).not.toHaveBeenCalled()
+    released.resolve()
+    await Promise.all(pending)
+    expect(run).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledExactlyOnceWith("telegram:456", { markdown: "Steered reply" })
   })
 
   it("serializes overlapping inline steering submissions", async () => {
@@ -16330,39 +15813,30 @@ describe("server helpers", () => {
       driver: {
         async run(context) {
           runs += 1
-          const runId = context.run?.runId
-          if (!runId) throw new Error("Expected an invocation run ID")
-          const unregister = registerAgentInvocationInputHandler(runId, { sendInput, support: { steer: true } })
-          try {
-            await released.promise
-            return "Steered reply"
-          } finally {
-            unregister()
-          }
+          return steeredRun(context, sendInput, released.promise, "Steered reply")
         },
       },
     }) as never)
     const pending: Promise<Response>[] = []
-    try {
-      await state.connect()
-      pending.push(handler(chatWebhookRequest(91_120), "telegram", { agentIdentity: { name: "calories" } }))
-      await vi.waitFor(() => expect(runs).toBe(1))
-      pending.push(handler(chatWebhookRequest(91_121), "telegram", { agentIdentity: { name: "calories" } }))
-      await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1))
-      pending.push(handler(chatWebhookRequest(91_122), "telegram", { agentIdentity: { name: "calories" } }))
-      await vi.waitFor(() => expect(admitted).toHaveBeenCalledTimes(3), { timeout: 5_000 })
-      expect(sendInput).toHaveBeenCalledTimes(1)
-      acceptance.resolve()
-      await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(2))
-      await Promise.all(pending.slice(1))
-      expect(runs).toBe(1)
-      released.resolve()
-      expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200, 200])
-    } finally {
+    onTestFinished(async () => {
       acceptance.resolve()
       released.resolve()
       await Promise.allSettled(pending)
-    }
+    })
+    await state.connect()
+    pending.push(handler(chatWebhookRequest(91_120), "telegram", { agentIdentity: { name: "calories" } }))
+    await vi.waitFor(() => expect(runs).toBe(1))
+    pending.push(handler(chatWebhookRequest(91_121), "telegram", { agentIdentity: { name: "calories" } }))
+    await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1))
+    pending.push(handler(chatWebhookRequest(91_122), "telegram", { agentIdentity: { name: "calories" } }))
+    await vi.waitFor(() => expect(admitted).toHaveBeenCalledTimes(3), { timeout: 5_000 })
+    expect(sendInput).toHaveBeenCalledTimes(1)
+    acceptance.resolve()
+    await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(2))
+    await Promise.all(pending.slice(1))
+    expect(runs).toBe(1)
+    released.resolve()
+    expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200, 200])
   }, 10_000)
 
   it.each([
@@ -16423,50 +15897,49 @@ describe("server helpers", () => {
       return value
     }
     const pending: Promise<Response>[] = []
-    try {
-      await state.connect()
-      pending.push(handler(request(91_200), "telegram", context))
-      await vi.waitFor(() => expect(runs).toBe(1))
-      const followUpResponse = handler(request(91_201, "Use the k8s values"), "telegram", context)
-      pending.push(followUpResponse)
-      const response = result === "throw" ? expect(followUpResponse).rejects.toThrow(reason) : expect(followUpResponse).resolves.toMatchObject({ status: 200 })
-      void response.catch(() => undefined)
-      await observationStarted.promise
-      if (result !== "unsupported") await response
-      released.resolve()
-      await response
-      await pending[0]
-      if (result === "accepted") {
-        const delivery = (await handler.deliveries(request(91_201), "telegram", context)).find(item => item.sourceId === "91201")
-        expect(delivery).toMatchObject({ invocationId: expect.any(String), status: "completed" })
-        expect(delivery?.events.some(event => event.type === "failed")).toBe(false)
-      }
-      writeObservation.resolve()
-      while (tasks.length) await Promise.all(tasks.splice(0))
-      const records = await Promise.all((await invocations.list()).invocations.map(async summary => await invocations.get(summary.id)))
-      const target = records.find(record => record?.observations.some(item => item.attributes?.["channel.delivery.source.id"] === "91200"))
-      const steers = records.flatMap(record => record?.observations.filter(item => item.name === "agent.input.steer") ?? [])
-      expect(steers).toHaveLength(1)
-      expect(target?.observations.filter(item => item.name === "agent.input.steer")).toEqual([
-        expect.objectContaining({
-          attributes: expect.objectContaining({
-            "channel.delivery.id": expect.any(String),
-            "input.steer.messageId": "91201",
-            "input.steer.outcome": outcome,
-            ...reason ? { "input.steer.reason": reason } : {},
-          }),
-        }),
-      ])
-      const followUp = (await handler.deliveries(request(91_201), "telegram", context)).find(delivery => delivery.sourceId === "91201")
-      expect(steers[0]?.attributes?.["channel.delivery.id"]).toBe(followUp?.id)
-      if (outcome === "deferred") expect(followUp?.events).toContainEqual(expect.objectContaining({ reason, type: "steer.deferred" }))
-    } finally {
+    onTestFinished(async () => {
       released.resolve()
       writeObservation.resolve()
       await Promise.allSettled(pending)
       await Promise.allSettled(tasks)
       await state.disconnect()
+    })
+    await state.connect()
+    pending.push(handler(request(91_200), "telegram", context))
+    await vi.waitFor(() => expect(runs).toBe(1))
+    const followUpResponse = handler(request(91_201, "Use the k8s values"), "telegram", context)
+    pending.push(followUpResponse)
+    const response = result === "throw" ? expect(followUpResponse).rejects.toThrow(reason) : expect(followUpResponse).resolves.toMatchObject({ status: 200 })
+    void response.catch(() => undefined)
+    await observationStarted.promise
+    if (result !== "unsupported") await response
+    released.resolve()
+    await response
+    await pending[0]
+    if (result === "accepted") {
+      const delivery = (await handler.deliveries(request(91_201), "telegram", context)).find(item => item.sourceId === "91201")
+      expect(delivery).toMatchObject({ invocationId: expect.any(String), status: "completed" })
+      expect(delivery?.events.some(event => event.type === "failed")).toBe(false)
     }
+    writeObservation.resolve()
+    while (tasks.length) await Promise.all(tasks.splice(0))
+    const records = await Promise.all((await invocations.list()).invocations.map(async summary => await invocations.get(summary.id)))
+    const target = records.find(record => record?.observations.some(item => item.attributes?.["channel.delivery.source.id"] === "91200"))
+    const steers = records.flatMap(record => record?.observations.filter(item => item.name === "agent.input.steer") ?? [])
+    expect(steers).toHaveLength(1)
+    expect(target?.observations.filter(item => item.name === "agent.input.steer")).toEqual([
+      expect.objectContaining({
+        attributes: expect.objectContaining({
+          "channel.delivery.id": expect.any(String),
+          "input.steer.messageId": "91201",
+          "input.steer.outcome": outcome,
+          ...reason ? { "input.steer.reason": reason } : {},
+        }),
+      }),
+    ])
+    const followUp = (await handler.deliveries(request(91_201), "telegram", context)).find(delivery => delivery.sourceId === "91201")
+    expect(steers[0]?.attributes?.["channel.delivery.id"]).toBe(followUp?.id)
+    if (outcome === "deferred") expect(followUp?.events).toContainEqual(expect.objectContaining({ reason, type: "steer.deferred" }))
   })
 
   it("confirms an accepted steer without waiting for the Invocation journal", async () => {
@@ -16492,15 +15965,7 @@ describe("server helpers", () => {
       driver: {
         async run(context) {
           runs += 1
-          const runId = context.run?.runId
-          if (!runId) throw new Error("Expected an invocation run ID")
-          const unregister = registerAgentInvocationInputHandler(runId, { sendInput, support: { steer: true } })
-          try {
-            await released.promise
-            return "Reply"
-          } finally {
-            unregister()
-          }
+          return steeredRun(context, sendInput, released.promise, "Reply")
         },
       },
       invocations,
@@ -16513,25 +15978,24 @@ describe("server helpers", () => {
       return value
     }
     const pending: Promise<Response>[] = []
-    try {
-      await state.connect()
-      pending.push(handler(request(91_210), "telegram", context))
-      await vi.waitFor(() => expect(runs).toBe(1))
-      pending.push(handler(request(91_211), "telegram", context))
-      await withDeadline(pending[1]!, 2_000, "The accepted steer waited for the journal")
-      const followUp = (await handler.deliveries(request(91_211), "telegram", context)).find(delivery => delivery.sourceId === "91211")
-      expect(followUp?.events.map(event => event.type)).toContain("accepted")
-      expect(followUp?.events.some(event => event.type === "failed")).toBe(false)
-      journalHeld.resolve()
-      released.resolve()
-      await Promise.all(pending)
-      await Promise.allSettled(tasks)
-    } finally {
+    onTestFinished(async () => {
       journalHeld.resolve()
       released.resolve()
       await Promise.allSettled(pending)
       await state.disconnect()
-    }
+    })
+    await state.connect()
+    pending.push(handler(request(91_210), "telegram", context))
+    await vi.waitFor(() => expect(runs).toBe(1))
+    pending.push(handler(request(91_211), "telegram", context))
+    await withDeadline(pending[1]!, 2_000, "The accepted steer waited for the journal")
+    const followUp = (await handler.deliveries(request(91_211), "telegram", context)).find(delivery => delivery.sourceId === "91211")
+    expect(followUp?.events.map(event => event.type)).toContain("accepted")
+    expect(followUp?.events.some(event => event.type === "failed")).toBe(false)
+    journalHeld.resolve()
+    released.resolve()
+    await Promise.all(pending)
+    await Promise.allSettled(tasks)
   })
 
   it.each(["unsupported", "unavailable"] as const)("coalesces duplicate late %s steering fallbacks", async (result) => {
@@ -16555,15 +16019,7 @@ describe("server helpers", () => {
       driver: {
         async run(context) {
           runs += 1
-          const runId = context.run?.runId
-          if (!runId) throw new Error("Expected an invocation run ID")
-          const unregister = registerAgentInvocationInputHandler(runId, { sendInput, support: { steer: true } })
-          try {
-            await released.promise
-            return "Steered reply"
-          } finally {
-            unregister()
-          }
+          return steeredRun(context, sendInput, released.promise, "Steered reply")
         },
       },
     }) as never)
@@ -16580,37 +16036,36 @@ describe("server helpers", () => {
       agentIdentity: { name: "calories" },
       waitUntil: (task: Promise<unknown>) => { reconciliation.push(task) },
     }
-    try {
-      await state.connect()
-      vi.useFakeTimers()
-      pending.push(ownerHandler(request(91_120), "telegram", context))
-      await vi.waitFor(() => expect(runs).toBe(1))
-      pending.push(handler(request(91_121), "telegram", context))
-      await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1))
-      await vi.advanceTimersByTimeAsync(2)
-      pending.push(handler(request(91_121), "telegram", context))
-      await vi.waitFor(() => expect(admitted).toHaveBeenCalledTimes(3))
-      expect(sendInput).toHaveBeenCalledTimes(1)
-      await vi.advanceTimersByTimeAsync(500)
-      await Promise.all(pending.slice(1))
-      expect(runs).toBe(1)
-      acceptance.resolve()
-      await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(2))
-      released.resolve()
-      expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200, 200])
-      await Promise.all(reconciliation)
-      expect(runs).toBe(2)
-      const deliveries = await handler.deliveries(request(91_121), "telegram", context)
-      const followUp = deliveries.find(delivery => delivery.sourceId === "91121")
-      expect(followUp?.status).toBe("completed")
-      expect(followUp?.events.filter(event => event.type.startsWith("invocation.")).map(event => event.type)).toEqual(["invocation.started", "invocation.completed"])
-    } finally {
+    onTestFinished(async () => {
       acceptance.resolve()
       released.resolve()
       await Promise.allSettled(pending)
       await Promise.allSettled(reconciliation)
       vi.useRealTimers()
-    }
+    })
+    await state.connect()
+    vi.useFakeTimers()
+    pending.push(ownerHandler(request(91_120), "telegram", context))
+    await vi.waitFor(() => expect(runs).toBe(1))
+    pending.push(handler(request(91_121), "telegram", context))
+    await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1))
+    await vi.advanceTimersByTimeAsync(2)
+    pending.push(handler(request(91_121), "telegram", context))
+    await vi.waitFor(() => expect(admitted).toHaveBeenCalledTimes(3))
+    expect(sendInput).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(500)
+    await Promise.all(pending.slice(1))
+    expect(runs).toBe(1)
+    acceptance.resolve()
+    await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(2))
+    released.resolve()
+    expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200, 200])
+    await Promise.all(reconciliation)
+    expect(runs).toBe(2)
+    const deliveries = await handler.deliveries(request(91_121), "telegram", context)
+    const followUp = deliveries.find(delivery => delivery.sourceId === "91121")
+    expect(followUp?.status).toBe("completed")
+    expect(followUp?.events.filter(event => event.type.startsWith("invocation.")).map(event => event.type)).toEqual(["invocation.started", "invocation.completed"])
   })
 
   it("isolates inline steering across independent State backends", async () => {
@@ -16630,15 +16085,7 @@ describe("server helpers", () => {
       driver: {
         async run(context) {
           runs += 1
-          const runId = context.run?.runId
-          if (!runId) throw new Error("Expected an invocation run ID")
-          const unregister = registerAgentInvocationInputHandler(runId, { sendInput, support: { steer: true } })
-          try {
-            await released.promise
-            return "Independent reply"
-          } finally {
-            unregister()
-          }
+          return steeredRun(context, sendInput, released.promise, "Independent reply")
         },
       },
     }) as never))
@@ -16652,21 +16099,20 @@ describe("server helpers", () => {
       method: "POST",
     })
     const pending: Promise<Response>[] = []
-    try {
-      await Promise.all(states.map(state => state.connect()))
-      pending.push(handlers[0]!(request(91_110), "telegram", { agentIdentity: { name: "calories" } }))
-      await vi.waitFor(() => expect(runs).toBe(1))
-      pending.push(handlers[1]!(request(91_111), "telegram", { agentIdentity: { name: "calories" } }))
-      await vi.waitFor(() => expect(runs).toBe(2))
-      expect(sendInput).not.toHaveBeenCalled()
-      released.resolve()
-      expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200])
-    } finally {
+    onTestFinished(async () => {
       released.resolve()
       await Promise.allSettled(pending)
       await Promise.all(states.map(state => state.disconnect()))
       await rm(stateDir, { force: true, recursive: true })
-    }
+    })
+    await Promise.all(states.map(state => state.connect()))
+    pending.push(handlers[0]!(request(91_110), "telegram", { agentIdentity: { name: "calories" } }))
+    await vi.waitFor(() => expect(runs).toBe(1))
+    pending.push(handlers[1]!(request(91_111), "telegram", { agentIdentity: { name: "calories" } }))
+    await vi.waitFor(() => expect(runs).toBe(2))
+    expect(sendInput).not.toHaveBeenCalled()
+    released.resolve()
+    expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200])
   })
 
   it.each([456, 457])("isolates repeated message IDs across inline owners (second chat: %s)", async (secondChatId) => {
@@ -16710,28 +16156,27 @@ describe("server helpers", () => {
       method: "POST",
     })
     const pending: Promise<Response>[] = []
-    try {
-      await Promise.all(states.map(state => state.connect()))
-      pending.push(handlers[0]!(request(91_110, 456), "telegram", { agentIdentity: { name: "calories" } }))
-      await vi.waitFor(() => expect(runs).toBe(1))
-      pending.push(handlers[1]!(request(91_110, secondChatId), "telegram", { agentIdentity: { name: "calories" } }))
-      await vi.waitFor(() => expect(runs).toBe(2))
-      expect(new Set(runIds).size).toBe(2)
-      for (const [index, chatId] of [456, secondChatId].entries()) {
-        const followUp = handlers[index]!(request(91_111, chatId), "telegram", { agentIdentity: { name: "calories" } })
-        pending.push(followUp)
-        await followUp
-        expect(sendInputs[index]).toHaveBeenCalledTimes(1)
-      }
-      expect(runs).toBe(2)
-      released.resolve()
-      expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200, 200, 200])
-    } finally {
+    onTestFinished(async () => {
       released.resolve()
       await Promise.allSettled(pending)
       await Promise.all(states.map(state => state.disconnect()))
       await rm(stateDir, { force: true, recursive: true })
+    })
+    await Promise.all(states.map(state => state.connect()))
+    pending.push(handlers[0]!(request(91_110, 456), "telegram", { agentIdentity: { name: "calories" } }))
+    await vi.waitFor(() => expect(runs).toBe(1))
+    pending.push(handlers[1]!(request(91_110, secondChatId), "telegram", { agentIdentity: { name: "calories" } }))
+    await vi.waitFor(() => expect(runs).toBe(2))
+    expect(new Set(runIds).size).toBe(2)
+    for (const [index, chatId] of [456, secondChatId].entries()) {
+      const followUp = handlers[index]!(request(91_111, chatId), "telegram", { agentIdentity: { name: "calories" } })
+      pending.push(followUp)
+      await followUp
+      expect(sendInputs[index]).toHaveBeenCalledTimes(1)
     }
+    expect(runs).toBe(2)
+    released.resolve()
+    expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200, 200, 200])
   })
 
   it.each(["agent", "channel"] as const)("isolates repeated message IDs on one backend with %s lock scope", async (lockScope) => {
@@ -16823,34 +16268,24 @@ describe("server helpers", () => {
       driver: {
         async run(context) {
           runs++
-          const runId = context.run?.runId
-          if (!runId) throw new Error("Expected an invocation run ID")
-          const unregister = registerAgentInvocationInputHandler(runId, { sendInput, support: { steer: true } })
-          started.resolve()
-          try {
-            await release.promise
-            return "done"
-          } finally {
-            unregister()
-          }
+          return steeredRun(context, sendInput, release.promise, "done", started)
         },
       },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const pending: Promise<Response>[] = []
-    try {
-      await state.connect()
-      pending.push(handler(chatWebhookRequest(91_119, 456, "hello"), "telegram"))
-      await started.promise
-      pending.push(handler(chatWebhookRequest(91_120, 456, "follow-up"), "telegram"))
-      await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1))
-      expect(runs).toBe(1)
-      release.resolve()
-      expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200])
-    } finally {
+    onTestFinished(async () => {
       release.resolve()
       await Promise.allSettled(pending)
-    }
+    })
+    await state.connect()
+    pending.push(handler(chatWebhookRequest(91_119, 456, "hello"), "telegram"))
+    await started.promise
+    pending.push(handler(chatWebhookRequest(91_120, 456, "follow-up"), "telegram"))
+    await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1))
+    expect(runs).toBe(1)
+    release.resolve()
+    expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200])
   })
 
   it.each(["undefined", "function", "symbol", "toJSON", "proxy"])("does not steer across lossy %s invoker metadata", async (kind) => {
@@ -16879,15 +16314,7 @@ describe("server helpers", () => {
         async run(context) {
           runs++
           if (runs === 1) {
-            const runId = context.run?.runId
-            if (!runId) throw new Error("Expected an invocation run ID")
-            const unregister = registerAgentInvocationInputHandler(runId, { sendInput, support: { steer: true } })
-            started.resolve()
-            try {
-              await release.promise
-            } finally {
-              unregister()
-            }
+            await steeredRun(context, sendInput, release.promise, "done", started)
           }
           return "done"
         },
@@ -16895,23 +16322,22 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const pending: Promise<Response>[] = []
-    try {
-      await state.connect()
-      pending.push(handler(chatWebhookRequest(91_130, 456, "first"), "telegram"))
-      await started.promise
-      pending.push(handler(chatWebhookRequest(91_131, 456, "second"), "telegram"))
-      await vi.waitFor(() => expect(resolutions).toBe(2))
-      await new Promise(resolve => setTimeout(resolve, 75))
-      expect(runs).toBe(1)
-      expect(sendInput).not.toHaveBeenCalled()
-      release.resolve()
-      expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200])
-      expect(runs).toBe(2)
-      expect(sendInput).not.toHaveBeenCalled()
-    } finally {
+    onTestFinished(async () => {
       release.resolve()
       await Promise.allSettled(pending)
-    }
+    })
+    await state.connect()
+    pending.push(handler(chatWebhookRequest(91_130, 456, "first"), "telegram"))
+    await started.promise
+    pending.push(handler(chatWebhookRequest(91_131, 456, "second"), "telegram"))
+    await vi.waitFor(() => expect(resolutions).toBe(2))
+    await new Promise(resolve => setTimeout(resolve, 75))
+    expect(runs).toBe(1)
+    expect(sendInput).not.toHaveBeenCalled()
+    release.resolve()
+    expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200])
+    expect(runs).toBe(2)
+    expect(sendInput).not.toHaveBeenCalled()
   })
 
   it.each(["unsupported", "remote-owner"] as const)("bounds inline steering fallback waits by messages.timeout (%s)", async (mode) => {
@@ -16926,16 +16352,7 @@ describe("server helpers", () => {
       driver: {
         async run(context) {
           runs += 1
-          const runId = context.run?.runId
-          if (!runId) throw new Error("Expected an invocation run ID")
-          const unregister = registerAgentInvocationInputHandler(runId, { sendInput, support: { steer: true } })
-          started.resolve()
-          try {
-            await release.promise
-            return "done"
-          } finally {
-            unregister()
-          }
+          return steeredRun(context, sendInput, release.promise, "done", started)
         },
       },
     })
@@ -16943,25 +16360,24 @@ describe("server helpers", () => {
     const ownerHandler = createChannelWebhookRouteHandler(createAgent(60_000) as never)
     const pending: Promise<Response>[] = []
     let remoteOwner: Awaited<ReturnType<typeof state.acquireLock>> | undefined
-    try {
-      await state.connect()
-      if (mode === "remote-owner") {
-        remoteOwner = await state.acquireLock("chat:calories:telegram:inline-steer:agent:owner", 60_000)
-        expect(remoteOwner).toBeTruthy()
-      } else {
-        pending.push(ownerHandler(chatWebhookRequest(91_140, 456, "first"), "telegram", { agentIdentity: { name: "calories" } }))
-        await started.promise
-      }
-      const followUp = handler(chatWebhookRequest(91_141, 456, "second"), "telegram", { agentIdentity: { name: "calories" } })
-      pending.push(followUp)
-      await expect(followUp).rejects.toThrow("timed out while waiting to steer")
-      expect(runs).toBe(mode === "unsupported" ? 1 : 0)
-      expect(sendInput).toHaveBeenCalledTimes(mode === "unsupported" ? 1 : 0)
-    } finally {
+    onTestFinished(async () => {
       release.resolve()
       if (remoteOwner) await state.releaseLock(remoteOwner)
       await Promise.allSettled(pending)
+    })
+    await state.connect()
+    if (mode === "remote-owner") {
+      remoteOwner = await state.acquireLock("chat:calories:telegram:inline-steer:agent:owner", 60_000)
+      expect(remoteOwner).toBeTruthy()
+    } else {
+      pending.push(ownerHandler(chatWebhookRequest(91_140, 456, "first"), "telegram", { agentIdentity: { name: "calories" } }))
+      await started.promise
     }
+    const followUp = handler(chatWebhookRequest(91_141, 456, "second"), "telegram", { agentIdentity: { name: "calories" } })
+    pending.push(followUp)
+    await expect(followUp).rejects.toThrow("timed out while waiting to steer")
+    expect(runs).toBe(mode === "unsupported" ? 1 : 0)
+    expect(sendInput).toHaveBeenCalledTimes(mode === "unsupported" ? 1 : 0)
   })
 
   it.each([false, true])("preserves first-read steering history before the incoming message is indexed with durable history %s", async (durableHistory) => {
@@ -17032,15 +16448,7 @@ describe("server helpers", () => {
         async run(context) {
           histories.push(context.messages.map(message => message.parts.find(part => part.type === "text")?.text || ""))
           if (histories.length === 1) {
-            const runId = context.run?.runId
-            if (!runId) throw new Error("Expected an invocation run ID")
-            const unregister = registerAgentInvocationInputHandler(runId, { sendInput, support: { steer: true } })
-            started.resolve()
-            try {
-              await release.promise
-            } finally {
-              unregister()
-            }
+            await steeredRun(context, sendInput, release.promise, "done", started)
           }
           return "done"
         },
@@ -17048,25 +16456,24 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const pending: Promise<Response>[] = []
-    try {
-      await state.connect()
-      pending.push(handler(chatWebhookRequest(91_120, 456, "A"), "telegram"))
-      await started.promise
-      pending.push(handler(chatWebhookRequest(91_121, 456, "B"), "telegram"))
-      await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1), { timeout: 10_000 })
-      const laterMessages = ["C", "D", "E"]
-      for (const [index, text] of laterMessages.entries()) {
-        pending.push(handler(chatWebhookRequest(91_122 + index, 456, text), "telegram"))
-        await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(index + 2), { timeout: 10_000 })
-      }
-      release.resolve()
-      expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200, 200, 200, 200])
-      expect(histories.map(history => history.at(-1)).sort()).toEqual(["A", "B", "C", "D", "E"])
-      expect(histories.find(history => history.at(-1) === "B")).toEqual(["A", "B"])
-    } finally {
+    onTestFinished(async () => {
       release.resolve()
       await Promise.allSettled(pending)
+    })
+    await state.connect()
+    pending.push(handler(chatWebhookRequest(91_120, 456, "A"), "telegram"))
+    await started.promise
+    pending.push(handler(chatWebhookRequest(91_121, 456, "B"), "telegram"))
+    await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1), { timeout: 10_000 })
+    const laterMessages = ["C", "D", "E"]
+    for (const [index, text] of laterMessages.entries()) {
+      pending.push(handler(chatWebhookRequest(91_122 + index, 456, text), "telegram"))
+      await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(index + 2), { timeout: 10_000 })
     }
+    release.resolve()
+    expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200, 200, 200, 200])
+    expect(histories.map(history => history.at(-1)).sort()).toEqual(["A", "B", "C", "D", "E"])
+    expect(histories.find(history => history.at(-1) === "B")).toEqual(["A", "B"])
   })
 
   it.each(["missing", "unavailable"] as const)("preserves inline steering history when refreshed history is %s", async (historyMode) => {
@@ -17087,15 +16494,7 @@ describe("server helpers", () => {
         async run(context) {
           histories.push(context.messages.map(message => message.parts.find(part => part.type === "text")?.text || ""))
           if (histories.length === 1) {
-            const runId = context.run?.runId
-            if (!runId) throw new Error("Expected an invocation run ID")
-            const unregister = registerAgentInvocationInputHandler(runId, { sendInput, support: { steer: true } })
-            started.resolve()
-            try {
-              await release.promise
-            } finally {
-              unregister()
-            }
+            await steeredRun(context, sendInput, release.promise, "done", started)
           }
           return "done"
         },
@@ -17103,34 +16502,33 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const pending: Promise<Response>[] = []
-    try {
-      await state.connect()
-      pending.push(handler(chatWebhookRequest(91_120, 456, "A"), "telegram"))
-      await started.promise
-      const beforeWaiting = await adapter.fetchMessages("telegram:456")
-      const firstMessage = beforeWaiting.messages[0]!
-      adapter.fetchMessages.mockResolvedValue({
-        messages: [...beforeWaiting.messages, ...["B", "C"].map((text, index) => new Message({
-          attachments: [], author: firstMessage.author, formatted: { children: [], type: "root" },
-          id: String(91_121 + index), metadata: firstMessage.metadata, raw: {}, text, threadId: "telegram:456",
-        }))],
-      })
-      pending.push(handler(chatWebhookRequest(91_121, 456, "B"), "telegram"))
-      await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1))
-      const initialHistory = await adapter.fetchMessages("telegram:456")
-      if (historyMode === "missing") {
-        adapter.fetchMessages.mockResolvedValue({ messages: initialHistory.messages.filter(message => message.id !== "91121") })
-      } else {
-        adapter.fetchMessages.mockRejectedValue(new Error("History temporarily unavailable"))
-      }
-      release.resolve()
-      expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200])
-      expect(histories.map(history => history.at(-1)).sort()).toEqual(["A", "B"])
-      expect(histories.find(history => history.at(-1) === "B")).toEqual(["A", "B"])
-    } finally {
+    onTestFinished(async () => {
       release.resolve()
       await Promise.allSettled(pending)
+    })
+    await state.connect()
+    pending.push(handler(chatWebhookRequest(91_120, 456, "A"), "telegram"))
+    await started.promise
+    const beforeWaiting = await adapter.fetchMessages("telegram:456")
+    const firstMessage = beforeWaiting.messages[0]!
+    adapter.fetchMessages.mockResolvedValue({
+      messages: [...beforeWaiting.messages, ...["B", "C"].map((text, index) => new Message({
+        attachments: [], author: firstMessage.author, formatted: { children: [], type: "root" },
+        id: String(91_121 + index), metadata: firstMessage.metadata, raw: {}, text, threadId: "telegram:456",
+      }))],
+    })
+    pending.push(handler(chatWebhookRequest(91_121, 456, "B"), "telegram"))
+    await vi.waitFor(() => expect(sendInput).toHaveBeenCalledTimes(1))
+    const initialHistory = await adapter.fetchMessages("telegram:456")
+    if (historyMode === "missing") {
+      adapter.fetchMessages.mockResolvedValue({ messages: initialHistory.messages.filter(message => message.id !== "91121") })
+    } else {
+      adapter.fetchMessages.mockRejectedValue(new Error("History temporarily unavailable"))
     }
+    release.resolve()
+    expect((await Promise.all(pending)).map(response => response.status)).toEqual([200, 200])
+    expect(histories.map(history => history.at(-1)).sort()).toEqual(["A", "B"])
+    expect(histories.find(history => history.at(-1) === "B")).toEqual(["A", "B"])
   })
 
   it("does not steer an unmentioned group follow-up into an active invocation", async () => {
@@ -17174,25 +16572,22 @@ describe("server helpers", () => {
         method: "POST",
       })
 
-    try {
-      await state.connect()
-      const first = handler(request(91_108, true), "telegram", { agentIdentity: { name: "calories" } })
-      await vi.waitFor(() => expect(runs).toBe(1))
-      adapter.startTyping.mockClear()
-      adapter.postMessage.mockClear()
+    onTestFinished(() => releaseFirst())
+    await state.connect()
+    const first = handler(request(91_108, true), "telegram", { agentIdentity: { name: "calories" } })
+    await vi.waitFor(() => expect(runs).toBe(1))
+    adapter.startTyping.mockClear()
+    adapter.postMessage.mockClear()
 
-      await expect(handler(request(91_109), "telegram", { agentIdentity: { name: "calories" } }))
-        .resolves.toMatchObject({ status: 200 })
-      expect(sendInput).not.toHaveBeenCalled()
-      expect(runs).toBe(1)
-      expect(adapter.startTyping).not.toHaveBeenCalled()
-      expect(adapter.postMessage).not.toHaveBeenCalled()
+    await expect(handler(request(91_109), "telegram", { agentIdentity: { name: "calories" } }))
+      .resolves.toMatchObject({ status: 200 })
+    expect(sendInput).not.toHaveBeenCalled()
+    expect(runs).toBe(1)
+    expect(adapter.startTyping).not.toHaveBeenCalled()
+    expect(adapter.postMessage).not.toHaveBeenCalled()
 
-      releaseFirst()
-      await expect(first).resolves.toMatchObject({ status: 200 })
-    } finally {
-      releaseFirst()
-    }
+    releaseFirst()
+    await expect(first).resolves.toMatchObject({ status: 200 })
   })
 
   it("keeps serial manual delivery inline when an Agent Workflow is active", async () => {
@@ -17214,20 +16609,17 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      await state.connect()
-      const response = await handler(chatWebhookRequest(91_102), "telegram", {
-        agentIdentity: { name: "calories" },
-      })
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    const response = await handler(chatWebhookRequest(91_102), "telegram", {
+      agentIdentity: { name: "calories" },
+    })
 
-      expect(response.status).toBe(200)
-      expect(observedOrigin).toBe("telegram")
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
-        markdown: "Inline reply",
-      })
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(response.status).toBe(200)
+    expect(observedOrigin).toBe("telegram")
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
+      markdown: "Inline reply",
+    })
   })
 
   it("keeps overlap-policy manual delivery inline when an Agent Workflow is active", async () => {
@@ -17243,19 +16635,16 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      const response = await handler(chatWebhookRequest(91_105), "telegram", {
-        agentIdentity: { name: "calories" },
-      })
+    onTestFinished(() => resetWorkflowRuntime())
+    const response = await handler(chatWebhookRequest(91_105), "telegram", {
+      agentIdentity: { name: "calories" },
+    })
 
-      expect(response.status).toBe(200)
-      expect(run).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
-        markdown: "Inline reply",
-      })
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(response.status).toBe(200)
+    expect(run).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
+      markdown: "Inline reply",
+    })
   })
 
   it("uses generate for manual delivery without progress summaries", async () => {
@@ -17533,35 +16922,31 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = await handler(chatWebhookRequest(messageId), "telegram")
+    onTestFinished(() => void vi.unstubAllGlobals())
+    const response = await handler(chatWebhookRequest(messageId), "telegram")
 
-      expect(response.status).toBe(200)
-      expect(runId).toBeDefined()
-      const id = await agentInvocationId(runId!, "support")
-      const consoleUrl = hostedConsoleLink(`https://agents.example.test${base.replace(/\/$/, "")}`, `/agents/support/invocations/${encodeURIComponent(id)}`)
-      for (const message of [adapter.postMessage.mock.calls[0]?.[1], adapter.editMessage.mock.calls.at(-1)?.[2]]) {
-        if (!consoleLink) continue
-        const markdown = typeof message === "object" && message !== null && message && "markdown" in message && typeof message.markdown === "string" ? message.markdown : ""
-        expect(parseMarkdown(markdown)).toMatchObject({
-          children: [
-            { type: "paragraph" },
-            { children: [{ type: "link", url: consoleUrl }], type: "paragraph" },
-          ],
-        })
-      }
-      const footer = `\n\n[Details](<${consoleUrl}>)`
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", consoleLink ? { markdown: `Loading…${footer}` } : "Loading…")
-      expect(adapter.editMessage).toHaveBeenLastCalledWith("telegram:456", "sent-1", {
-        markdown: consoleLink ? `Checking the request.${footer}` : "Checking the request.",
-      })
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", {
-        markdown: "Final customer reply",
+    expect(response.status).toBe(200)
+    expect(runId).toBeDefined()
+    const id = await agentInvocationId(runId!, "support")
+    const consoleUrl = hostedConsoleLink(`https://agents.example.test${base.replace(/\/$/, "")}`, `/agents/support/invocations/${encodeURIComponent(id)}`)
+    for (const message of [adapter.postMessage.mock.calls[0]?.[1], adapter.editMessage.mock.calls.at(-1)?.[2]]) {
+      if (!consoleLink) continue
+      const markdown = typeof message === "object" && message !== null && message && "markdown" in message && typeof message.markdown === "string" ? message.markdown : ""
+      expect(parseMarkdown(markdown)).toMatchObject({
+        children: [
+          { type: "paragraph" },
+          { children: [{ type: "link", url: consoleUrl }], type: "paragraph" },
+        ],
       })
     }
-    finally {
-      vi.unstubAllGlobals()
-    }
+    const footer = `\n\n[Details](<${consoleUrl}>)`
+    expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", consoleLink ? { markdown: `Loading…${footer}` } : "Loading…")
+    expect(adapter.editMessage).toHaveBeenLastCalledWith("telegram:456", "sent-1", {
+      markdown: consoleLink ? `Checking the request.${footer}` : "Checking the request.",
+    })
+    expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", {
+      markdown: "Final customer reply",
+    })
   })
 
   it("shows only the latest commentary segment in the loading message", async () => {
@@ -17688,7 +17073,7 @@ describe("server helpers", () => {
   })
 
   it("throttles commentary queued during an in-flight loading edit", async () => {
-    vi.useFakeTimers()
+    fakeTimers()
     const adapter = createTestChatAdapter()
     const firstEdit = deferred<void>()
     const finishStream = deferred<void>()
@@ -17720,23 +17105,18 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = handler(chatWebhookRequest(91_115), "telegram")
-      await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
-      firstEdit.resolve()
-      await Promise.resolve()
-      await vi.advanceTimersByTimeAsync(999)
-      expect(adapter.editMessage).toHaveBeenCalledOnce()
-      await vi.advanceTimersByTimeAsync(1)
-      expect(adapter.editMessage).toHaveBeenNthCalledWith(2, "telegram:456", "sent-1", {
-        markdown: "First update. Second update.",
-      })
-      finishStream.resolve()
-      await expect(response).resolves.toMatchObject({ status: 200 })
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const response = handler(chatWebhookRequest(91_115), "telegram")
+    await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
+    firstEdit.resolve()
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(adapter.editMessage).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(adapter.editMessage).toHaveBeenNthCalledWith(2, "telegram:456", "sent-1", {
+      markdown: "First update. Second update.",
+    })
+    finishStream.resolve()
+    await expect(response).resolves.toMatchObject({ status: 200 })
   })
 
   it("uses only the latest final message for a manual final reply", { timeout: 30_000 }, async () => {
@@ -17879,8 +17259,8 @@ describe("server helpers", () => {
   })
 
   it("removes a stalled progress placeholder before the Cloudflare timeout fallback", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const progressEdit = deferred<void>()
     const progressEditSettled = deferred<void>()
@@ -17914,35 +17294,32 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(91_031), "telegram", {
-        cloudflare: { env: {} },
-        waitUntil: () => undefined,
-      }).catch((error) => error)
-      await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(28_100)
+    onTestFinished(async () => {
+      progressEdit.resolve(undefined)
+      stalledStream.resolve(undefined)
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    const responseError = handler(chatWebhookRequest(91_031), "telegram", {
+      cloudflare: { env: {} },
+      waitUntil: () => undefined,
+    }).catch((error) => error)
+    await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
+    await vi.advanceTimersByTimeAsync(28_100)
 
-      await expect(responseError).resolves.toMatchObject({
-        message: "Chat invocation timed out after 28000ms.",
-      })
-      await vi.waitFor(() => {
-        expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1")
-        expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
-      })
-      expect(adapter.deleteMessage.mock.invocationCallOrder[0]).toBeLessThan(adapter.postMessage.mock.invocationCallOrder[1]!)
-      progressEdit.resolve(undefined)
-      await withDeadline(progressEditSettled.promise, 3_000, "Progress edit did not settle.")
-      stalledStream.resolve(undefined)
-      await vi.advanceTimersByTimeAsync(0)
-      expect(adapter.editMessage).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledTimes(2)
-    } finally {
-      progressEdit.resolve(undefined)
-      stalledStream.resolve(undefined)
-      await vi.advanceTimersByTimeAsync(0)
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    await expect(responseError).resolves.toMatchObject({
+      message: "Chat invocation timed out after 28000ms.",
+    })
+    await vi.waitFor(() => {
+      expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1")
+      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
+    })
+    expect(adapter.deleteMessage.mock.invocationCallOrder[0]).toBeLessThan(adapter.postMessage.mock.invocationCallOrder[1]!)
+    progressEdit.resolve(undefined)
+    await withDeadline(progressEditSettled.promise, 3_000, "Progress edit did not settle.")
+    stalledStream.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.editMessage).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledTimes(2)
   })
 
   it("posts a streamed manual reply after deleting the placeholder", async () => {
@@ -18557,8 +17934,8 @@ describe("server helpers", () => {
   })
 
   it.each([false, true])("preserves the manual error fallback when the cleanup edit finishes after the deadline, Cloudflare: %s", { timeout: 30_000 }, async (cloudflare) => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const cleanupEdit = deferred<void>()
     adapter.deleteMessage.mockRejectedValueOnce(new Error("delete failed"))
@@ -18581,37 +17958,32 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(cloudflare ? 91_030 : 98_030), "telegram", {
-        cloudflare: cloudflare ? { env: {} } : undefined,
-        waitUntil: () => undefined,
-      }).catch((error) => error)
-      await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(28_001)
-      cleanupEdit.resolve()
+    onTestFinished(() => cleanupEdit.resolve())
+    const responseError = handler(chatWebhookRequest(cloudflare ? 91_030 : 98_030), "telegram", {
+      cloudflare: cloudflare ? { env: {} } : undefined,
+      waitUntil: () => undefined,
+    }).catch((error) => error)
+    await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
+    await vi.advanceTimersByTimeAsync(28_001)
+    cleanupEdit.resolve()
 
-      await expect(responseError).resolves.toMatchObject({
-        message: "Chat invocation timed out after 28000ms.",
-      })
-      await expect(adapter.handleWebhook.mock.results[0]?.value).rejects.toMatchObject({
-        message: "Chat invocation timed out after 28000ms.",
-      })
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
-      expect(adapter.editMessage).toHaveBeenCalledTimes(2)
-      expect(adapter.editMessage).toHaveBeenNthCalledWith(1, "telegram:456", "sent-1", {
-        markdown: "Final reply",
-      })
-      expect(adapter.editMessage).toHaveBeenNthCalledWith(2, "telegram:456", "sent-1", timeoutFallbackText)
-    } finally {
-      cleanupEdit.resolve()
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    await expect(responseError).resolves.toMatchObject({
+      message: "Chat invocation timed out after 28000ms.",
+    })
+    await expect(adapter.handleWebhook.mock.results[0]?.value).rejects.toMatchObject({
+      message: "Chat invocation timed out after 28000ms.",
+    })
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+    expect(adapter.editMessage).toHaveBeenCalledTimes(2)
+    expect(adapter.editMessage).toHaveBeenNthCalledWith(1, "telegram:456", "sent-1", {
+      markdown: "Final reply",
+    })
+    expect(adapter.editMessage).toHaveBeenNthCalledWith(2, "telegram:456", "sent-1", timeoutFallbackText)
   })
 
   it("posts the manual error fallback before final reply cleanup succeeds at the background deadline", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const cleanup = deferred<void>()
     adapter.deleteMessage.mockReturnValue(cleanup.promise)
@@ -18631,29 +18003,24 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(91_041), "telegram", {
-        cloudflare: { env: {} },
-        waitUntil: () => undefined,
-      }).catch((error) => error)
-      await vi.waitFor(() => expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1"), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(29_000)
+    onTestFinished(() => cleanup.resolve())
+    const responseError = handler(chatWebhookRequest(91_041), "telegram", {
+      cloudflare: { env: {} },
+      waitUntil: () => undefined,
+    }).catch((error) => error)
+    await vi.waitFor(() => expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1"), { interval: 0 })
+    await vi.advanceTimersByTimeAsync(29_000)
 
-      await expect(responseError).resolves.toMatchObject({
-        message: "Chat invocation timed out after 28000ms.",
-      })
-      await vi.waitFor(() => {
-        expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
-      }, { interval: 1, timeout: 999 })
-      expect(adapter.editMessage).not.toHaveBeenCalled()
-      cleanup.resolve()
-      await Promise.resolve(adapter.handleWebhook.mock.results[0]?.value).catch(() => undefined)
-      expect(adapter.postMessage).toHaveBeenCalledTimes(2)
-    } finally {
-      cleanup.resolve()
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    await expect(responseError).resolves.toMatchObject({
+      message: "Chat invocation timed out after 28000ms.",
+    })
+    await vi.waitFor(() => {
+      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
+    }, { interval: 1, timeout: 999 })
+    expect(adapter.editMessage).not.toHaveBeenCalled()
+    cleanup.resolve()
+    await Promise.resolve(adapter.handleWebhook.mock.results[0]?.value).catch(() => undefined)
+    expect(adapter.postMessage).toHaveBeenCalledTimes(2)
   })
 
   it("bounds provider error details in chat logs", async () => {
@@ -18735,8 +18102,8 @@ describe("server helpers", () => {
     { delivery: undefined, timeout: undefined },
     { delivery: undefined, timeout: 50_000 },
   ])("bounds a stalled custom Driver without a host deadline: %j", async ({ delivery, timeout }) => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     let invocationAbortSignal: AbortSignal | undefined
     const run = vi.fn(async ({ input }) => {
@@ -18758,30 +18125,25 @@ describe("server helpers", () => {
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    try {
-      const responseError = handler(chatWebhookRequest(98_040 + (delivery === "manual" ? 0 : 2) + (timeout === undefined ? 0 : 1)), "telegram").catch((error) => error)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
-      await vi.advanceTimersByTimeAsync((timeout ?? 28_000) - 1)
-      expect(invocationAbortSignal?.aborted).toBe(false)
-      await vi.advanceTimersByTimeAsync(1)
-      await expect(responseError).resolves.toMatchObject({
-        message: `Chat invocation timed out after ${timeout ?? 28_000}ms.`,
-      })
-      expect(invocationAbortSignal?.aborted).toBe(true)
-      if (delivery === "manual") {
-        expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", timeoutFallbackText)
-      } else {
-        expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
-      }
-    } finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
+    const responseError = handler(chatWebhookRequest(98_040 + (delivery === "manual" ? 0 : 2) + (timeout === undefined ? 0 : 1)), "telegram").catch((error) => error)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
+    await vi.advanceTimersByTimeAsync((timeout ?? 28_000) - 1)
+    expect(invocationAbortSignal?.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(responseError).resolves.toMatchObject({
+      message: `Chat invocation timed out after ${timeout ?? 28_000}ms.`,
+    })
+    expect(invocationAbortSignal?.aborted).toBe(true)
+    if (delivery === "manual") {
+      expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", timeoutFallbackText)
+    } else {
+      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
     }
   })
 
   it("delivers the manual fallback when a stream ignores its Cloudflare timeout", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const driverStarted = deferred<void>()
     const streamStarted = deferred<void>()
@@ -18819,32 +18181,27 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(98_121), "telegram", {
-        cloudflare: { env: {} },
-        waitUntil: (task) => waitUntilTasks.push(task),
-      }).catch((error) => error)
-      await driverStarted.promise
-      await vi.advanceTimersByTimeAsync(driverDelay)
-      await streamStarted.promise
-      expect(run).toHaveBeenCalledOnce()
+    const responseError = handler(chatWebhookRequest(98_121), "telegram", {
+      cloudflare: { env: {} },
+      waitUntil: (task) => waitUntilTasks.push(task),
+    }).catch((error) => error)
+    await driverStarted.promise
+    await vi.advanceTimersByTimeAsync(driverDelay)
+    await streamStarted.promise
+    expect(run).toHaveBeenCalledOnce()
 
-      vi.advanceTimersByTime(invocationTimeout - driverDelay)
+    vi.advanceTimersByTime(invocationTimeout - driverDelay)
 
-      await expect(responseError).resolves.toMatchObject({
-        message: `Chat invocation timed out after ${invocationTimeout}ms.`,
-      })
-      await Promise.all(waitUntilTasks)
-      expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", timeoutFallbackText)
-    } finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    await expect(responseError).resolves.toMatchObject({
+      message: `Chat invocation timed out after ${invocationTimeout}ms.`,
+    })
+    await Promise.all(waitUntilTasks)
+    expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", timeoutFallbackText)
   })
 
   it("delivers the streaming fallback when a stream ignores its Cloudflare timeout", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const adapterStarted = deferred<void>()
     const streamStarted = deferred<void>()
@@ -18884,37 +18241,32 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(91_022), "telegram", {
-        cloudflare: { env: {} },
-        waitUntil: (task) => waitUntilTasks.push(task),
-      }).catch((error) => error)
-      await adapterStarted.promise
+    const responseError = handler(chatWebhookRequest(91_022), "telegram", {
+      cloudflare: { env: {} },
+      waitUntil: (task) => waitUntilTasks.push(task),
+    }).catch((error) => error)
+    await adapterStarted.promise
 
-      await vi.advanceTimersByTimeAsync(10_000)
-      await streamStarted.promise
-      vi.advanceTimersByTime(invocationTimeout)
+    await vi.advanceTimersByTimeAsync(10_000)
+    await streamStarted.promise
+    vi.advanceTimersByTime(invocationTimeout)
 
-      await expect(responseError).resolves.toMatchObject({
-        message: "Chat invocation timed out after 28000ms.",
-      })
-      expect(invocationAbortSignal).toMatchObject({
-        aborted: true,
-        reason: expect.objectContaining({
-          message: `Chat invocation timed out after ${invocationTimeout}ms.`,
-        }),
-      })
-      await Promise.all(waitUntilTasks)
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
-    } finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    await expect(responseError).resolves.toMatchObject({
+      message: "Chat invocation timed out after 28000ms.",
+    })
+    expect(invocationAbortSignal).toMatchObject({
+      aborted: true,
+      reason: expect.objectContaining({
+        message: `Chat invocation timed out after ${invocationTimeout}ms.`,
+      }),
+    })
+    await Promise.all(waitUntilTasks)
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
   })
 
   it("bounds stalled Cloudflare fallback delivery by the hard deadline", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     adapter.postMessage.mockImplementation(() => new Promise(() => undefined))
     const run = vi.fn(async () => ({
@@ -18938,35 +18290,30 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(91_023, 457), "telegram", {
-        cloudflare: { env: {} },
-        waitUntil: () => undefined,
-      }).catch((error) => error)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
+    const responseError = handler(chatWebhookRequest(91_023, 457), "telegram", {
+      cloudflare: { env: {} },
+      waitUntil: () => undefined,
+    }).catch((error) => error)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
 
-      await vi.advanceTimersByTimeAsync(29_999)
-      await expect(Promise.race([responseError.then(() => "settled"), Promise.resolve("pending")])).resolves.toBe("pending")
+    await vi.advanceTimersByTimeAsync(29_999)
+    await expect(Promise.race([responseError.then(() => "settled"), Promise.resolve("pending")])).resolves.toBe("pending")
 
-      await vi.advanceTimersByTimeAsync(1)
-      await expect(responseError).resolves.toMatchObject({
-        message: "Chat invocation timed out after 28000ms.",
-      })
-      await vi.waitFor(
-        () => {
-          expect(adapter.postMessage).toHaveBeenCalledWith("telegram:457", timeoutFallbackText)
-        },
-        { interval: 0 },
-      )
-    } finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(responseError).resolves.toMatchObject({
+      message: "Chat invocation timed out after 28000ms.",
+    })
+    await vi.waitFor(
+      () => {
+        expect(adapter.postMessage).toHaveBeenCalledWith("telegram:457", timeoutFallbackText)
+      },
+      { interval: 0 },
+    )
   })
 
   it("rejects queued finish messages before late Cloudflare delivery", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const waitUntilTasks: Promise<unknown>[] = []
     const started = deferred<void>()
@@ -18997,31 +18344,26 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(91_024), "telegram", {
-        cloudflare: { env: {} },
-        waitUntil: (task) => waitUntilTasks.push(task),
-      }).catch((error) => error)
-      await started.promise
-      vi.advanceTimersByTime(28_000)
+    const responseError = handler(chatWebhookRequest(91_024), "telegram", {
+      cloudflare: { env: {} },
+      waitUntil: (task) => waitUntilTasks.push(task),
+    }).catch((error) => error)
+    await started.promise
+    vi.advanceTimersByTime(28_000)
 
-      await expect(responseError).resolves.toMatchObject({
-        message: "Chat invocation timed out after 28000ms.",
-      })
-      await Promise.all(waitUntilTasks)
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
+    await expect(responseError).resolves.toMatchObject({
+      message: "Chat invocation timed out after 28000ms.",
+    })
+    await Promise.all(waitUntilTasks)
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
 
-      await vi.advanceTimersByTimeAsync(2_000)
-      expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "late finish message")
-    } finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "late finish message")
   })
 
   it("closes stalled finish iterators before timeout fallback delivery", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const iteratorStalled = deferred<void>()
     const waitUntilTasks: Promise<unknown>[] = []
@@ -19065,32 +18407,27 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(91_025), "telegram", {
-        cloudflare: { env: {} },
-        waitUntil: task => waitUntilTasks.push(task),
-      }).catch((error) => error)
-      await iteratorStalled.promise
-      expect(iteratorNext).toHaveBeenCalledTimes(2)
-      vi.advanceTimersByTime(28_000)
+    const responseError = handler(chatWebhookRequest(91_025), "telegram", {
+      cloudflare: { env: {} },
+      waitUntil: task => waitUntilTasks.push(task),
+    }).catch((error) => error)
+    await iteratorStalled.promise
+    expect(iteratorNext).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(28_000)
 
-      await expect(responseError).resolves.toMatchObject({
-        message: "Chat invocation timed out after 28000ms.",
-      })
-      await Promise.all(waitUntilTasks)
-      expect(iteratorReturn).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledTimes(2)
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
-      expect(iteratorReturn.mock.invocationCallOrder[0]).toBeLessThan(adapter.postMessage.mock.invocationCallOrder[1]!)
-    } finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    await expect(responseError).resolves.toMatchObject({
+      message: "Chat invocation timed out after 28000ms.",
+    })
+    await Promise.all(waitUntilTasks)
+    expect(iteratorReturn).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledTimes(2)
+    expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
+    expect(iteratorReturn.mock.invocationCallOrder[0]).toBeLessThan(adapter.postMessage.mock.invocationCallOrder[1]!)
   })
 
   it("does not duplicate a fallback callback that delivered before timing out", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
@@ -19112,23 +18449,18 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(91_026), "telegram", {
-        cloudflare: { env: {} },
-        waitUntil: () => undefined,
-      }).catch((error) => error)
-      await expect(responseError).resolves.toMatchObject({ message: "model timeout" })
-      expect(adapter.postMessage).toHaveBeenCalledTimes(1)
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Tailored fallback.")
-    } finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    const responseError = handler(chatWebhookRequest(91_026), "telegram", {
+      cloudflare: { env: {} },
+      waitUntil: () => undefined,
+    }).catch((error) => error)
+    await expect(responseError).resolves.toMatchObject({ message: "model timeout" })
+    expect(adapter.postMessage).toHaveBeenCalledTimes(1)
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Tailored fallback.")
   })
 
   it("uses the available Cloudflare deadline to resolve an immediate error fallback", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     let resolveFallback: ((fallback: string) => void) | undefined
     const agent = defineAgent({
@@ -19152,27 +18484,22 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = handler(chatWebhookRequest(91_032), "telegram", {
-        cloudflare: { env: {} },
-        waitUntil: () => undefined,
-      })
-      await vi.waitFor(() => expect(resolveFallback).toBeTypeOf("function"), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(1_100)
-      resolveFallback?.("Tailored fallback.")
-      for (let index = 0; index < 20 && !adapter.postMessage.mock.calls.length; index++) await Promise.resolve()
-      await expect(response).rejects.toThrow("model error")
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Tailored fallback.")
-    } finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    const response = handler(chatWebhookRequest(91_032), "telegram", {
+      cloudflare: { env: {} },
+      waitUntil: () => undefined,
+    })
+    await vi.waitFor(() => expect(resolveFallback).toBeTypeOf("function"), { interval: 0 })
+    await vi.advanceTimersByTimeAsync(1_100)
+    resolveFallback?.("Tailored fallback.")
+    for (let index = 0; index < 20 && !adapter.postMessage.mock.calls.length; index++) await Promise.resolve()
+    await expect(response).rejects.toThrow("model error")
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Tailored fallback.")
   })
 
   it("removes fallback callback delivery that completes after timing out", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const tailoredPostStarted = deferred<void>()
     const tailoredPostFinished = deferred<void>()
@@ -19201,32 +18528,27 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(91_029), "telegram", {
-        cloudflare: { env: {} },
-        waitUntil: () => undefined,
-      }).catch((error) => error)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(28_000)
-      await tailoredPostStarted.promise
-      await vi.advanceTimersByTimeAsync(1_000)
+    onTestFinished(() => tailoredPostFinished.resolve())
+    const responseError = handler(chatWebhookRequest(91_029), "telegram", {
+      cloudflare: { env: {} },
+      waitUntil: () => undefined,
+    }).catch((error) => error)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
+    await vi.advanceTimersByTimeAsync(28_000)
+    await tailoredPostStarted.promise
+    await vi.advanceTimersByTimeAsync(1_000)
 
-      await responseError
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Sorry, I couldn't process that message.")
+    await responseError
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Sorry, I couldn't process that message.")
 
-      expect(adapter.deleteMessage).not.toHaveBeenCalled()
-      tailoredPostFinished.resolve()
-      await vi.waitFor(() => expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "late-tailored"))
-    } finally {
-      tailoredPostFinished.resolve()
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    expect(adapter.deleteMessage).not.toHaveBeenCalled()
+    tailoredPostFinished.resolve()
+    await vi.waitFor(() => expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "late-tailored"))
   })
 
   it("does not post Discord split fragments after the Cloudflare deadline", async () => {
-    vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    fakeTimers()
+    mutedConsole("error")
     const adapter = createTestChatAdapter() as ReturnType<typeof createTestChatAdapter> & {
       formatConverter: { renderPostable: (message: unknown) => string }
       name: string
@@ -19261,25 +18583,20 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const responseError = handler(chatWebhookRequest(91_027), "discord", {
-        cloudflare: { env: {} },
-        waitUntil: () => undefined,
-      }).catch((error) => error)
-      await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(28_000)
+    const responseError = handler(chatWebhookRequest(91_027), "discord", {
+      cloudflare: { env: {} },
+      waitUntil: () => undefined,
+    }).catch((error) => error)
+    await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
+    await vi.advanceTimersByTimeAsync(28_000)
 
-      await expect(responseError).resolves.toMatchObject({
-        message: "Chat invocation timed out after 28000ms.",
-      })
-      await vi.advanceTimersByTimeAsync(1_000)
-      expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", {
-        raw: expect.stringMatching(/ \(2\/2\)$/),
-      })
-    } finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    await expect(responseError).resolves.toMatchObject({
+      message: "Chat invocation timed out after 28000ms.",
+    })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", {
+      raw: expect.stringMatching(/ \(2\/2\)$/),
+    })
   })
 
   it("removes a manual placeholder when the error fallback is disabled", async () => {
@@ -20083,92 +19400,89 @@ describe("server helpers", () => {
     const state = await createChannelState()
     const runs: string[][] = []
     let receivedMessages: Array<{ parts: Array<Record<string, unknown>> }> = []
-    try {
-      await state.connect?.()
-      await state.appendToList(
-        "msg-history:telegram:456",
-        new Message({
-          attachments: [
-            {
-              mimeType: "text/plain",
-              name: "old.txt",
-              size: 12,
-              type: "file",
-              url: "https://cdn.example/old.txt",
-            },
-          ],
-          author: {
-            fullName: "Maxi",
-            isBot: false,
-            isMe: false,
-            userId: "123",
-            userName: "maxi",
+    onTestFinished(() => fetch.mockRestore())
+    await state.connect?.()
+    await state.appendToList(
+      "msg-history:telegram:456",
+      new Message({
+        attachments: [
+          {
+            mimeType: "text/plain",
+            name: "old.txt",
+            size: 12,
+            type: "file",
+            url: "https://cdn.example/old.txt",
           },
-          formatted: { children: [], type: "root" },
-          id: "40",
-          metadata: { dateSent: new Date("2026-06-10T12:00:00.000Z"), edited: false },
-          raw: null,
-          text: "",
-          threadId: "telegram:456",
-        }).toJSON(),
-        { maxLength: 25 },
-      )
-      const adapter = createTestChatAdapter({ persistThreadHistory: true })
-      const agent = defineAgent({
-        channels: { telegram: testTelegram(adapter) },
-        driver: {
-          run: ({ messages }) => {
-            const messagesBoundary: unknown = messages
-            receivedMessages = messagesBoundary as Array<{
-              parts: Array<Record<string, unknown>>
-            }>
-            runs.push(messages.map(getMessageText))
-            return "ok"
-          },
+        ],
+        author: {
+          fullName: "Maxi",
+          isBot: false,
+          isMe: false,
+          userId: "123",
+          userName: "maxi",
         },
-        messages: {
-          state: () => state,
-          stream: false,
-          threadHistory: { maxMessages: 25 },
-          triggerHistory: { maxMessages: 25, source: "thread" },
+        formatted: { children: [], type: "root" },
+        id: "40",
+        metadata: { dateSent: new Date("2026-06-10T12:00:00.000Z"), edited: false },
+        raw: null,
+        text: "",
+        threadId: "telegram:456",
+      }).toJSON(),
+      { maxLength: 25 },
+    )
+    const adapter = createTestChatAdapter({ persistThreadHistory: true })
+    const agent = defineAgent({
+      channels: { telegram: testTelegram(adapter) },
+      driver: {
+        run: ({ messages }) => {
+          const messagesBoundary: unknown = messages
+          receivedMessages = messagesBoundary as Array<{
+            parts: Array<Record<string, unknown>>
+          }>
+          runs.push(messages.map(getMessageText))
+          return "ok"
         },
-      })
-      const handler = createChannelWebhookRouteHandler(agent as never)
+      },
+      messages: {
+        state: () => state,
+        stream: false,
+        threadHistory: { maxMessages: 25 },
+        triggerHistory: { maxMessages: 25, source: "thread" },
+      },
+    })
+    const handler = createChannelWebhookRouteHandler(agent as never)
 
-      const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body: JSON.stringify({
-            update_id: 42,
-            message: {
-              chat: { id: 456, type: "private" },
-              date: 1781092842,
-              from: { first_name: "Maxi", id: 123, username: "maxi" },
-              message_id: 42,
-              text: "current after stale history",
-            },
-          }),
-          method: "POST",
+    const response = await handler(
+      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        body: JSON.stringify({
+          update_id: 42,
+          message: {
+            chat: { id: 456, type: "private" },
+            date: 1781092842,
+            from: { first_name: "Maxi", id: 123, username: "maxi" },
+            message_id: 42,
+            text: "current after stale history",
+          },
         }),
-        "telegram",
-      )
+        method: "POST",
+      }),
+      "telegram",
+    )
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ ok: true })
-      expect(fetch).not.toHaveBeenCalled()
-      expect(runs).toEqual([["", "current after stale history"]])
-      expect(receivedMessages[0]?.parts).toEqual([
-        {
-          data: {
-            modelText: "[Wed 2026-06-10 12:00:00 +00:00 · msg 40 · file (not shown)]",
-            omittedAttachments: [{ id: "attachment-1", mediaType: "text/plain", name: "old.txt", reason: "not-image" }],
-          },
-          id: "message-header",
-          type: "data-chat-message-header",
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(runs).toEqual([["", "current after stale history"]])
+    expect(receivedMessages[0]?.parts).toEqual([
+      {
+        data: {
+          modelText: "[Wed 2026-06-10 12:00:00 +00:00 · msg 40 · file (not shown)]",
+          omittedAttachments: [{ id: "attachment-1", mediaType: "text/plain", name: "old.txt", reason: "not-image" }],
         },
-      ])
-    } finally {
-      fetch.mockRestore()
-    }
+        id: "message-header",
+        type: "data-chat-message-header",
+      },
+    ])
   })
 
   it("runs non-streaming chat webhooks inline for workflow-backed agents", async () => {
@@ -20189,21 +19503,18 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    try {
-      const response = await handler(
-        telegramUpdateRequest(46, { messageId: 11 }),
-        "telegram",
-      )
+    onTestFinished(() => resetWorkflowRuntime())
+    const response = await handler(
+      telegramUpdateRequest(46, { messageId: 11 }),
+      "telegram",
+    )
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ ok: true })
-      expect(model.generate).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
-        markdown: "generated ok",
-      })
-    } finally {
-      resetWorkflowRuntime()
-    }
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true })
+    expect(model.generate).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", {
+      markdown: "generated ok",
+    })
   })
 
   it("lets agent finish hooks post usage for non-streaming model chat webhooks", async () => {
@@ -20626,34 +19937,31 @@ describe("server helpers", () => {
       "telegram",
     )
 
-    try {
-      await streamConsumedPromise
-      await expect(Promise.race([responsePromise.then(() => "settled"), Promise.resolve("pending")])).resolves.toBe("pending")
-      expect(adapter.stream).toHaveBeenCalledWith(
-        "telegram:456",
-        expect.any(Object),
-        expect.objectContaining({
-          updateIntervalMs: 1,
-        }),
-      )
-      expect(adapter.editMessage).not.toHaveBeenCalled()
-      expect(adapter.postMessage).not.toHaveBeenCalled()
-      await expect(Promise.race([responsePromise.then(() => "settled"), Promise.resolve("pending")])).resolves.toBe("pending")
+    onTestFinished(() => commitResponse())
+    await streamConsumedPromise
+    await expect(Promise.race([responsePromise.then(() => "settled"), Promise.resolve("pending")])).resolves.toBe("pending")
+    expect(adapter.stream).toHaveBeenCalledWith(
+      "telegram:456",
+      expect.any(Object),
+      expect.objectContaining({
+        updateIntervalMs: 1,
+      }),
+    )
+    expect(adapter.editMessage).not.toHaveBeenCalled()
+    expect(adapter.postMessage).not.toHaveBeenCalled()
+    await expect(Promise.race([responsePromise.then(() => "settled"), Promise.resolve("pending")])).resolves.toBe("pending")
 
-      commitResponse()
-      const response = await responsePromise
+    commitResponse()
+    const response = await responsePromise
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ ok: true })
-      expect(adapter.editMessage).not.toHaveBeenCalled()
-      expect(adapter.postMessage).toHaveBeenCalledTimes(1)
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "usage ok" })
-      expect(finish).toHaveBeenCalledOnce()
-      expect(order.indexOf("stream:committed")).toBeLessThan(order.indexOf("post:follow-up"))
-      expect(order).toContain("stream:agent answer")
-    } finally {
-      commitResponse()
-    }
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true })
+    expect(adapter.editMessage).not.toHaveBeenCalled()
+    expect(adapter.postMessage).toHaveBeenCalledTimes(1)
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "usage ok" })
+    expect(finish).toHaveBeenCalledOnce()
+    expect(order.indexOf("stream:committed")).toBeLessThan(order.indexOf("post:follow-up"))
+    expect(order).toContain("stream:agent answer")
   })
 
   it("does not fail native streamed chats when the final message is already committed", async () => {
