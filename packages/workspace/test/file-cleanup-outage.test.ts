@@ -4,18 +4,13 @@ import { syncWorkspaceDefinition } from "../src/lifecycle.ts"
 import { readWorkspaceFileOwner, recordWorkspaceFileOwner, removeWorkspaceOwnedFile } from "../src/sources/file-ownership.ts"
 import { materializeWorkspaceSources } from "../src/sources/materialization.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
+import { createMemoryStore } from "./support/store.ts"
 import type { WorkspaceDefinition, WorkspaceStore } from "../src/core/types.ts"
 
 const cases = ["build", "startup", "refresh"] as const
 
 it.each(cases.flatMap(mode => [false, true].flatMap(volatile => [false, true].flatMap(deleted => (deleted ? [false, true] : [false]).map(recreated => ({ mode, volatile, deleted, recreated }))))))("recovers $mode cleanup after a provider outage, volatile=$volatile, deleted=$deleted, recreated=$recreated", async ({ mode, volatile, deleted, recreated }) => {
-  const store: WorkspaceStore = createMemoryWorkspaceStore()
-  const write = store.writeFile.bind(store)
-  store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
-  if (volatile) {
-    store.getMeta = undefined
-    store.setMeta = undefined
-  }
+  const store = createMemoryStore({ dropMetadata: true, volatile })
   const definition: WorkspaceDefinition = { name: "outage", sources: {
     source: custom({ materialize: mode === "build" ? "build" : "startup", mount: "", files: [{ path: "owned.md", content: "generated" }] }),
   } }
