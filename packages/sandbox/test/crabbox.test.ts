@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process"
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
@@ -645,6 +646,54 @@ describe("createCrabboxRuntime", () => {
         await next.destroy?.();
       },
     );
+  }, 30_000);
+
+  it("keeps a live lock when its owner changes between reading the pid and the token", async () => {
+    const root = await temporaryRoot();
+    const workspace = join(root, "workspace");
+    const stateRoot = join(root, "remote-state");
+    const bin = join(root, "bin");
+    await Promise.all([mkdir(workspace), mkdir(bin), mkdir(stateRoot, { mode: 0o755 })]);
+    await fakeCrabbox(bin);
+
+    const key = "portable-sandbox-test/lock-handover";
+    const lock = join(stateRoot, `${createHash("sha256").update(key).digest("hex")}.lock`);
+    const deadOwner = join(root, "owner-dead");
+    const liveOwner = join(root, "owner-live");
+    const deadPid = (await execFileAsync("sh", ["-c", "true & echo $!; wait"])).stdout.trim();
+    await writeFile(deadOwner, `${deadPid}\ntoken-dead\n`);
+    await writeFile(liveOwner, `${process.pid}\ntoken-live\n`);
+    await execFileAsync("ln", [deadOwner, lock]);
+
+    const realSed = (await execFileAsync("sh", ["-c", "command -v sed"])).stdout.trim();
+    const handover = join(root, "handover");
+    const released = join(root, "released");
+    await executable(
+      bin,
+      "sed",
+      `"${realSed}" "$@"; status=$?
+for last; do :; done
+if [ "$last" = "${lock}" ] && [ ! -e "${handover}" ]; then
+  : > "${handover}"
+  rm -f "${lock}" && ln "${liveOwner}" "${lock}"
+  (sleep 3; : > "${released}"; rm -f "${lock}") >/dev/null 2>&1 &
+fi
+exit $status`,
+    );
+
+    await withEnvironment({ PATH: `${bin}:${process.env.PATH || ""}` }, async () => {
+      const sandbox = await resolveSandbox(
+        {
+          cwd: workspace,
+          home: { state: { ".acme": { key } } },
+          runtime: createCrabboxRuntime({ profile: "babysitter", stateRoot }),
+        },
+        {},
+      );
+      const session = await sandboxProvider(sandbox).createSession();
+      await expect(access(released)).resolves.toBeUndefined();
+      await session.destroy?.();
+    });
   }, 30_000);
 
   it("canonicalizes symlinked workspace roots", async () => {

@@ -1,6 +1,11 @@
 import { fixtureSession, type OpenFixtureOptions } from "./fixtures/harness-session.ts"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { adapterDefinition } from "./adapter-definition.ts"
+import { claudeCodeDriver, codexDriver, defineAgent, defineCapability } from "../src/index.ts"
+import { createMessage, getMessageText } from "../src/messages.ts"
+import { defineEval, hasCapabilityExtension, sourceMappedEvalFile, staysUnderTokenBudget, textContains } from "../src/eval.ts"
+import { skills } from "../src/capabilities.ts"
+import { toAiSdkModelMessages } from "../src/ai-sdk.ts"
 
 const evaliteCalls = vi.hoisted(() => [] as Array<{ name: string, opts: any, variants?: Array<{ input: unknown, name: string }> }>)
 
@@ -86,8 +91,6 @@ describe("agent eval", () => {
   })
 
   it("requires scenarios", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-
     expect(() => defineEval({
       agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
       scenarios: [],
@@ -95,8 +98,6 @@ describe("agent eval", () => {
   })
 
   it("uses an implicit baseline when variants are omitted", async () => {
-    const { defineEval, textContains } = await import("../src/eval.ts")
-
     defineEval({
       agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
       name: "support",
@@ -125,8 +126,6 @@ describe("agent eval", () => {
   })
 
   it("normalizes the source-mapped eval file path on Windows", async () => {
-    const { sourceMappedEvalFile } = await import("../src/eval.ts")
-
     expect(sourceMappedEvalFile("C:\\repo\\packages\\agent\\dist\\eval.js")).toBe("C:\\repo\\packages\\agent\\src\\eval.ts")
   })
 
@@ -198,8 +197,6 @@ describe("agent eval", () => {
   })
 
   it.each([false, true])("infers the caller Source root for explicit Eval Agents (factory: %s)", async (factory) => {
-    const { defineEval } = await import("../src/eval.ts")
-    const { defineAgent } = await import("../src/index.ts")
     const agent = defineAgent({ driver: { model: {} as never }, workspace: {} })
     defineEval({ agent: factory ? async () => agent : agent, name: "explicit", workspace: "explicit", scenarios: [{ input: { prompt: "hello" }, name: "hello" }] })
     await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
@@ -209,8 +206,6 @@ describe("agent eval", () => {
   })
 
   it("infers the Eval Source root for an owned Workspace with an inherited name", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-    const { defineAgent } = await import("../src/index.ts")
     const workspace = { mode: "read" as const }
     Object.setPrototypeOf(workspace, { name: "inherited" })
     const agent = defineAgent({ driver: { model: {} as never }, workspace })
@@ -223,8 +218,6 @@ describe("agent eval", () => {
   })
 
   it("keeps explicit Eval workspace Source roots", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-    const { defineAgent } = await import("../src/index.ts")
     const agent = defineAgent({ driver: { model: {} as never }, workspace: { sourceRootDir: "/explicit/source/root" } })
     defineEval({ agent, name: "explicit-root", workspace: "explicit-root", scenarios: [{ input: { prompt: "hello" }, name: "hello" }] })
     await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
@@ -234,8 +227,6 @@ describe("agent eval", () => {
   })
 
   it("uses exact variants when variants are provided", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-
     defineEval({
       agent: adapterDefinition({ generate: vi.fn(), stream: vi.fn(), tools: {}, version: "agent-v1" }),
       name: "support",
@@ -249,8 +240,6 @@ describe("agent eval", () => {
   })
 
   it("supports eve-style test callbacks", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-
     defineEval({
       agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
       name: "support",
@@ -275,9 +264,6 @@ describe("agent eval", () => {
   })
 
   it("captures capability finish extensions in eval observations", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { defineEval, hasCapabilityExtension } = await import("../src/eval.ts")
-
     defineEval({
       agent: defineAgent({
         capabilities: [defineCapability({
@@ -307,9 +293,6 @@ describe("agent eval", () => {
   })
 
   it("uses normalized finish usage in eval observations", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { defineEval, staysUnderTokenBudget } = await import("../src/eval.ts")
-
     defineEval({
       agent: defineAgent({
         driver: {
@@ -349,8 +332,6 @@ describe("agent eval", () => {
   })
 
   it("requires test callbacks to send one message", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-
     defineEval({
       agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
       name: "support",
@@ -365,7 +346,6 @@ describe("agent eval", () => {
   })
 
   it("preserves chat history for follow-up sends inside one test callback", async () => {
-    const { defineEval } = await import("../src/eval.ts")
     const generate = vi.fn()
       .mockResolvedValueOnce({ text: "first reply" })
       .mockResolvedValueOnce({ text: "second reply" })
@@ -396,10 +376,6 @@ describe("agent eval", () => {
   })
 
   it("observes the messages the model gets when a scenario also has a prompt", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { createMessage } = await import("../src/messages.ts")
-    const { toAiSdkModelMessages } = await import("../src/ai-sdk.ts")
     const messages = [createMessage({ role: "user", text: "What is the capital of France?" })]
     defineEval({
       agent: defineAgent({ driver: { model: {} as never } }),
@@ -415,8 +391,6 @@ describe("agent eval", () => {
   })
 
   it("keeps ignored prompts and messages out of later sends", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-    const { createMessage, getMessageText } = await import("../src/messages.ts")
     const messages = [createMessage({ role: "user", text: "first" })]
     const followUp = createMessage({ role: "user", text: "second" })
     const generate = vi.fn(async (_input: unknown) => ({ text: "reply" }))
@@ -436,7 +410,6 @@ describe("agent eval", () => {
   })
 
   it("adds scenario scorers to global scorers and captures observations", async () => {
-    const { defineEval, textContains } = await import("../src/eval.ts")
     const globalScorer = textContains("ok")
     const scenarioScorer = textContains(/ok/)
     const agent = {
@@ -479,8 +452,6 @@ describe("agent eval", () => {
   })
 
   it("coerces non-finite scorer output before aggregation", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-
     defineEval({
       agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
       name: "support",
@@ -502,8 +473,6 @@ describe("agent eval", () => {
   })
 
   it("applies model and replacement instruction variants for workspace agents", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { defineEval } = await import("../src/eval.ts")
     const baseModel = { id: "base" }
     const variantModel = { id: "variant" }
 
@@ -530,8 +499,6 @@ describe("agent eval", () => {
   })
 
   it("applies replacement instruction variants for base agents", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { defineEval } = await import("../src/eval.ts")
     const baseModel = { id: "base" }
 
     defineEval({
@@ -555,8 +522,6 @@ describe("agent eval", () => {
   })
 
   it("applies model variants for base agents", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { defineEval } = await import("../src/eval.ts")
     const baseModel = { id: "base" }
     const variantModel = { id: "variant" }
 
@@ -589,7 +554,6 @@ describe("agent eval", () => {
     }) as never
 
     async function runVariants(agent: unknown, variants: Array<Record<string, unknown>>) {
-      const { defineEval } = await import("../src/eval.ts")
       defineEval({
         agent: agent as never,
         name: "support",
@@ -606,7 +570,6 @@ describe("agent eval", () => {
     }
 
     it("removes and adds Capabilities and sets the reasoning call setting of a model-backed Driver", async () => {
-      const { defineAgent } = await import("../src/index.ts")
       const agent = defineAgent({
         capabilities: [toolCapability("docs-mcp", "searchDocs"), toolCapability("billing", "lookupInvoice")],
         driver: {
@@ -633,7 +596,6 @@ describe("agent eval", () => {
     })
 
     it("changes the Capabilities that a resolver returns per Invocation", async () => {
-      const { defineAgent } = await import("../src/index.ts")
       const agent = defineAgent({
         capabilities: () => [toolCapability("docs-mcp", "searchDocs"), toolCapability("billing", "lookupInvoice")],
         driver: { model: { id: "base" } as never },
@@ -649,9 +611,6 @@ describe("agent eval", () => {
     })
 
     it.each([false, true])("rebuilds Workspace Sources when keeping the skill: %s", async keepSkill => {
-      const { skills } = await import("../src/capabilities.ts")
-      const { defineEval } = await import("../src/eval.ts")
-      const { defineAgent } = await import("../src/index.ts")
       const sourceRootDir = "/explicit/source/root"
       const declared = { path: "reference.md" }
 
@@ -680,7 +639,6 @@ describe("agent eval", () => {
       ["anthropic", "effort", "low"],
       ["anthropic", "thinking", { type: "disabled" }],
     ])("rejects native %s.%s settings that can shadow the variant effort", async (provider, setting, value) => {
-      const { defineAgent } = await import("../src/index.ts")
       const providerOptions = { [provider]: { [setting]: value } }
       const agent = defineAgent({
         driver: {
@@ -696,7 +654,6 @@ describe("agent eval", () => {
     })
 
     it("keeps unrelated provider options on a reasoning variant", async () => {
-      const { defineAgent } = await import("../src/index.ts")
       const providerOptions = { openai: { reasoningSummary: "auto" } }
       const agent = defineAgent({
         driver: {
@@ -710,7 +667,6 @@ describe("agent eval", () => {
     })
 
     it("passes reasoningEffort to Codex launch args", async () => {
-      const { codexDriver, defineAgent } = await import("../src/index.ts")
       providerStarts.length = 0
 
       await runVariants(defineAgent({ driver: codexDriver({ model: "gpt-5" }) }), [
@@ -726,9 +682,6 @@ describe("agent eval", () => {
     })
 
     it("rejects reasoningEffort on a Claude Code Driver", async () => {
-      const { claudeCodeDriver, defineAgent } = await import("../src/index.ts")
-      const { defineEval } = await import("../src/eval.ts")
-
       defineEval({
         agent: defineAgent({ driver: claudeCodeDriver() }),
         name: "support",
@@ -742,9 +695,6 @@ describe("agent eval", () => {
   })
 
   it("applies string model variants to a provider Driver", async () => {
-    const { codexDriver, defineAgent } = await import("../src/index.ts")
-    const { defineEval } = await import("../src/eval.ts")
-
     defineEval({
       agent: defineAgent({ driver: codexDriver() }),
       name: "support",
@@ -761,9 +711,6 @@ describe("agent eval", () => {
     ["gateway descriptor", { apiKey: "variant-secret", id: "o4-mini" }],
     ["LanguageModel", { doGenerate() {}, doStream() {}, modelId: "o4-mini", provider: "openai" }],
   ])("rejects ambiguous provider %s variants without losing their semantics", async (_name, model) => {
-    const { codexDriver, defineAgent } = await import("../src/index.ts")
-    const { defineEval } = await import("../src/eval.ts")
-
     defineEval({
       agent: defineAgent({ driver: codexDriver() }),
       name: "support",
@@ -776,8 +723,6 @@ describe("agent eval", () => {
   })
 
   it("rejects variant overrides for non-inspectable agents", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-
     defineEval({
       agent: adapterDefinition({ generate: vi.fn(), stream: vi.fn(), tools: {}, version: "agent-v1" }),
       name: "support",
@@ -791,8 +736,6 @@ describe("agent eval", () => {
   })
 
   it("ignores undefined variant override fields", async () => {
-    const { defineEval } = await import("../src/eval.ts")
-
     defineEval({
       agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
       name: "support",

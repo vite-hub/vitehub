@@ -3,6 +3,11 @@ import { createRequire } from "node:module"
 import { describe, expect, it, vi } from "vitest"
 
 import type { ReadonlyWorkspaceFacade } from "@vite-hub/workspace"
+import { blob, db, kv } from "../src/capabilities.ts"
+import { createBlobStorage } from "../../blob/src/storage.ts"
+import { defineAgent } from "../src/index.ts"
+import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
+import { resolveAttachmentData } from "../src/messages.ts"
 
 const runtime = (capabilities: Record<string, unknown>) => ({
   capabilities,
@@ -17,7 +22,6 @@ async function resolveTools(
   handles: Record<string, unknown>,
   workspace?: ReadonlyWorkspaceFacade,
 ) {
-  const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
   const resolved = await resolveAgentCapabilities({ capabilities: capabilities as never }, runtime(handles), { context: {} }, workspace as never)
   return resolved.tools!
 }
@@ -33,7 +37,6 @@ describe("storage capabilities", () => {
       set: vi.fn((key: string, value: unknown) => storage.setItem(key, value)),
       delete: vi.fn((key: string) => storage.removeItem(key)),
     }
-    const { kv } = await import("../src/capabilities.ts")
     const tools = await resolveTools([kv({ mode: "write", prefix: "support:" })], { kv: store })
     for (const key of ["support:?ignored", "support::?ignored", "support/?ignored"]) {
       for (const call of [
@@ -54,11 +57,9 @@ describe("storage capabilities", () => {
   })
 
   it("checks upload destinations through real Blob normalization", async () => {
-    const { createBlobStorage } = await import("../../blob/src/storage.ts")
     const put = vi.fn(async (pathname: string) => ({ pathname }))
     const storage = createBlobStorage({ name: "test", put } as never)
     const store = { put: vi.fn(storage.put.bind(storage)) }
-    const { blob } = await import("../src/capabilities.ts")
     const tools = await resolveTools([blob({ mode: "write", prefix: "reports/" })], { blob: store })
     for (const pathname of ["reports/", "reports///", "/reports%2F"]) {
       for (const addRandomSuffix of [false, true]) {
@@ -76,7 +77,6 @@ describe("storage capabilities", () => {
   })
 
   it("exposes curated KV read and edit tools", async () => {
-    const { kv } = await import("../src/capabilities.ts")
     const store = {
       delete: vi.fn(async () => undefined),
       get: vi.fn(async () => "value"),
@@ -104,7 +104,6 @@ describe("storage capabilities", () => {
   })
 
   it("keeps KV tools inside the configured prefix", async () => {
-    const { kv } = await import("../src/capabilities.ts")
     const store = {
       delete: vi.fn(async () => undefined),
       get: vi.fn(async () => "value"),
@@ -138,7 +137,6 @@ describe("storage capabilities", () => {
   })
 
   it("keeps Blob tools inside the configured prefix", async () => {
-    const { blob } = await import("../src/capabilities.ts")
     const store = {
       delete: vi.fn(async () => undefined),
       get: vi.fn(async () => new Blob(["body"])),
@@ -187,7 +185,6 @@ describe("storage capabilities", () => {
   })
 
   it("selects configured KV and Blob stores from capability options", async () => {
-    const { blob, kv } = await import("../src/capabilities.ts")
     const kvStore = { get: vi.fn(async () => "selected"), list: vi.fn() }
     const blobStore = { get: vi.fn(), head: vi.fn(), list: vi.fn(async () => ({ items: [] })) }
     const kvRoot = { store: vi.fn(() => kvStore) }
@@ -204,7 +201,6 @@ describe("storage capabilities", () => {
   })
 
   it("unwraps error-first KV and Blob primitive results for agent tools", async () => {
-    const { blob, kv } = await import("../src/capabilities.ts")
     const failure = new Error("storage failed")
     const kvStore = {
       delete: vi.fn(async () => [undefined, undefined] as const),
@@ -229,7 +225,6 @@ describe("storage capabilities", () => {
   })
 
   it("exposes curated Blob read and edit tools", async () => {
-    const { blob } = await import("../src/capabilities.ts")
     const workspaceBytes = new Uint8Array([1, 2, 3])
     const workspace = {
       fs: {
@@ -269,9 +264,6 @@ describe("storage capabilities", () => {
   })
 
   it("uploads a current input attachment by id", async () => {
-    const { blob } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { resolveAttachmentData } = await import("../src/messages.ts")
     const bytes = new Uint8Array([1, 2, 3])
     const fetchData = vi.fn(async () => bytes)
     const attachment = { id: "attachment-1", mediaType: "image/jpeg", type: "image" as const, fetchData }
@@ -318,8 +310,6 @@ describe("storage capabilities", () => {
   })
 
   it("resolves encoded input attachments without advertising unresolved URLs", async () => {
-    const { blob } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const store = {
       delete: vi.fn(),
       get: vi.fn(),
@@ -359,8 +349,6 @@ describe("storage capabilities", () => {
   })
 
   it("resolves Blob tools for static Agent inspection without invocation input", async () => {
-    const { blob } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
     const agent = defineAgent({
       capabilities: [blob({ mode: "write" })],
       driver: { model: {} as never },
@@ -392,7 +380,6 @@ describe("storage capabilities", () => {
   })
 
   it("defaults DB to schema and query tools and selects named databases", async () => {
-    const { db } = await import("../src/capabilities.ts")
     const analytics = {
       query: vi.fn(async () => [{ id: 1 }]),
       schema: { events: true },
@@ -412,7 +399,6 @@ describe("storage capabilities", () => {
   })
 
   it("selects the default DB through primitive database selectors", async () => {
-    const { db } = await import("../src/capabilities.ts")
     const defaultDatabase = {
       query: vi.fn(async () => [{ id: 1 }]),
       schema: { notes: true },
@@ -431,7 +417,6 @@ describe("storage capabilities", () => {
   })
 
   it("expects an agent-facing raw SQL DB handle instead of adapting Drizzle entries", async () => {
-    const { db } = await import("../src/capabilities.ts")
     const database = {
       db: { run: vi.fn() },
       schema: { notes: true },
@@ -447,7 +432,6 @@ describe("storage capabilities", () => {
   })
 
   it("resolves DB schema from method-style primitive handles", async () => {
-    const { db } = await import("../src/capabilities.ts")
     const database = {
       query: vi.fn(async () => []),
       schema: vi.fn(async () => ({ notes: true })),
@@ -461,7 +445,6 @@ describe("storage capabilities", () => {
   })
 
   it("applies DB SQL guardrails and data/schema permissions", async () => {
-    const { db } = await import("../src/capabilities.ts")
     const database = {
       exec: vi.fn(async () => ({ ok: true })),
       query: vi.fn(async () => ({ ok: true })),
