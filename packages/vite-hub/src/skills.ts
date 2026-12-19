@@ -14,6 +14,10 @@ const skillErrors = /*#__PURE__*/ defineErrors({
       why: ({ root }: { root: string }) => `The skill${root ? ` in ${JSON.stringify(root)}` : ""} has no \`SKILL.md\`.`,
       fix: "Add a `SKILL.md` file with `name` and `description` in its frontmatter.",
     },
+    SKILL_INVALID_CACHE: {
+      why: ({ cache }: { cache: unknown }) => `The cache of skillsMcp() is ${JSON.stringify(cache)}, but MCP clients take only a \`ttlMs\` of 0 or more whole milliseconds and a \`cacheScope\` of "public" or "private".`,
+      fix: "Pass `skillsMcp(skills, { cache: { ttlMs: 300_000, cacheScope: \"public\" } })`, or leave out `cache` to keep the results private and uncached.",
+    },
     SKILL_INVALID_FRONTMATTER: {
       why: ({ problem }: { problem: string }) => `The frontmatter of \`SKILL.md\` is not valid: ${problem}`,
       fix: "Start `SKILL.md` with `---`, a `name` of lowercase letters, digits, and single hyphens (at most 64 characters) that matches the folder, a `description`, and `---`.",
@@ -44,7 +48,7 @@ const skillErrors = /*#__PURE__*/ defineErrors({
 })
 
 /** The codes of `vite-hub/skills`. Each has a row in the Errors table of https://vitehub.dev/docs/console/skills. */
-export type SkillErrorCode = "SKILL_DUPLICATE_NAME" | "SKILL_FILE_MISSING" | "SKILL_INVALID_FRONTMATTER" | "SKILL_INVALID_PATH" | "SKILL_NOT_FOUND" | "SKILL_REVISION_INVALID" | "SKILL_REVISION_MISMATCH" | "SKILL_SETTINGS_UNAVAILABLE"
+export type SkillErrorCode = "SKILL_DUPLICATE_NAME" | "SKILL_FILE_MISSING" | "SKILL_INVALID_CACHE" | "SKILL_INVALID_FRONTMATTER" | "SKILL_INVALID_PATH" | "SKILL_NOT_FOUND" | "SKILL_REVISION_INVALID" | "SKILL_REVISION_MISMATCH" | "SKILL_SETTINGS_UNAVAILABLE"
 
 /** One file of a skill. */
 export interface SkillFile {
@@ -528,11 +532,20 @@ export interface McpSkillResource {
   size: number
 }
 
-/** Completion and cache metadata for MCP skill results. Runtime selections are never cached. */
+/** Completion and cache metadata for MCP skill results. Defaults to `ttlMs: 0` and `cacheScope: "private"`. */
 export interface McpSkillResult {
   resultType: "complete"
   ttlMs: number
-  cacheScope: "private"
+  cacheScope: "public" | "private"
+}
+
+/** Options of {@link skillsMcp}. */
+export interface SkillsMcpOptions {
+  /**
+   * The cache hints of every result, such as `{ ttlMs: 300_000, cacheScope: "public" }` for a server without sign-in
+   * that serves the same skills to everyone. A skill that a list function turns off stays in client caches for `ttlMs`.
+   */
+  cache?: { ttlMs: number, cacheScope: "public" | "private" }
 }
 
 /** A child of a skill directory in `resources/directory/read`: a file, or a directory with `mimeType` `inode/directory`. */
@@ -565,7 +578,6 @@ export interface SkillsMcp {
 }
 
 const uriOf = (skill: Skill, path: string) => `skill://${skill.path ?? skill.name}/${path}`
-const mcpResult = { cacheScope: "private", resultType: "complete", ttlMs: 0 } as const
 
 async function mcpSkill(skill: Skill): Promise<McpSkill> {
   return {
@@ -587,7 +599,10 @@ function base64(bytes: Uint8Array & { toBase64?(): string }): string {
  * `skills/list`, `skills/get`, `resources/list`, and `resources/read` for `skill://<skill-path>/<path>`. Each call reads the
  * list again, serving only entries and files belonging to the current skills.
  */
-export function skillsMcp(skills: SkillList): SkillsMcp {
+export function skillsMcp(skills: SkillList, options: SkillsMcpOptions = {}): SkillsMcp {
+  const cache = options.cache
+  if (cache && !(Number.isSafeInteger(cache.ttlMs) && cache.ttlMs >= 0 && (cache.cacheScope === "public" || cache.cacheScope === "private"))) throw skillErrors.SKILL_INVALID_CACHE({ cache })
+  const mcpResult: McpSkillResult = { cacheScope: cache?.cacheScope ?? "private", resultType: "complete", ttlMs: cache?.ttlMs ?? 0 }
   return {
     extension: "io.modelcontextprotocol/skills",
     async directory(uri) {

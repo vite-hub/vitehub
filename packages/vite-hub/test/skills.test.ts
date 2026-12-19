@@ -125,6 +125,20 @@ describe("defineSkills", () => {
     ])
   })
 
+  it("sends the cache hints of the options in every MCP result", async () => {
+    const skills = defineSkills({ "release/SKILL.md": releaseMd })
+    const hints = ({ cacheScope, ttlMs }: { cacheScope: string, ttlMs: number }) => ({ cacheScope, ttlMs })
+    const cached = skillsMcp(skills, { cache: { cacheScope: "public", ttlMs: 300_000 } })
+    const expected = { cacheScope: "public", ttlMs: 300_000 }
+    expect(hints(await cached.list())).toEqual(expected)
+    expect(hints((await cached.get("skill://release"))[1]!)).toEqual(expected)
+    expect(hints((await cached.read("skill://release/SKILL.md"))[1]!)).toEqual(expected)
+    expect(hints(await skillsMcp(skills).list())).toEqual({ cacheScope: "private", ttlMs: 0 })
+    for (const cache of [{ cacheScope: "public", ttlMs: -1 }, { cacheScope: "public", ttlMs: 1.5 }, { cacheScope: "shared", ttlMs: 0 }]) {
+      expect(() => skillsMcp(skills, { cache } as never)).toThrow(expect.objectContaining({ code: "SKILL_INVALID_CACHE" }))
+    }
+  })
+
   it("keeps nested files in both skills with shared MCP resource URIs", async () => {
     const nestedMd = "---\nname: nested\ndescription: A nested skill.\n---\n"
     const skills = defineSkills({ "release/SKILL.md": releaseMd, "release/nested/SKILL.md": nestedMd, "release/nested/a.md": "a", "release/b.md": "b" })
