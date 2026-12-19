@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { createServer, normalizePath } from "vite"
 import { expect, it, vi } from "vitest"
 
-import { checkBudget, formatBudget, generateApp, measureRouteUpdate } from "../scripts/bench/dev-start.mjs"
+import { checkBudget, formatBudget, generateApp, measureRouteUpdate, sampleRuns, waitForStartup } from "../scripts/bench/dev-start.mjs"
 import { summarize } from "../scripts/bench/lib.mjs"
 
 it.each([false, true])("keeps the fallback AI emulator out of startup with configFile=%s", async (configFile) => {
@@ -18,6 +18,18 @@ it.each([false, true])("keeps the fallback AI emulator out of startup with confi
   finally {
     await rm(root, { force: true, recursive: true })
   }
+})
+
+it.each([
+  { warmup: 0, instrumented: [false, false, true] },
+  { warmup: 1, instrumented: [true, false, false] },
+  { warmup: 2, instrumented: [false, true, false, false] },
+])("keeps instrumentation out of timed runs with $warmup warmups", async ({ warmup, instrumented }) => {
+  const run = vi.fn(async (count: boolean) => ({ counts: count ? { reads: 10 } : undefined, rediscoverMs: count ? 50 : 15 }))
+  const { counts, runs } = await sampleRuns(warmup, 2, run)
+  expect(counts).toEqual({ reads: 10 })
+  expect(runs.map(sample => sample.rediscoverMs)).toEqual([15, 15])
+  expect(run.mock.calls.map(([count]) => count)).toEqual(instrumented)
 })
 
 it("samples only the edited route after the last environment's hot update hooks", async () => {
@@ -59,6 +71,9 @@ it("samples only the edited route after the last environment's hot update hooks"
   })
 
   try {
+    const idle = Object.values(server.environments).map(environment => vi.spyOn(environment, "waitForRequestsIdle"))
+    await waitForStartup(server)
+    for (const wait of idle) expect(wait).toHaveBeenCalled()
     const settled = measurement.arm()
     server.watcher.emit("change", unrelated)
     await otherDispatched.promise

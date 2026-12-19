@@ -27,6 +27,10 @@ export interface PatchDiffProps {
   selectedLines?: SelectedLineRange | null;
 }
 
+export interface PatchDiffSlots {
+  default?: () => unknown;
+}
+
 export interface MultiFileDiffProps {
   oldFile: FileContents | null;
   newFile: FileContents | null;

@@ -1,7 +1,9 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
-import { hydrateSnapshot, reconcileOneSnapshot, readForgePullRequestThreads } from '../src/babysitter/inbox/snapshot-sync.ts'
+import { hydrateSnapshot, reconcileOneSnapshot, readForgePullRequestThreads, readHeadChecks, readSnapshot } from '../src/babysitter/inbox/snapshot-sync.ts'
+import { createGitHubRest } from '../src/babysitter/github-rest.ts'
+import { createGitHubHost } from '../src/github/host.ts'
 import { forgeProvider } from '@vite-hub/forge'
 import { directMergeReadiness, hasHumanComment } from '../src/babysitter/merge.ts'
 import type { Snapshot } from '../src/babysitter/inbox/store.ts'
@@ -226,4 +228,73 @@ test('reconcile wakes a pull request whose stored threads predate comment author
  await inbox.finish(woken, { text: 'merged' })
  now += 15 * 60_000; await reconcileOneSnapshot(inbox, read, now, async () => authored)
  assert.equal((await inbox.claim(1)).length, 0)
+})
+
+test('readSnapshot and readHeadChecks paginate once via Link headers and share conditional ETags with direct REST reads', async () => {
+ const head = 'c'.repeat(40)
+ const comments = Array.from({ length: 250 }, (_, index) => ({ id: index + 1, body: `comment ${index + 1}`, user: { login: 'reviewer', type: 'User' } }))
+ const reviews = Array.from({ length: 100 }, (_, index) => ({ id: index + 1, state: 'COMMENTED', body: `review ${index + 1}`, user: { login: 'reviewer', type: 'User' }, commit_id: head }))
+ const reviewComments = Array.from({ length: 200 }, (_, index) => ({ id: index + 1, body: `inline ${index + 1}`, user: { login: 'reviewer', type: 'User' } }))
+ const checkRuns = Array.from({ length: 250 }, (_, index) => ({ id: index + 1, head_sha: head, name: `job-${index + 1}`, status: 'completed', conclusion: 'success' }))
+ const statuses = [
+  { id: 200, context: 'shared', state: 'success' },
+  ...Array.from({ length: 100 }, (_, index) => ({ id: index + 1, context: index === 99 ? 'shared' : `ctx-${index + 1}`, state: index === 99 ? 'failure' : 'success' })),
+ ]
+ const requests: Array<{ path: string; status: number }> = []
+ const fetcher: typeof fetch = async (input, init) => {
+  const url = new URL(String(input))
+  const headers = new Headers(init?.headers)
+  const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'))
+  const perPage = Math.max(1, Number(url.searchParams.get('per_page') ?? '100'))
+  const normalized = url.pathname.replace(/^\/repositories\/42\//, `/repos/${repo}/`)
+  const etag = `"${normalized}:${page}"`
+  if (headers.get('if-none-match') === etag) {
+   requests.push({ path: `${url.pathname}${url.search}`, status: 304 })
+   return new Response(null, { status: 304, headers: { etag } })
+  }
+  requests.push({ path: `${url.pathname}${url.search}`, status: 200 })
+  if (normalized === `/repos/${repo}/pulls/7`) {
+   return Response.json(
+    { number: 7, state: 'open', user: { login: 'dev' }, head: { sha: head, ref: 'fix' }, base: { ref: 'main', sha: 'd'.repeat(40) } },
+    { headers: { etag, link: `<https://api.github.com/repositories/42/pulls/7?page=2>; rel="next"` } },
+   )
+  }
+  const collections: Record<string, { items: unknown[]; key?: string }> = {
+   [`/repos/${repo}/issues/7/comments`]: { items: comments },
+   [`/repos/${repo}/pulls/7/reviews`]: { items: reviews },
+   [`/repos/${repo}/pulls/7/comments`]: { items: reviewComments },
+   [`/repos/${repo}/commits/${head}/check-runs`]: { items: checkRuns, key: 'check_runs' },
+   [`/repos/${repo}/commits/${head}/statuses`]: { items: statuses },
+  }
+  const collection = collections[normalized]
+  if (!collection) return Response.json({ message: 'Not Found' }, { status: 404 })
+  const start = (page - 1) * perPage
+  const slice = collection.items.slice(start, start + perPage)
+  const responseHeaders: Record<string, string> = { etag }
+  if (start + perPage < collection.items.length) {
+   const next = `https://api.github.com/repositories/42${normalized.slice(`/repos/${repo}`.length)}?per_page=${perPage}&page=${page + 1}`
+   responseHeaders.link = `<${next}>; rel="next"`
+  }
+  return Response.json(collection.key ? { total_count: collection.items.length, [collection.key]: slice } : slice, { headers: responseHeaders })
+ }
+ const host = createGitHubHost({ credentials: () => ({ token: 'pagination-test-token' }), fetch: fetcher })
+ const rest = createGitHubRest(async (repository, signal) => ({ provider: await host.forge({ repository, signal }) }))
+
+ const snapshot = await readSnapshot(rest.readRest, repo, 7)
+ assert.equal(Object.keys(snapshot.comments ?? {}).length, 250)
+ assert.equal(Object.keys(snapshot.reviews ?? {}).length, 100)
+ assert.equal(Object.keys(snapshot.reviewComments ?? {}).length, 200)
+ assert.equal(Object.keys(snapshot.checks ?? {}).length, 250)
+ assert.equal(Object.keys(snapshot.statuses ?? {}).length, 100)
+ assert.equal(snapshot.statuses?.shared?.state, 'success')
+ assert.equal(requests.length, 12)
+
+ requests.length = 0
+ const freshReviews = await rest.readRest(`repos/${repo}/pulls/7/reviews?per_page=100`, '.[]')
+ const freshChecks = await readHeadChecks(rest.readRest, repo, head)
+ assert.equal(freshReviews.length, 100)
+ assert.equal(Object.keys(freshChecks.checks).length, 250)
+ assert.equal(freshChecks.statuses.shared?.state, 'success')
+ assert.equal(requests.length, 6)
+ assert.equal(requests.filter(request => request.status !== 304).length, 0)
 })

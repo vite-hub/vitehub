@@ -14,14 +14,12 @@ icon: i-lucide-box
 - Use it to run a built Node server, such as the `.output/server` of a Nuxt or Nitro app, or any server that listens on `PORT`.
 - Keep StackBlitz for `install`, `dev`, and `build` in the container. ViteHub tests Vivari with built servers only.
 
-`bootWebContainer()` does not choose a runtime for you. Pass `runtime: vivari()` where you want it.
-
 ## Set it up
 
 Install `@vivari/core` at the version range that `@vite-hub/web-container` lists as its peer dependency:
 
 ```bash
-pnpm add @vivari/core@~1.14.0
+pnpm add @vivari/core@~1.14.1
 ```
 
 Serve the Vivari files from the origin of the page that boots the container. In a Vite app, add the plugin:
@@ -47,23 +45,19 @@ const file = byPath.get(pathname)
 if (file) return new Response(file.contents, { headers: file.headers })
 ```
 
-Then boot the container with the runtime:
+Then pass `runtime: vivari()` when booting the archive ([Run a built server from an archive](/docs/web-container/configure#run-a-built-server-from-an-archive)):
 
 ```ts [src/playground.ts] fragment
-import { bootWebContainer, unpackArchive } from "@vite-hub/web-container"
 import { vivari } from "@vite-hub/web-container/vivari"
 
-const files = await unpackArchive(await fetch("/app.tar.gz"))
 const container = await bootWebContainer({ files, runtime: vivari() })
-const server = await container.run(["node", "server/index.mjs"], { preview: true })
-iframe.src = (await server.previewReady).url
 ```
 
 Use the same `base` in `vivari({ base })` and `prepareVivariAssets({ base })` if you move the files from `/__vitehub/vivari/`.
 
 A preview page shares its origin with the page that boots the container, and its requests go to the server in the container. To let it reach a path of your own server, such as a gateway, name the path: `prepareVivariAssets({ networkPaths: ["/_gateway/"] })`. `vivariVitePlugin()` takes the same option.
 
-`prepareVivariAssets()` patches three defects of Vivari as it reads the files. Each patch must match its text exactly once. With another Vivari version, it throws [`WEB_CONTAINER_VIVARI_PATCH_FAILED`](/docs/web-container/diagnostics/web_container_vivari_patch_failed) with that version, instead of serving a runtime that fails later.
+`prepareVivariAssets()` patches two defects of Vivari as it reads the files. Each patch must match its text exactly once. With another Vivari version, it throws [`WEB_CONTAINER_VIVARI_PATCH_FAILED`](/docs/web-container/diagnostics/web_container_vivari_patch_failed) with that version, instead of serving a runtime that fails later.
 
 ## Headers
 

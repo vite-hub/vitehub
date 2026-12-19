@@ -65,7 +65,7 @@ The person gets the list when they accept, through `accept_invitation` or the `/
 - An app that the team links later is not in the list. Add it to give the member access.
 - Owners and admins always reach every app. A list for an owner or admin is refused, and a new role of owner or admin removes the list.
 - An API key of the member reaches only the apps that both the key and the list allow. `whoami` shows that list in `projectIds`.
-- When an app moves to another team or is unlinked, it leaves every list of the old team.
+- When an app moves to another team or to Trash, it leaves every list of the old team.
 - `list_members` shows the list of each member in `projectIds`, `null` for every app. The CLI shows `all`, `all, read only`, `none`, or the app ids.
 
 The app list sets which apps a member reaches. Section limits and the app’s [access policy](/docs/console/access) decide what they can do.

@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { createTraceEventLog } from "@vite-hub/runtime"
+import { defineAgent, defineCapability } from "../src/index.ts"
+import { modelsDevPricing, usage, usage as usageCapability } from "../src/capabilities.ts"
+import { runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
+import { uiMessageStreamFromResponse } from "../src/stream-output.ts"
 
 const runtime = () => ({
   memo: vi.fn(),
@@ -29,9 +34,6 @@ describe("usage Capability", () => {
     { cost: 1e20, usd: "100000000000000000000" },
     { cost: 1e21, usd: "1000000000000000000000" },
   ])("preserves provider cost $cost as decimal USD", async ({ cost, usd }) => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const pricing = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing })],
@@ -59,7 +61,6 @@ describe("usage Capability", () => {
     { input: 1e20, usd: "300000000000000" },
     { input: 1e21, usd: "3000000000000000" },
   ])("prices tokens at $input USD per million without rounding", async ({ input, usd }) => {
-    const { modelsDevPricing } = await import("../src/capabilities.ts")
     const pricing = modelsDevPricing({
       fetch: vi.fn(async () => Response.json(modelsDevCatalog("openai", "custom", { input, output: 0 }))),
     })
@@ -75,7 +76,6 @@ describe("usage Capability", () => {
     { code: "AGENT_R0903", response: () => new Response(null, { status: 503 }) },
     { code: "AGENT_R0904", response: () => Response.json(null) },
   ])("identifies pricing catalog failures with $code", async ({ code, response }) => {
-    const { modelsDevPricing } = await import("../src/capabilities.ts")
     const pricing = modelsDevPricing({ fetch: vi.fn(async () => response()) })
 
     await expect(pricing({
@@ -90,6 +90,28 @@ describe("usage Capability", () => {
     vi.unstubAllGlobals()
   })
 
+  it("shares the default price catalog across agents until it expires", async () => {
+    const fetch = vi.fn(async () => Response.json(modelsDevCatalog("openai", "custom", { input: 1, output: 0 })))
+    vi.stubGlobal("fetch", fetch)
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const run = () => runAgentWithContext(defineAgent({
+      capabilities: [usage()],
+      driver: { run: () => ({
+        modelId: "custom",
+        provider: "openai",
+        text: "ok",
+        usage: { inputTokens: 1, outputTokens: 0, totalTokens: 1 },
+      }) },
+    }), runtime(), { prompt: "hello" })
+
+    const results = await Promise.all([run(), run()])
+    for (const result of results) expect(result).toMatchObject({ usageRecord: { cost: { usd: "0.000001" } } })
+    expect(fetch).toHaveBeenCalledOnce()
+    vi.setSystemTime(Date.now() + 3_600_000)
+    await run()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it("enriches canonical usage with cache-aware Models.dev cost", async () => {
     const fetch = vi.fn(async (_input: Parameters<typeof globalThis.fetch>[0], _init?: RequestInit) => Response.json(modelsDevCatalog("vercel", "zai/glm-5v-turbo", {
       cache_read: 0.3,
@@ -99,9 +121,6 @@ describe("usage Capability", () => {
     })))
     vi.stubGlobal("fetch", fetch)
 
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability()],
@@ -157,7 +176,6 @@ describe("usage Capability", () => {
         tier: { size: 50, type: "batch" },
       }],
     })))
-    const { modelsDevPricing } = await import("../src/capabilities.ts")
     const pricing = modelsDevPricing({ fetch })
 
     await expect(pricing({
@@ -180,7 +198,6 @@ describe("usage Capability", () => {
       input: 1,
       output: 2,
     })))
-    const { modelsDevPricing } = await import("../src/capabilities.ts")
     const pricing = modelsDevPricing({ fetch })
 
     await expect(pricing({
@@ -199,7 +216,6 @@ describe("usage Capability", () => {
       input: 10,
       output: 50,
     })))
-    const { modelsDevPricing } = await import("../src/capabilities.ts")
     const pricing = modelsDevPricing({ fetch })
 
     await expect(pricing({
@@ -219,7 +235,6 @@ describe("usage Capability", () => {
 
   it("does not assume uncached provider input when cache usage is unavailable", async () => {
     const fetch = vi.fn()
-    const { modelsDevPricing } = await import("../src/capabilities.ts")
     const pricing = modelsDevPricing({ fetch })
 
     await expect(pricing({
@@ -237,9 +252,6 @@ describe("usage Capability", () => {
       tiers: [{ input: 2, output: 0, tier: { size: 272_000, type: "context" } }],
     })))
     vi.stubGlobal("fetch", fetch)
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const call = {
       model: "gpt-6-astra",
@@ -274,9 +286,6 @@ describe("usage Capability", () => {
       output: 2,
     })))
     vi.stubGlobal("fetch", fetch)
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability()],
@@ -308,9 +317,6 @@ describe("usage Capability", () => {
   it("can expose token usage without estimating cost", async () => {
     const fetch = vi.fn()
     vi.stubGlobal("fetch", fetch)
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing: false })],
@@ -344,9 +350,6 @@ describe("usage Capability", () => {
     const fetch = vi.fn(async () => Response.json(modelsDevCatalog("custom", "model", pricing)))
     vi.stubGlobal("fetch", fetch)
 
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability()],
@@ -394,9 +397,6 @@ describe("usage Capability", () => {
     })))
     vi.stubGlobal("fetch", fetch)
 
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [usageCapability()],
       driver: {
@@ -416,9 +416,6 @@ describe("usage Capability", () => {
   })
 
   it("supports custom pricing without provider dependencies", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const pricing = vi.fn(() => ({
       usd: "0.42",
       estimated: false,
@@ -458,9 +455,6 @@ describe("usage Capability", () => {
   })
 
   it("adds display to custom USD pricing", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability({
@@ -491,9 +485,6 @@ describe("usage Capability", () => {
   })
 
   it("leaves malformed provider cost metadata best-effort", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const legacyCost = { amount: "0.01", currency: "USD" }
     const agent = defineAgent({
       capabilities: [usageCapability()],
@@ -524,9 +515,6 @@ describe("usage Capability", () => {
     })))
     vi.stubGlobal("fetch", fetch)
 
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [usageCapability()],
       driver: {
@@ -563,9 +551,6 @@ describe("usage Capability", () => {
     })))
     vi.stubGlobal("fetch", fetch)
 
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [usageCapability()],
       driver: {
@@ -604,7 +589,6 @@ describe("usage Capability", () => {
       input: 1,
       output: 2,
     })))
-    const { modelsDevPricing } = await import("../src/capabilities.ts")
     const pricing = modelsDevPricing({ fetch })
 
     await expect(pricing({
@@ -615,9 +599,6 @@ describe("usage Capability", () => {
   })
 
   it("enriches canonical usage without requiring a finish hook", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const pricing = vi.fn(() => ({
       usd: "0.02",
       estimated: true,
@@ -652,9 +633,6 @@ describe("usage Capability", () => {
   })
 
   it("prices usage records before yielding them from streamAgent", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const pricing = vi.fn(() => ({
       usd: "0.02",
       estimated: true,
@@ -702,10 +680,6 @@ describe("usage Capability", () => {
   })
 
   it("prices UI message stream usage before tracing it", async () => {
-    const { createTraceEventLog } = await import("@vite-hub/runtime")
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       capabilities: [usageCapability({
@@ -747,10 +721,6 @@ describe("usage Capability", () => {
   })
 
   it("prices toUIMessageStream usage before tracing it", async () => {
-    const { createTraceEventLog } = await import("@vite-hub/runtime")
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       capabilities: [usageCapability({
@@ -799,10 +769,6 @@ describe("usage Capability", () => {
   })
 
   it("prices distinct preserved UI stream usage before tracing it", async () => {
-    const { createTraceEventLog } = await import("@vite-hub/runtime")
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       capabilities: [usageCapability({
@@ -855,10 +821,6 @@ describe("usage Capability", () => {
 
   it("prices serialized UI message response usage before returning it", async () => {
     const { readUIMessageStream } = await import("ai")
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { uiMessageStreamFromResponse } = await import("../src/stream-output.ts")
     const pricing = vi.fn(() => ({
       usd: "0.02",
       estimated: true as const,
@@ -896,10 +858,6 @@ describe("usage Capability", () => {
     { hybrid: true, kind: "hybrid" },
   ])("prices native response usage after a renderer returns a $kind async iterable", async ({ hybrid }) => {
     const { readUIMessageStream } = await import("ai")
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { uiMessageStreamFromResponse } = await import("../src/stream-output.ts")
     const pricing = vi.fn(() => ({
       usd: "0.02",
       estimated: true as const,
@@ -975,9 +933,6 @@ describe("usage Capability", () => {
   })
 
   it("returns stream results before their usage promise settles", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     let resolveUsage!: (usage: { totalTokens: number }) => void
     const usage = new Promise<{ totalTokens: number }>((resolve) => {
       resolveUsage = resolve
@@ -1007,9 +962,6 @@ describe("usage Capability", () => {
   })
 
   it("returns runAgent stream results before their usage promise settles", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     let resolveUsage!: (usage: { totalTokens: number }) => void
     const usage = new Promise<{ totalTokens: number }>((resolve) => {
       resolveUsage = resolve
@@ -1039,9 +991,6 @@ describe("usage Capability", () => {
   })
 
   it("does not await unresolved result usage when a runAgent stream is closed early", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const usage = new Promise(() => {})
     const finish = vi.fn()
     const agent = defineAgent({
@@ -1074,9 +1023,6 @@ describe("usage Capability", () => {
   })
 
   it("attaches deferred usage to returned plain stream results", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     let resolveUsage!: (usage: { inputTokens: number, outputTokens: number, totalTokens: number }) => void
     const usage = new Promise<{ inputTokens: number, outputTokens: number, totalTokens: number }>((resolve) => {
       resolveUsage = resolve
@@ -1110,9 +1056,6 @@ describe("usage Capability", () => {
   })
 
   it("attaches deferred usage to returned UI message stream results", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     let resolveUsage!: (usage: { inputTokens: number, outputTokens: number, totalTokens: number }) => void
     const usage = new Promise<{ inputTokens: number, outputTokens: number, totalTokens: number }>((resolve) => {
       resolveUsage = resolve
@@ -1151,9 +1094,6 @@ describe("usage Capability", () => {
   })
 
   it("does not await unresolved UI usage when a streamAgent result is closed early", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing: () => undefined })],
@@ -1188,9 +1128,6 @@ describe("usage Capability", () => {
   })
 
   it("does not await unresolved event usage when a streamAgent result is closed early", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing: () => undefined })],
@@ -1222,9 +1159,6 @@ describe("usage Capability", () => {
   })
 
   it("normalizes observed usage when a streamAgent result is closed early", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing: () => undefined })],
@@ -1267,9 +1201,6 @@ describe("usage Capability", () => {
   })
 
   it("returns runAgent UI message results before their usage promise settles", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     let resolveUsage!: (usage: { totalTokens: number }) => void
     const usage = new Promise<{ totalTokens: number }>((resolve) => {
       resolveUsage = resolve
@@ -1304,9 +1235,6 @@ describe("usage Capability", () => {
   })
 
   it("returns streamAgent UI message results before their usage promise settles", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     let resolveUsage!: (usage: { totalTokens: number }) => void
     const usage = new Promise<{ totalTokens: number }>((resolve) => {
       resolveUsage = resolve
@@ -1341,8 +1269,6 @@ describe("usage Capability", () => {
   })
 
   it("preserves resolved stream usage for finish hooks without eager extensions", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       driver: {
@@ -1374,9 +1300,6 @@ describe("usage Capability", () => {
   })
 
   it("prices usage records before yielding runAgent streams", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const pricing = vi.fn(() => ({
       usd: "0.02",
       estimated: true,
@@ -1431,9 +1354,6 @@ describe("usage Capability", () => {
   })
 
   it("prices usage carried by raw finish chunks before yielding", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const pricing = vi.fn(() => ({
       usd: "0.02",
       estimated: true,
@@ -1491,9 +1411,6 @@ describe("usage Capability", () => {
   })
 
   it("preserves richer raw usage while attaching the canonical record", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const usage = {
       inputTokens: 10,
       outputTokens: 2,
@@ -1530,9 +1447,6 @@ describe("usage Capability", () => {
   })
 
   it("returns the enriched resolved record when usage metadata is added", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [usageCapability({
         pricing: () => ({
@@ -1575,9 +1489,6 @@ describe("usage Capability", () => {
   })
 
   it("enriches immutable driver results without mutating them", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const result = Object.freeze({
       text: "ok",
       usage: {
@@ -1610,9 +1521,6 @@ describe("usage Capability", () => {
   })
 
   it("enriches immutable usage records through a mutable canonical copy", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const usageRecord = Object.freeze({
       usage: {
         inputTokens: 10,
@@ -1647,9 +1555,6 @@ describe("usage Capability", () => {
   })
 
   it("wraps class-backed results without cloning their private state", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     class DriverResult {
       #value = "preserved"
       text = "ok"
@@ -1691,9 +1596,6 @@ describe("usage Capability", () => {
   })
 
   it("preserves class-backed stream results while enriching their streams", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     class DriverStreamResult {
       #value = "preserved"
       stream = (async function* () {
@@ -1752,9 +1654,6 @@ describe("usage Capability", () => {
   })
 
   it("preserves Agent success when eager usage extraction fails", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const pricing = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing })],
@@ -1773,9 +1672,6 @@ describe("usage Capability", () => {
   })
 
   it("does not resolve unrelated lazy finish extensions during eager-only work", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const lazy = vi.fn(() => {
       throw new Error("lazy extension should not run")
     })
@@ -1818,9 +1714,6 @@ describe("usage Capability", () => {
     })))
     vi.stubGlobal("fetch", fetch)
 
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const usageRecord = {
       usage: {
         totalTokens: 12,
@@ -1851,9 +1744,6 @@ describe("usage Capability", () => {
     const fetch = vi.fn()
     vi.stubGlobal("fetch", fetch)
 
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [usageCapability()],
       driver: {
@@ -1888,9 +1778,6 @@ describe("usage Capability", () => {
       })))
     vi.stubGlobal("fetch", fetch)
 
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability()],
@@ -1937,9 +1824,6 @@ describe("usage Capability", () => {
       })))
     vi.stubGlobal("fetch", fetch)
 
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [usageCapability()],
       driver: {
@@ -1979,9 +1863,6 @@ describe("usage Capability", () => {
       .mockReturnValueOnce(refresh)
     vi.stubGlobal("fetch", fetch)
 
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [usageCapability()],
       driver: {
@@ -2023,9 +1904,6 @@ describe("usage Capability", () => {
       pricing: () => undefined,
     },
   ])("preserves usage and Agent success when pricing $name", async ({ pricing }) => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing })],
@@ -2061,9 +1939,6 @@ describe("usage Capability", () => {
   })
 
   it("keeps provider-reported cost without resolving another price", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const pricing = vi.fn()
     const finish = vi.fn()
     const reportedCost = {
@@ -2101,9 +1976,6 @@ describe("usage Capability", () => {
   })
 
   it("prices compound calls independently before aggregating their cost", async () => {
-    const { usage: usageCapability } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const pricing = vi.fn(async ({ model }: { model?: string }) => ({
       estimated: true,
       source: "test",

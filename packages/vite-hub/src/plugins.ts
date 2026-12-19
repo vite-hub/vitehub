@@ -42,6 +42,7 @@ import { generatedModules } from "./internal/generated-modules.ts"
 import { readLinkedProject } from "./internal/linked-project.ts"
 import { agentChannelEnvPlugin } from "./agent-channel-env.ts"
 import { agentInvocationsVitePlugin } from "./agent-invocations-vite.ts"
+import { agentTurnQueueOffVitePlugin } from "./agent-turn-queue-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
 import { nuxtLayersPlugin } from "./internal/nuxt-layers.ts"
 import { vitestInlinePlugin } from "./vitest-inline.ts"
@@ -1622,6 +1623,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const logs = options.logs === true ? {} : options.logs || undefined
   const telemetry = Boolean(observabilityOptions.service)
   const workflowEnabled = Boolean(options.workflow)
+  const netlifyTurns = plan.host === "netlify" && queueEnabled && plan.services.queue.supported && !workflowEnabled && Boolean(options.agent)
   const enabledFeatures = ([
     ["agent", options.agent || telemetry],
     ["auth", options.auth],
@@ -1644,7 +1646,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["sandbox", sandboxTaskEnabled],
     ["schedule", options.schedule],
     ["webContainer", options.webContainer],
-    ["workflow", workflowEnabled],
+    ["workflow", workflowEnabled || netlifyTurns],
     ["workspace", options.workspace],
   ] as const).filter(([, enabled]) => enabled).map(([feature]) => feature)
   assertFeaturePackages(enabledFeatures, hostFeaturePackages(enabledFeatures, plan.host, options), reportVersionError)
@@ -1856,6 +1858,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         stateUrl: agentJournalStateUrl(options),
       })))
     }
+    if (plan.host === "vercel" && workflowEnabled && !(queueEnabled && plan.services.queue.supported)) plugins.push(agentTurnQueueOffVitePlugin())
     plugins.push(requireOptionalOwner(ownerModules.agentVite, "agent").hubAgent({
       ...agentOptions,
       channelProjectRoot: typeof options.channels === "object" ? options.channels.projectRoot : undefined,
@@ -1867,9 +1870,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         ...runtimeCapabilityImports,
         auth: "vite-hub/auth/agent",
       },
-      workflowModules: workflowEnabled
+      workflowModules: workflowEnabled || netlifyTurns
         ? {
             index: "vite-hub/workflow",
+            ...(netlifyTurns ? { queue: "vite-hub/queue", turnQueueHost: "netlify" } : {}),
             ...(plan.host === "vercel" && queueEnabled && plan.services.queue.supported ? { queue: "vite-hub/queue" } : {}),
             state: requireOptionalOwner(workflowVite, "workflow").workflowRuntimeModule("state"),
           }

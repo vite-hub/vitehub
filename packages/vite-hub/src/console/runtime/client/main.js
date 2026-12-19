@@ -68,6 +68,7 @@ if (account) {
         ...(/^\/team-settings\/?$/.test(window.location.pathname) ? [view("teamSettings", () => import("../components/console-account-team-settings.vue"))] : []),
         ...(/^\/env-values\/?$/.test(window.location.pathname) ? [view("envValues", () => import("../components/console-account-env.vue"))] : []),
         ...(window.location.pathname.replace(/\/+$/, "") === `${consoleBase.replace(/\/+$/, "")}${consoleMcpClientPath}` ? [view("mcpClient", () => import("../components/console-mcp-client.vue"))] : []),
+        ...(/^\/trash\/?$/.test(window.location.pathname) ? [view("trash", () => import("../components/console-account-trash.vue"))] : []),
         ...(/^\/settings\/?$/.test(window.location.pathname) ? [view("settings", () => import("../components/console-account-settings.vue")), import("./account").then(module => module.earlyConsoleSignInState.start(), () => undefined)] : []),
       ]
     : boot === "sign-in" || boot === "invite"
@@ -126,7 +127,7 @@ const router = createRouter({
       name: "vitehub-console-mcp",
       path: "/mcp",
       meta: { consoleSection: "mcp", title: "MCP · ViteHub Console" },
-      props: { project: true },
+      props: { sectionsBase },
     },
     {
       component: ConsoleHome,

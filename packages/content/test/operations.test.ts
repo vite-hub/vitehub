@@ -148,7 +148,7 @@ it("reads the schema of a collection only with draft read access", async () => {
         path: "posts/*.md",
         url: "/blog/:id",
         fields: { title: z.string().describe("The headline") },
-        components: { note: { props: { icon: { type: "image", store: "media" } } } },
+        components: { note: { template: "## Route", props: { icon: { type: "image", store: "media" } } } },
       }),
     },
     logger: false,
@@ -168,7 +168,7 @@ it("reads the schema of a collection only with draft read access", async () => {
   await expect(registry.call("content.schema", { collection: "posts" }, mcp)).resolves.toMatchObject({ ok: false, failure: { status: 403 } })
   await expect(registry.call("content.schema", { collection: "posts" }, { ...mcp, app: { ...mcp.app, actor: { id: "reviewer" } } })).resolves.toMatchObject({
     ok: true,
-    output: { components: { note: { kind: "block", props: { icon: { type: "image", store: "media" } } } } },
+    output: { components: { note: { kind: "block", template: "## Route", props: { icon: { type: "image", store: "media" } } } } },
   })
 })
 
@@ -207,4 +207,25 @@ it("lists a document with a blank title under its id", async () => {
 
   const posts = await registry.call("content.list", { collection: "posts" }, context)
   expect(posts).toMatchObject({ ok: true, output: { items: expect.arrayContaining([expect.objectContaining({ id: "blank", title: "blank" }), expect.objectContaining({ id: "named", title: "Named" })]) } })
+})
+
+it("reports the cache tags that content.publish dropped", async () => {
+  const invalidate = vi.fn()
+  const workspace = await historyWorkspace(cleanup)
+  const content = defineContent({
+    workspace,
+    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+    invalidate,
+    logger: false,
+  })
+  cleanup.push(() => content.dispose())
+  vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+  const { digest } = await content.collection("posts").save("hello", { data: { title: "Hello" }, body: "Hello" })
+  const registry = createOperationRegistry([{ operations: contentOperations }])
+  const result = await registry.call("content.publish", { expect: [{ collection: "posts", id: "hello", digest }] }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
+  const tags = ["content:posts", "content:posts:hello"]
+  expect(invalidate).toHaveBeenCalledWith(tags)
+  expect(result).toMatchObject({ ok: true, output: { cache: { dropped: tags, failed: [] } } })
+  const publish = contentOperations.find(operation => operation.name === "content.publish")
+  expect(publish?.report?.({ cache: { dropped: tags, failed: [] } } as never, {} as never)).toBe("Published the draft documents. Dropped 2 cache tags: content:posts, content:posts:hello.")
 })

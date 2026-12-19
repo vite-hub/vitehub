@@ -13,7 +13,7 @@ import { ConsoleRequestError } from "../client/request";
 import { readStored, type ConsoleStoredRead } from "../client/stored";
 import { accountProjectPath, canManageConsoleProjects, openConsoleTeam, checkConsoleProjects, favoriteAccountProjects, showConsoleAccountPage, switchConsoleProject, toggleFavoriteAccountProject, useConsoleProjects } from "../client/project-session";
 import { orderSwitcherProjects } from "../client/projects";
-import { consoleSidebarOpen } from "../client/sidebar";
+import { consoleSidebarLabels } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
 import ConsoleAppLogo from "./console-app-logo.vue";
 import Icon from "./console-icon.vue";
@@ -306,7 +306,7 @@ const label = computed(() => props.app
 
 <template>
   <template v-if="switcher">
-    <ConsoleTooltip :text="app ? 'Switch app or team' : 'Switch team or app'" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
+    <ConsoleTooltip :text="app ? 'Switch app or team' : 'Switch team or app'" side="right" :side-offset="10" :disabled="consoleSidebarLabels">
       <button ref="tile" type="button" class="vitehub-app-tile" :disabled="opening" aria-haspopup="dialog" :aria-expanded="open" :aria-label="label" @click="show">
         <ConsoleAppLogo :app="tileView.identity" class="vitehub-app-tile__logo" />
         <span class="vitehub-app-tile__text">
@@ -465,7 +465,7 @@ const label = computed(() => props.app
     <ConsoleTeamCreate v-if="creating" v-model:open="creating" />
   </template>
 
-  <ConsoleTooltip v-else-if="app" :text="app.name" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
+  <ConsoleTooltip v-else-if="app" :text="app.name" side="right" :side-offset="10" :disabled="consoleSidebarLabels">
     <div class="vitehub-app-tile is-static">
       <ConsoleAppLogo :app="app" class="vitehub-app-tile__logo" />
       <span class="vitehub-app-tile__text">
@@ -535,7 +535,7 @@ button.vitehub-app-tile:hover,
   width: 0.875rem;
 }
 
-.vitehub-sidebar:not([data-open]) :is(.vitehub-app-tile__text, .vitehub-app-tile__chevron) {
+.vitehub-sidebar:not([data-expanded]) :is(.vitehub-app-tile__text, .vitehub-app-tile__chevron) {
   opacity: 0;
 }
 

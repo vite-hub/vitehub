@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from "vue-router";
-import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleAppCrumb from "./console-app-crumb.vue";
 import Icon from "./console-icon.vue";
 import ConsoleDashboardNavbar from "./console-dashboard-navbar.vue";
-import { useConsoleDashboard } from "./console-dashboard";
+import ConsoleSectionToggle from "./console-section-toggle.vue";
 
 withDefaults(defineProps<{
   back?: { label: string, to: RouteLocationRaw };
@@ -13,8 +12,6 @@ withDefaults(defineProps<{
   trail?: readonly { label: string, to: RouteLocationRaw }[];
   toggle?: boolean;
 }>(), { toggle: true, trail: () => [] });
-
-const dashboard = useConsoleDashboard();
 </script>
 
 <template>
@@ -27,21 +24,8 @@ const dashboard = useConsoleDashboard();
     toggle-class="max-sm:hidden"
   >
     <template #leading>
-      <span class="contents" :class="{ 'max-sm:hidden': toggle }">
-        <ConsoleSidebarTrigger />
-      </span>
       <RouterLink v-if="back" data-slot="button" :aria-label="`Back to ${back.label}`" data-variant="ghost" data-size="sm" data-square :to="back.to"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /></RouterLink>
-      <button
-        v-if="toggle"
-        type="button"
-        class="vitehub-page-header__section-toggle inline-flex sm:hidden"
-        :aria-label="`${title}, open section navigation`"
-        :aria-expanded="dashboard.sidebarOpen.value"
-        @click="dashboard.toggleSidebar()"
-      >
-        <span class="truncate">{{ title }}</span>
-        <Icon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-      </button>
+      <ConsoleSectionToggle v-if="toggle" class="sm:hidden" :title="title" />
     </template>
     <template #title>
       <span class="flex min-w-0 items-center gap-2">
@@ -81,23 +65,6 @@ const dashboard = useConsoleDashboard();
   .vitehub-page-header--sections [data-slot="title"] {
     min-width: 0;
   }
-}
-
-.vitehub-page-header__section-toggle {
-  align-items: center;
-  border-radius: var(--radius);
-  color: var(--foreground);
-  font-size: 0.875rem;
-  font-weight: 600;
-  gap: 0.375rem;
-  height: 2rem;
-  margin-inline-start: -0.625rem;
-  min-width: 0;
-  padding-inline: 0.625rem;
-}
-
-.vitehub-page-header__section-toggle:hover {
-  background: var(--ui-bg-elevated);
 }
 
 .vitehub-page-header__tabs {

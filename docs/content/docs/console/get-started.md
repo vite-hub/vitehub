@@ -90,11 +90,13 @@ When your app uses a base path from Nuxt `app.baseURL` or a root-relative Vite `
 The Console does not turn on [Comments](/docs/comments). Add `server/comments.ts` or set `comments: true` to get the Comments section. To limit who can use each section, see [Console access](/docs/console/access).
 ::
 
-### Unlink an app
+### Move an app to Trash
 
-Unlink the app under **Danger zone** in its Console settings, or run `vitehub apps unlink <id>`. The key of the link stops working and the hosted comments of the app are deleted. The site keeps running.
+Choose **Move to Trash** in the actions of the app on the **Apps** page, or run `vitehub apps archive <id>`. The app leaves the lists of the team, and the Console sends it no call. The site keeps running. An owner or admin can restore the app from **Trash** in the sidebar, with its key and its hosted comments.
 
-Remove the `VITEHUB_CONSOLE_KEY_*` variable for that link from the host. If no Console key remains in the deployment, set `console: false` in `vitehub()` before you build again. Then run `vitehub deploy --no-console` so the CLI does not link the app again.
+To remove the app for good, open **Trash** and choose **Delete forever**. This deletes the key of the link and the hosted comments of the app. See [Trash operations](/docs/console/account/trash).
+
+Then remove the `VITEHUB_CONSOLE_KEY_*` variable for that link from the host. If no Console key remains in the deployment, set `console: false` in `vitehub()` before you build again. Then run `vitehub deploy --no-console` so the CLI does not link the app again.
 
 ## Teams and members
 
