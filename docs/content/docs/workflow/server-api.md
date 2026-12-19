@@ -30,11 +30,11 @@ Each method returns `[error, data]`. A known failure, such as an invalid payload
 | `startBatch([{ payload, id?, delay? }])` | `{ created, errors }` |
 | `get(id)` | The run |
 | `list({ status?, limit?, cursor? })` | `{ items, cursor }`. `cursor` is `null` on the last page. |
-| `cancel(id)` | The run |
-| `pause(id)` | The run |
-| `resume(id)` | The run |
-| `restart(id)` | The run |
-| `sendEvent(id, { type, payload? })` | `{ id }` |
+| `cancel(id)` | The run. Stops it; a run that already ended is returned as it is. |
+| `pause(id)` | The run. Stops it at the next step boundary. |
+| `resume(id)` | The run. Continues a paused run. |
+| `restart(id)` | The run. Runs from the start with the same id and payload, dropping saved step results. |
+| `sendEvent(id, { type, payload? })` | `{ id }`. Delivers an event to [`step.waitForEvent()`](/docs/workflow/sleep-and-events#wait-for-an-event). |
 | `defer(payload, { id?, delay? })` | Nothing. It does not return a tuple. |
 | `capabilities` | What the host can do. A property, not a method. |
 | `name` | The Workflow name. |
@@ -145,16 +145,6 @@ export default defineEventHandler(async (event) => {
 - `cursor` is the `cursor` of the previous page. The last page has `cursor: null`. Keep paging until `cursor` is null.
 
 An invalid option returns `WORKFLOW_LIST_OPTIONS_INVALID`. Cloudflare cannot list runs, so `list()` returns `WORKFLOW_OPERATION_UNSUPPORTED` there.
-
-## Control a run
-
-| Method | What it does |
-| --- | --- |
-| `cancel(id)` | Stops the run. A run that already ended is returned as it is. |
-| `pause(id)` | Stops the run at the next step boundary. |
-| `resume(id)` | Continues a paused run. |
-| `restart(id)` | Runs the Workflow again from the start, with the same id and payload. Saved step results are dropped. |
-| `sendEvent(id, { type, payload })` | Gives an event to [`step.waitForEvent()`](/docs/workflow/sleep-and-events#wait-for-an-event). |
 
 ## Check `capabilities`
 

@@ -46,6 +46,19 @@ async function createTempProject(): Promise<string> {
   return rootDir
 }
 
+type ProviderOutputContribution = Parameters<typeof contributeProviderDeploymentOutput>[1]
+
+async function openCatalog() {
+  const catalog = createProviderOutputCatalog()
+  const rootDir = await createTempProject()
+  const contribute = (
+    owner: ProviderOutputContribution["owner"],
+    write: ProviderOutputContribution["write"],
+    generation?: Parameters<typeof contributeProviderDeploymentOutput>[2],
+  ) => contributeProviderDeploymentOutput(catalog, { owner, rootDir, write }, generation)
+  return { catalog, contribute, rootDir }
+}
+
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
@@ -133,8 +146,7 @@ describe("Provider Output finalizer", () => {
 
   it("shares active finalization and reset coordination across independently loaded Internal copies", async () => {
     const independentModule = await import("../src/build/deployment-output.ts?independent-provider-output-finalization-copy")
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     let activeSignal: AbortSignal | undefined
     let releaseWrite!: () => void
     contributeProviderDeploymentOutput(catalog, {
@@ -188,8 +200,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("invalidates every generation when Vite repeats one failure", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute } = await openCatalog()
     const failure = new Error("render failed")
     const first = captureProviderDeploymentOutputGeneration(catalog)
     const second = captureProviderDeploymentOutputGeneration(catalog)
@@ -197,37 +208,20 @@ describe("Provider Output finalizer", () => {
 
     await resetProviderDeploymentOutputs(catalog, failure, first)
     await resetProviderDeploymentOutputs(catalog, failure, second)
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "agent",
-      rootDir,
-      write: async () => { writes.push("first") },
-    }, first)
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "blob",
-      rootDir,
-      write: async () => { writes.push("second") },
-    }, second)
+    contribute("agent", async () => { writes.push("first") }, first)
+    contribute("blob", async () => { writes.push("second") }, second)
     await finalizeProviderDeploymentOutputs(catalog)
 
     expect(writes).toEqual([])
   })
 
   it("preserves an older owner contribution when its replacement resets", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute } = await openCatalog()
     const first = captureProviderDeploymentOutputGeneration(catalog)
     const second = captureProviderDeploymentOutputGeneration(catalog)
     const writes: string[] = []
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "agent",
-      rootDir,
-      write: async () => { writes.push("first") },
-    }, first)
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "agent",
-      rootDir,
-      write: async () => { writes.push("second") },
-    }, second)
+    contribute("agent", async () => { writes.push("first") }, first)
+    contribute("agent", async () => { writes.push("second") }, second)
 
     await resetProviderDeploymentOutputs(catalog, new Error("replacement failed"), second)
     await finalizeProviderDeploymentOutputs(catalog)
@@ -236,8 +230,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("does not abort another generation's active finalization", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const failed = captureProviderDeploymentOutputGeneration(catalog)
     const active = captureProviderDeploymentOutputGeneration(catalog)
     let activeSignal: AbortSignal | undefined
@@ -261,17 +254,12 @@ describe("Provider Output finalizer", () => {
   })
 
   it("requeues valid generations when a peer resets active finalization", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute, rootDir } = await openCatalog()
     const failed = captureProviderDeploymentOutputGeneration(catalog)
     const valid = captureProviderDeploymentOutputGeneration(catalog)
     const validWrite = vi.fn(async () => undefined)
     let releaseFailed!: () => void
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "agent",
-      rootDir,
-      write: async () => await new Promise<void>(resolve => releaseFailed = resolve),
-    }, failed)
+    contribute("agent", async () => await new Promise<void>(resolve => releaseFailed = resolve), failed)
     contributeProviderDeploymentOutput(catalog, { owner: "blob", rootDir, write: validWrite }, valid)
 
     const failedFinalization = finalizeProviderDeploymentOutputs(catalog)
@@ -313,8 +301,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("clears settled contributions between repeat builds", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const write = vi.fn(async () => undefined)
 
     contributeProviderDeploymentOutput(catalog, { owner: "blob", rootDir, write })
@@ -327,8 +314,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("discards a staged contribution rejected after its generation resets", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const generation = captureProviderDeploymentOutputGeneration(catalog)!
     const discard = vi.fn(async () => undefined)
     await resetProviderDeploymentOutputs(catalog, new Error("build failed"), generation)
@@ -340,8 +326,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("retires successful generations from catalog-wide resets", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const generation = captureProviderDeploymentOutputGeneration(catalog)!
     contributeProviderDeploymentOutput(catalog, { owner: "blob", rootDir, write: async () => undefined }, generation)
 
@@ -352,8 +337,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("does not restore a fallback after the selected output commits", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const olderGeneration = captureProviderDeploymentOutputGeneration(catalog)!
     const newerGeneration = captureProviderDeploymentOutputGeneration(catalog)!
     contributeProviderDeploymentOutput(catalog, { owner: "blob", rootDir, write: async () => undefined }, olderGeneration)
@@ -369,8 +353,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("rolls back earlier owners when a later owner fails", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute, rootDir } = await openCatalog()
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     const outputFile = join(outputRoot, "index.js")
     const customOutputRoot = join(rootDir, "custom-cloudflare")
@@ -423,11 +406,7 @@ describe("Provider Output finalizer", () => {
         ])
       },
     })
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "database",
-      rootDir,
-      write: async () => { throw new Error("database failed") },
-    })
+    contribute("database", async () => { throw new Error("database failed") })
 
     await expect(finalizeProviderDeploymentOutputs(catalog)).rejects.toThrow("database failed")
     await expect(readFile(outputFile, "utf8")).resolves.toBe("previous\n")
@@ -446,8 +425,7 @@ describe("Provider Output finalizer", () => {
     ["an array with an object", '["SETTINGS",{"binding":"OTHER"}]\n'],
     ["an array with a non-string primitive", '["SETTINGS",42]\n'],
   ])("removes the Cloudflare backup when persisted ownership contains %s", async (_description, persistedOwnership) => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     const ownershipFile = ".vitehub-kv-bindings.json"
     await mkdir(outputRoot, { recursive: true })
@@ -478,8 +456,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it.runIf(process.platform !== "win32")("does not snapshot provider output when required persisted ownership is absent", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     const vercelOutputRoot = createDefaultVercelOutputRoot(rootDir)
     const unsupportedEntries = [
@@ -516,8 +493,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it.runIf(process.platform !== "win32")("removes a partial Cloudflare backup when backup creation fails", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     const unsupportedEntry = join(outputRoot, "unsupported-pipe")
     await mkdir(outputRoot, { recursive: true })
@@ -543,8 +519,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it.runIf(process.platform !== "win32")("removes the output backup when static backup creation fails", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     const staticOutputDir = join(rootDir, ".vitehub/output/static")
     const unsupportedEntry = join(staticOutputDir, "unsupported-pipe")
@@ -579,56 +554,33 @@ describe("Provider Output finalizer", () => {
   })
 
   it("restores Vercel output after a later owner removes its parent directory", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute, rootDir } = await openCatalog()
     const vercelRoot = join(rootDir, ".vercel", "output")
     const outputFile = join(vercelRoot, "config.json")
     await mkdir(vercelRoot, { recursive: true })
     await writeFile(outputFile, "previous\n")
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "agent",
-      rootDir,
-      write: async () => await writeFile(outputFile, "replacement\n"),
-    })
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "schedule",
-      rootDir,
-      write: async () => await rm(dirname(vercelRoot), { recursive: true }),
-    })
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "workflow",
-      rootDir,
-      write: async () => { throw new Error("workflow failed") },
-    })
+    contribute("agent", async () => await writeFile(outputFile, "replacement\n"))
+    contribute("schedule", async () => await rm(dirname(vercelRoot), { recursive: true }))
+    contribute("workflow", async () => { throw new Error("workflow failed") })
 
     await expect(finalizeProviderDeploymentOutputs(catalog)).rejects.toThrow("workflow failed")
     await expect(readFile(outputFile, "utf8")).resolves.toBe("previous\n")
   })
 
   it("restores Schedule ownership when a later owner fails", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute, rootDir } = await openCatalog()
     const ownershipFile = join(rootDir, ".vitehub/schedule/cloudflare-output.json")
     await mkdir(dirname(ownershipFile), { recursive: true })
     await writeFile(ownershipFile, "previous\n")
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "schedule",
-      rootDir,
-      write: async () => await writeFile(ownershipFile, "replacement\n"),
-    })
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "workflow",
-      rootDir,
-      write: async () => { throw new Error("workflow failed") },
-    })
+    contribute("schedule", async () => await writeFile(ownershipFile, "replacement\n"))
+    contribute("workflow", async () => { throw new Error("workflow failed") })
 
     await expect(finalizeProviderDeploymentOutputs(catalog)).rejects.toThrow("workflow failed")
     await expect(readFile(ownershipFile, "utf8")).resolves.toBe("previous\n")
   })
 
   it("does not roll back client output written by a newer build", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const clientOutput = join(rootDir, "dist/client/index.html")
     await mkdir(dirname(clientOutput), { recursive: true })
     await writeFile(clientOutput, "older build\n")
@@ -647,8 +599,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("discards superseded contribution artifacts after completion", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const olderDiscard = vi.fn(async () => undefined)
     const newerDiscard = vi.fn(async () => undefined)
     const olderWrite = vi.fn(async () => undefined)
@@ -675,8 +626,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("preserves fallback artifacts when the selected generation resets during cleanup", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const olderDiscard = vi.fn(async () => undefined)
     const olderWrite = vi.fn(async () => undefined)
     let cleanupStarted!: () => void
@@ -714,8 +664,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("discards fallback artifacts invalidated while their replacement is active", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute, rootDir } = await openCatalog()
     const olderGeneration = captureProviderDeploymentOutputGeneration(catalog)
     const newerGeneration = captureProviderDeploymentOutputGeneration(catalog)
     const olderDiscard = vi.fn(async () => undefined)
@@ -726,11 +675,7 @@ describe("Provider Output finalizer", () => {
       rootDir,
       write: async () => undefined,
     }, olderGeneration)
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "blob",
-      rootDir,
-      write: async () => await new Promise<void>(resolve => releaseNewer = resolve),
-    }, newerGeneration)
+    contribute("blob", async () => await new Promise<void>(resolve => releaseNewer = resolve), newerGeneration)
 
     const finalization = finalizeProviderDeploymentOutputs(catalog)
     await vi.waitFor(() => expect(releaseNewer).toBeDefined())
@@ -742,8 +687,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("discards pending staged artifacts when their generation resets", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const generation = captureProviderDeploymentOutputGeneration(catalog)
     const discard = vi.fn(async () => undefined)
     contributeProviderDeploymentOutput(catalog, {
@@ -841,8 +785,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("preserves newer generated inputs when rolling back output ownership", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const generatedInput = join(rootDir, ".vitehub/blob/runtime.mjs")
     await mkdir(dirname(generatedInput), { recursive: true })
     await writeFile(generatedInput, "old input\n")
@@ -860,8 +803,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("coalesces a custom parent output root with default child snapshots", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const outputRoot = join(rootDir, "dist")
     const clientOutput = join(outputRoot, "client", "index.html")
     const previousFile = join(outputRoot, "existing.txt")
@@ -891,8 +833,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("does not enter finalization when a root snapshot fails", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     await mkdir(dirname(outputRoot), { recursive: true })
     const socket = createServer()
@@ -940,8 +881,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("drains contributions registered during active finalization", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const writes: string[] = []
     let releaseFirst!: () => void
     contributeProviderDeploymentOutput(catalog, {
@@ -970,8 +910,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("drains contributions registered while an active finalizer settles", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute, rootDir } = await openCatalog()
     const writes: string[] = []
     let takeCount = 0
     const take = catalog.takeDeploymentContributions.bind(catalog)
@@ -986,11 +925,7 @@ describe("Provider Output finalizer", () => {
       }
       return contributions
     }
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "agent",
-      rootDir,
-      write: async () => { writes.push("agent") },
-    })
+    contribute("agent", async () => { writes.push("agent") })
 
     const first = finalizeProviderDeploymentOutputs(catalog)
     const overlapping = finalizeProviderDeploymentOutputs(catalog)
@@ -1157,8 +1092,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("clears pending work when finalization is aborted", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const controller = new AbortController()
     const write = vi.fn(async () => undefined)
     contributeProviderDeploymentOutput(catalog, { owner: "blob", rootDir, write })
@@ -1171,8 +1105,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("clears deferred work when finalization is aborted", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const controller = new AbortController()
     const write = vi.fn(async () => undefined)
     const discard = vi.fn(async () => undefined)
@@ -1193,8 +1126,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("aborts and settles active finalization when reset", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     let activeSignal: AbortSignal | undefined
     let releaseWrite!: () => void
     const laterWrite = vi.fn(async () => undefined)
@@ -1219,8 +1151,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("rolls back root output when reset interrupts contribution cleanup", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     const outputFile = join(outputRoot, "index.js")
     await mkdir(outputRoot, { recursive: true })
@@ -1249,8 +1180,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("finalizes newer contributions registered while reset unwinds", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     let releaseWrite!: () => void
     let writeStarted!: () => void
     const started = new Promise<void>(resolve => writeStarted = resolve)
@@ -1279,15 +1209,10 @@ describe("Provider Output finalizer", () => {
   })
 
   it("preserves newer contributions from a reset repeated after teardown", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute, rootDir } = await openCatalog()
     const failedBuild = new Error("build failed")
     let releaseWrite!: () => void
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "agent",
-      rootDir,
-      write: async () => await new Promise<void>(resolve => releaseWrite = resolve),
-    })
+    contribute("agent", async () => await new Promise<void>(resolve => releaseWrite = resolve))
 
     const failedFinalization = finalizeProviderDeploymentOutputs(catalog)
     await vi.waitFor(() => expect(releaseWrite).toBeDefined())
@@ -1304,8 +1229,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("rejects a contribution prepared before a build reset", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const generation = captureProviderDeploymentOutputGeneration(catalog)
     const staleWrite = vi.fn(async () => undefined)
 
@@ -1317,15 +1241,10 @@ describe("Provider Output finalizer", () => {
   })
 
   it("deduplicates an old failure without shielding a newer failure", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute, rootDir } = await openCatalog()
     const oldFailure = new Error("old build failed")
     let releaseOldWrite!: () => void
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "agent",
-      rootDir,
-      write: async () => await new Promise<void>(resolve => releaseOldWrite = resolve),
-    })
+    contribute("agent", async () => await new Promise<void>(resolve => releaseOldWrite = resolve))
 
     const oldFinalization = finalizeProviderDeploymentOutputs(catalog)
     await vi.waitFor(() => expect(releaseOldWrite).toBeDefined())
@@ -1358,8 +1277,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("deduplicates an old failure after a successful replacement", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const oldFailure = new Error("old build failed")
     await resetProviderDeploymentOutputs(catalog, oldFailure)
     const replacementWrite = vi.fn(async () => undefined)
@@ -1376,15 +1294,10 @@ describe("Provider Output finalizer", () => {
   })
 
   it("clears the next build's contributions when it fails after reset teardown", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, contribute, rootDir } = await openCatalog()
     const failedBuild = new Error("first build failed")
     let releaseWrite!: () => void
-    contributeProviderDeploymentOutput(catalog, {
-      owner: "agent",
-      rootDir,
-      write: async () => await new Promise<void>(resolve => releaseWrite = resolve),
-    })
+    contribute("agent", async () => await new Promise<void>(resolve => releaseWrite = resolve))
 
     const failedFinalization = finalizeProviderDeploymentOutputs(catalog)
     await vi.waitFor(() => expect(releaseWrite).toBeDefined())
@@ -1401,8 +1314,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("joins every reset waiter to the same replacement finalization", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     let releaseWrite!: () => void
     let writeStarted!: () => void
     const started = new Promise<void>(resolve => writeStarted = resolve)
@@ -1431,8 +1343,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("preserves newer contributions after a writer failure", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     let releaseWrite!: () => void
     let writeStarted!: () => void
     const started = new Promise<void>(resolve => writeStarted = resolve)
@@ -1459,8 +1370,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("prevents publication resumed after active finalization is reset", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     let releaseContribution!: () => void
     let contributionStarted!: () => void
     const started = new Promise<void>(resolve => contributionStarted = resolve)
@@ -1486,8 +1396,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("does not publish a bundle when finalization is reset during bundling", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const entry = join(rootDir, "entry.ts")
     const outputRoot = join(rootDir, "provider-output")
     await writeFile(entry, "export default true\n")
@@ -1521,8 +1430,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("does not start cleanup after finalization is reset", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     const staleFile = join(outputRoot, "stale.js")
     await mkdir(outputRoot, { recursive: true })
@@ -1556,8 +1464,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("removes stale output for every disabled host", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
     const vercelRoot = join(rootDir, ".vercel", "output")
     const netlifyRoot = join(rootDir, ".netlify", "v1")
@@ -1662,8 +1569,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("reads Wrangler config and persisted ownership inside finalization", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     const ownershipFile = ".vitehub-workspace-artifacts-bindings.json"
     await mkdir(outputRoot, { recursive: true })
@@ -1690,8 +1596,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("does not let a disabled owner remove Cloudflare output written by a peer", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
     contributeProviderDeploymentOutput(catalog, {
       owner: "blob",
@@ -1754,8 +1659,7 @@ describe("Provider Output finalizer", () => {
   })
 
   it("preserves client files when Cloudflare cleanup shares the client directory", async () => {
-    const catalog = createProviderOutputCatalog()
-    const rootDir = await createTempProject()
+    const { catalog, rootDir } = await openCatalog()
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
     await mkdir(cloudflareRoot, { recursive: true })
     await writeFile(join(cloudflareRoot, "index.js"), "client\n")
