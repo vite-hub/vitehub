@@ -170,7 +170,7 @@ function isSameSandboxTaskRuntimeGenerationLockDirectory(
   left: SandboxTaskRuntimeGenerationLockObservation,
   right: SandboxTaskRuntimeGenerationLockObservation | undefined,
 ): boolean {
-  return !!right && left.dev === right.dev && left.ino === right.ino
+  return !!right && left.dev === right.dev && left.ino === right.ino && left.birthtimeMs === right.birthtimeMs
 }
 
 async function reclaimSandboxTaskRuntimeGenerationLock(
@@ -316,8 +316,9 @@ export async function withSandboxTaskRuntimeGenerationLock<T>(
         throw error
 
       const observation = await observeSandboxTaskRuntimeGenerationLock(lockDir, ownerPath, leasePath, publicationPath)
-      if (observation && isSandboxTaskRuntimeGenerationLockStale(observation, staleMs)) {
-        await reclaimSandboxTaskRuntimeGenerationLock(lockDir, ownerPath, leasePath, publicationPath, observation, staleMs, openReclaimClaim)
+      if (observation
+        && isSandboxTaskRuntimeGenerationLockStale(observation, staleMs)
+        && await reclaimSandboxTaskRuntimeGenerationLock(lockDir, ownerPath, leasePath, publicationPath, observation, staleMs, openReclaimClaim)) {
         continue
       }
       if (Date.now() >= deadline)
