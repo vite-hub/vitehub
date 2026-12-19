@@ -40,6 +40,8 @@ export interface PluginHostSession {
 
 interface PluginMcpInvocation {
   servers: Map<string, { plugin: LoadedPlugin, server: string, transport?: PluginStdioTransport }>
+  dataDirs: Map<string, Promise<string>>
+  getHost?: () => ReturnType<typeof openPluginHostSession>
   host?: ReturnType<typeof openPluginHostSession>
 }
 
@@ -83,12 +85,13 @@ export function definePluginMcp(options: { servers: ReadonlyMap<string, Readonly
   })
 
   return {
-    async resolve(context: AgentCapabilityRuntimeContext): Promise<void> {
-      invocations.set(context, { servers: new Map() })
+    async resolve(context: AgentCapabilityRuntimeContext, getHost?: () => ReturnType<typeof openPluginHostSession>): Promise<void> {
+      invocations.set(context, { dataDirs: new Map(), getHost, servers: new Map() })
       await capability.resolve!(context)
     },
     async close(context: AgentCapabilityRuntimeContext): Promise<void> {
-      const host = invocations.get(context)?.host
+      const invocation = invocations.get(context)
+      const host = invocation?.getHost ? undefined : invocation?.host
       invocations.delete(context)
       try {
         await capability.close?.(context)
@@ -112,14 +115,18 @@ async function stdioServer(
     return false as const
   }
   if (!plugin.processHost) return report("mcp.transport-unsupported", `MCP server "${server}" is a stdio server, and this host cannot start processes.`)
-  invocation.host ??= openPluginHostSession(context.abortSignal)
-  const host = await invocation.host
-  await host.session.fs.mkdir(host.path(plugin.data), { recursive: true })
-  const directories = { root: plugin.root, data: await host.realpath(plugin.data) }
+  const host = await (invocation.getHost ? invocation.getHost() : (invocation.host ??= openPluginHostSession(context.abortSignal)))
+  let dataDir = invocation.dataDirs.get(plugin.data)
+  if (!dataDir) {
+    dataDir = host.session.fs.mkdir(host.path(plugin.data), { recursive: true }).then(() => host.realpath(plugin.data))
+    invocation.dataDirs.set(plugin.data, dataDir)
+  }
+  const directories = { root: plugin.root, data: await dataDir }
   const expanded = expandStdioServer(config, directories)
+  const realpath = (target: string) => target === plugin.root ? Promise.resolve(plugin.root) : target === plugin.data ? Promise.resolve(directories.data) : host.realpath(target)
   const [cwd, command] = await Promise.all([
-    expanded.cwd ? resolveContainedPath(expanded.cwd, host.realpath).catch(() => undefined) : undefined,
-    resolvePluginCommand(config.command, plugin.root, host.realpath),
+    expanded.cwd ? resolveContainedPath(expanded.cwd, realpath).catch(() => undefined) : undefined,
+    resolvePluginCommand(config.command, plugin.root, realpath),
   ])
   if (!cwd) return report("mcp.server-invalid", `The cwd of MCP server "${server}" does not resolve to a directory in its base directory.`, "cwd")
   if (!command) return report("mcp.server-invalid", `The command of MCP server "${server}" does not resolve to a file in the plugin root.`, "command")

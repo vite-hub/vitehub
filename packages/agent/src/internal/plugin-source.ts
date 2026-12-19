@@ -20,7 +20,7 @@ import { normalizeWorkspaceSourceMetadata } from "@vite-hub/workspace/source-met
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { isWorkersRuntime } from "./workers-runtime.ts"
 
-import type { PluginFileSystem } from "./plugin-loader.ts"
+import type { PluginDirectoryEntry, PluginFileSystem } from "./plugin-loader.ts"
 import type { WorkspaceSource, WorkspaceSourceInput } from "@vite-hub/workspace"
 
 export const pluginArchiveKind = "vitehub.agent-plugin-archive"
@@ -116,26 +116,73 @@ async function readPluginFiles(key: string, source: Exclude<ResolvedPluginSource
   return { digest: hex(await sha256(new Uint8Array(await new Blob(listing.flat()).arrayBuffer()))), files }
 }
 
+let nodeFsPromise: Promise<PluginFileSystem> | undefined
+
 async function nodePluginFileSystem(): Promise<PluginFileSystem> {
-  const { statSync } = await import("node:fs")
-  const { readdir, readFile, realpath } = await import("node:fs/promises")
-  return {
-    kind: async (path) => {
-      const stats = statSync(path, { throwIfNoEntry: false })
-      return stats && (stats.isDirectory() ? "directory" : stats.isFile() ? "file" : "other")
-    },
-    list: async path => await readdir(path),
-    readFile: async path => await readFile(path),
-    realpath: async path => await realpath(path),
-  }
+  return await (nodeFsPromise ??= (async () => {
+    const { readdir, readFile, realpath, stat } = await import("node:fs/promises")
+    return {
+      kind: async (path) => {
+        try {
+          const stats = await stat(path)
+          return stats.isDirectory() ? "directory" : stats.isFile() ? "file" : "other"
+        }
+        catch (error) {
+          const code = isRecord(error) ? error.code : undefined
+          if (code === "ENOENT" || code === "ENOTDIR") return undefined
+          throw error
+        }
+      },
+      list: async path => await readdir(path),
+      listEntries: async (path) => {
+        const entries = await readdir(path, { withFileTypes: true })
+        return entries.map((entry): PluginDirectoryEntry => ({
+          kind: entry.isSymbolicLink() ? "symlink" : entry.isFile() ? "file" : entry.isDirectory() ? "directory" : "other",
+          name: entry.name,
+        }))
+      },
+      readFile: async path => await readFile(path),
+      realpath: async path => await realpath(path),
+    }
+  })())
 }
 
 function memoryPluginFileSystem(root: string, files: PluginFiles): PluginFileSystem {
+  const directories = new Map<string, Map<string, PluginDirectoryEntry>>()
+  const ensureDir = (dir: string): Map<string, PluginDirectoryEntry> => {
+    let entries = directories.get(dir)
+    if (!entries) {
+      entries = new Map()
+      directories.set(dir, entries)
+    }
+    return entries
+  }
+  for (const filePath of files.keys()) {
+    const parts = filePath.split("/")
+    let current = ""
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!
+      const isFile = i === parts.length - 1
+      const entries = ensureDir(current)
+      if (!entries.has(part)) entries.set(part, { kind: isFile ? "file" : "directory", name: part })
+      current = current ? `${current}/${part}` : part
+    }
+  }
+  const entryLists = new Map<string, PluginDirectoryEntry[]>()
+  const nameLists = new Map<string, string[]>()
+  for (const [dir, entries] of directories) {
+    const list = [...entries.values()]
+    entryLists.set(dir, list)
+    nameLists.set(dir, list.map(entry => entry.name))
+  }
   const inside = (path: string) => path === root ? "" : path.slice(root.length + 1)
-  const children = (path: string) => [...files.keys()].filter(file => !inside(path) || file.startsWith(`${inside(path)}/`))
   return {
-    kind: async path => files.has(inside(path)) ? "file" : children(path).length ? "directory" : undefined,
-    list: async path => [...new Set(children(path).map(file => file.slice(inside(path) ? inside(path).length + 1 : 0).split("/")[0]!))],
+    kind: async (path) => {
+      const rel = inside(path)
+      return files.has(rel) ? "file" : directories.has(rel) ? "directory" : undefined
+    },
+    list: async path => [...(nameLists.get(inside(path)) ?? [])],
+    listEntries: async path => [...(entryLists.get(inside(path)) ?? [])],
     readFile: async path => files.get(inside(path))!.bytes,
     realpath: path => path,
   }
@@ -146,11 +193,18 @@ async function materializePluginFiles(directory: string, files: PluginFiles): Pr
   const { mkdir, rename, rm, writeFile } = await import("node:fs/promises")
   if (existsSync(directory)) return
   const staging = `${directory}.${crypto.randomUUID()}.tmp`
-  for (const [path, file] of files) {
-    await mkdir(dirname(join(staging, path)), { recursive: true })
-    await writeFile(join(staging, path), file.bytes, { mode: file.mode })
+  const dirs = new Set<string>([staging])
+  for (const path of files.keys()) dirs.add(dirname(join(staging, path)))
+  await Promise.all([...dirs].map(dir => mkdir(dir, { recursive: true })))
+  const entries = [...files.entries()]
+  let next = 0
+  const writeWorker = async () => {
+    while (next < entries.length) {
+      const [path, file] = entries[next++]!
+      await writeFile(join(staging, path), file.bytes, { mode: file.mode })
+    }
   }
-  await mkdir(staging, { recursive: true })
+  await Promise.all(Array.from({ length: Math.min(16, entries.length) }, writeWorker))
   try {
     await rename(staging, directory)
   }
@@ -180,6 +234,11 @@ export async function openPluginSource(options: { agent: string, dataDir?: strin
   const base = resolve(options.dataDir ?? join(".vitehub", "data"), "plugins", encodeURIComponent(options.agent), key)
   const opened = { data: join(base, "data"), files: await nodePluginFileSystem(), processHost: true }
   if (source.kind === "local") return { ...opened, root: resolve(source.path) }
+  if (source.kind === "archive") {
+    const root = join(base, `root@${source.digest}`)
+    const { existsSync } = await import("node:fs")
+    if (existsSync(root)) return { ...opened, root }
+  }
   const { digest, files } = await readPluginFiles(key, source)
   const root = join(base, `root@${digest}`)
   await materializePluginFiles(root, files)
