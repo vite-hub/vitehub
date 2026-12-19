@@ -336,18 +336,17 @@ async function appendEvent(
       await renewWhenDue()
       const current = (await state.get<StoredAgentChannelDelivery>(deliveryRecordKey(delivery.id))) || delivery
       const events = await state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(delivery.id))
-      const reduced = reduceDeliveryStatus(
-        events,
-        current.journalStatus ? { retrySignaled: current.journalRetrySignaled || false, status: current.journalStatus } : undefined,
-      )
+      const journal = current.journalStatus ? { retrySignaled: current.journalRetrySignaled || false, status: current.journalStatus } : undefined
+      const reduced = reduceDeliveryStatus(events, journal)
       const persistedTerminal =
         terminal && !reduced.retrySignaled && reduced.status === input.type ? events.findLast((entry) => entry.type === input.type) : undefined
       if (persistedTerminal) event = persistedTerminal
-      const next = advanceDeliveryStatus(reduced.status, reduced.retrySignaled, event)
+      const trimmedCount = persistedTerminal ? 0 : Math.max(0, events.length + 1 - maximumEvents)
+      const base = reduceDeliveryStatus(events.slice(0, trimmedCount), journal)
       const stored = {
         ...current,
-        journalRetrySignaled: next.retrySignaled,
-        journalStatus: next.status,
+        journalRetrySignaled: base.retrySignaled,
+        journalStatus: base.status,
       }
       await renewWhenDue()
       if (!persistedTerminal) {
