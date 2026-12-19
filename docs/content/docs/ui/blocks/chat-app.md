@@ -47,11 +47,7 @@ function submit({ text, files: attached }: PromptInputSubmitEvent) {
 </template>
 ```
 
-```vue
-<SessionPane :key="selected.id" :session="selected" />
-```
-
-Load and save sessions in your own storage. The components store nothing.
+Render `<SessionPane :key="selected.id" :session="selected" />`, and load and save sessions in your own storage (the components store nothing).
 
 ## What to keep
 
@@ -61,7 +57,4 @@ Load and save sessions in your own storage. The components store nothing.
 
 ## Components used
 
-- [Chat session](/docs/ui/chat-session)
-- [Chat](/docs/ui/chat)
-- [Prompt input](/docs/ui/prompt-input)
-- [Message parts](/docs/ui/message-parts)
+Uses [Chat session](/docs/ui/chat-session), [Chat](/docs/ui/chat), [Prompt input](/docs/ui/prompt-input), and [Message parts](/docs/ui/message-parts).
