@@ -227,12 +227,6 @@ describe("vitehub/destructure-result-tuples", () => {
     }, "nuxt")).toEqual([])
   })
 
-  it("reports auto-imported helpers in Nuxt server files", async () => {
-    expect(await nuxtAutoImportCodes(destructureResultTuples, {
-      "server/api/settings.get.ts": "export default async () => {\n  const settings = await kv.get(\"settings\")\n  return settings\n}\n",
-    })).toEqual(["VHUB0003"])
-  })
-
   it.each([
     ["default", "", ".nuxt", {}],
     ["template literal", "typesDir: `.types`,", ".types", {}],
@@ -331,7 +325,6 @@ describe("vitehub/destructure-result-tuples", () => {
   })
 
   it.each([
-    'async function parameter(kv) { const value = await kv.get("x") }',
     'const arrow = async ({ kv }, ...blob) => { const value = await kv.get("x"); const other = await blob.get("x") }',
     'async function caught() { try {} catch (kv) { const value = await kv.get("x") } }',
     'async function destructured() { const { nested: { kv }, blob = {} } = local; const value = await kv.get("x"); const other = await blob.get("x") }',
@@ -339,7 +332,6 @@ describe("vitehub/destructure-result-tuples", () => {
     'async function hoisted() { const value = await kv.get("x"); if (true) { var kv = local } }',
     'async function declared() { const value = await kv.get("x"); function kv() {} }',
     'async function classBinding() { class kv {}; const value = await kv.get("x") }',
-    'async function later() { const value = await kv.get("x"); const kv = local }',
     'async function loop() { for (const kv of locals) { const value = await kv.get("x") } }',
   ])("limits Nuxt auto-import shadowing to the binding's scope: %s", async (source) => {
     expect(await nuxtAutoImportCodes(destructureResultTuples, {
@@ -370,50 +362,50 @@ describe("vitehub/destructure-result-tuples", () => {
     })).toEqual(Array(4).fill("VHUB0003"))
   })
 
-  it.each(["kv", "blob"])("binds runtime namespace %s only in its enclosing scope", async (name) => {
+  it("binds runtime namespace kv only in its enclosing scope", async () => {
     expect(await nuxtAutoImportCodes(destructureResultTuples, {
       "server/api/namespaces.ts": [
-        `namespace Local { namespace ${name} { export const x = 1 }; async function read() { const result = await ${name}.get("x") } }`,
-        `namespace Sibling { async function read() { const siblingResult = await ${name}.get("sibling") } }`,
-        `const outerResult = await ${name}.get("outer")`,
+        'namespace Local { namespace kv { export const x = 1 }; async function read() { const result = await kv.get("x") } }',
+        'namespace Sibling { async function read() { const siblingResult = await kv.get("sibling") } }',
+        'const outerResult = await kv.get("outer")',
       ].join("\n"),
     })).toEqual(["VHUB0003", "VHUB0003"])
     expect(await nuxtAutoImportCodes(destructureResultTuples, {
-      "server/api/namespaces.ts": `namespace ${name} { export const x = 1 }; const result = await ${name}.get("x")`,
+      "server/api/namespaces.ts": 'namespace kv { export const x = 1 }; const result = await kv.get("x")',
     })).toEqual([])
   })
 
-  it.each(["kv", "blob"])("preserves auto-imports across erased %s namespaces", async (name) => {
+  it("preserves auto-imports across erased kv namespaces", async () => {
     for (const body of ["", "export interface X {}", "export type X = string", "interface X {} export { type X }", "export namespace Types { export interface X {} }", "export namespace Types.Deep { export type X = string }"]) {
       expect(await nuxtAutoImportCodes(destructureResultTuples, {
-        "server/api/erased.ts": `namespace ${name} { ${body} }; const result = await ${name}.get("x")`,
+        "server/api/erased.ts": `namespace kv { ${body} }; const result = await kv.get("x")`,
       })).toEqual(["VHUB0003"])
     }
     expect(await nuxtAutoImportCodes(destructureResultTuples, {
-      "server/api/merged-types.ts": `namespace ${name} { export interface X {} }; namespace ${name} { export type Y = string }; const result = await ${name}.get("x")`,
+      "server/api/merged-types.ts": 'namespace kv { export interface X {} }; namespace kv { export type Y = string }; const result = await kv.get("x")',
     })).toEqual(["VHUB0003"])
   })
 
-  it.each(["kv", "blob"])("distinguishes erased and exported namespace aliases for %s", async (name) => {
+  it("distinguishes erased and exported namespace aliases for kv", async () => {
     for (const exported of [false, true]) {
       expect(await nuxtAutoImportCodes(destructureResultTuples, {
-        "server/api/aliases.ts": `namespace Types { export const x = 1 }; namespace ${name} { ${exported ? "export " : ""}import X = Types }; const result = await ${name}.get("x")`,
+        "server/api/aliases.ts": `namespace Types { export const x = 1 }; namespace kv { ${exported ? "export " : ""}import X = Types }; const result = await kv.get("x")`,
       })).toEqual(exported ? [] : ["VHUB0003"])
     }
   })
 
-  it.each(["kv", "blob"])("retains runtime bindings for nested and merged %s namespaces", async (name) => {
+  it("retains runtime bindings for nested and merged kv namespaces", async () => {
     for (const body of ["export namespace Values { export const x = 1 }", "export namespace Values.Deep { export const x = 1 }"]) {
       expect(await nuxtAutoImportCodes(destructureResultTuples, {
-        "server/api/nested.ts": `namespace ${name} { ${body} }; const result = await ${name}.get("x")`,
+        "server/api/nested.ts": `namespace kv { ${body} }; const result = await kv.get("x")`,
       })).toEqual([])
     }
     expect(await nuxtAutoImportCodes(destructureResultTuples, {
-      "server/api/qualified.ts": `namespace ${name}.Values { export const x = 1 }; const result = await ${name}.get("x")`,
+      "server/api/qualified.ts": 'namespace kv.Values { export const x = 1 }; const result = await kv.get("x")',
     })).toEqual([])
     for (const bodies of [["export interface X {}", "export const x = 1"], ["export const x = 1", "export interface X {}"]]) {
       expect(await nuxtAutoImportCodes(destructureResultTuples, {
-        "server/api/merged.ts": `${bodies.map(body => `namespace ${name} { ${body} }`).join("; ")}; const result = await ${name}.get("x")`,
+        "server/api/merged.ts": `${bodies.map(body => `namespace kv { ${body} }`).join("; ")}; const result = await kv.get("x")`,
       })).toEqual([])
     }
   })

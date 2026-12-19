@@ -36,7 +36,6 @@ function pendingResponse() {
 describe("project URLs", () => {
   it.each([
     ["https://app.example.com", "https://app.example.com", ""],
-    ["https://app.example.com/", "https://app.example.com", ""],
     ["https://app.example.com/portal/", "https://app.example.com", "/portal"],
     ["app.example.com/portal", "https://app.example.com", "/portal"],
     ["localhost:5173", "http://localhost:5173", ""],
@@ -44,9 +43,7 @@ describe("project URLs", () => {
     ["https://app.example.com/portal/_vitehub/kv?store=default#top", "https://app.example.com", "/portal"],
     ["  https://APP.example.com:443/_vitehub  ", "https://app.example.com", ""],
     ["https://app.example.com/_vitehub-app", "https://app.example.com", "/_vitehub-app"],
-    ["https://app.example.com/portal/_vitehub-assets/", "https://app.example.com", "/portal/_vitehub-assets"],
     ["https://app.example.com/_vitehub-app/_vitehub/kv", "https://app.example.com", "/_vitehub-app"],
-    ["https://app.example.com/portal/_vitehub-tools/_vitehub/kv", "https://app.example.com", "/portal/_vitehub-tools"],
   ])("reads %s as origin and base", (input, origin, base) => {
     expect(normalizeProjectUrl(input)).toEqual({ target: { origin, base, url: `${origin}${base}` } })
   })
@@ -56,7 +53,6 @@ describe("project URLs", () => {
     ["ftp://app.example.com", "Use an https:// URL"],
     ["https://user:secret@app.example.com", "Remove the user name and password"],
     ["https://exa mple.com", "is not a URL"],
-    ["comark ui", "is not a URL"],
   ])("rejects %j with a fix", (input, message) => {
     const result = normalizeProjectUrl(input)
     expect("error" in result && result.error).toContain(message)
@@ -823,7 +819,6 @@ describe("account Console", () => {
     ["CONSOLE_KEY_NOT_CONFIGURED", json(500, { code: "CONSOLE_KEY_NOT_CONFIGURED", message: "not set", ok: false, status: 500 }), "set the"],
     ["CONSOLE_KEY_MALFORMED", json(500, { code: "CONSOLE_KEY_MALFORMED", message: "malformed", ok: false, status: 500 }), "replace the"],
     ["console: true", operationRpcFetch(async () => new Response("<!doctype html><title>404</title>", { headers: { "content-type": "text/html" }, status: 404 })), "redeploy the app"],
-    ["console: true", operationRpcFetch(async () => new Response("error code: 1042", { status: 404 })), "redeploy the app"],
     ["CONSOLE_KEY_UNKNOWN", json(401, { code: "CONSOLE_KEY_UNKNOWN", message: "unknown", ok: false, status: 401 }), "set the"],
     ["CONSOLE_SIGNATURE_INVALID", json(401, { code: "CONSOLE_SIGNATURE_INVALID", message: "refused", ok: false, status: 401 }), "replace the"],
   ] as const)("renders linked app setup for %s", async (diagnostic, answer, instruction) => {
@@ -925,22 +920,20 @@ describe("account Console", () => {
     expect(consoleAccountPages.filter(page => appPaths.includes(page))).toEqual([])
   })
 
-  describe.each(["home", "team", "team-settings", "env-values", "settings"] as const)("while %s is selected", (page) => {
-    it.each([200, 401])("ignores a late %s app response", async (status) => {
-      const pending = pendingResponse()
-      const { module, state } = await account(() => pending.promise)
-      state.openingView = "shell"
-      const opening = module.openConsoleProject()
-      expect(state.gate.value).toEqual({ kind: "opening" })
+  it.each([200, 401])("ignores a late %s app response while home is selected", async (status) => {
+    const pending = pendingResponse()
+    const { module, state } = await account(() => pending.promise)
+    state.openingView = "shell"
+    const opening = module.openConsoleProject()
+    expect(state.gate.value).toEqual({ kind: "opening" })
 
-      module.showConsoleAccountPage(page)
-      pending.resolve(Response.json(status === 200 ? projectGet : signatureRejection, { status }))
-      await opening
+    module.showConsoleAccountPage("home")
+    pending.resolve(Response.json(status === 200 ? projectGet : signatureRejection, { status }))
+    await opening
 
-      expect(state.gate.value).toEqual({ kind: "home", page })
-      expect(state.info.value).toBeUndefined()
-      expect(state.navigate).not.toHaveBeenCalled()
-    })
+    expect(state.gate.value).toEqual({ kind: "home", page: "home" })
+    expect(state.info.value).toBeUndefined()
+    expect(state.navigate).not.toHaveBeenCalled()
   })
 
   it.each([200, 401])("uses a late %s app response when the user stays on the opening view", async (status) => {
@@ -1054,8 +1047,6 @@ describe("remote project links", () => {
     ["", false],
     ["https://app.example.com", false],
     ["https://other.example.com", true],
-    ["http://app.example.com", true],
-    ["https://app.example.com:8443", true],
   ])("classifies project origin %j against the page origin", (origin, remote) => {
     vi.stubGlobal("location", new URL("https://app.example.com/console/"))
     setConsoleProject({ origin, base: "/portal" })

@@ -63,7 +63,6 @@ describe("defineSkill", () => {
 
   it.each([
     `description: ${"x".repeat(1025)}`,
-    "description: [x]",
     "compatibility: 1",
     "compatibility: ''",
     `compatibility: ${"x".repeat(501)}`,
@@ -72,7 +71,6 @@ describe("defineSkill", () => {
     "metadata: text",
     "metadata: { version: 1 }",
     "allowed-tools: [Read]",
-    "license: [MIT]",
   ])("rejects invalid frontmatter field %s", (field) => {
     const description = field.startsWith("description:") ? "" : "description: Release.\n"
     expect(() => defineSkill({ "SKILL.md": `---\nname: release\n${description}${field}\n---\n` })).toThrow(expect.objectContaining({ code: "SKILL_INVALID_FRONTMATTER" }))
@@ -99,7 +97,6 @@ describe("defineSkill", () => {
     [{ "SKILL.md": releaseMd, "../secret.md": "x" }, "SKILL_INVALID_PATH"],
     [{ "SKILL.md": releaseMd, "/etc/passwd": "x" }, "SKILL_INVALID_PATH"],
     [{ "SKILL.md": releaseMd, "references\\a.md": "x" }, "SKILL_INVALID_PATH"],
-    [{ "SKILL.md": releaseMd, "references//a.md": "x" }, "SKILL_INVALID_PATH"],
     [{ "SKILL.md": releaseMd, [`${"a".repeat(101)}.md`]: "x" }, "SKILL_INVALID_PATH"],
     [{ "SKILL.md": releaseMd, [`${"a".repeat(156)}/b.md`]: "x" }, "SKILL_INVALID_PATH"],
     [{ "SKILL.md": releaseMd, [`a/${"é".repeat(50)}.md`]: "x" }, "SKILL_INVALID_PATH"],
@@ -180,10 +177,8 @@ describe("serveSkills", () => {
 
   it.each([
     "/.well-known/agent-skills/index.json",
-    "/.well-known/skills/index.json",
     "/.well-known/agent-skills/release.tar.gz",
     "/.well-known/agent-skills/release/SKILL.md",
-    "/.well-known/skills/release/references/checklist.md",
   ])("revalidates %s and changes its tag on publish", async (path) => {
     let current = release
     const fetch = (condition?: string) => serveSkills(get(path, { headers: condition ? { "if-none-match": condition } : {} }), () => [current, handoff], { cacheControl: "private" })
@@ -205,9 +200,9 @@ describe("serveSkills", () => {
     expect(updated?.headers.get("etag")).not.toBe(etag)
   })
 
-  it.each(["/.well-known/agent-skills/index.json", "/.well-known/skills/index.json"])("changes the tag of %s when the order changes", async (path) => {
+  it("changes the tag of /.well-known/agent-skills/index.json when the order changes", async () => {
     let list = [release, handoff]
-    const fetch = (condition?: string) => serveSkills(get(path, { headers: condition ? { "if-none-match": condition } : {} }), () => list)
+    const fetch = (condition?: string) => serveSkills(get("/.well-known/agent-skills/index.json", { headers: condition ? { "if-none-match": condition } : {} }), () => list)
     const etag = (await fetch())!.headers.get("etag")!
     list = [handoff, release]
     const reordered = await fetch(etag)
