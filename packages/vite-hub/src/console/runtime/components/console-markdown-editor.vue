@@ -9,6 +9,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from "@ui-sdk/vue/menu";
 import { createContentEditorCodec } from "@vite-hub/content/editor";
 import { useCopy } from "@vite-hub/ui";
+import { focusSourceBlock, markSourceBlock, sourceLinkPlugin } from "@vite-hub/ui/editor-preview";
 import {
   createEditorHandlers,
   EditorDragHandle,
@@ -58,7 +59,7 @@ const props = defineProps<{
   label?: string;
   live?: { document: Y.Doc, provider: { awareness: unknown }, user: { color: string, id: string, name: string } };
   page?: string;
-  reveal?: (text: string[]) => void;
+  reveal?: (target: ConsoleBlockTarget) => void;
 }>();
 
 const emit = defineEmits<{
@@ -141,6 +142,8 @@ async function insertImages(files: File[], at?: number | NodeSelection): Promise
   else chain.insertContentAt(at, images).run();
 }
 
+const sourceLink = Extension.create({ name: "vitehubSourceLink", addProseMirrorPlugins: () => [sourceLinkPlugin()] });
+
 const mediaDrop = Extension.create({
   name: "vitehubMediaDrop",
   addProseMirrorPlugins() {
@@ -204,6 +207,7 @@ const editor = useEditor({
       showOnlyCurrent: true,
     }),
     mediaDrop,
+    sourceLink,
     consoleMarkdownPaste(codec, () => props.active !== false),
     ...(live ? [
       markRaw(Collaboration.configure({ fragment: markRaw(live.document.getXmlFragment("body")) })),
@@ -354,6 +358,14 @@ function scrollTo(pos: number): void {
   instance.chain().focus().setTextSelection(pos + 1).run();
 }
 
+function markBlock(path?: string): void {
+  if (editor.value) markSourceBlock(editor.value, path);
+}
+
+function focusBlock(path: string): void {
+  if (editor.value) focusSourceBlock(editor.value, path);
+}
+
 function focus(position: "end" | "start" = "start"): void {
   editor.value?.chain().focus(position).run();
 }
@@ -371,7 +383,7 @@ async function markdown(): Promise<string | null> {
   return hydrating.value || lossy.value ? null : await getMarkdown();
 }
 
-defineExpose({ commit, focus, markdown, scrollTo });
+defineExpose({ commit, focus, focusBlock, markBlock, markdown, scrollTo });
 
 function replaceEmptyBlock(instance: Editor, content: JSONContent) {
   const { $from } = instance.state.selection;
@@ -781,6 +793,9 @@ watch(editor, (instance) => {
   background: color-mix(in oklab, var(--primary) 10%, transparent);
   border-radius: calc(var(--radius) * 1.5);
 }
+
+/* The block that the pointer is over in the page preview. */
+.vitehub-markdown-editor__content [data-source-hovered] { outline: 1px dashed var(--ui-primary); outline-offset: 3px; }
 
 /* Placeholder on the empty line with the cursor. */
 .vitehub-markdown-editor__content :is(p, h1, h2, h3, h4).is-empty::before {

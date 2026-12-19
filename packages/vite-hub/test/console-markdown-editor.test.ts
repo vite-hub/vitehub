@@ -25,10 +25,10 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-async function mountEditor() {
+async function mountEditor(modelValue = "Original\n") {
   type EditorComponent = DefineComponent<{ active?: boolean, collection: string, modelValue: string }>
   const wrapper = shallowMount<typeof ConsoleMarkdownEditor, EditorComponent>(ConsoleMarkdownEditor, {
-    props: { active: true, collection: "posts", modelValue: "Original\n" },
+    props: { active: true, collection: "posts", modelValue },
     global: {
       stubs: {
         EditorView: false, UButton: true, ConsoleMenu: true, EditorDragHandle: true, EditorSuggestionMenu: true,
@@ -221,5 +221,23 @@ describe("Section links", () => {
     wrapper.unmount()
     await new Promise(resolve => setTimeout(resolve, 350))
     expect(chain).not.toHaveBeenCalled()
+  })
+})
+
+describe("Rich edit and page preview links", () => {
+  it("outlines the block of a source path and puts the caret in it", async () => {
+    const { wrapper, editor } = await mountEditor("First\n\n- one\n- two\n")
+    try {
+      const exposed = wrapper.vm.$.exposed as { markBlock(path?: string): void, focusBlock(path: string): void }
+      exposed.markBlock("1.1")
+      expect(editor.view.dom.querySelector("[data-source-hovered]")?.textContent).toBe("two")
+      exposed.markBlock()
+      expect(editor.view.dom.querySelector("[data-source-hovered]")).toBeNull()
+      exposed.focusBlock("1.1")
+      expect(editor.state.selection.$from.parent.textContent).toBe("two")
+    }
+    finally {
+      wrapper.unmount()
+    }
   })
 })
