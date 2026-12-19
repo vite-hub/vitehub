@@ -155,6 +155,7 @@ Models sometimes end with the answer as final text and never call the tool. With
 
 ## Requirements
 
+- A Channel client with `send(text, options)` that returns `[error, undefined]` or `[undefined, { deliveryId }]`. `useChannel(name)` from `vite-hub/channels/server` returns one.
 - `maxCalls` must be a positive integer.
 - `reminder` needs `required: true`. `reminder.turns` must be a positive integer, and `reminder.instruction` a non-empty string.
 - When the Agent Definition loads, `channelDelivery()` throws a `TypeError` if `channel` has no `send()`, or `maxCalls` or `reminder` is invalid.

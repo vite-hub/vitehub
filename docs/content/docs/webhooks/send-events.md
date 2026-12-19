@@ -33,7 +33,18 @@ To send to the members of your app, with the app deciding who may receive what, 
 
 ## Send from a callback
 
-The examples below send to the `team` webhook defined above (without `events` or [`debounce`](/docs/webhooks/configure#debounce), so the receiver gets each event).
+The examples on this page send to one webhook:
+
+```ts [server/webhooks/team.ts]
+import { defineWebhook } from 'vite-hub/webhooks'
+
+export default defineWebhook({
+  url: 'TEAM_WEBHOOK_URL',
+  secret: 'TEAM_WEBHOOK_SECRET',
+})
+```
+
+The webhook has no [`debounce`](/docs/webhooks/configure#debounce), so the receiver gets each event.
 
 ## Comments: a new comment
 
