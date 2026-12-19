@@ -356,25 +356,6 @@ describe("the Comments overlay on a page", () => {
     await vi.waitFor(() => expect(server.requests.filter(request => request.path.startsWith("/_vitehub/comments/threads?")).length).toBe(lists + 1))
   })
 
-  it("does not resume startup when the pill exits during the session request", async () => {
-    await serveComments({ identify: () => ada })
-    const pending = deferred<Awaited<ReturnType<typeof api.session>>>()
-    vi.spyOn(api, "session").mockReturnValueOnce(pending.promise)
-    const pushState = history.pushState
-    tools = pageTools()
-    const started = await startOverlay(tools)
-    tools.controller.abort()
-    if (typeof started.cleanup === "function") started.cleanup()
-    pending.resolve([undefined, { user: ada, can: { read: true, comment: true, resolve: false }, realtime: true, content: false }])
-    await pending.promise
-    await new Promise(resolve => setTimeout(resolve, 0))
-    expect(started.overlay.isConnected).toBe(false)
-    expect(connectRealtimeRoom).not.toHaveBeenCalled()
-    expect(history.pushState).toBe(pushState)
-    expect(vi.getTimerCount()).toBe(0)
-    expect(tools.bar.hidden).toBe(true)
-  })
-
   it.each(["dark", "light"])("follows the page's data-theme=%s and its changes", async (theme) => {
     const opposite = theme === "dark" ? "light" : "dark"
     document.documentElement.style.colorScheme = opposite

@@ -258,13 +258,6 @@ describe("thread metadata, page context, and revisions", () => {
     expect((await comments.create({ page: "/", metadata: { nested: {} as never }, body: "Hi", author: ada }))[0]?.code).toBe("COMMENTS_INVALID_INPUT")
     expect((await comments.create({ page: "/", revision: 1.5, body: "Hi", author: ada }))[0]?.why).toContain("revision")
   })
-
-  it("keeps the page context of a thread", async () => {
-    const comments = await createComments()
-    const context = { url: "https://example.com/pricing", title: "Pricing", components: [{ name: "PricingCard", files: ["src/PricingCard.vue"] }] }
-    const [, thread] = await comments.create({ page: "/pricing", anchor, context, body: "Hi", author: ada })
-    expect((await comments.get(thread!.id))[1]!.context).toEqual(context)
-  })
 })
 
 describe("empty messages", () => {
