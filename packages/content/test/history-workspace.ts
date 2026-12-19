@@ -15,12 +15,13 @@ const migration = await readFile(new URL("../../workspace/test/fixtures/history.
 const sessionsMigration = await readFile(new URL("./fixtures/sessions.sql", import.meta.url), "utf8")
 let workspaces = 0
 
-export async function historyWorkspace(cleanup: Array<() => Promise<void> | void>, options: { sessions?: boolean, wrap?: (store: ReturnType<typeof createBlobDatabaseWorkspaceStore>) => void } = {}): Promise<string> {
+export async function historyWorkspace(cleanup: Array<() => Promise<void> | void>, options: { sessions?: boolean, wrap?: (store: ReturnType<typeof createBlobDatabaseWorkspaceStore>) => void, database?: (database: ReturnType<typeof drizzle>) => void } = {}): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-content-"))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
   cleanup.push(() => client.close())
   const database = drizzle({ client: client })
+  options.database?.(database)
   for (const statement of (options.sessions ? `${migration};${sessionsMigration}` : migration).split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
   const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
   const name = `site-${process.pid}-${++workspaces}`
