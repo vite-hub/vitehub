@@ -1,9 +1,12 @@
 import { createLogBuffer } from "../../packages/vite-hub/src/logs/memory.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
 import * as v from "valibot"
 
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../../packages/agent/src/invocations.ts"
+import { ingestOtlpTraces } from "../../packages/agent/src/otlp/index.ts"
+import { agentTraceSpans, agentTraceSummary } from "../../packages/agent/src/traces.ts"
 import {
   createUsageSummary,
   invocationUsage,
@@ -21,6 +24,7 @@ import type { AgentInvocationStoreCreateInput } from "../../packages/agent/src/i
 import databaseFixture from "./database.fixture.json" with { type: "json" }
 import fixtureDocument from "./console.fixture.json" with { type: "json" }
 import manifest from "./package.json" with { type: "json" }
+import subagentTraces from "./otlp-subagents.json" with { type: "json" }
 import { playgroundSkillFiles } from "./skills.ts"
 import { contentConsoleSection } from "../../packages/content/src/vite.ts"
 import { servedSkillsConsoleSection } from "../../packages/vite-hub/src/skills/console.ts"
@@ -33,6 +37,11 @@ const agents = invocationAgents.filter(agent => agent !== "meal-logger")
 const store = createMemoryAgentInvocationStore()
 for (const record of fixture.invocations) store.create(record)
 const invocations = defineAgentInvocations({ content: "content", store })
+const claudeCodeTraces = readFileSync(new URL("../../packages/vite-hub/test/fixtures/otlp/claude-code.jsonl", import.meta.url), "utf8").split("\n").filter(Boolean)
+const ingested = (async () => {
+  for (const line of claudeCodeTraces) await ingestOtlpTraces(invocations, JSON.parse(line))
+  await ingestOtlpTraces(invocations, subagentTraces)
+})()
 const logs = createLogBuffer({ maxEntries: 256 })
 for (let index = 0; index < 120; index++) {
  const failed = index % 13 === 0
@@ -424,6 +433,7 @@ const playgroundFailureMessages: Record<number, string> = {
 }
 
 async function handleAPI(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+  await ingested
   const path = url.pathname
   if (!path.startsWith("/_vitehub/api/")) return false
 
@@ -521,7 +531,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
   if (path === "/_vitehub/api/agents") {
     json(response, {
       agents,
-      invocationAgents,
+      invocationAgents: (await invocations.listAgentNames()).sort(),
       invocation: Object.fromEntries(agents.map(agent => [agent, { profiles: agent === "product-reviewer"
         ? [{ id: "reviewer", label: "Reviewer" }, { id: "maintainer", label: "Maintainer" }]
         : [{ id: "default" }] }])),
@@ -650,6 +660,13 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
         return { ...item, ...(usage ? { usage } : {}) }
       })),
     })
+    return true
+  }
+
+  if (path.startsWith("/_vitehub/api/traces/")) {
+    const record = await invocations.get(decodeURIComponent(path.slice("/_vitehub/api/traces/".length)))
+    if (!record) json(response, { error: "Run not found" }, 404)
+    else json(response, { trace: { summary: agentTraceSummary(record, agentTraceSpans(record.observations)) } })
     return true
   }
 

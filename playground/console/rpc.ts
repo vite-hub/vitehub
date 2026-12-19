@@ -90,6 +90,7 @@ export async function callConsoleFixture(origin: string, payload: { input?: Reco
   let method = "GET"
   let body: unknown
   const query = { ...input }
+  if (payload.operation === "traces.get") route = `traces/${encodeURIComponent(String(input.id ?? ""))}`
   if (payload.operation === "invocations.get") route = `invocations/${encodeURIComponent(String(input.id ?? ""))}`
   if (payload.operation === "invocations.workspace") route = `invocations/${encodeURIComponent(String(input.id ?? ""))}/workspace`
   if (payload.operation === "invocations.cancel" || payload.operation === "invocations.delete") {
