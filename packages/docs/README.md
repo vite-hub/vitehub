@@ -55,7 +55,9 @@ export default defineNuxtConfig({
 ```
 
 - The docs page answers only below `/docs`. The app keeps its own pages, its layouts, and its error page, also next to its own `pages/[...slug].vue`.
-- The app keeps its `app.vue`. The docs layouts draw the site header, the search, and the page head on docs pages only. Wrap `<NuxtPage />` in `<NuxtLayout>` to use these layouts.
+- The app keeps its `app.vue`. The docs layouts draw the sidebar and the page head on docs pages only. Wrap `<NuxtPage />` in `<NuxtLayout>` to use these layouts.
+- The host draws its own header, section rail, and search. Set `embed: { header: true, rail: true, search: "own" }` to bring any of them back. The mobile menu is part of the header, so a host without it needs its own button for the sidebar.
+- With `search: "host"`, the docs search button sets the `docs:search` state, and the host opens its own search from it. Without the header, `--ui-header-height` is `0px`.
 - The build prerenders every docs page and crawls nothing else, so the app's own pages stay server-rendered.
 - The docs theme applies to the docs pages only. The rest of the app keeps its theme. See [Theme](#theme).
 
