@@ -30,7 +30,8 @@ export interface BabysitterCodeReviewReport {
 export const defaultCodeReviewRounds = 3;
 
 const sha = /^[a-f0-9]{40,64}$/;
-const verdicts: readonly unknown[] = ["clean", "minor", "blocking"] satisfies CodeReviewVerdict[];
+const verdicts: readonly CodeReviewVerdict[] = ["clean", "minor", "blocking"];
+const verdictOf = (value: unknown) => verdicts.find(verdict => verdict === value);
 
 /**
  * Reviewer instructions. The review checklist and the P0/P1/P2 severity rules are adapted from the
@@ -79,7 +80,7 @@ export async function recordCodeReview(store: CodeReviewStore, repository: strin
 export async function codeReviewContext(options: BabysitterCodeReview, store: CodeReviewStore, pr: { repository: string; number: number; base: string; head: string }): Promise<string> {
   const previous = await store.meta(reviewKey(pr.repository, pr.number));
   const rounds = options.maxRounds ?? defaultCodeReviewRounds;
-  const done = isRuntimeRecord(previous) && previous.head === pr.head && verdicts.includes(previous.verdict)
+  const done = isRuntimeRecord(previous) && previous.head === pr.head && verdictOf(previous.verdict)
     ? `\nHEAD ${pr.head} already had its code review in an earlier pass, with verdict ${String(previous.verdict)}. Start a reviewer only for commits this pass adds.`
     : "";
   return `\n\n<code-review>
@@ -97,13 +98,14 @@ const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >
 /** Reads `codeReview` from provider output, an untrusted boundary. */
 export function parseCodeReviewReport(value: unknown): BabysitterCodeReviewReport | undefined {
   if (!isRuntimeRecord(value) || !hasRuntimeType(value.head, "string") || !sha.test(value.head)) return undefined;
-  if (!Number.isSafeInteger(value.rounds) || Number(value.rounds) < 1 || !verdicts.includes(value.verdict)) return undefined;
+  const verdict = verdictOf(value.verdict);
+  if (!Number.isSafeInteger(value.rounds) || Number(value.rounds) < 1 || !verdict) return undefined;
   const findings = value.findings;
   if (!isRuntimeRecord(findings) || !count(findings.P0) || !count(findings.P1) || !count(findings.P2)) return undefined;
   return {
     head: value.head,
     rounds: Number(value.rounds),
-    verdict: value.verdict as CodeReviewVerdict,
+    verdict,
     findings: { P0: Number(findings.P0), P1: Number(findings.P1), P2: Number(findings.P2) },
   };
 }
