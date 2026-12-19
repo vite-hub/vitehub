@@ -167,7 +167,17 @@ Your own pages use the same object:
 
 ## Serve skills over MCP
 
-`skillsMcp(skills)` returns MCP Skills extension results (SEP-2640, `io.modelcontextprotocol/skills`) as plain objects for any MCP server library, from the same list or function as `serveSkills()`. This excerpt adds them to an [`h3-mcp`](https://github.com/h3js/mcp) server:
+The [app MCP server](/docs/mcp) serves the skills when `server/mcp.ts` passes `skillsMcp()` as `skills`. It answers `skills/list` and `skills/get`, adds the skill files to `resources/list` and `resources/read`, and announces the extension:
+
+```ts [server/mcp.ts] fragment
+import { defineMcpHooks } from 'vite-hub/mcp'
+import { skillsMcp } from 'vite-hub/skills'
+import { enabledSkills } from './skills'
+
+export default defineMcpHooks({ skills: skillsMcp(enabledSkills) })
+```
+
+For another MCP server library, `skillsMcp(skills)` returns MCP Skills extension results (SEP-2640, `io.modelcontextprotocol/skills`) as plain objects for any MCP server library, from the same list or function as `serveSkills()`. This excerpt adds them to an [`h3-mcp`](https://github.com/h3js/mcp) server:
 
 ```ts [server/mcp/skills.ts] fragment
 import { invalidParamsError, mcpMethod, parseParams, requireParamString, type ExtensionPlugin } from 'h3-mcp'

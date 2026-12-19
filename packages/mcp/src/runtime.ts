@@ -497,6 +497,7 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
       ...(caller ? { principal: JSON.stringify([caller.user.id, caller.clientId]) } : {}),
       prompts: visible(prompts).map(prompt => toMcpPrompt(prompt.listed, prompt.definition, scope)),
       resources: visible(resources).map(({ name, definition }) => toMcpResource(name, definition, scope)),
+      ...(hooks?.skills ? { skills: hooks.skills } : {}),
       ...(caller && !optional && !inProcess ? { scopes: caller.scopes, challenge: async (missing: readonly string[]) => scopeChallenge(request, options.route, `Sign in again and approve ${missing.join(" ")}.`, missing) } : {}),
     })
   }
