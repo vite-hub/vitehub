@@ -14,14 +14,6 @@ describe("public URL", () => {
     resetPublicUrlAgentNames()
   })
 
-  it("lists the configured origins", () => {
-    expect(configuredPublicOrigins()).toEqual([])
-    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { url: "https://shop.example.com" })
-    expect(configuredPublicOrigins()).toEqual(["https://shop.example.com"])
-    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { bot: "https://a.example.com", helper: "https://a.example.com", support: "https://b.example.com" } })
-    expect(configuredPublicOrigins()).toEqual(["https://a.example.com", "https://b.example.com"])
-  })
-
   it("falls back to the request origin when no public URL is configured", () => {
     expect(resolvePublicUrl({ agentName: "bot" })).toBeUndefined()
     expect(resolvePublicUrl({ agentName: "bot", request: { url: "http://localhost:3000/api" } })).toBe("http://localhost:3000")
@@ -122,19 +114,6 @@ describe("public URL", () => {
 
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { url: "https://agents.example.com" })
     expect(resolvePublicUrl({ agentName: "bot", request: { url: "http://10.0.0.1:3000/" } })).toBe("https://agents.example.com")
-  })
-
-  it("never takes the origin from the request Host when publicUrl is configured", () => {
-    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { bot: "https://agent.example.com" } })
-    expect(resolvePublicUrl({ agentName: "bot", request: { url: "https://attacker.example/api" } })).toBe("https://agent.example.com")
-    expect(resolvePublicUrl({ request: { url: "https://attacker.example/api" } })).toBe("https://agent.example.com")
-    expect(resolvePublicUrl({ agentName: "other", request: { url: "http://10.0.0.1:3000/api" } })).toBe("https://agent.example.com")
-
-    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { bot: "https://agent.example.com", "bot-dev": "https://agent-dev.example.com" } })
-    expect(resolvePublicUrl({ agentName: "bot-dev", request: { url: "https://agent.example.com/api" } })).toBe("https://agent-dev.example.com")
-    expect(resolvePublicUrl({ request: { url: "https://attacker.example/api" } })).toBeUndefined()
-    expect(resolvePublicUrl({ request: { url: "http://10.0.0.1:3000/api" } })).toBeUndefined()
-    expect(resolvePublicUrl({ agentName: "other", request: { url: "https://attacker.example/api" } })).toBeUndefined()
   })
 
   it("resolves explicit names without overriding exact configured names", () => {

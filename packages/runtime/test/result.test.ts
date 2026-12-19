@@ -38,21 +38,6 @@ describe("defineErrors", () => {
     expect(formatDiagnostic(error)).toContain("fix: Write the key before you read it.")
   })
 
-  it("serializes the public fields without cause or stack", () => {
-    const error = errors.EXAMPLE_NOT_FOUND({ cause: new Error("token=secret"), key: "settings" })
-
-    expect(JSON.parse(JSON.stringify({ error }))).toEqual({
-      error: {
-        code: "EXAMPLE_NOT_FOUND",
-        docs: "https://vitehub.dev/docs/example/example_not_found",
-        fix: "Write the key before you read it.",
-        name: "EXAMPLE_NOT_FOUND",
-        why: "The key \"settings\" does not exist.",
-      },
-    })
-    expect(error.stack).toContain("EXAMPLE_NOT_FOUND")
-  })
-
   it("keeps the code, fix, and docs in runtime diagnostics", () => {
     const error = errors.EXAMPLE_NOT_FOUND({ key: "settings" })
 

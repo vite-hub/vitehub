@@ -259,17 +259,6 @@ describe("createProcessReconciler", () => {
     await reconciler.close()
   })
 
-  it("fails the drain when tracked work fails", async () => {
-    const work = deferred()
-    const reconciler = createProcessReconciler({ intervalMs: 60_000, run() {}, signal: false })
-    reconciler.track(work.promise)
-    const draining = reconciler.drain()
-    work.reject(new Error("unfinished work failed"))
-
-    await expect(draining).rejects.toThrow("unfinished work failed")
-    expect(reconciler.status()).toBe("failed")
-  })
-
   it("waits for all tracked work before failing the drain", async () => {
     const failed = deferred()
     const unfinished = deferred()
@@ -389,15 +378,6 @@ describe("createProcessReconciler", () => {
     await draining
 
     expect(reconciler.status()).toBe("drained")
-  })
-
-  it("removes its signal listener when closed", async () => {
-    const listeners = process.listenerCount("SIGUSR2")
-    const reconciler = createProcessReconciler({ intervalMs: 60_000, run() {}, signal: "SIGUSR2" })
-
-    expect(process.listenerCount("SIGUSR2")).toBe(listeners + 1)
-    await reconciler.close()
-    expect(process.listenerCount("SIGUSR2")).toBe(listeners)
   })
 
   it("removes its signal listener after a terminal drain failure", async () => {

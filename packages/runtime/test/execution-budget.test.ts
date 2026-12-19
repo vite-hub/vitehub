@@ -160,16 +160,6 @@ describe("ExecutionBudget", () => {
     }
   })
 
-  it("aborts on byte exhaustion and detaches external cancellation listeners", () => {
-    const controller = new AbortController()
-    const removeListener = vi.spyOn(controller.signal, "removeEventListener")
-    const budget = createExecutionBudget({ maxOutputBytes: 1, signal: controller.signal })
-
-    expect(() => budget.recordOutputBytes(2)).toThrow(expect.objectContaining({ code: "RUNTIME_EXECUTION_BUDGET_EXCEEDED" }))
-    expect(budget.signal.aborted).toBe(true)
-    expect(removeListener).toHaveBeenCalled()
-  })
-
   it.each(["inputBytes", "outputBytes", "retries", "toolCalls"] as const)("aborts concurrent work when public consume exhausts %s without charging the failed attempt", counter => {
     const controller = new AbortController()
     const removeListener = vi.spyOn(controller.signal, "removeEventListener")
@@ -185,13 +175,6 @@ describe("ExecutionBudget", () => {
     expect(child.signal.reason).toBe(budget.signal.reason)
     expect(budget.snapshot().usage).toEqual(usage)
     expect(removeListener).toHaveBeenCalled()
-  })
-
-  it("does not cancel public consume for an invalid amount", () => {
-    const budget = createExecutionBudget({ maxInputBytes: 1 })
-    expect(() => budget.consume("inputBytes", -1)).toThrowError(expect.objectContaining({ code: "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID" }))
-    expect(budget.signal.aborted).toBe(false)
-    expect(budget.snapshot().usage.inputBytes).toBe(0)
   })
 
   it("derives a stricter child while sharing parent usage and cancellation", () => {

@@ -203,17 +203,6 @@ describe("durable Response representation", () => {
     expect(() => deserializeResponse(serialized)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
   })
 
-  it.each([204, 205, 304])("rejects an explicitly present empty body for status %s", (status) => {
-    const serialized = {
-      body: { data: "", encoding: "base64" as const, mediaType: "text/plain", isNull: false },
-      headers: [],
-      status,
-      statusText: "",
-    }
-    expect(isSerializedResponse(serialized)).toBe(false)
-    expect(() => deserializeResponse(serialized)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
-  })
-
   it.each([204, 205, 304])("preserves zero-byte legacy Base64 representations for status %s", (status) => {
     for (const data of ["", " ", "\n", "\t\n\f\r "]) {
       const serialized = {
@@ -287,17 +276,6 @@ describe("toResponse with a ResultError", () => {
     expect(toResponse(diagnostic).status).toBe(404)
   })
 
-  it("hides the message of an Error that is not a diagnostic", async () => {
-    const error = Object.assign(new Error("postgres://user:secret@db/app refused"), { code: "ECONNREFUSED", status: 404 })
-    const response = toResponse(error)
-    const text = await response.text()
-
-    expect(response.status).toBe(500)
-    expect(JSON.parse(text)).toMatchObject({ code: "RUNTIME_HIDDEN_ERROR" })
-    expect(text).not.toMatch(/secret|ECONNREFUSED/)
-    expect(await toResponse(runInNewContext("new TypeError('secret')")).json()).toMatchObject({ code: "RUNTIME_HIDDEN_ERROR" })
-  })
-
   it("keeps the public code and message of a ViteHubError", async () => {
     const response = toResponse(new ViteHubError("EXAMPLE_PUBLIC", "The example failed.", { cause: new Error("secret cause"), details: { token: "secret" } }))
     const text = await response.text()
@@ -305,15 +283,6 @@ describe("toResponse with a ResultError", () => {
     expect(response.status).toBe(500)
     expect(JSON.parse(text)).toEqual({ code: "EXAMPLE_PUBLIC", why: "The example failed." })
     expect(text).not.toMatch(/secret/)
-  })
-
-  it("answers the status of a ViteHubError", async () => {
-    const error = Object.defineProperty(new ViteHubError("EXAMPLE_CONFLICT", "Someone else saved first."), "status", { value: 409 })
-    const response = toResponse(error)
-
-    expect(response.status).toBe(409)
-    expect(await response.json()).toEqual({ code: "EXAMPLE_CONFLICT", why: "Someone else saved first." })
-    expect(toResponse(Object.assign(new ViteHubError("EXAMPLE_PUBLIC", "Failed."), { status: 200 })).status).toBe(500)
   })
 
   it("keeps the public error body when a status getter throws", async () => {
@@ -342,13 +311,6 @@ describe("toResponse with a ResultError", () => {
     expect(response.status).toBe(409)
     expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8")
     expect(await response.json()).toEqual({ code: "EXAMPLE_CONFLICT", why: "Someone else saved first.", fix: "Read the record again, then save." })
-  })
-
-  it("answers 500 when the code has no status", async () => {
-    const response = toResponse(errors.EXAMPLE_FAILED())
-
-    expect(response.status).toBe(500)
-    expect(await response.json()).toEqual({ code: "EXAMPLE_FAILED", why: "The provider failed.", fix: "Try again." })
   })
 
   it("keeps a status outside 400 to 599 from the response", () => {

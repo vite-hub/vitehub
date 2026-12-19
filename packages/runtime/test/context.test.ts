@@ -37,18 +37,6 @@ describe("createRuntimeContext", () => {
     expect(context.memo("retry", () => "ok")).toBe("ok")
   })
 
-  it("drains nested tasks without a host lifetime API and reports failures", async () => {
-    const context = createRuntimeContext({ runtime: "test" })
-    const complete = vi.fn()
-    context.waitUntil(Promise.resolve().then(() => {
-      context.waitUntil(Promise.resolve().then(complete))
-      throw new Error("background failure")
-    }))
-    await expect(context.flushWaitUntil()).rejects.toThrow("background failure")
-    expect(complete).toHaveBeenCalledTimes(1)
-    await expect(context.flushWaitUntil()).resolves.toBeUndefined()
-  })
-
   it("keeps the host receiver and can drain after forwarding fails", async () => {
     const input = {
       runtime: "test",

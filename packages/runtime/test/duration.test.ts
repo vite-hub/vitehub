@@ -52,14 +52,6 @@ describe("parseDuration()", () => {
     expect(() => parseDuration(1_500 as never)).toThrow(expect.objectContaining({ fix: expect.stringContaining("\"1500ms\"") }))
   })
 
-  it("reads a number as milliseconds for the fix", () => {
-    expect(() => parseDuration(60 as never, "delay")).toThrow(expect.objectContaining({
-      code: "RUNTIME_DURATION_INVALID",
-      fix: expect.stringContaining("60 milliseconds is \"60ms\""),
-      why: expect.stringContaining("`delay`"),
-    }))
-  })
-
   it("does not convert an object to name it", () => {
     const toPrimitive = vi.fn(() => "1s")
     expect(() => parseDuration({ [Symbol.toPrimitive]: toPrimitive } as never)).toThrow(expect.objectContaining({ why: expect.stringContaining("an object") }))

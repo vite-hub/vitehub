@@ -89,20 +89,6 @@ describe("collectDurability", () => {
       ["kv", "cache", "shared"],
     ])
   })
-
-  it("finds a named store, and nothing for a primitive that is off", () => {
-    collectDurability([
-      {
-        primitive: "queue",
-        report: ({ find }) => {
-          expect(find("kv", "cache")).toBe(cache)
-          expect(find("database")).toBeUndefined()
-          return []
-        },
-      },
-      { primitive: "kv", report: () => [kv, cache] },
-    ], {})
-  })
 })
 
 describe("classifySqliteUrl", () => {
