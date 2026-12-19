@@ -5,7 +5,7 @@ export default defineNuxtConfig({
   modules: ["@nuxt/ui", [viteHub, {
     agent: true,
     console: false,
-  }]],
+  }], "vite-doctor/nuxt"],
   css: ["~/assets/main.css"],
   ui: { fonts: false },
   devtools: { enabled: false },

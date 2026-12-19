@@ -5,28 +5,16 @@ import changedLines from "./doctor.config.json" with { type: "json" };
 export default {
   ...changedLines,
   extensions: [vitehub],
-  extends: [
-    "vite/strict",
-    "typescript/strict",
-    "mcp/strict",
-    "vue/strict",
-    "nitro/strict",
-    "h3/strict",
-    "nuxt/strict",
-    "design-system/recommended",
-  ],
+  extends: "strict",
   exclude: [
     "docs/**",
     "packages/codemods/examples/nuxt-safe-runtime-config/**",
     "packages/docs/playground/**",
+    "playground/chatgpt/**",
     "playground/docs/**",
+    "playground/vite/**",
+    "scripts/console-weight/fixture/**",
     "templates/nuxt/**",
   ],
-  overrides: [
-    ...changedLines.overrides,
-    {
-      files: ["playground/_shared/**"],
-      extends: ["vitehub/recommended"],
-    },
-  ],
+  overrides: changedLines.overrides,
 };

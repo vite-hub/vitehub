@@ -18,7 +18,7 @@ catalog:
   ai-harnesses: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f
   forges: 0.4.1
   proper-lockfile: 4.1.2
-  vite-doctor: 0.3.3
+  vite-doctor: 0.9.4
   whoasks: 0.1.0
   wrangler: 4.173.1
 
@@ -314,9 +314,6 @@ patchedDependencies:
   # keep-alive socket throws "Cannot redefine property". Remove it when a Nitro release has
   # https://github.com/nitrojs/nitro/pull/5178.
   nitro@3.0.261103-rc: patches/nitro@3.0.261103-rc.patch
-  # Release parsed ASTs, diagnostic Error.stack frames, and per-file lint caches between files during large monorepo
-  # scans. Remove when ViteHub moves to a vite-doctor release with https://github.com/words-with-agents/vite-doctor/pull/999.
-  vite-doctor@0.3.3: patches/vite-doctor@0.3.3.patch
 minimumReleaseAgeExclude:
   - whoacted@0.1.0
   - whocalls@0.1.0
@@ -435,3 +432,4 @@ minimumReleaseAgeExclude:
   - comark-ui@0.17.1
   - comark-xref@0.17.1
   - comark-zoom@0.17.1
+  - vite-doctor@0.9.4

@@ -7,16 +7,24 @@ const root = fileURLToPath(new URL("../", import.meta.url))
 const cli = resolve(root, "node_modules/vite-doctor/dist/cli.mjs")
 const hasHeapLimit = /(?:^|\s)--max-old-space-size(?:=|\s|$)/.test(process.env.NODE_OPTIONS ?? "")
 const nodeArgs = hasHeapLimit ? [] : ["--max-old-space-size=1024"]
+const codemodInputApps = ["packages/codemods/examples/nuxt-safe-runtime-config"]
 const appRoots = globSync([
   "fixtures/tutorials/*/package.json",
   "packages/*/examples/*/package.json",
   "playground/*/package.json",
-], { cwd: root }).map(dirname).sort()
+], { cwd: root }).map(dirname).filter(app => !codemodInputApps.includes(app)).sort()
+
+function writeNuxtDoctorManifest(app) {
+  if (!globSync("nuxt.config.*", { cwd: resolve(root, app) }).length) return
+  const { status, error } = spawnSync(resolve(root, app, "node_modules/.bin/nuxt"), ["prepare"], { cwd: resolve(root, app), stdio: "inherit" })
+  if (error) throw error
+  if (status !== 0) throw new Error(`nuxt prepare failed in ${app}`)
+}
 
 function scan(project, config, baseline) {
   const { status, error, signal } = spawnSync(process.execPath, [
     ...nodeArgs, cli, project, "--config", resolve(root, config), "--baseline", resolve(root, baseline),
-    "--no-cache", "--max-warnings", "0", "--new-only", ...process.argv.slice(2),
+    "--strict", "--no-cache", "--max-warnings", "0", "--new-only", ...process.argv.slice(2),
   ], { cwd: root, stdio: "inherit" })
   if (error) throw error
   if (signal) throw new Error(`Doctor scan for ${project} stopped with ${signal}`)
@@ -24,4 +32,7 @@ function scan(project, config, baseline) {
 }
 
 scan(".", "doctor.strict.config.mjs", "doctor-baseline.json")
-for (const app of appRoots) scan(app, "doctor.app.config.mjs", `doctor-app-baselines/${app}.json`)
+for (const app of appRoots) {
+  writeNuxtDoctorManifest(app)
+  scan(app, "doctor.app.config.mjs", `doctor-app-baselines/${app}.json`)
+}

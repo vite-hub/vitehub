@@ -1,5 +1,5 @@
 {
-  "extends": [],
+  "extends": "strict",
   "rules": {
     "typescript/evidence/no-chained-type-assertions": "error",
     "typescript/evidence/no-caller-chosen-result-type": "error",
