@@ -242,7 +242,6 @@ describe("Browser Sessions", () => {
       const session = await ok(browser.open())
       const ref = await ok(session.handoff({ audience: "run-1", mode: "live" }))
 
-      // A timer can fire a millisecond before Date.now() reaches the expiry.
       vi.setSystemTime(Date.now() - 1)
       await vi.advanceTimersByTimeAsync(10)
       expect(close).toHaveBeenCalledOnce()
