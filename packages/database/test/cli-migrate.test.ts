@@ -16,37 +16,40 @@ import { renderMigrateOnStartPlugin, renderShippedMigrationsModule } from "../sr
 import { readMigrationPlan } from "../src/internal/migration-plan.ts"
 import { createTestDatabaseClient } from "../src/runtime/test-database.ts"
 
-import type { InArgs } from "@libsql/client"
+import type { Client, InArgs } from "@libsql/client"
 import type { DatabaseSchemaSource, ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
 const tempDirs: string[] = []
+const fakeD1Clients: Array<{ close: () => void }> = []
 
 afterEach(async () => {
+  for (const client of fakeD1Clients.splice(0)) client.close()
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 const databaseUrl = "file:.vitehub/data/database/sqlite.db"
+const drizzleKitBin = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
 
-async function seedDatabase(rootDir: string, sql: string) {
+async function withSqlite<T>(rootDir: string, use: (client: Client) => Promise<T>) {
   await mkdir(join(rootDir, ".vitehub/data/database"), { recursive: true })
   const client = createClient({ url: `file:${join(rootDir, ".vitehub/data/database/sqlite.db")}` })
   try {
-    await client.executeMultiple(sql)
+    return await use(client)
   }
   finally {
     client.close()
   }
 }
 
+async function seedDatabase(rootDir: string, sql: string) {
+  await withSqlite(rootDir, client => client.executeMultiple(sql))
+}
+
 async function rows(rootDir: string, sql: string) {
-  const client = createClient({ url: `file:${join(rootDir, ".vitehub/data/database/sqlite.db")}` })
-  try {
+  return await withSqlite(rootDir, async (client) => {
     const result = await client.execute(sql)
     return result.rows.map(row => result.columns.map((_, index) => row[index]))
-  }
-  finally {
-    client.close()
-  }
+  })
 }
 
 function sha256(sql: string) {
@@ -147,24 +150,24 @@ async function createProject(tableContributionsByDatabase: ResolvedDBViteConfig[
   }
 
   async function columns() {
-    const client = createClient({ url: `file:${join(rootDir, ".vitehub/data/database/sqlite.db")}` })
-    try {
-      return (await client.execute("SELECT name FROM pragma_table_info('notes')")).rows.map(row => row[0])
-    }
-    finally {
-      client.close()
-    }
+    return (await rows(rootDir, "SELECT name FROM pragma_table_info('notes')")).flat()
   }
 
-  return { columns, database, databases, declareNotes, rootDir, run, writeSchema: (columns: string[]) => writeFile(join(rootDir, "schema.ts"), notesSchema(columns)) }
+  return { columns, database, databases, declareNotes, migrationsDir: database.migrationsDir, rootDir, run, writeSchema: (columns: string[]) => writeFile(join(rootDir, "schema.ts"), notesSchema(columns)) }
+}
+
+async function createPostgresProject(options: { driver?: ResolvedDrizzleDatabaseConfig["driver"] } = {}) {
+  const project = await createProject()
+  Object.assign(project.database, { connection: undefined, dialect: "postgresql", ...options })
+  await writeFile(join(project.rootDir, "drizzle.config.ts"), "export default { dialect: 'postgresql', out: './migrations', schema: './schema.ts' }\n")
+  return project
 }
 
 const drizzleKit0xFixture = join(import.meta.dirname, "fixtures/drizzle-kit-0x-migrations")
 
 describe("vitehub database up", () => {
   it("converts a Drizzle Kit 0.x folder, which generate and migrate refuse before, then migrates it on libSQL", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await cp(drizzleKit0xFixture, migrationsDir, { recursive: true })
     await project.writeSchema(["title", "body"])
 
@@ -193,23 +196,17 @@ describe("vitehub database up", () => {
   }, 120_000)
 
   it("keeps the migrations that Drizzle Kit 0.x applied, and applies the next one", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await cp(drizzleKit0xFixture, migrationsDir, { recursive: true })
     const journal = JSON.parse(await readFile(join(drizzleKit0xFixture, "meta/_journal.json"), "utf8")) as { entries: Array<{ tag: string, when: number }> }
-    await mkdir(join(project.rootDir, ".vitehub/data/database"), { recursive: true })
-    const client = createClient({ url: `file:${join(project.rootDir, ".vitehub/data/database/sqlite.db")}` })
-    try {
+    await withSqlite(project.rootDir, async (client) => {
       await client.execute("CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)")
       for (const entry of journal.entries) {
         const sql = await readFile(join(drizzleKit0xFixture, `${entry.tag}.sql`), "utf8")
         await client.executeMultiple(sql)
-        await client.execute({ args: [createHash("sha256").update(sql).digest("hex"), entry.when], sql: "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)" })
+        await client.execute({ args: [sha256(sql), entry.when], sql: "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)" })
       }
-    }
-    finally {
-      client.close()
-    }
+    })
 
     await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0 })
     const dryRun = await project.run("migrate", ["--dry-run"])
@@ -225,8 +222,7 @@ describe("vitehub database up", () => {
   }, 120_000)
 
   it("records the unique indexes of 0.x .unique() columns as constraints, so generate keeps the tables", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await cp(join(import.meta.dirname, "fixtures/drizzle-kit-0x-unique"), migrationsDir, { recursive: true })
     await writeFile(join(project.rootDir, "schema.ts"), [
       "import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'",
@@ -243,8 +239,7 @@ describe("vitehub database up", () => {
   }, 120_000)
 
   it("keeps an unnamed composite primary key when upgrading a SQLite v5 snapshot", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await cp(join(import.meta.dirname, "fixtures/drizzle-kit-0x-unique"), migrationsDir, { recursive: true })
     const column = (name: string) => ({ name, type: "text", notNull: true, primaryKey: false })
     await writeFile(join(migrationsDir, "meta/0000_snapshot.json"), JSON.stringify({
@@ -331,9 +326,7 @@ describe("vitehub database up", () => {
     ["the key", "emailAddress: text().notNull().unique()"],
     ["a pinned name", "emailAddress: text().notNull().unique('users_emailAddress_unique')"],
   ])("repairs Postgres folders that drizzle-kit up converted with cased unique names, for a schema with %s", async (_, emailAddress) => {
-    const project = await createProject()
-    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
-    await writeFile(join(project.rootDir, "drizzle.config.ts"), "export default { dialect: 'postgresql', out: './migrations', schema: './schema.ts' }\n")
+    const project = await createPostgresProject()
     const migrationsDir = project.database.migrationsDir
     await cp(join(import.meta.dirname, "fixtures/drizzle-kit-0x-casing-postgres"), migrationsDir, { recursive: true })
     await writeFile(join(project.rootDir, "schema.ts"), [
@@ -342,8 +335,7 @@ describe("vitehub database up", () => {
       "export const posts = snakeCase.table('posts', { id: integer().primaryKey(), authorId: integer().notNull().references(() => users.id), postTitle: text() }, table => [index('posts_author_idx').on(table.authorId)])",
       "",
     ].join("\n"))
-    const kit = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
-    await expect(realSpawn(process.execPath, [kit, "up", "--dialect", "postgresql", "--out", migrationsDir], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 0 })
+    await expect(realSpawn(process.execPath, [drizzleKitBin, "up", "--dialect", "postgresql", "--out", migrationsDir], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 0 })
     await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("already uses the layout of Drizzle Kit 1.0") })
     const tags = await migrationTags(migrationsDir)
 
@@ -359,16 +351,14 @@ describe("vitehub database up", () => {
   }, 120_000)
 
   it("repairs folders that drizzle-kit up converted before ViteHub recorded the constraints, so generate keeps the tables", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await cp(join(import.meta.dirname, "fixtures/drizzle-kit-0x-unique"), migrationsDir, { recursive: true })
     await writeFile(join(project.rootDir, "schema.ts"), [
       "import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'",
       "export const members = sqliteTable('members', { id: integer('id').primaryKey(), email: text('email').notNull().unique(), slug: text('slug').notNull() }, table => [uniqueIndex('members_slug_idx').on(table.slug)])",
       "",
     ].join("\n"))
-    const kit = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
-    await expect(realSpawn(process.execPath, [kit, "up", "--dialect", "sqlite", "--out", migrationsDir], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 0 })
+    await expect(realSpawn(process.execPath, [drizzleKitBin, "up", "--dialect", "sqlite", "--out", migrationsDir], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 0 })
     await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("already uses the layout of Drizzle Kit 1.0") })
     const tags = await migrationTags(migrationsDir)
 
@@ -412,8 +402,7 @@ describe("vitehub database up", () => {
   }
 
   it("converts a folder of hand-written Wrangler SQL files, which migrate refuses before, and keeps their Wrangler names", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     project.database.cloudflare = { binding: "DB", migrationsDir }
     await writeWranglerFolder(migrationsDir)
     await writeFile(join(project.rootDir, "schema.ts"), `${notesSchema(["title", "body", "tags"])}export const noteEvents = sqliteTable('note_events', { noteId: integer('note_id') })\n`)
@@ -445,21 +434,16 @@ describe("vitehub database up", () => {
 
     await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     await expect(project.columns()).resolves.toEqual(["id", "title", "body", "tags"])
-    const client = createClient({ url: `file:${join(project.rootDir, ".vitehub/data/database/sqlite.db")}` })
-    try {
+    await withSqlite(project.rootDir, async (client) => {
       await client.execute("INSERT INTO notes (id, title) VALUES (1, 'Hello')")
       await expect(client.execute("SELECT note_id FROM note_events")).resolves.toMatchObject({ rows: [{ note_id: 1 }] })
-    }
-    finally {
-      client.close()
-    }
+    })
     await expect(project.run("generate")).resolves.toMatchObject({ exitCode: 0 })
     await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
   }, 120_000)
 
   it("keeps Definition changes pending after converting flat SQL", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await mkdir(migrationsDir)
     await writeFile(join(migrationsDir, "0000_init.sql"), "CREATE TABLE notes (id integer PRIMARY KEY NOT NULL);")
     await writeFile(join(project.rootDir, "schema.ts"), notesSchema(["body"]))
@@ -475,8 +459,7 @@ describe("vitehub database up", () => {
   }, 120_000)
 
   it("converts SQL-only history with an empty Definition", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await mkdir(migrationsDir)
     await writeFile(join(migrationsDir, "0000_init.sql"), "CREATE TABLE café$archive$ (id INTEGER); CREATE TABLE notes (id integer PRIMARY KEY NOT NULL);")
     await writeFile(join(project.rootDir, "schema.ts"), "export const schema = {}\n")
@@ -487,10 +470,7 @@ describe("vitehub database up", () => {
   }, 120_000)
 
   async function createFlatPostgresProject() {
-    const project = await createProject()
-    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
-    await writeFile(join(project.rootDir, "drizzle.config.ts"), "export default { dialect: 'postgresql', out: './migrations', schema: './schema.ts' }\n")
-    const migrationsDir = project.database.migrationsDir
+    const project = await createPostgresProject()
     const files = {
       "0000_init.sql": [
         "CREATE TABLE \"users\" (",
@@ -512,8 +492,8 @@ describe("vitehub database up", () => {
         "",
       ].join("\n"),
     }
-    await mkdir(migrationsDir, { recursive: true })
-    for (const [file, sql] of Object.entries(files)) await writeFile(join(migrationsDir, file), sql)
+    await mkdir(project.migrationsDir, { recursive: true })
+    for (const [file, sql] of Object.entries(files)) await writeFile(join(project.migrationsDir, file), sql)
     await writeFile(join(project.rootDir, "schema.ts"), [
       "import { integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core'",
       "export const users = pgTable('users', { id: serial('id').primaryKey(), email: text('email').notNull().unique() })",
@@ -521,7 +501,7 @@ describe("vitehub database up", () => {
       "export const sessions = pgTable('sessions', { id: text('id').primaryKey(), userId: integer('user_id').notNull().references(() => users.id) })",
       "",
     ].join("\n"))
-    return { ...project, files, migrationsDir }
+    return { ...project, files }
   }
 
   it("converts flat Postgres files, as NuxtHub writes them, then migrates them on PGlite", async () => {
@@ -638,26 +618,18 @@ describe("vitehub database up", () => {
   }, 120_000)
 
   it("converts hand-written SQL files next to an incomplete Drizzle Kit 0.x journal, and keeps what Wrangler applied", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await writeWranglerFolder(migrationsDir)
     await mkdir(join(migrationsDir, "meta"))
     await writeFile(join(migrationsDir, "meta/_journal.json"), JSON.stringify({ version: "7", dialect: "sqlite", entries: [{ idx: 0, version: "6", when: 1794258506219, tag: "0001_add_body", breakpoints: true }] }))
     await cp(join(drizzleKit0xFixture, "meta/0000_snapshot.json"), join(migrationsDir, "meta/0000_snapshot.json"))
     await project.writeSchema(["title", "body", "tags"])
-    await mkdir(join(project.rootDir, ".vitehub/data/database"), { recursive: true })
-    const client = createClient({ url: `file:${join(project.rootDir, ".vitehub/data/database/sqlite.db")}` })
-    try {
-      await client.executeMultiple([
-        await readFile(join(migrationsDir, "0000_init.sql"), "utf8"),
-        await readFile(join(migrationsDir, "0001_add_body.sql"), "utf8"),
-        "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);",
-        "INSERT INTO d1_migrations (name) VALUES ('0000_init.sql'), ('0001_add_body.sql');",
-      ].join("\n"))
-    }
-    finally {
-      client.close()
-    }
+    await seedDatabase(project.rootDir, [
+      await readFile(join(migrationsDir, "0000_init.sql"), "utf8"),
+      await readFile(join(migrationsDir, "0001_add_body.sql"), "utf8"),
+      "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);",
+      "INSERT INTO d1_migrations (name) VALUES ('0000_init.sql'), ('0001_add_body.sql');",
+    ].join("\n"))
 
     const converted = await project.run("up")
     expect(converted).toMatchObject({ exitCode: 0, stderr: "" })
@@ -672,8 +644,7 @@ describe("vitehub database up", () => {
   }, 120_000)
 
   it("leaves the folder as it was when Drizzle Kit cannot read the Definitions", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await writeWranglerFolder(migrationsDir)
     await writeFile(join(project.rootDir, "schema.ts"), "export const notes = (\n")
 
@@ -685,8 +656,7 @@ describe("vitehub database up", () => {
   }, 120_000)
 
   it.each([1_000, 3_000])("preserves a Drizzle 0.x ledger with journal entries %i ms apart", async (gap) => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     const journal = join(migrationsDir, "meta", "_journal.json")
     const first = 1_700_000_000_000
     const init = "CREATE TABLE notes (id integer PRIMARY KEY NOT NULL);"
@@ -699,33 +669,28 @@ describe("vitehub database up", () => {
     await writeFile(journal, JSON.stringify({ entries: [{ tag: "0000_init", when: first }, { tag: "0002_add_body", when: first + gap }] }))
     await writeFile(join(project.rootDir, "schema.ts"), notesSchema(["title", "body"]))
 
-    await mkdir(join(project.rootDir, ".vitehub/data/database"), { recursive: true })
-    const client = createClient({ url: `file:${join(project.rootDir, ".vitehub/data/database/sqlite.db")}` })
-    try {
-      await client.executeMultiple(`${init} ${addBody} CREATE TABLE __drizzle_migrations (id integer PRIMARY KEY, hash text NOT NULL, created_at numeric);`)
-      for (const [sql, when] of [[init, first], [addBody, first + gap]] as const) {
-        await client.execute({ sql: "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)", args: [createHash("sha256").update(sql).digest("hex"), when] })
-      }
-      const converted = await project.run("up")
-      if (gap === 1_000) {
-        expect(converted.exitCode).toBe(1)
-        expect(converted.stderr).toContain("DATABASE_MIGRATION_CONVERSION_FAILED")
-        expect(converted.stderr).toContain("without changing its recorded timestamp")
-        await expect(readdir(migrationsDir)).resolves.toEqual([...files, "meta"])
-        await expect(project.columns()).resolves.toEqual(["id", "body"])
-      }
-      else {
-        expect(converted).toMatchObject({ exitCode: 0, stderr: "" })
-        const dryRun = await project.run("migrate", ["--dry-run"])
-        expect(dryRun.exitCode).toBe(0)
-        expect(dryRun.stdout).toContain("1 pending migration.")
-        expect(dryRun.stdout).toContain("0001_add_title")
-        await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
-        await expect(project.columns()).resolves.toEqual(["id", "body", "title"])
-      }
+    await seedDatabase(project.rootDir, [
+      init,
+      addBody,
+      "CREATE TABLE __drizzle_migrations (id integer PRIMARY KEY, hash text NOT NULL, created_at numeric);",
+      `INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('${sha256(init)}', ${first}), ('${sha256(addBody)}', ${first + gap});`,
+    ].join("\n"))
+    const converted = await project.run("up")
+    if (gap === 1_000) {
+      expect(converted.exitCode).toBe(1)
+      expect(converted.stderr).toContain("DATABASE_MIGRATION_CONVERSION_FAILED")
+      expect(converted.stderr).toContain("without changing its recorded timestamp")
+      await expect(readdir(migrationsDir)).resolves.toEqual([...files, "meta"])
+      await expect(project.columns()).resolves.toEqual(["id", "body"])
     }
-    finally {
-      client.close()
+    else {
+      expect(converted).toMatchObject({ exitCode: 0, stderr: "" })
+      const dryRun = await project.run("migrate", ["--dry-run"])
+      expect(dryRun.exitCode).toBe(0)
+      expect(dryRun.stdout).toContain("1 pending migration.")
+      expect(dryRun.stdout).toContain("0001_add_title")
+      await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
+      await expect(project.columns()).resolves.toEqual(["id", "body", "title"])
     }
   }, 120_000)
 
@@ -925,8 +890,7 @@ describe("vitehub database migrate", () => {
   }, 120_000)
 
   it("applies every statement of a custom migration written without breakpoints", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await project.writeSchema(["title"])
     await expect(project.run("generate", ["--name", "init"])).resolves.toMatchObject({ exitCode: 0 })
     await nextSecond()
@@ -961,15 +925,11 @@ describe("vitehub database migrate", () => {
     const migrated = await project.run("migrate")
     expect(migrated).toMatchObject({ exitCode: 0, stderr: "" })
     expect(migrated.stdout).toContain(`[vitehub] Database "default": applied ${seed}.\n`)
-    const client = createClient({ url: `file:${join(project.rootDir, ".vitehub/data/database/sqlite.db")}` })
-    try {
+    await withSqlite(project.rootDir, async (client) => {
       await expect(client.execute("SELECT note_id FROM note_events ORDER BY note_id")).resolves.toMatchObject({ rows: [{ note_id: 1 }, { note_id: 2 }] })
-    }
-    finally {
-      client.close()
-    }
+    })
     await expect(readFile(file, "utf8")).resolves.toBe(sql)
-    await expect(rows(project.rootDir, `SELECT hash FROM __drizzle_migrations WHERE name = '${seed}'`)).resolves.toEqual([[createHash("sha256").update(sql).digest("hex")]])
+    await expect(rows(project.rootDir, `SELECT hash FROM __drizzle_migrations WHERE name = '${seed}'`)).resolves.toEqual([[sha256(sql)]])
   }, 120_000)
 
   it("matches a legacy ledger by the original hash when two folders share a second", async () => {
@@ -978,19 +938,18 @@ describe("vitehub database migrate", () => {
     const pending = "20231114221320_seed"
     const init = "CREATE TABLE notes (id INTEGER PRIMARY KEY); INSERT INTO notes VALUES (1);"
     const seed = "INSERT INTO notes VALUES (2); INSERT INTO notes VALUES (3);"
-    const hash = (sql: string) => createHash("sha256").update(sql).digest("hex")
     await folder(project.database.migrationsDir, applied, init)
     await folder(project.database.migrationsDir, pending, seed)
     await seedDatabase(project.rootDir, [
       init,
       "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash TEXT NOT NULL, created_at NUMERIC);",
-      `INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('${hash(init)}', ${Date.UTC(2023, 10, 14, 22, 13, 20)});`,
+      `INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('${sha256(init)}', ${Date.UTC(2023, 10, 14, 22, 13, 20)});`,
     ].join("\n"))
 
     await expect(project.run("migrate", ["--dry-run"])).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("1 pending migration.") })
     await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     await expect(rows(project.rootDir, "SELECT id FROM notes ORDER BY id")).resolves.toEqual([[1], [2], [3]])
-    await expect(rows(project.rootDir, "SELECT name, hash FROM __drizzle_migrations ORDER BY id")).resolves.toEqual([[applied, hash(init)], [pending, hash(seed)]])
+    await expect(rows(project.rootDir, "SELECT name, hash FROM __drizzle_migrations ORDER BY id")).resolves.toEqual([[applied, sha256(init)], [pending, sha256(seed)]])
     await expect(readFile(join(project.database.migrationsDir, applied, "migration.sql"), "utf8")).resolves.toBe(init)
     await expect(readFile(join(project.database.migrationsDir, pending, "migration.sql"), "utf8")).resolves.toBe(seed)
   }, 120_000)
@@ -1066,15 +1025,13 @@ describe("vitehub database migrate", () => {
   })
 
   it("stays a no-op on PGlite when the Definition declares no tables and no migration exists", async () => {
-    const project = await createProject()
-    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
+    const project = await createPostgresProject()
 
     await expect(project.run("migrate", [], {})).resolves.toMatchObject({ exitCode: 0, stderr: "", stdout: expect.stringMatching(/migrations are up to date\.\n$/) })
   }, 120_000)
 
   it("migrates PGlite without drizzle-kit", async () => {
-    const project = await createProject()
-    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
+    const project = await createPostgresProject()
     const init = "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL);"
     const title = "ALTER TABLE \"notes\" ADD COLUMN \"title\" text;\n--> statement-breakpoint\nINSERT INTO \"notes\" (\"title\") VALUES ('first');"
     await folder(project.database.migrationsDir, "20260101000000_init", init)
@@ -1126,8 +1083,7 @@ describe("vitehub database migrate", () => {
     const dropIssuer = "ALTER TABLE \"account\" DROP COLUMN \"issuer\";"
     const accountColumns = "select column_name from information_schema.columns where table_name = 'account' order by ordinal_position"
 
-    const fresh = await createProject()
-    Object.assign(fresh.database, { connection: undefined, dialect: "postgresql" })
+    const fresh = await createPostgresProject()
     await folder(fresh.database.migrationsDir, "20260101000000_init", init)
     await folder(fresh.database.migrationsDir, "20260102000000_drop_issuer", dropIssuer)
     await expect(fresh.run("migrate", ["--dry-run"], {})).resolves.toMatchObject({ exitCode: 0, stderr: "" })
@@ -1137,8 +1093,7 @@ describe("vitehub database migrate", () => {
     expect(migrated.stdout).toContain("[vitehub] Database \"default\": no connection found, so this migrates the local PGlite database at .vitehub/data/database/pglite. Set driver: 'postgres-js' to require a connection.")
     await expect(pgliteRows(fresh.rootDir, accountColumns)).resolves.toEqual([{ column_name: "id" }])
 
-    const existing = await createProject()
-    Object.assign(existing.database, { connection: undefined, dialect: "postgresql" })
+    const existing = await createPostgresProject()
     await folder(existing.database.migrationsDir, "20260101000000_init", init)
     await expect(existing.run("migrate", [], {})).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     await folder(existing.database.migrationsDir, "20260102000000_drop_issuer", dropIssuer)
@@ -1152,8 +1107,7 @@ describe("vitehub database migrate", () => {
   }, 120_000)
 
   it.each(["postgres-js", "drizzle-postgres", "node-postgres"] as const)("fails with `driver: \"%s\"` and no URL or PG* variable, and creates no PGlite folder", async (driver) => {
-    const project = await createProject()
-    Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
+    const project = await createPostgresProject({ driver })
     await folder(project.database.migrationsDir, "20260101000000_init", "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL);")
     const spawn = vi.fn(realSpawn)
 
@@ -1169,8 +1123,7 @@ describe("vitehub database migrate", () => {
   })
 
   it("shows and runs a `-- vitehub:no-transaction` migration outside a transaction on PGlite", async () => {
-    const project = await createProject()
-    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
+    const project = await createPostgresProject()
     const init = "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL, \"title\" text);"
     const index = "-- vitehub:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS \"notes_title\" ON \"notes\" (\"title\");\nVACUUM \"notes\";\n"
     await folder(project.database.migrationsDir, "20260101000000_init", init)
@@ -1194,15 +1147,13 @@ describe("vitehub database migrate", () => {
   }, 120_000)
 
   it("refuses conflicting generated Postgres migrations before writing a database, on PGlite and on a server", async () => {
-    const project = await createProject()
-    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
-    const kit = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
+    const project = await createPostgresProject()
     const generate = async (out: string, defaultValue: string, name: string) => {
       await writeFile(join(project.rootDir, "schema.ts"), `
         import { pgTable, text } from 'drizzle-orm/pg-core'
         export const notes = pgTable('notes', { content: text().default(${JSON.stringify(defaultValue)}) })
       `)
-      await expect(realSpawn(process.execPath, [kit, "generate", "--dialect", "postgresql", "--schema", "./schema.ts", "--out", out, "--name", name], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 0 })
+      await expect(realSpawn(process.execPath, [drizzleKitBin, "generate", "--dialect", "postgresql", "--schema", "./schema.ts", "--out", out, "--name", name], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 0 })
     }
     await generate("migrations", "base", "init")
     const [init] = await migrationTags(project.database.migrationsDir)
@@ -1219,7 +1170,7 @@ describe("vitehub database migrate", () => {
     await rename(join(project.database.migrationsDir, left), join(project.database.migrationsDir, "20260102000000_left"))
     await rename(join(branch, right), join(project.database.migrationsDir, "20260103000000_right"))
 
-    await expect(realSpawn(process.execPath, [kit, "check", "--dialect", "postgresql", "--out", "migrations"], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 1 })
+    await expect(realSpawn(process.execPath, [drizzleKitBin, "check", "--dialect", "postgresql", "--out", "migrations"], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 1 })
     for (const args of [["--allow-data-loss"], ["--dry-run"], []]) {
       await expect(project.run("migrate", args, {})).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("drizzle-kit check failed") })
       expect(existsSync(join(project.rootDir, ".vitehub/data/database/pglite"))).toBe(false)
@@ -1233,8 +1184,7 @@ describe("vitehub database migrate", () => {
   }, 120_000)
 
   it("refuses a PGlite config override without migrating the default target", async () => {
-    const project = await createProject()
-    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
+    const project = await createPostgresProject()
     await folder(project.database.migrationsDir, "20260101000000_init", "CREATE TABLE notes (id integer PRIMARY KEY);")
     await writeFile(join(project.rootDir, "alternate.config.ts"), "export default { dialect: 'postgresql', driver: 'pglite', out: './alternate', migrations: { schema: 'alternate' }, dbCredentials: { url: './alternate-db' } }\n")
     const spawn = vi.fn(realSpawn)
@@ -1247,14 +1197,12 @@ describe("vitehub database migrate", () => {
   }, 120_000)
 
   it("reads the ledger that drizzle-kit wrote to a PGlite folder, and writes rows that drizzle-kit reads", async () => {
-    const project = await createProject()
-    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
+    const project = await createPostgresProject()
     const init = "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL);"
     const title = "ALTER TABLE \"notes\" ADD COLUMN \"title\" text;"
     await folder(project.database.migrationsDir, "20260101000000_init", init)
     await writeFile(join(project.rootDir, "kit.config.ts"), "export default { dialect: 'postgresql', driver: 'pglite', out: './migrations', dbCredentials: { url: '.vitehub/data/database/pglite' } }\n")
-    const kit = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
-    const runKit = () => realSpawn(process.execPath, [kit, "migrate", "--config", "kit.config.ts"], { cwd: project.rootDir, env: { ...process.env, PGHOST: "", PGDATABASE: "" } })
+    const runKit = () => realSpawn(process.execPath, [drizzleKitBin, "migrate", "--config", "kit.config.ts"], { cwd: project.rootDir, env: { ...process.env, PGHOST: "", PGDATABASE: "" } })
     await mkdir(join(project.rootDir, ".vitehub/data/database"), { recursive: true })
     await expect(runKit()).resolves.toEqual({ exitCode: 0 })
     const [kitRow] = await pgliteLedger(project.rootDir)
@@ -1290,8 +1238,7 @@ describe("vitehub database migrate", () => {
 
 describe("vitehub database migrate with an existing migrations table", () => {
   it("keeps the migrations that NuxtHub recorded in _hub_migrations, and applies the next one", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await cp(drizzleKit0xFixture, migrationsDir, { recursive: true })
     await project.writeSchema(["title", "body"])
     await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0 })
@@ -1323,8 +1270,7 @@ describe("vitehub database migrate with an existing migrations table", () => {
   }, 120_000)
 
   it.each(["SQLite", "D1"])("matches the NuxtHub names of a .sqlite file and an unnumbered file after `vitehub database up` on %s", async (host) => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     if (host === "D1") project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
     await mkdir(migrationsDir, { recursive: true })
     await writeFile(join(migrationsDir, "0001_create-notes.sqlite.sql"), "CREATE TABLE `notes` (`id` integer PRIMARY KEY NOT NULL, `title` text);\n")
@@ -1359,7 +1305,6 @@ describe("vitehub database migrate with an existing migrations table", () => {
       else await expect(rows(project.rootDir, "SELECT name FROM __drizzle_migrations ORDER BY id")).resolves.toEqual(tags.map(tag => [tag]))
     }
     finally {
-      d1?.client.close()
       vi.unstubAllGlobals()
     }
   }, 120_000)
@@ -1370,49 +1315,31 @@ describe("vitehub database migrate with an existing migrations table", () => {
     ["SQLite", "0001_seed", "0001_seed.sql"],
     ["D1", "0001_seed", "0001_seed.sql"],
   ])("matches a _hub_migrations row to the folder that keeps its NuxtHub file name before the folder of the same number on %s (folder %s, row %s)", async (host, kept, row) => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
-    if (host === "D1") project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
+    const { migrationsDir, ...project } = await createProject()
     await folder(migrationsDir, `20260101000000_${kept}`, "CREATE TABLE seed (id integer);")
     await folder(migrationsDir, "20260102000000_seed", "INSERT INTO seed (id) VALUES (1);")
     const history = `CREATE TABLE seed (id integer); CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('${row}');`
-    const d1 = host === "D1" ? await createFakeD1(project.rootDir, history) : undefined
-    if (!d1) await seedDatabase(project.rootDir, history)
-    try {
-      const [error, plan] = await readMigrationPlan(project.database, { env: d1 ? d1Env : process.env, fetch: d1?.fetch, projectRoot: project.rootDir })
-      expect(error).toBeUndefined()
-      expect(plan?.adopted).toEqual([{ from: "_hub_migrations", name: `20260101000000_${kept}` }])
-      expect(plan?.pending.map(migration => migration.name)).toEqual(["20260102000000_seed"])
-    }
-    finally {
-      d1?.client.close()
-    }
+    const [error, plan] = await readHostPlan(project, host, history)
+    expect(error).toBeUndefined()
+    expect(plan?.adopted).toEqual([{ from: "_hub_migrations", name: `20260101000000_${kept}` }])
+    expect(plan?.pending.map(migration => migration.name)).toEqual(["20260102000000_seed"])
   }, 60_000)
 
   it.each(["SQLite", "D1"])("fails the check when Wrangler and NuxtHub read a .sql row of _hub_migrations as different folders on %s", async (host) => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     project.database.cloudflare = host === "D1"
       ? { binding: "DB", databaseId: "database-id", http: true, migrationsDir, migrationsTable: "_hub_migrations" }
       : { binding: "DB", migrationsDir, migrationsTable: "_hub_migrations" }
     await folder(migrationsDir, "20260101000000_0001_seed", "CREATE TABLE seed (id integer);")
     await folder(migrationsDir, "20260102000000_seed", "INSERT INTO seed (id) VALUES (1);")
     const history = "CREATE TABLE seed (id integer); CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('0001_seed.sql');"
-    const d1 = host === "D1" ? await createFakeD1(project.rootDir, history) : undefined
-    if (!d1) await seedDatabase(project.rootDir, history)
-    try {
-      const [error] = await readMigrationPlan(project.database, { env: d1 ? d1Env : process.env, fetch: d1?.fetch, projectRoot: project.rootDir })
-      expect(error?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
-      expect(error?.why).toContain("lists 0001_seed.sql, which matches more than one migration: default/20260101000000_0001_seed, default/20260102000000_seed.")
-    }
-    finally {
-      d1?.client.close()
-    }
+    const [error] = await readHostPlan(project, host, history)
+    expect(error?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
+    expect(error?.why).toContain("lists 0001_seed.sql, which matches more than one migration: default/20260101000000_0001_seed, default/20260102000000_seed.")
   }, 60_000)
 
   it("reads the rows that ViteHub wrote into a shared _hub_migrations table as complete on D1 and SQLite", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir, migrationsTable: "_hub_migrations" }
     await folder(migrationsDir, "20260101000000_0001_seed", "CREATE TABLE seed (id integer);")
     await folder(migrationsDir, "20260102000000_seed", "INSERT INTO seed (id) VALUES (1);")
@@ -1433,75 +1360,46 @@ describe("vitehub database migrate with an existing migrations table", () => {
     }
     finally {
       vi.unstubAllGlobals()
-      d1.client.close()
     }
   }, 60_000)
 
   it.each(["SQLite", "D1"])("matches a _hub_migrations row that names a folder with its dialect suffix on %s", async (host) => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
-    if (host === "D1") project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
+    const { migrationsDir, ...project } = await createProject()
     await folder(migrationsDir, "20260101000000_0001_seed.sqlite", "CREATE TABLE seed (id integer);")
     await folder(migrationsDir, "20260102000000_0001_seed", "INSERT INTO seed (id) VALUES (1);")
     const history = "CREATE TABLE seed (id integer); CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('20260101000000_0001_seed.sqlite');"
-    const d1 = host === "D1" ? await createFakeD1(project.rootDir, history) : undefined
-    if (!d1) await seedDatabase(project.rootDir, history)
-    try {
-      const [error, plan] = await readMigrationPlan(project.database, { env: d1 ? d1Env : process.env, fetch: d1?.fetch, projectRoot: project.rootDir })
-      expect(error).toBeUndefined()
-      expect(plan?.adopted).toEqual([{ from: "_hub_migrations", name: "20260101000000_0001_seed.sqlite" }])
-      expect(plan?.pending.map(migration => migration.name)).toEqual(["20260102000000_0001_seed"])
-    }
-    finally {
-      d1?.client.close()
-    }
+    const [error, plan] = await readHostPlan(project, host, history)
+    expect(error).toBeUndefined()
+    expect(plan?.adopted).toEqual([{ from: "_hub_migrations", name: "20260101000000_0001_seed.sqlite" }])
+    expect(plan?.pending.map(migration => migration.name)).toEqual(["20260102000000_0001_seed"])
   }, 60_000)
 
   it.each(["SQLite", "D1"])("ignores a _hub_migrations row that matches more than one folder when the current ledger lists every folder on %s", async (host) => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
-    if (host === "D1") project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
+    const { migrationsDir, ...project } = await createProject()
     await folder(migrationsDir, "20260101000000_0001_seed.sqlite", "CREATE TABLE seed (id integer);")
     await folder(migrationsDir, "20260102000000_0001_seed", "INSERT INTO seed (id) VALUES (1);")
     const ledger = host === "D1"
       ? "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO d1_migrations (name) VALUES ('0000_0001_seed.sqlite.sql'), ('0001_0001_seed.sql');"
       : "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text, applied_at TEXT); INSERT INTO __drizzle_migrations (hash, created_at, name) VALUES ('a', 1767225600000, '20260101000000_0001_seed.sqlite'), ('b', 1767312000000, '20260102000000_0001_seed');"
     const history = `CREATE TABLE seed (id integer); ${ledger} CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('0001_seed');`
-    const d1 = host === "D1" ? await createFakeD1(project.rootDir, history) : undefined
-    if (!d1) await seedDatabase(project.rootDir, history)
-    try {
-      const [error, plan] = await readMigrationPlan(project.database, { env: d1 ? d1Env : process.env, fetch: d1?.fetch, projectRoot: project.rootDir })
-      expect(error).toBeUndefined()
-      expect(plan?.adopted).toEqual([])
-      expect(plan?.pending).toEqual([])
-    }
-    finally {
-      d1?.client.close()
-    }
+    const [error, plan] = await readHostPlan(project, host, history)
+    expect(error).toBeUndefined()
+    expect(plan?.adopted).toEqual([])
+    expect(plan?.pending).toEqual([])
   }, 60_000)
 
   it.each(["SQLite", "D1"])("fails the check when a _hub_migrations row matches more than one folder on %s", async (host) => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
-    if (host === "D1") project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
+    const { migrationsDir, ...project } = await createProject()
     await folder(migrationsDir, "20260101000000_0001_seed.sqlite", "CREATE TABLE seed (id integer);")
     await folder(migrationsDir, "20260102000000_0001_seed", "INSERT INTO seed (id) VALUES (1);")
     const history = "CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('0001_seed');"
-    const d1 = host === "D1" ? await createFakeD1(project.rootDir, history) : undefined
-    if (!d1) await seedDatabase(project.rootDir, history)
-    try {
-      const [error] = await readMigrationPlan(project.database, { env: d1 ? d1Env : process.env, fetch: d1?.fetch, projectRoot: project.rootDir })
-      expect(error?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
-      expect(error?.why).toContain("lists 0001_seed, which matches more than one migration: default/20260101000000_0001_seed.sqlite, default/20260102000000_0001_seed.")
-    }
-    finally {
-      d1?.client.close()
-    }
+    const [error] = await readHostPlan(project, host, history)
+    expect(error?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
+    expect(error?.why).toContain("lists 0001_seed, which matches more than one migration: default/20260101000000_0001_seed.sqlite, default/20260102000000_0001_seed.")
   }, 60_000)
 
   it("keeps Wrangler's d1_migrations rows of old flat files and Drizzle Kit 0.x rows, and applies the rest", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await folder(migrationsDir, "20261027095547_0000_init", "CREATE TABLE notes (id integer PRIMARY KEY, title text);")
     await folder(migrationsDir, "20261031111000_0001_add_body", "ALTER TABLE notes ADD body text;")
     await folder(migrationsDir, "20261031111000_0002_add_tags", "ALTER TABLE notes ADD tags text;")
@@ -1526,8 +1424,7 @@ describe("vitehub database migrate with an existing migrations table", () => {
   }, 120_000)
 
   it("keeps a migration whose folder was renamed, by the SQL hash in Drizzle's ledger", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await folder(migrationsDir, "20261109120000_init", "CREATE TABLE notes (id integer PRIMARY KEY, title text);")
     await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     await rm(join(migrationsDir, "20261109120000_init"), { recursive: true })
@@ -1557,8 +1454,7 @@ describe("vitehub database migrate with an existing migrations table", () => {
   }, 120_000)
 
   it("upgrades a Drizzle Kit 0.x ledger before it records adopted rows, so Drizzle does not replay an applied migration", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     const migrations = [
       ["20231114221319_init", "CREATE TABLE cache (value TEXT);"],
       ["20231114221320_clear_cache", "DELETE FROM cache;"],
@@ -1566,11 +1462,10 @@ describe("vitehub database migrate with an existing migrations table", () => {
       ["20231114221321_index_cache", "CREATE INDEX cache_value_idx ON cache (value);"],
     ] as const
     for (const [tag, sql] of migrations) await folder(migrationsDir, tag, sql)
-    const hash = (sql: string) => createHash("sha256").update(sql).digest("hex")
     await seedDatabase(project.rootDir, [
       "CREATE TABLE cache (value TEXT);",
       "CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric);",
-      `INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('${hash(migrations[0][1])}', ${Date.UTC(2023, 10, 14, 22, 13, 19, 200)}), ('${hash(migrations[1][1])}', ${Date.UTC(2023, 10, 14, 22, 13, 20, 200)});`,
+      `INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('${sha256(migrations[0][1])}', ${Date.UTC(2023, 10, 14, 22, 13, 19, 200)}), ('${sha256(migrations[1][1])}', ${Date.UTC(2023, 10, 14, 22, 13, 20, 200)});`,
       "CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE);",
       "INSERT INTO _hub_migrations (name) VALUES ('0002_clear_cache_again');",
       "INSERT INTO cache (value) VALUES ('kept');",
@@ -1584,8 +1479,7 @@ describe("vitehub database migrate with an existing migrations table", () => {
   }, 120_000)
 
   it("fails the check when _hub_migrations lists a migration that now has another number", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     await folder(migrationsDir, "20261001000000_early", "SELECT 1;")
     await folder(migrationsDir, "20261109120000_init", "CREATE TABLE notes (id integer);")
     await seedDatabase(project.rootDir, "CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('0000_init');")
@@ -1603,8 +1497,7 @@ describe("vitehub database migrate with an existing migrations table", () => {
 
 describe("readMigrationPlan", () => {
   it.each(["postgres-js", "drizzle-postgres", "node-postgres"] as const)("returns a missing connection result for driver %s", async (driver) => {
-    const project = await createProject()
-    Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
+    const project = await createPostgresProject({ driver })
 
     const [error, plan] = await readMigrationPlan(project.database, { env: {}, projectRoot: project.rootDir })
 
@@ -1627,22 +1520,17 @@ describe("readMigrationPlan", () => {
     await expect(project.run("generate", ["--name", "init"])).resolves.toMatchObject({ exitCode: 0 })
     const [init] = await migrationTags(project.database.migrationsDir)
     const createdAt = Date.UTC(Number(init!.slice(0, 4)), Number(init!.slice(4, 6)) - 1, Number(init!.slice(6, 8)), Number(init!.slice(8, 10)), Number(init!.slice(10, 12)), Number(init!.slice(12, 14))) + 417
-    await mkdir(join(project.rootDir, ".vitehub/data/database"), { recursive: true })
-    const client = createClient({ url: `file:${join(project.rootDir, ".vitehub/data/database/sqlite.db")}` })
-    try {
-      await client.execute("CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)")
-      await client.execute({ args: [createdAt], sql: "INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('old-hash', ?)" })
-      const options = { env: process.env, projectRoot: project.rootDir }
-      await expect(readMigrationPlan(project.database, options)).resolves.toMatchObject([undefined, { pending: [] }])
+    await seedDatabase(project.rootDir, [
+      "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric);",
+      `INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('old-hash', ${createdAt});`,
+    ].join("\n"))
+    const options = { env: process.env, projectRoot: project.rootDir }
+    await expect(readMigrationPlan(project.database, options)).resolves.toMatchObject([undefined, { pending: [] }])
 
-      await client.execute("INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('other-hash', 1600000000000)")
-      const [error] = await readMigrationPlan(project.database, options)
-      expect(error?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
-      expect(error?.why).toContain("1 row(s) (id 2) that match no migration folder")
-    }
-    finally {
-      client.close()
-    }
+    await seedDatabase(project.rootDir, "INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('other-hash', 1600000000000);")
+    const [error] = await readMigrationPlan(project.database, options)
+    expect(error?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
+    expect(error?.why).toContain("1 row(s) (id 2) that match no migration folder")
   })
 
   it("fails clearly when D1 HTTP has no Cloudflare credentials", async () => {
@@ -1681,10 +1569,19 @@ describe("readMigrationPlan", () => {
   }, 60_000)
 })
 
+async function readHostPlan(project: { database: ResolvedDrizzleDatabaseConfig, rootDir: string }, host: string, history: string) {
+  const { migrationsDir } = project.database
+  if (host === "D1") project.database.cloudflare ??= { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
+  const d1 = host === "D1" ? await createFakeD1(project.rootDir, history) : undefined
+  if (!d1) await seedDatabase(project.rootDir, history)
+  return await readMigrationPlan(project.database, { env: d1 ? d1Env : process.env, fetch: d1?.fetch, projectRoot: project.rootDir })
+}
+
 const d1Env = { CLOUDFLARE_ACCOUNT_ID: "account", CLOUDFLARE_API_TOKEN: "token" }
 
 async function createFakeD1(rootDir: string, setup?: string) {
   const client = createClient({ url: `file:${join(rootDir, "d1.db")}` })
+  fakeD1Clients.push(client)
   if (setup) await client.executeMultiple(setup)
   const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
     const { params, sql } = JSON.parse(String(init?.body)) as { params: InArgs, sql: string }
@@ -1726,14 +1623,9 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     const project = await handwrittenD1Project({ "0000_init.sql": "CREATE TABLE notes (id INTEGER PRIMARY KEY);" })
     const d1 = await createFakeD1(project.rootDir, "CREATE TABLE notes (id INTEGER PRIMARY KEY); INSERT INTO notes VALUES (1);")
     vi.stubGlobal("fetch", d1.fetch)
-    try {
-      await expect(project.run("reset", ["--remote", "--yes"], d1Env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
-      await expect(d1.rows("SELECT id FROM notes")).resolves.toEqual([])
-      await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0000_init.sql"]])
-    }
-    finally {
-      d1.client.close()
-    }
+    await expect(project.run("reset", ["--remote", "--yes"], d1Env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await expect(d1.rows("SELECT id FROM notes")).resolves.toEqual([])
+    await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0000_init.sql"]])
   })
 
   it.each(["literal", "environment"])("checks and applies migrations at the configured %s proxy target", async (mode) => {
@@ -1748,25 +1640,20 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     const env = { ...(mode === "literal" ? d1Env : {}), D1_PROXY_TOKEN: "proxy-token", D1_PROXY_URL: url }
     const d1 = await createFakeD1(project.rootDir, "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT); CREATE TABLE d1_migrations (name TEXT UNIQUE); INSERT INTO d1_migrations VALUES ('0000_init.sql');")
     vi.stubGlobal("fetch", d1.fetch)
-    try {
-      const dryRun = await project.migrate(["--dry-run"], env)
-      expect(dryRun).toMatchObject({ exitCode: 0, stderr: "" })
-      expect(dryRun.stdout).toContain("(D1 HTTP proxy https://proxy.example.test/d1/raw): 1 pending migration.")
-      expect(dryRun.stdout).toContain("1 pending migration.")
-      expect(dryRun.stdout).toContain("0001_add_body")
-      expect(dryRun.stdout).not.toContain("0000_init")
-      await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["title"]])
+    const dryRun = await project.migrate(["--dry-run"], env)
+    expect(dryRun).toMatchObject({ exitCode: 0, stderr: "" })
+    expect(dryRun.stdout).toContain("(D1 HTTP proxy https://proxy.example.test/d1/raw): 1 pending migration.")
+    expect(dryRun.stdout).toContain("1 pending migration.")
+    expect(dryRun.stdout).toContain("0001_add_body")
+    expect(dryRun.stdout).not.toContain("0000_init")
+    await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["title"]])
 
-      await expect(project.migrate(["--allow-data-loss"], env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
-      await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["title"], ["body"]])
-      await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY rowid")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"]])
-      for (const [requestedUrl, init] of d1.fetch.mock.calls) {
-        expect(requestedUrl).toBe(url)
-        expect(init?.headers).toMatchObject({ Authorization: "Bearer proxy-token" })
-      }
-    }
-    finally {
-      d1.client.close()
+    await expect(project.migrate(["--allow-data-loss"], env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["title"], ["body"]])
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY rowid")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"]])
+    for (const [requestedUrl, init] of d1.fetch.mock.calls) {
+      expect(requestedUrl).toBe(url)
+      expect(init?.headers).toMatchObject({ Authorization: "Bearer proxy-token" })
     }
   })
 
@@ -1781,18 +1668,13 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     const names = ["0002_second", "2_second", "10_tenth", "!last", "z_last"]
     const d1 = await createFakeD1(project.rootDir)
     vi.stubGlobal("fetch", d1.fetch)
-    try {
-      const [error, plan] = await readMigrationPlan(project.database, { env: d1Env, fetch: d1.fetch, projectRoot: project.rootDir })
-      expect(error).toBeUndefined()
-      expect(plan?.pending.map(migration => migration.name)).toEqual(names)
+    const [error, plan] = await readMigrationPlan(project.database, { env: d1Env, fetch: d1.fetch, projectRoot: project.rootDir })
+    expect(error).toBeUndefined()
+    expect(plan?.pending.map(migration => migration.name)).toEqual(names)
 
-      await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
-      await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual(names.map(name => [`${name}.sql`]))
-      await expect(d1.rows("SELECT body FROM notes ORDER BY id")).resolves.toEqual([["ready"], ["done"]])
-    }
-    finally {
-      d1.client.close()
-    }
+    await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual(names.map(name => [`${name}.sql`]))
+    await expect(d1.rows("SELECT body FROM notes ORDER BY id")).resolves.toEqual([["ready"], ["done"]])
   })
 
   it("normalizes CRLF compound SQL without changing quoted values or identifiers", async () => {
@@ -1811,16 +1693,11 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     const project = await handwrittenD1Project({ "0001_trigger.sql": lines.join("\r\n") })
     const d1 = await createFakeD1(project.rootDir)
     vi.stubGlobal("fetch", d1.fetch)
-    try {
-      await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
-      const migration = d1.fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as { sql: string }).find(({ sql }) => sql.includes("CREATE TRIGGER"))
-      expect(migration?.sql).toBe(`${lines.join("\n")}\n;\nINSERT INTO "d1_migrations" (name) VALUES ('0001_trigger.sql');`)
-      await expect(d1.rows("SELECT title FROM audit ORDER BY rowid")).resolves.toEqual([["first\r\nsecond's"], ["hello"]])
-      await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0001_trigger.sql"]])
-    }
-    finally {
-      d1.client.close()
-    }
+    await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    const migration = d1.fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as { sql: string }).find(({ sql }) => sql.includes("CREATE TRIGGER"))
+    expect(migration?.sql).toBe(`${lines.join("\n")}\n;\nINSERT INTO "d1_migrations" (name) VALUES ('0001_trigger.sql');`)
+    await expect(d1.rows("SELECT title FROM audit ORDER BY rowid")).resolves.toEqual([["first\r\nsecond's"], ["hello"]])
+    await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0001_trigger.sql"]])
   })
 
   async function d1MigrateProject(migrationsTable?: string) {
@@ -1856,7 +1733,6 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = '__drizzle_migrations'")).resolves.toEqual([])
 
     await expect(project.migrate(["--dry-run"])).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("no pending migrations.") })
-    d1.client.close()
   }, 120_000)
 
   it("creates the configured migrations table on a new database", async () => {
@@ -1868,16 +1744,13 @@ describe("vitehub database migrate with D1 over HTTP", () => {
 
     await expect(d1.rows("SELECT name FROM custom_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"]])
     await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = 'd1_migrations'")).resolves.toEqual([])
-    d1.client.close()
   }, 120_000)
 
   it("keeps the Wrangler names of migrations that drizzle-kit up converted, so they do not run again", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
     await cp(join(import.meta.dirname, "fixtures/drizzle-kit-0x-migrations"), migrationsDir, { recursive: true })
-    const kit = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
-    await expect(realSpawn(process.execPath, [kit, "up", "--dialect", "sqlite", "--out", migrationsDir], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 0 })
+    await expect(realSpawn(process.execPath, [drizzleKitBin, "up", "--dialect", "sqlite", "--out", migrationsDir], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 0 })
     expect(existsSync(join(migrationsDir, "meta"))).toBe(false)
     await project.writeSchema(["title", "body", "tags"])
     await nextSecond()
@@ -1895,17 +1768,12 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       "INSERT INTO d1_migrations (name) VALUES ('0000_init.sql'), ('0001_add_body.sql');",
     ].join("\n"))
     vi.stubGlobal("fetch", d1.fetch)
-    try {
-      const applied = await project.run("migrate", [], { ...process.env, ...d1Env })
-      expect(applied).toMatchObject({ exitCode: 0, stderr: "" })
-      expect(applied.stdout).toContain("applied 0002_add_tags.sql.")
-      expect(applied.stdout).not.toContain("applied 0000_init.sql.")
-      await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"], ["0002_add_tags.sql"]])
-      await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["title"], ["body"], ["tags"]])
-    }
-    finally {
-      d1.client.close()
-    }
+    const applied = await project.run("migrate", [], { ...process.env, ...d1Env })
+    expect(applied).toMatchObject({ exitCode: 0, stderr: "" })
+    expect(applied.stdout).toContain("applied 0002_add_tags.sql.")
+    expect(applied.stdout).not.toContain("applied 0000_init.sql.")
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"], ["0002_add_tags.sql"]])
+    await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["title"], ["body"], ["tags"]])
   }, 120_000)
 
   it("upgrades the merged Console D1 history without replaying applied migrations", async () => {
@@ -1928,8 +1796,7 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       "0015_member_write_every_app.sql",
       "0016_trash.sql",
     ]
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
     await cp(join(import.meta.dirname, "../../console/server/databases/default/migrations"), migrationsDir, { recursive: true })
     const initial = await readFile(join(migrationsDir, "20261109200643_left_namorita/migration.sql"), "utf8")
@@ -1941,35 +1808,29 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       "INSERT INTO d1_migrations (name) VALUES ('0000_careful_stature.sql'), ('0001_keep_sign_in_method.sql');",
     ].join("\n"))
     vi.stubGlobal("fetch", d1.fetch)
-    try {
-      const applied = await project.run("migrate", ["--allow-data-loss"], { ...process.env, ...d1Env })
-      expect(applied).toMatchObject({ exitCode: 0, stderr: "" })
-      expect(applied.stdout).toContain("applied 0002_sign_project_calls.sql.")
-      await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual(migrationNames.map(name => [name]))
-      const columns = (await d1.rows("SELECT name FROM pragma_table_info('console_projects')")).flat()
-      expect(columns).toContain("key_sealed")
-      expect(columns).toContain("public_key")
-      expect(columns).not.toContain("token_sealed")
-      await expect(d1.rows("SELECT name FROM pragma_table_info('console_member_apps') WHERE name = 'project_sections'")).resolves.toEqual([["project_sections"]])
-      await expect(d1.rows("SELECT name FROM pragma_table_info('console_invitation_apps') WHERE name = 'project_sections'")).resolves.toEqual([["project_sections"]])
-      const ownerColumns = (await d1.rows("SELECT name FROM pragma_table_info('console_mcp_connections')")).flat()
-      expect(ownerColumns).toContain("user_id")
-      expect(ownerColumns).not.toContain("project_id")
-      await expect(project.run("migrate", ["--dry-run"], { ...process.env, ...d1Env })).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("no pending migrations.") })
+    const applied = await project.run("migrate", ["--allow-data-loss"], { ...process.env, ...d1Env })
+    expect(applied).toMatchObject({ exitCode: 0, stderr: "" })
+    expect(applied.stdout).toContain("applied 0002_sign_project_calls.sql.")
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual(migrationNames.map(name => [name]))
+    const columns = (await d1.rows("SELECT name FROM pragma_table_info('console_projects')")).flat()
+    expect(columns).toContain("key_sealed")
+    expect(columns).toContain("public_key")
+    expect(columns).not.toContain("token_sealed")
+    await expect(d1.rows("SELECT name FROM pragma_table_info('console_member_apps') WHERE name = 'project_sections'")).resolves.toEqual([["project_sections"]])
+    await expect(d1.rows("SELECT name FROM pragma_table_info('console_invitation_apps') WHERE name = 'project_sections'")).resolves.toEqual([["project_sections"]])
+    const ownerColumns = (await d1.rows("SELECT name FROM pragma_table_info('console_mcp_connections')")).flat()
+    expect(ownerColumns).toContain("user_id")
+    expect(ownerColumns).not.toContain("project_id")
+    await expect(project.run("migrate", ["--dry-run"], { ...process.env, ...d1Env })).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("no pending migrations.") })
 
-      const staged = join(project.rootDir, "staged")
-      await copyD1MigrationFiles(migrationsDir, staged)
-      expect((await readdir(staged)).sort()).toEqual(migrationNames)
-      await expect(readFile(join(staged, "0000_careful_stature.sql"), "utf8")).resolves.toBe(initial)
-    }
-    finally {
-      d1.client.close()
-    }
+    const staged = join(project.rootDir, "staged")
+    await copyD1MigrationFiles(migrationsDir, staged)
+    expect((await readdir(staged)).sort()).toEqual(migrationNames)
+    await expect(readFile(join(staged, "0000_careful_stature.sql"), "utf8")).resolves.toBe(initial)
   }, 120_000)
 
   it("keeps Wrangler names in d1-migrations.json, so a folder merged with an earlier timestamp takes the next number", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     const folder = async (tag: string, sql: string) => {
       await mkdir(join(migrationsDir, tag), { recursive: true })
       await writeFile(join(migrationsDir, tag, "migration.sql"), sql)
@@ -2002,22 +1863,16 @@ describe("vitehub database migrate with D1 over HTTP", () => {
   }, 60_000)
 
   it("refuses a migration folder that renumbers migrations Wrangler applied", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
     for (const [tag, sql] of [["20261109120000_init", "CREATE TABLE notes (id integer);"], ["20261001000000_early", "SELECT 1;"]]) {
       await mkdir(join(migrationsDir, tag!), { recursive: true })
       await writeFile(join(migrationsDir, tag!, "migration.sql"), sql!)
     }
     const d1 = await createFakeD1(project.rootDir, "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO d1_migrations (name) VALUES ('0000_init.sql');")
-    try {
-      const [error] = await readMigrationPlan(project.database, { env: d1Env, fetch: d1.fetch, projectRoot: project.rootDir })
-      expect(error?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
-      expect(error?.why).toContain("lists 0000_init.sql, but that migration is now 0001_init.sql (20261109120000_init)")
-    }
-    finally {
-      d1.client.close()
-    }
+    const [error] = await readMigrationPlan(project.database, { env: d1Env, fetch: d1.fetch, projectRoot: project.rootDir })
+    expect(error?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
+    expect(error?.why).toContain("lists 0000_init.sql, but that migration is now 0001_init.sql (20261109120000_init)")
   })
 
   it("keeps the migrations that Drizzle Kit applied before", async () => {
@@ -2030,74 +1885,57 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
 
     await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"]])
-    d1.client.close()
   }, 120_000)
 
   it("records the migrations of NuxtHub's _hub_migrations in Wrangler's table", async () => {
     const project = await d1MigrateProject()
     const d1 = await createFakeD1(project.rootDir, `${project.init};\nCREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO _hub_migrations (name) VALUES ('0000_init');`)
     vi.stubGlobal("fetch", d1.fetch)
-    try {
-      const dryRun = await project.migrate(["--dry-run"])
-      expect(dryRun.stdout).toContain(`1 pending migration.\n  Applied before, as _hub_migrations lists: ${project.initTag}\n`)
+    const dryRun = await project.migrate(["--dry-run"])
+    expect(dryRun.stdout).toContain(`1 pending migration.\n  Applied before, as _hub_migrations lists: ${project.initTag}\n`)
 
-      const applied = await project.migrate()
-      expect(applied).toMatchObject({ exitCode: 0, stderr: "" })
-      expect(applied.stdout).toContain(`recorded ${project.initTag} as applied, as _hub_migrations lists it.`)
-      expect(applied.stdout).toContain("applied 0001_add_body.sql.")
-      expect(applied.stdout).not.toContain("applied 0000_init.sql.")
-      await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"]])
-      await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["title"], ["body"]])
-    }
-    finally {
-      d1.client.close()
-    }
+    const applied = await project.migrate()
+    expect(applied).toMatchObject({ exitCode: 0, stderr: "" })
+    expect(applied.stdout).toContain(`recorded ${project.initTag} as applied, as _hub_migrations lists it.`)
+    expect(applied.stdout).toContain("applied 0001_add_body.sql.")
+    expect(applied.stdout).not.toContain("applied 0000_init.sql.")
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"]])
+    await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["title"], ["body"]])
   }, 120_000)
 
   it("adds file names to a _hub_migrations table that Wrangler uses, so Wrangler does not apply NuxtHub's names again", async () => {
     const project = await d1MigrateProject("_hub_migrations")
     const d1 = await createFakeD1(project.rootDir, `${project.init};\nCREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO _hub_migrations (name) VALUES ('0000_init');`)
     vi.stubGlobal("fetch", d1.fetch)
-    try {
-      await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
-      await expect(d1.rows("SELECT name FROM _hub_migrations ORDER BY id")).resolves.toEqual([["0000_init"], ["0000_init.sql"], ["0001_add_body.sql"]])
-      await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = 'd1_migrations'")).resolves.toEqual([])
-    }
-    finally {
-      d1.client.close()
-    }
+    await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await expect(d1.rows("SELECT name FROM _hub_migrations ORDER BY id")).resolves.toEqual([["0000_init"], ["0000_init.sql"], ["0001_add_body.sql"]])
+    await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = 'd1_migrations'")).resolves.toEqual([])
   }, 120_000)
 
   it("does not adopt new SQL from a legacy row with a shared Wrangler alias", async () => {
-    const project = await createProject()
-    const migrationsDir = project.database.migrationsDir
+    const { migrationsDir, ...project } = await createProject()
     project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir, migrationsTable: "_hub_migrations" }
     await folder(migrationsDir, "20260101000000_0001_seed", "CREATE TABLE seed (id integer);")
     const d1 = await createFakeD1(project.rootDir, "CREATE TABLE seed (id integer); CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('0001_seed');")
     vi.stubGlobal("fetch", d1.fetch)
-    try {
-      await expect(project.run("migrate", [], d1Env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
-      await folder(migrationsDir, "20260102000000_0001_seed.sqlite", "ALTER TABLE seed ADD COLUMN body TEXT;")
+    await expect(project.run("migrate", [], d1Env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await folder(migrationsDir, "20260102000000_0001_seed.sqlite", "ALTER TABLE seed ADD COLUMN body TEXT;")
 
-      const ambiguous = await project.run("migrate", [], d1Env)
-      expect(ambiguous.exitCode).toBe(1)
-      expect(ambiguous.stderr).toContain("DATABASE_MIGRATION_CHECK_FAILED")
-      await expect(d1.rows("SELECT name FROM _hub_migrations ORDER BY id")).resolves.toEqual([["0001_seed"], ["0000_0001_seed.sql"]])
-      await expect(d1.rows("SELECT name FROM pragma_table_info('seed')")).resolves.toEqual([["id"]])
-      const [sqliteError] = await readMigrationPlan({
-        ...project.database,
-        cloudflare: { binding: "DB", migrationsDir, migrationsTable: "_hub_migrations" },
-        connection: { url: "file:./d1.db" },
-      }, { env: process.env, projectRoot: project.rootDir })
-      expect(sqliteError?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
+    const ambiguous = await project.run("migrate", [], d1Env)
+    expect(ambiguous.exitCode).toBe(1)
+    expect(ambiguous.stderr).toContain("DATABASE_MIGRATION_CHECK_FAILED")
+    await expect(d1.rows("SELECT name FROM _hub_migrations ORDER BY id")).resolves.toEqual([["0001_seed"], ["0000_0001_seed.sql"]])
+    await expect(d1.rows("SELECT name FROM pragma_table_info('seed')")).resolves.toEqual([["id"]])
+    const [sqliteError] = await readMigrationPlan({
+      ...project.database,
+      cloudflare: { binding: "DB", migrationsDir, migrationsTable: "_hub_migrations" },
+      connection: { url: "file:./d1.db" },
+    }, { env: process.env, projectRoot: project.rootDir })
+    expect(sqliteError?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
 
-      await d1.client.execute("UPDATE _hub_migrations SET name = '20260101000000_0001_seed' WHERE name = '0001_seed'")
-      await expect(project.run("migrate", [], d1Env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
-      await expect(d1.rows("SELECT name FROM pragma_table_info('seed')")).resolves.toEqual([["id"], ["body"]])
-    }
-    finally {
-      d1.client.close()
-    }
+    await d1.client.execute("UPDATE _hub_migrations SET name = '20260101000000_0001_seed' WHERE name = '0001_seed'")
+    await expect(project.run("migrate", [], d1Env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    await expect(d1.rows("SELECT name FROM pragma_table_info('seed')")).resolves.toEqual([["id"], ["body"]])
   }, 120_000)
 
   it("leaves the ledger as it was when a migration fails", async () => {
@@ -2111,6 +1949,5 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     expect(failed.stderr).toContain("DATABASE_D1_MIGRATION_FAILED")
     expect(failed.stderr).toContain("D1 migration failed for the database \"default\". Cloudflare D1 returned HTTP 400")
     await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([])
-    d1.client.close()
   }, 120_000)
 })

@@ -133,18 +133,4 @@ answers.recurring // boolean
 
 ## In production
 
-Presets read the same variables in production. In an Agent, ViteHub declares them in Server Env, so the Console shows them and an Env provider can supply them. See [Use with Agents](/docs/gateways/agents).
-
-::card-group
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/gateways/configure"}
-Pick a preset, pass keys, and set up Cloudflare AI Gateway.
-:::
-
-:::card{title="Server API" icon="i-lucide-code-2" to="/docs/gateways/server-api"}
-Read `languageModel()`, `ask()`, `gateway.ask()`, `askWithModel()`, and `defineAiGateway()`.
-:::
-
-:::card{title="Use with Agents" icon="i-lucide-bot" to="/docs/gateways/agents"}
-Route Codex, Claude Code, and ask Drivers through a gateway.
-:::
-::
+Presets read the same variables in production. In an Agent, ViteHub declares them in Server Env, so the Console shows them and an Env provider can supply them. Next, read [Configure](/docs/gateways/configure) for presets and Cloudflare AI Gateway, [Server API](/docs/gateways/server-api) for `askWithModel()` and `defineAiGateway()`, and [Use with Agents](/docs/gateways/agents).

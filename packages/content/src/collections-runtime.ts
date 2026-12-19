@@ -663,6 +663,11 @@ export interface ContentCollectionsOptions {
   live?: "auto" | false
   /** `pr` publishes through a pull request on a Store that has them. Defaults to `commit`. */
   publish?: "commit" | "pr"
+  /**
+   * The tenant whose Workspace partition holds the documents. A tenant runtime registers no Workspace plugin: the
+   * runtime without a tenant validates the writes of every partition.
+   */
+  tenant?: string
   /** Drops cached entries by tag after a publish. */
   invalidate?: ContentInvalidate
   /** Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. */
@@ -702,6 +707,8 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
   checkDocuments(name: string, revision: string, canRead?: (id: string) => Promise<boolean>): Promise<Array<{ id: string, path: string, locale?: string, text: string, issues?: ContentFieldIssue[] }>>
   /** Presence and edit leases of documents, in the Database of the Workspace history. */
   readonly sessions: ContentSessions
+  /** The tenants of the Workspace: its partitions that have a commit, and the deletion of one. */
+  readonly partitions: { list(): Promise<string[]>, remove(partition: string): Promise<void> }
   /** Remove the Workspace validation plugin. */
   dispose(): void
 }
@@ -1205,26 +1212,26 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     if (input.ref !== "draft" || !commit || contentWrites.getStore() || commit.metadata.lease === "override") return
     let check = commitLeaseChecks.get(commit)
     if (!check) {
-      check = heldLeases(commit.paths)
+      check = heldLeases(commit.paths, input.partition)
       commitLeaseChecks.set(commit, check)
     }
     await check
   }
 
-  async function heldLeases(paths: readonly string[]): Promise<void> {
+  async function heldLeases(paths: readonly string[], partition: string | undefined): Promise<void> {
     const documents = paths.flatMap((path) => {
       const collection = [...collections.values()].find(candidate => candidate.sessionCollection.lease && candidate.compiled.match(path))
       return collection ? [{ collection, id: collection.idFor(path) }] : []
     })
     const holders = await mapLimit(documents, 8, async ({ collection, id }) => {
-      const holder = await sessions.holder(collection.sessionCollection, id, undefined)
+      const holder = await sessionsOf(partition).holder(collection.sessionCollection, id, undefined)
       return holder ? [{ collection: collection.name, id, holder }] : []
     })
     const [first, ...rest] = holders.flat()
     if (first) throw contentLeasesHeld([first, ...rest])
   }
 
-  const plugin = registerWorkspacePlugin(workspaceName, {
+  const plugin = options.tenant !== undefined ? () => {} : registerWorkspacePlugin(workspaceName, {
     id: "vitehub.content",
     get rules() {
       return Object.fromEntries(Object.values(options.collections).flatMap(definition => definition.paths.map(path => [path, { write: true }] as const)))
@@ -2493,8 +2500,19 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
 
   const sessions = createContentSessions({
     workspace: workspaceName,
+    ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
     collection: name => requireCollection(name).sessionCollection,
   })
+  /** The sessions of the tenants whose outside Workspace commits the plugin checks. */
+  const partitionSessions = new BoundedCache<typeof sessions>(64)
+  function sessionsOf(partition: string | undefined): typeof sessions {
+    if (partition === undefined) return sessions
+    const cached = partitionSessions.get(partition)
+    if (cached) return cached
+    const created = createContentSessions({ workspace: workspaceName, tenant: partition, collection: name => requireCollection(name).sessionCollection })
+    partitionSessions.set(partition, created)
+    return created
+  }
 
   /** Every file of a revision on the `schedules` or `trash` ref, with a reader. */
   async function openAllFiles(revision: WorkspaceRevision) {
@@ -2592,7 +2610,13 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     return head ? await revisionView(head.id) : null
   }
 
+  // SAFETY: Tenants live in the Content Workspace that this runtime already opens by name.
+  const partitionsWorkspace = () => openWorkspaceFiles(workspaceName as never, { mode: "write" })
   return {
+    partitions: {
+      list: async () => await partitionsWorkspace().listPartitions(),
+      remove: async partition => await partitionsWorkspace().deletePartition(partition),
+    },
     collections: new Map([...collections].map(([name, runtime]) => [name, runtime.collection])),
     collection: name => requireCollection(name).collection,
     async draftDigest(name, id) {

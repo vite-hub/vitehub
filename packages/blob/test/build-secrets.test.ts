@@ -6,7 +6,7 @@ import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { createBuilder } from "vite"
-import { expect, it } from "vitest"
+import { expect, it, onTestFinished } from "vitest"
 
 import { hubBlob } from "../src/vite.ts"
 
@@ -82,47 +82,41 @@ it("keeps S3 credentials from env out of the server bundle and reads them at run
   const env = { VITEHUB_TEST_S3_KEY: accessKeyId, VITEHUB_TEST_S3_SECRET: secretAccessKey }
   Object.assign(process.env, env)
 
-  try {
-    await buildNitroApp(root, {
-      bucket: "assets",
-      credentials: { accessKeyId: process.env.VITEHUB_TEST_S3_KEY!, secretAccessKey: process.env.VITEHUB_TEST_S3_SECRET! },
-      driver: "s3",
-      endpoint: `http://127.0.0.1:${(s3.address() as AddressInfo).port}`,
-      forcePathStyle: true,
-      region: "us-east-1",
-    })
-    for (const name of Object.keys(env)) delete process.env[name]
-
-    expect(await filesContaining(join(root, ".output"), [accessKeyId, secretAccessKey])).toEqual([])
-    expect(await filesContaining(join(root, ".vitehub"), [accessKeyId, secretAccessKey])).toEqual([])
-
-    expect(await requestBuiltApp(root, env)).toBe(JSON.stringify({ items: 0 }))
-    expect(authorizations).toEqual([expect.stringContaining(`Credential=${accessKeyId}/`)])
-
-    expect(await requestBuiltApp(root, {})).toContain("Missing runtime environment variable `VITEHUB_TEST_S3_KEY`")
-  }
-  finally {
+  onTestFinished(async () => {
     for (const name of Object.keys(env)) delete process.env[name]
     s3.closeAllConnections()
     s3.close()
     await rm(root, { force: true, recursive: true })
-  }
+  })
+  await buildNitroApp(root, {
+    bucket: "assets",
+    credentials: { accessKeyId: process.env.VITEHUB_TEST_S3_KEY!, secretAccessKey: process.env.VITEHUB_TEST_S3_SECRET! },
+    driver: "s3",
+    endpoint: `http://127.0.0.1:${(s3.address() as AddressInfo).port}`,
+    forcePathStyle: true,
+    region: "us-east-1",
+  })
+  for (const name of Object.keys(env)) delete process.env[name]
+
+  expect(await filesContaining(join(root, ".output"), [accessKeyId, secretAccessKey])).toEqual([])
+  expect(await filesContaining(join(root, ".vitehub"), [accessKeyId, secretAccessKey])).toEqual([])
+
+  expect(await requestBuiltApp(root, env)).toBe(JSON.stringify({ items: 0 }))
+  expect(authorizations).toEqual([expect.stringContaining(`Credential=${accessKeyId}/`)])
+
+  expect(await requestBuiltApp(root, {})).toContain("Missing runtime environment variable `VITEHUB_TEST_S3_KEY`")
 }, 120_000)
 
 it("fails the build when a store has a literal credential", async () => {
   await mkdir(join(workspaceRoot, ".cache"), { recursive: true })
   const root = await mkdtemp(join(workspaceRoot, ".cache", "blob-build-literal-"))
 
-  try {
-    await expect(buildNitroApp(root, {
-      bucket: "assets",
-      credentials: { accessKeyId: "TESTLITERALKEY", secretAccessKey: "test-literal-secret" },
-      driver: "s3",
-    })).rejects.toMatchObject({ code: "BLOB_C0019" })
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  await expect(buildNitroApp(root, {
+    bucket: "assets",
+    credentials: { accessKeyId: "TESTLITERALKEY", secretAccessKey: "test-literal-secret" },
+    driver: "s3",
+  })).rejects.toMatchObject({ code: "BLOB_C0019" })
 }, 60_000)
 
 it("keeps an Azure endpoint with a SAS query out of the server bundle and reads it at runtime", async () => {
@@ -139,20 +133,18 @@ it("keeps an Azure endpoint with a SAS query out of the server bundle and reads 
   const env = { VITEHUB_TEST_AZURE_ENDPOINT: `http://127.0.0.1:${(azure.address() as AddressInfo).port}/acct?sv=2024-01-01&sig=${signature}` }
   Object.assign(process.env, env)
 
-  try {
-    await buildNitroApp(root, { accountName: "acct", container: "assets", driver: "azure", endpoint: process.env.VITEHUB_TEST_AZURE_ENDPOINT! })
-    for (const name of Object.keys(env)) delete process.env[name]
-
-    expect(await filesContaining(join(root, ".output"), [signature])).toEqual([])
-    expect(await filesContaining(join(root, ".vitehub"), [signature])).toEqual([])
-
-    await requestBuiltApp(root, env)
-    expect(requests).toEqual([expect.stringContaining(`sig=${signature}`)])
-  }
-  finally {
+  onTestFinished(async () => {
     for (const name of Object.keys(env)) delete process.env[name]
     azure.closeAllConnections()
     azure.close()
     await rm(root, { force: true, recursive: true })
-  }
+  })
+  await buildNitroApp(root, { accountName: "acct", container: "assets", driver: "azure", endpoint: process.env.VITEHUB_TEST_AZURE_ENDPOINT! })
+  for (const name of Object.keys(env)) delete process.env[name]
+
+  expect(await filesContaining(join(root, ".output"), [signature])).toEqual([])
+  expect(await filesContaining(join(root, ".vitehub"), [signature])).toEqual([])
+
+  await requestBuiltApp(root, env)
+  expect(requests).toEqual([expect.stringContaining(`sig=${signature}`)])
 }, 120_000)
