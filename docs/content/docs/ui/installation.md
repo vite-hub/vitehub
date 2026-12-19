@@ -46,7 +46,7 @@ export default defineNuxtConfig({
 
 `vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `Trace`, and installs their runtime plugin. The components render ui-sdk parts, so they need the kit styles. When the app installs `@vite-hub/kit`, `vite-hub/nuxt` loads them: the kit tokens, the kit `default` family, and the ViteHub UI core styles. The tokens go in the `theme` layer, so your own tokens, such as a pasted shadcn theme, win. A stylesheet that still imports these files keeps working. If the app also renders Nuxt UI, see [Nuxt UI apps](#nuxt-ui-apps).
 
-For explicit imports, import every component from `vite-hub/ui`. A production build keeps only the components that the app uses. Only `MarkdownEditor` (`vite-hub/ui/markdown-editor`) and the workspace parts (`vite-hub/ui/workspace`) have their own entries, because their dependencies are large. The share links (`vite-hub/ui/playground`) have their own entry too, because they load without the components.
+For explicit imports, import every component from `vite-hub/ui`. A production build keeps only the components that the app uses. Only `MarkdownEditor` (`vite-hub/ui/markdown-editor`), `EditorPreview` (`vite-hub/ui/editor-preview`) and the workspace parts (`vite-hub/ui/workspace`) have their own entries, because their dependencies are large. The share links (`vite-hub/ui/playground`) have their own entry too, because they load without the components.
 
 ## Install in Vue with Vite
 
