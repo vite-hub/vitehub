@@ -2,6 +2,94 @@
   "package": "@vite-hub/ui",
   "components": [
     {
+      "name": "ActivityTimeline",
+      "entries": [
+        "."
+      ],
+      "source": "registry/activity-timeline/ActivityTimeline.vue",
+      "props": [
+        {
+          "name": "emptyLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"No activity yet\""
+        },
+        {
+          "name": "events",
+          "type": "readonly ActivityTimelineEvent[]",
+          "required": true
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Activity\""
+        },
+        {
+          "name": "loading",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "locale",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"en\""
+        },
+        {
+          "name": "order",
+          "type": "ActivityTimelineOrder | undefined",
+          "required": false,
+          "values": [
+            "newest",
+            "oldest"
+          ],
+          "default": "\"oldest\""
+        },
+        {
+          "name": "timeZone",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "select",
+          "type": "[selection: { item: ActivityTimelineEvent; event: MouseEvent; }]"
+        }
+      ],
+      "slots": [
+        "empty",
+        "icon"
+      ],
+      "dataSlots": [
+        "activity-timeline",
+        "activity-timeline-actor",
+        "activity-timeline-date",
+        "activity-timeline-day",
+        "activity-timeline-empty",
+        "activity-timeline-event",
+        "activity-timeline-icon",
+        "activity-timeline-skeleton",
+        "activity-timeline-summary",
+        "activity-timeline-text",
+        "activity-timeline-time"
+      ],
+      "rootDataSlots": [
+        "activity-timeline"
+      ],
+      "dataAttributes": [
+        "data-kind",
+        "data-order",
+        "data-source"
+      ],
+      "types": [
+        "ActivityTimelineProps",
+        "ActivityTimelineEmits",
+        "ActivityTimelineSlots"
+      ]
+    },
+    {
       "name": "AgentSession",
       "entries": [
         "."
@@ -2476,6 +2564,11 @@
           "required": false
         },
         {
+          "name": "activeSources",
+          "type": "string[] | undefined",
+          "required": false
+        },
+        {
           "name": "allowEmpty",
           "type": "boolean | undefined",
           "required": false,
@@ -2508,6 +2601,11 @@
           "default": "true"
         },
         {
+          "name": "defaultActiveSources",
+          "type": "string[] | undefined",
+          "required": false
+        },
+        {
           "name": "group",
           "type": "CommentGroup | undefined",
           "required": false
@@ -2517,6 +2615,12 @@
           "type": "boolean | undefined",
           "required": false,
           "default": "true"
+        },
+        {
+          "name": "inline",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
         },
         {
           "name": "people",
@@ -2535,6 +2639,11 @@
           "type": "boolean | undefined",
           "required": false,
           "default": "false"
+        },
+        {
+          "name": "sources",
+          "type": "CommentSource[] | undefined",
+          "required": false
         },
         {
           "name": "status",
@@ -2562,6 +2671,12 @@
           "default": "\"Comments\""
         },
         {
+          "name": "unnumbered",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "upload",
           "type": "CommentUpload | undefined",
           "required": false
@@ -2585,6 +2700,10 @@
       "events": [
         {
           "name": "select",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:activeSources",
           "type": "unknown[]"
         },
         {
@@ -2625,7 +2744,10 @@
         "comment-panel-header",
         "comment-panel-item",
         "comment-panel-items",
-        "comment-panel-title"
+        "comment-panel-source",
+        "comment-panel-sources",
+        "comment-panel-title",
+        "icon"
       ],
       "rootDataSlots": [
         "comment-panel"
@@ -6383,6 +6505,188 @@
       ]
     },
     {
+      "name": "PullRequestView",
+      "entries": [
+        "."
+      ],
+      "source": "registry/pull-request-view/PullRequestView.vue",
+      "props": [
+        {
+          "name": "approveLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Approve\""
+        },
+        {
+          "name": "busy",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "canReview",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "checks",
+          "type": "readonly PullRequestViewCheck[] | undefined",
+          "required": false
+        },
+        {
+          "name": "commentLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Comment\""
+        },
+        {
+          "name": "defaultSummary",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"\""
+        },
+        {
+          "name": "loading",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "maxChecks",
+          "type": "number | undefined",
+          "required": false,
+          "default": "5"
+        },
+        {
+          "name": "mergeState",
+          "type": "PullRequestViewMergeState | undefined",
+          "required": false,
+          "values": [
+            "behind",
+            "blocked",
+            "clean",
+            "conflicts"
+          ]
+        },
+        {
+          "name": "pending",
+          "type": "number | undefined",
+          "required": false,
+          "default": "0"
+        },
+        {
+          "name": "pull",
+          "type": "PullRequestViewThread | undefined",
+          "required": false
+        },
+        {
+          "name": "requestChangesLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Request changes\""
+        },
+        {
+          "name": "reviewLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Your review\""
+        },
+        {
+          "name": "summary",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "summaryLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Review summary\""
+        },
+        {
+          "name": "summaryPlaceholder",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Add a summary (optional)\""
+        }
+      ],
+      "events": [
+        {
+          "name": "open",
+          "type": "[request: { target: \"diff\"; }]"
+        },
+        {
+          "name": "submit",
+          "type": "[review: { event: PullRequestViewReviewEvent; body: string; }]"
+        },
+        {
+          "name": "update:summary",
+          "type": "[summary: string]"
+        }
+      ],
+      "slots": [
+        "before",
+        "default",
+        "description",
+        "review-note"
+      ],
+      "dataSlots": [
+        "pull-request-view",
+        "pull-request-view-actions",
+        "pull-request-view-additions",
+        "pull-request-view-author",
+        "pull-request-view-author-name",
+        "pull-request-view-body",
+        "pull-request-view-branch",
+        "pull-request-view-branches",
+        "pull-request-view-check",
+        "pull-request-view-check-icon",
+        "pull-request-view-check-name",
+        "pull-request-view-check-state",
+        "pull-request-view-checks",
+        "pull-request-view-checks-chevron",
+        "pull-request-view-checks-list",
+        "pull-request-view-checks-more",
+        "pull-request-view-checks-summary",
+        "pull-request-view-checks-toggle",
+        "pull-request-view-deletions",
+        "pull-request-view-description",
+        "pull-request-view-head",
+        "pull-request-view-label",
+        "pull-request-view-labels",
+        "pull-request-view-merge",
+        "pull-request-view-meta",
+        "pull-request-view-number",
+        "pull-request-view-refs",
+        "pull-request-view-repo",
+        "pull-request-view-review",
+        "pull-request-view-review-head",
+        "pull-request-view-reviewer",
+        "pull-request-view-reviewer-name",
+        "pull-request-view-reviewer-state",
+        "pull-request-view-reviewers",
+        "pull-request-view-skeleton",
+        "pull-request-view-state",
+        "pull-request-view-stats",
+        "pull-request-view-summary",
+        "pull-request-view-title",
+        "pull-request-view-top",
+        "pull-request-view-updated"
+      ],
+      "rootDataSlots": [
+        "pull-request-view"
+      ],
+      "dataAttributes": [
+        "data-check",
+        "data-checks",
+        "data-loading",
+        "data-merge",
+        "data-review"
+      ],
+      "types": [
+        "PullRequestViewProps",
+        "PullRequestViewEmits",
+        "PullRequestViewSlots"
+      ]
+    },
+    {
       "name": "RelativeTime",
       "entries": [
         "."
@@ -6890,6 +7194,109 @@
         "TabListProps",
         "TabListEmits",
         "TabListSlots"
+      ]
+    },
+    {
+      "name": "TicketView",
+      "entries": [
+        "."
+      ],
+      "source": "registry/ticket-view/TicketView.vue",
+      "props": [
+        {
+          "name": "busy",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "canCheck",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "canSetState",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "loading",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "stateLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Ticket state\""
+        },
+        {
+          "name": "ticket",
+          "type": "TicketViewTicket | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "check",
+          "type": "[change: { item: TicketViewChecklistItem; done: boolean; }]"
+        },
+        {
+          "name": "move",
+          "type": "[change: { state: TicketViewState; }]"
+        },
+        {
+          "name": "open",
+          "type": "[request: { pullRequest: TicketViewPullRequest; event: MouseEvent; }]"
+        }
+      ],
+      "slots": [
+        "before",
+        "default",
+        "description"
+      ],
+      "dataSlots": [
+        "ticket-view",
+        "ticket-view-assignees",
+        "ticket-view-bar",
+        "ticket-view-body",
+        "ticket-view-checklist",
+        "ticket-view-checklist-item",
+        "ticket-view-description",
+        "ticket-view-head",
+        "ticket-view-key",
+        "ticket-view-label",
+        "ticket-view-labels",
+        "ticket-view-meta",
+        "ticket-view-person",
+        "ticket-view-person-name",
+        "ticket-view-priority",
+        "ticket-view-pull-request",
+        "ticket-view-pull-request-link",
+        "ticket-view-pull-request-name",
+        "ticket-view-pull-request-state",
+        "ticket-view-pull-request-title",
+        "ticket-view-pull-requests",
+        "ticket-view-skeleton",
+        "ticket-view-source",
+        "ticket-view-state",
+        "ticket-view-states",
+        "ticket-view-title",
+        "ticket-view-top"
+      ],
+      "rootDataSlots": [
+        "ticket-view"
+      ],
+      "dataAttributes": [
+        "data-done",
+        "data-level",
+        "data-loading",
+        "data-pull",
+        "data-type"
+      ],
+      "types": [
+        "TicketViewProps",
+        "TicketViewEmits",
+        "TicketViewSlots"
       ]
     },
     {

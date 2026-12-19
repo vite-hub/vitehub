@@ -19,6 +19,7 @@ export default defineConfig({
       "src/index.ts",
       "src/build.ts",
       "src/build/node.ts",
+      "src/tickets.ts",
     ],
   },
 })
