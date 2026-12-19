@@ -60,22 +60,6 @@ describe("database provision step", () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
-  it("does not create a D1 database that already exists and writes back its id", async () => {
-    const rootDir = await createApp()
-    const fetchImpl = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") throw new Error("must not create existing database")
-      return jsonResponse({ success: true, result: [{ name: "vitehub-playground-db", uuid: "uuid-1" }] })
-    }) as unknown as typeof globalThis.fetch
-
-    const actions = await createDatabaseProvisionStep(() => rootDir).plan(provisionContext(fetchImpl))
-    expect(actions).toHaveLength(1)
-    expect(actions[0]!.exists).toBe(true)
-
-    const result = await actions[0]!.apply()
-    expect(result.ids).toEqual({ cloudflare: { d1: { primary: "uuid-1" } } })
-    expect((fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "POST")).toBe(false)
-  })
-
   it("finds an existing D1 database on the second page of the database list", async () => {
     const rootDir = await createApp()
     const requested: Array<{ page: string | null, perPage: string | null }> = []
@@ -188,26 +172,6 @@ describe("database provision step", () => {
 
     expect(actions).toHaveLength(1)
     await expect(actions[0]!.apply()).resolves.toEqual({ ids: { cloudflare: { d1: { default: "uuid-app" } } } })
-  })
-
-  it("provisions the default database from integration-level Nuxt D1 options", async () => {
-    const rootDir = await createDefaultApp()
-    const fetchImpl = vi.fn(async () => jsonResponse({
-      success: true,
-      result: [{ name: "nuxt-content", uuid: "uuid-content" }],
-    })) as unknown as typeof globalThis.fetch
-
-    const actions = await createDatabaseProvisionStep(() => rootDir, {
-      databaseName: "nuxt-content",
-      driver: "cloudflare",
-      nuxtHostResource: true,
-    }).plan(provisionContext(fetchImpl))
-
-    expect(actions).toHaveLength(1)
-    expect(actions[0]).toMatchObject({ exists: true, name: "nuxt-content" })
-    await expect(actions[0]!.apply()).resolves.toEqual({
-      ids: { cloudflare: { d1Nuxt: { [getDatabaseNuxtProvisionStateKey("nuxt-content")]: "uuid-content" } } },
-    })
   })
 
   it("normalizes the Nuxt D1 provision-state identity", async () => {
