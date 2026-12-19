@@ -107,6 +107,34 @@ describe("SEO files and changes of the request's tenant", { timeout: 30_000 }, (
     expect(await (await defineContentRobotsHandler(content).fetch(at("a", "/robots.txt"))).text()).toContain("Sitemap: https://a.test/sitemap.xml")
   })
 
+  it("lists base documents in a tenant's sitemap.xml unless the tenant hides them", async () => {
+    const content = defineContent({
+      access: "public",
+      workspace: await historyWorkspace(cleanup),
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string() }, url: "/p/:id", tenants: "override" }) },
+      seo: { sitemap: true, robots: true, llms: true },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    for (const id of ["about", "contact"]) await content.base.collection("pages").save(id, { data: { title: `Base ${id}` } })
+    await content.base.publish()
+    const a = content.tenant("a").collection("pages")
+    const contact = await a.raw("contact", { ref: "draft" })
+    await a.remove("contact", { ifDigest: contact!.digest })
+    await a.save("team", { data: { title: "Team of a" } })
+    await content.tenant("a").publish()
+    const sitemap = async (tenant: string) => await (await defineContentSitemapHandler(content).fetch(at(tenant, "/sitemap.xml"))).text()
+    const llms = async (tenant: string) => await (await defineContentLlmsHandler(content).fetch(at(tenant, "/llms.txt"))).text()
+
+    expect(await sitemap("a")).toContain("<loc>https://a.test/p/about</loc>")
+    expect(await sitemap("a")).toContain("<loc>https://a.test/p/team</loc>")
+    expect(await sitemap("a")).not.toContain("/p/contact")
+    expect(await llms("a")).not.toContain("Base contact")
+    expect(await sitemap("b")).toContain("<loc>https://b.test/p/contact</loc>")
+    expect(await sitemap("b")).not.toContain("/p/team")
+  })
+
   it("tells a change stream of one host to read again when its tenant publishes, and not when another tenant does", async () => {
     const content = await setup()
     const response = await defineContentChangesHandler(content).fetch(at("a", "/api/content/_changes"))
