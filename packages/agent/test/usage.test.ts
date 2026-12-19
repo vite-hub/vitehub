@@ -22,6 +22,38 @@ function modelsDevCatalog(provider: string, model: string, cost: Record<string, 
   }
 }
 
+const customCost = () => ({
+  usd: "0.02",
+  estimated: true,
+  source: "custom" as const,
+})
+
+const usageEvent = () => ({
+  type: "usage" as const,
+  usageRecord: {
+    usage: {
+      inputTokens: 10,
+      outputTokens: 2,
+      totalTokens: 12,
+    },
+  },
+})
+
+function deferredUsage() {
+  let resolveUsage!: (usage: { totalTokens: number }) => void
+  const usage = new Promise<{ totalTokens: number }>((resolve) => {
+    resolveUsage = resolve
+  })
+  return { resolveUsage, usage }
+}
+
+function settledOrBlocked<T extends string>(promise: Promise<unknown>, settled: T) {
+  return Promise.race([
+    promise.then(() => settled),
+    new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 50)),
+  ])
+}
+
 describe("usage Capability", () => {
   it.each([
     { cost: 0, usd: "0" },
@@ -599,11 +631,7 @@ describe("usage Capability", () => {
   })
 
   it("enriches canonical usage without requiring a finish hook", async () => {
-    const pricing = vi.fn(() => ({
-      usd: "0.02",
-      estimated: true,
-      source: "custom" as const,
-    }))
+    const pricing = vi.fn(customCost)
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing })],
       driver: {
@@ -633,25 +661,12 @@ describe("usage Capability", () => {
   })
 
   it("prices usage records before yielding them from streamAgent", async () => {
-    const pricing = vi.fn(() => ({
-      usd: "0.02",
-      estimated: true,
-      source: "custom" as const,
-    }))
+    const pricing = vi.fn(customCost)
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing })],
       driver: {
         run: () => (async function* () {
-          yield {
-            type: "usage" as const,
-            usageRecord: {
-              usage: {
-                inputTokens: 10,
-                outputTokens: 2,
-                totalTokens: 12,
-              },
-            },
-          }
+          yield usageEvent()
         })(),
       },
     })
@@ -683,24 +698,11 @@ describe("usage Capability", () => {
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => (async function* () {
-          yield {
-            type: "usage" as const,
-            usageRecord: {
-              usage: {
-                inputTokens: 10,
-                outputTokens: 2,
-                totalTokens: 12,
-              },
-            },
-          }
+          yield usageEvent()
         })(),
       },
     })
@@ -724,11 +726,7 @@ describe("usage Capability", () => {
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => ({
@@ -772,11 +770,7 @@ describe("usage Capability", () => {
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => ({
@@ -933,10 +927,7 @@ describe("usage Capability", () => {
   })
 
   it("returns stream results before their usage promise settles", async () => {
-    let resolveUsage!: (usage: { totalTokens: number }) => void
-    const usage = new Promise<{ totalTokens: number }>((resolve) => {
-      resolveUsage = resolve
-    })
+    const { resolveUsage, usage } = deferredUsage()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing: () => undefined })],
       driver: {
@@ -950,10 +941,7 @@ describe("usage Capability", () => {
     })
 
     const pending = streamAgentInline(agent, runtime(), { prompt: "hello" })
-    const outcome = await Promise.race([
-      pending.then(() => "returned"),
-      new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 50)),
-    ])
+    const outcome = await settledOrBlocked(pending, "returned")
     resolveUsage({ totalTokens: 1 })
 
     expect(outcome).toBe("returned")
@@ -962,10 +950,7 @@ describe("usage Capability", () => {
   })
 
   it("returns runAgent stream results before their usage promise settles", async () => {
-    let resolveUsage!: (usage: { totalTokens: number }) => void
-    const usage = new Promise<{ totalTokens: number }>((resolve) => {
-      resolveUsage = resolve
-    })
+    const { resolveUsage, usage } = deferredUsage()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing: () => undefined })],
       driver: {
@@ -979,10 +964,7 @@ describe("usage Capability", () => {
     })
 
     const pending = runAgentWithContext(agent, runtime(), { prompt: "hello" })
-    const outcome = await Promise.race([
-      pending.then(() => "returned"),
-      new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 50)),
-    ])
+    const outcome = await settledOrBlocked(pending, "returned")
     resolveUsage({ totalTokens: 1 })
 
     expect(outcome).toBe("returned")
@@ -1014,10 +996,7 @@ describe("usage Capability", () => {
       for await (const _chunk of result.stream) break
     })()
 
-    await expect(Promise.race([
-      consume.then(() => "closed"),
-      new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 50)),
-    ])).resolves.toBe("closed")
+    await expect(settledOrBlocked(consume, "closed")).resolves.toBe("closed")
     expect(finish).toHaveBeenCalledOnce()
     expect(finish.mock.calls[0]![0].invocation.usage).toBeUndefined()
   })
@@ -1029,11 +1008,7 @@ describe("usage Capability", () => {
     })
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => ({
@@ -1062,11 +1037,7 @@ describe("usage Capability", () => {
     })
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => ({
@@ -1119,10 +1090,7 @@ describe("usage Capability", () => {
       for await (const _chunk of stream) break
     })()
 
-    await expect(Promise.race([
-      consume.then(() => "closed"),
-      new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 50)),
-    ])).resolves.toBe("closed")
+    await expect(settledOrBlocked(consume, "closed")).resolves.toBe("closed")
     expect(finish).toHaveBeenCalledOnce()
     expect(finish.mock.calls[0]![0].invocation.usage).toBeUndefined()
   })
@@ -1150,10 +1118,7 @@ describe("usage Capability", () => {
       for await (const _chunk of stream) break
     })()
 
-    await expect(Promise.race([
-      consume.then(() => "closed"),
-      new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 50)),
-    ])).resolves.toBe("closed")
+    await expect(settledOrBlocked(consume, "closed")).resolves.toBe("closed")
     expect(finish).toHaveBeenCalledOnce()
     expect(finish.mock.calls[0]![0].invocation.usage).toBeUndefined()
   })
@@ -1165,16 +1130,7 @@ describe("usage Capability", () => {
       driver: {
         run: () => ({
           stream: (async function* () {
-            yield {
-              type: "usage" as const,
-              usageRecord: {
-                usage: {
-                  inputTokens: 10,
-                  outputTokens: 2,
-                  totalTokens: 12,
-                },
-              },
-            }
+            yield usageEvent()
             yield { type: "text-delta" as const, text: "unconsumed" }
           })(),
           usage: new Promise(() => {}),
@@ -1201,10 +1157,7 @@ describe("usage Capability", () => {
   })
 
   it("returns runAgent UI message results before their usage promise settles", async () => {
-    let resolveUsage!: (usage: { totalTokens: number }) => void
-    const usage = new Promise<{ totalTokens: number }>((resolve) => {
-      resolveUsage = resolve
-    })
+    const { resolveUsage, usage } = deferredUsage()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing: () => undefined })],
       driver: {
@@ -1223,10 +1176,7 @@ describe("usage Capability", () => {
     })
 
     const pending = runAgentWithContext(agent, runtime(), { prompt: "hello" })
-    const outcome = await Promise.race([
-      pending.then(() => "returned"),
-      new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 50)),
-    ])
+    const outcome = await settledOrBlocked(pending, "returned")
     resolveUsage({ totalTokens: 1 })
 
     expect(outcome).toBe("returned")
@@ -1235,10 +1185,7 @@ describe("usage Capability", () => {
   })
 
   it("returns streamAgent UI message results before their usage promise settles", async () => {
-    let resolveUsage!: (usage: { totalTokens: number }) => void
-    const usage = new Promise<{ totalTokens: number }>((resolve) => {
-      resolveUsage = resolve
-    })
+    const { resolveUsage, usage } = deferredUsage()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing: () => undefined })],
       driver: {
@@ -1257,10 +1204,7 @@ describe("usage Capability", () => {
     })
 
     const pending = streamAgentInline(agent, runtime(), { prompt: "hello" }, { output: "ui-message-stream" })
-    const outcome = await Promise.race([
-      pending.then(() => "returned"),
-      new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 50)),
-    ])
+    const outcome = await settledOrBlocked(pending, "returned")
     resolveUsage({ totalTokens: 1 })
 
     expect(outcome).toBe("returned")
@@ -1300,26 +1244,13 @@ describe("usage Capability", () => {
   })
 
   it("prices usage records before yielding runAgent streams", async () => {
-    const pricing = vi.fn(() => ({
-      usd: "0.02",
-      estimated: true,
-      source: "custom" as const,
-    }))
+    const pricing = vi.fn(customCost)
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing })],
       driver: {
         run: () => (async function* () {
-          yield {
-            type: "usage" as const,
-            usageRecord: {
-              usage: {
-                inputTokens: 10,
-                outputTokens: 2,
-                totalTokens: 12,
-              },
-            },
-          }
+          yield usageEvent()
         })(),
       },
       hooks: {
@@ -1354,11 +1285,7 @@ describe("usage Capability", () => {
   })
 
   it("prices usage carried by raw finish chunks before yielding", async () => {
-    const pricing = vi.fn(() => ({
-      usd: "0.02",
-      estimated: true,
-      source: "custom" as const,
-    }))
+    const pricing = vi.fn(customCost)
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usageCapability({ pricing })],
@@ -1421,11 +1348,7 @@ describe("usage Capability", () => {
     }
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => ({
@@ -1449,11 +1372,7 @@ describe("usage Capability", () => {
   it("returns the enriched resolved record when usage metadata is added", async () => {
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => ({
@@ -1499,11 +1418,7 @@ describe("usage Capability", () => {
     })
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => result,
@@ -1530,11 +1445,7 @@ describe("usage Capability", () => {
     })
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => ({
@@ -1572,11 +1483,7 @@ describe("usage Capability", () => {
     const result = new DriverResult()
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => result,
@@ -1625,11 +1532,7 @@ describe("usage Capability", () => {
     const result = new DriverStreamResult()
     const agent = defineAgent({
       capabilities: [usageCapability({
-        pricing: () => ({
-          usd: "0.02",
-          estimated: true,
-          source: "custom",
-        }),
+        pricing: customCost,
       })],
       driver: {
         run: () => result,
@@ -1675,11 +1578,7 @@ describe("usage Capability", () => {
     const lazy = vi.fn(() => {
       throw new Error("lazy extension should not run")
     })
-    const pricing = vi.fn(() => ({
-      usd: "0.02",
-      estimated: true,
-      source: "custom" as const,
-    }))
+    const pricing = vi.fn(customCost)
     const agent = defineAgent({
       capabilities: [
         {
