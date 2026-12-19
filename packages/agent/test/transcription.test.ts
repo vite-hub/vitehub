@@ -852,6 +852,44 @@ describe("agent transcription", () => {
     expect(getTranscriptionResults(context.invocationContext)[0]?.audioPath).toBeUndefined()
   })
 
+  it("can write the audio artifact to an explicit path", async () => {
+    const capability = transcribe({
+      execute: vi.fn(async () => "hola mundo"),
+      artifacts: {
+        audio: {
+          path: ({ audioExtension, date, stem }) => `audio/${date}/${stem}.${audioExtension}`,
+        },
+        transcript: {
+          path: ({ date, stem }) => `inbox/${date}/${stem}.md`,
+          template: ({ audioPath, transcript }) => `${audioPath}\n${transcript}\n`,
+        },
+      },
+    })
+    const context = createTranscriptionCapabilityContext([
+      createMessage({
+        createdAt: "2026-05-28T10:50:04.000Z",
+        id: "msg_1",
+        parts: [{ data: new Uint8Array([1, 2, 3]), mediaType: "audio/opus", type: "audio" }],
+        role: "user",
+      }),
+    ])
+
+    await capability.input?.(context.context as never)
+
+    expect(context.writeFile).toHaveBeenNthCalledWith(
+      1,
+      "audio/2026-05-28/2026-05-28T10-50-04Z-telegram-4.ogg",
+      new Uint8Array([1, 2, 3]),
+      { mediaType: "audio/opus" },
+    )
+    expect(context.writeFile).toHaveBeenNthCalledWith(
+      2,
+      "inbox/2026-05-28/2026-05-28T10-50-04Z-telegram-4.md",
+      "audio/2026-05-28/2026-05-28T10-50-04Z-telegram-4.ogg\nhola mundo\n",
+      { mediaType: "text/markdown" },
+    )
+  })
+
   it("can save the original audio without a transcript artifact", async () => {
     const capability = transcribe({
       execute: vi.fn(async () => "hola mundo"),

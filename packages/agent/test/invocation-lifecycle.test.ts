@@ -261,6 +261,29 @@ describe("Agent Invocation Interface lifecycle", () => {
     expect(finish.mock.calls[0]![0].result).not.toHaveProperty("usage")
   })
 
+  it("does not await pending raw-stream usage after full consumption", async () => {
+    const finish = vi.fn()
+    const usage = new Promise<never>(() => {})
+    const raw = Object.assign((async function* () {
+      yield { text: "complete", type: "text-delta" }
+    })(), { usage })
+    const agent = defineAgent({
+      driver: { run: () => raw },
+      hooks: { "agent:finish": finish },
+    })
+
+    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
+    const events = []
+    for await (const event of stream) events.push(event)
+
+    expect(events).toHaveLength(1)
+    expect(finish).toHaveBeenCalledOnce()
+    expect(finish).toHaveBeenCalledWith(expect.objectContaining({
+      result: expect.objectContaining({ raw, text: "complete" }),
+    }))
+    expect(finish.mock.calls[0]![0].result).not.toHaveProperty("usage")
+  })
+
   it("does not await pending raw-stream usage before streamAgent final rendering", async () => {
     const finish = vi.fn()
     const usage = new Promise<never>(() => {})
@@ -729,6 +752,26 @@ describe("Agent Invocation Interface lifecycle", () => {
           usage: { totalTokens: 3 },
         },
       },
+    })
+  })
+
+  it("preserves accessor-backed token details from top-level raw usage", async () => {
+    const finish = vi.fn()
+    class InputTokenDetails {
+      get cachedTokens() {
+        return 2
+      }
+    }
+    const raw = Object.assign((async function* () {})(), {
+      usage: { inputTokenDetails: new InputTokenDetails() },
+    })
+    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
+
+    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
+    for await (const _event of stream) {}
+
+    expect(finish.mock.calls[0]![0]).toMatchObject({
+      result: { usage: { inputTokenDetails: { cachedTokens: 2 } } },
     })
   })
 
