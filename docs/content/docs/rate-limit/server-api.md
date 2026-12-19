@@ -107,7 +107,7 @@ With `failure: 'allow'`, an unavailable driver returns a decision with `cause` s
 const [error] = await checkRateLimit(event, 'export', { cost: pages, limit: 100, window: '1h' })
 ```
 
-`algorithm` sets how the Rate Limit counts. The default is `fixed-window`. With `sliding-window`, a burst at the end of one window does not pass again at the start of the next. With `token-bucket`, a client can burst up to `limit`, then continues at `limit` requests for each `window`. `memory` counts all three. `durable-object` counts `fixed-window` and exact `sliding-window`. `kv` counts `fixed-window` and `sliding-window`, where its sliding window is an estimate from two counters. The Cloudflare binding counts `fixed-window`. See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers).
+`algorithm` sets how the Rate Limit counts: `fixed-window` (default), `sliding-window` (stops edge bursts across windows), or `token-bucket` (burst up to `limit`, then `limit` per `window`). See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers) for driver support.
 
 ```ts fragment
 const [error] = await checkRateLimit(event, 'search', { algorithm: 'sliding-window', limit: 30, window: '1m' })
@@ -254,10 +254,6 @@ A request with only successful limiter checks gets no `rateLimit` field. Without
 ## Use a direct driver
 
 Use `createRateLimiter()` when you choose the policy or driver yourself, outside managed Provider Output. With `vite-hub` installed, import from `vite-hub/rate-limit` as below. For standalone use without `vite-hub`, install `@vite-hub/rate-limit` (and `@vite-hub/kv` for `kvRateLimitDriver`) and import from `@vite-hub/rate-limit/*` and `@vite-hub/kv`:
-
-```bash [Terminal]
-pnpm add vite-hub
-```
 
 ```ts
 import { createRateLimiter } from 'vite-hub/rate-limit'

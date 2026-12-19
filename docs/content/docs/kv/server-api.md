@@ -21,31 +21,9 @@ icon: i-lucide-code-2
 
 ## Use it at runtime
 
-Import `kv` in server code to save and read values.
+Import `kv` from `vite-hub/kv` in server code. See [Store your first KV value](/docs/kv/get-started) for `kv.set()` and `kv.get()` route examples.
 
-```ts [server/api/settings.put.ts]
-import { defineEventHandler, readBody } from 'vite-hub/server'
-import { kv } from 'vite-hub/kv'
-
-export default defineEventHandler(async (event) => {
-  const [error] = await kv.set('settings', await readBody(event))
-  if (error) throw error
-  return { ok: true }
-})
-```
-
-```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { kv } from 'vite-hub/kv'
-
-export default defineEventHandler(async () => {
-  const [error, settings] = await kv.get('settings')
-  if (error) throw error
-  return { settings }
-})
-```
-
-When your config has more than one store, select one by name.
+When your config has more than one store, select one by name:
 
 ```ts [server/tenant-preferences.ts]
 import { kv } from 'vite-hub/kv'
@@ -243,15 +221,7 @@ A string value with a NUL character, such as `'a\u0000b'`, returns `KV_INVALID_V
 
 ## Typed reads
 
-`kv.get()` parses a stored string as JSON, so the string `'123'` reads back as the number `123`, and `'true'` as `true`. Without options, the value is `unknown`. Pass `schema`, any Standard Schema such as Valibot or Zod, to check it and get the typed output:
-
-```ts [server/settings.ts] fragment
-import * as v from 'valibot'
-
-const settings = v.object({ theme: v.string() })
-const [error, value] = await kv.get('settings', { schema: settings })
-// value is { theme: string } | null
-```
+`kv.get()` parses a stored string as JSON, so the string `'123'` reads back as the number `123`, and `'true'` as `true`. Without options, the value is `unknown`. Pass `schema`, any Standard Schema such as Valibot or Zod, to check it and get the typed output (see the Valibot example in [Store your first KV value](/docs/kv/get-started)).
 
 A stored value that does not match returns `KV_INVALID_VALUE`, with the schema issues in `error.cause`. A missing key is `null` and the schema does not run.
 

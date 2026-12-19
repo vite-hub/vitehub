@@ -3,6 +3,8 @@ import { ViteHubError } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { AgentToolSet } from "../src/types.ts"
+import { openapi } from "../src/capabilities.ts"
+import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
 
 const runtime = () => ({
   agentIdentity: createAgentEnvIdentity({ name: "agent" }),
@@ -135,9 +137,6 @@ afterEach(() => {
 
 describe("openapi capability", () => {
   it("ignores unsupported methods outside the operation allowlist", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         openapi({
@@ -151,9 +150,6 @@ describe("openapi capability", () => {
   })
 
   it("fails only when an allowed operation uses an unsupported method", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-
     await expect(resolveAgentCapabilities({
       capabilities: [
         openapi({
@@ -166,8 +162,6 @@ describe("openapi capability", () => {
 
   it("names tools after the keys of an operations record", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const operationIds: string[] = []
 
     const resolved = await resolveAgentCapabilities({
@@ -195,8 +189,6 @@ describe("openapi capability", () => {
 
   it("uses operations record keys as generated CLI command names", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ customers: ["acme"] }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -224,8 +216,6 @@ describe("openapi capability", () => {
 
   it("accepts operations record keys that are Object.prototype names", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ customers: ["acme"] }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const operations = { constructor: "getOrder", toString: "listCustomers" }
 
     const tools = await resolveAgentCapabilities({
@@ -243,8 +233,6 @@ describe("openapi capability", () => {
   })
 
   it("does not validate operations outside the selection", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const spec = {
       ...portalSpec(),
       paths: {
@@ -270,9 +258,6 @@ describe("openapi capability", () => {
   })
 
   it("keeps the operationId list form", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-
     const tools = await resolveAgentCapabilities({
       capabilities: [openapi({ operations: ["listCustomers", "getOrder"], spec: portalSpec() })],
     }, runtime(), { prompt: "list" })
@@ -286,8 +271,6 @@ describe("openapi capability", () => {
   })
 
   it("rejects empty selections and unusable operation names", async () => {
-    const { openapi } = await import("../src/capabilities.ts")
-
     expect(() => openapi({ operations: [], spec: portalSpec() })).toThrow("requires at least one allowed operationId")
     expect(() => openapi({ operations: {}, spec: portalSpec() })).toThrow("requires at least one allowed operationId")
     expect(() => openapi({ operations: { customers: "" }, spec: portalSpec() })).toThrow("requires at least one allowed operationId")
@@ -298,8 +281,6 @@ describe("openapi capability", () => {
 
   it("derives request server from OpenAPI servers", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -321,8 +302,6 @@ describe("openapi capability", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => new Promise((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
     }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const resolved = await resolveAgentCapabilities({
       capabilities: [openapi({ operations: ["listCustomers"], spec: portalSpec() })],
     }, runtime(), { prompt: "list" })
@@ -348,8 +327,6 @@ describe("openapi capability", () => {
         return pending
       })
       .mockResolvedValueOnce(jsonResponse(portalSpec()))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const capability = openapi({
       operations: ["listCustomers"],
       spec: "https://portal.example.com/openapi.json",
@@ -368,8 +345,6 @@ describe("openapi capability", () => {
 
   it("resolves dynamic specs per invocation", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const capability = openapi({
       operations: ["listCustomers"],
       spec: ({ context }) => ({
@@ -402,8 +377,6 @@ describe("openapi capability", () => {
 
   it("resolves contextual server overrides per invocation", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const capability = openapi({
       operations: ["listCustomers"],
       server({ context }) {
@@ -441,7 +414,6 @@ describe("openapi capability", () => {
     const {
       resolveAgentCapabilities,
     } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -480,8 +452,6 @@ describe("openapi capability", () => {
   })
 
   it("resolves generated Capability CLI options per invocation", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const spec = vi.fn(() => portalSpec())
     const capability = openapi({
       cli: context => context.run?.channelId === "portal" ? { name: "portal" } : false,
@@ -504,8 +474,6 @@ describe("openapi capability", () => {
 
   it("prepares requests with runtime hook values before HTTP execution", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -567,8 +535,6 @@ describe("openapi capability", () => {
     const client = { call: vi.fn(), fetch: vi.fn(async (_url: string | URL, _init?: RequestInit) => jsonResponse({ customers: [] })) }
     const connections = { client: vi.fn((_name: string, _options: unknown) => client) }
     const hookHeaders: Array<string | null> = []
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const capability = openapi({
       connection: "portal",
       hooks: { request: { handler({ request }) {
@@ -599,8 +565,6 @@ describe("openapi capability", () => {
     ["JSON", { name: "value" }, '{"name":"value"}'],
   ])("preserves a %s hook body through Connection dispatch", async (_name, body, expected) => {
     const client = { call: vi.fn(), fetch: vi.fn(async (_url: string | URL, _init?: RequestInit) => jsonResponse({ ok: true })) }
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const resolved = await resolveAgentCapabilities({ capabilities: [openapi({
       connection: "portal",
       hooks: { request: ({ request }) => { request.body = body } },
@@ -619,8 +583,6 @@ describe("openapi capability", () => {
     ["Uint8Array", () => new Uint8Array([0, 255])],
   ] as const)("rejects a %s hook body before Connection dispatch", async (_name, body) => {
     const client = { call: vi.fn(), fetch: vi.fn(async () => jsonResponse({ ok: true })) }
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const resolved = await resolveAgentCapabilities({ capabilities: [openapi({
       connection: "portal",
       hooks: { request: ({ request }) => { request.body = body() } },
@@ -636,8 +598,6 @@ describe("openapi capability", () => {
   it.each(["CONNECTION_DENIED", "CONNECTION_APPROVAL_REQUIRED", "CONNECTION_INVALID", "CONNECTION_REAUTH_REQUIRED"])("calls the Connection guard once for CLI rejection %s", async (code) => {
     const failure = new ViteHubError(code, "Connection rejected the request")
     const client = { call: vi.fn(), fetch: vi.fn(async () => { throw failure }) }
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const resolved = await resolveAgentCapabilities({ capabilities: [openapi({
       cli: { name: "portal" }, connection: "portal", operations: ["listCustomers"], spec: portalSpec(),
     })] }, { ...runtime(), capabilities: { connections: { runtime: () => ({ client: () => client }) } } }, {})
@@ -649,8 +609,6 @@ describe("openapi capability", () => {
   it("uses the trimmed Connection name", async () => {
     const client = { call: vi.fn(), fetch: vi.fn(async () => jsonResponse({ customers: [] })) }
     const connections = { client: vi.fn((_name: string, _options: unknown) => client) }
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const capability = openapi({ connection: " portal ", operations: ["listCustomers"], spec: portalSpec() })
     expect(capability.metadata).toMatchObject({ connection: "portal" })
     const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, { ...runtime(), capabilities: { connections: { runtime: () => connections } } }, { prompt: "list" })
@@ -660,14 +618,11 @@ describe("openapi capability", () => {
   })
 
   it("rejects an empty Connection name", async () => {
-    const { openapi } = await import("../src/capabilities.ts")
     expect(() => openapi({ connection: " ", operations: ["listCustomers"], spec: portalSpec() })).toThrow("openapi({ connection })")
   })
 
   it("lets request hooks lower the bounded OpenAPI response limit", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const resolved = await resolveAgentCapabilities({
       capabilities: [openapi({
         hooks: {
@@ -688,8 +643,6 @@ describe("openapi capability", () => {
 
   it("allows hooks to fill path params without requiring them in tool input", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -721,8 +674,6 @@ describe("openapi capability", () => {
 
   it("keeps caller-owned required query fields when hooks provide other query fields", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -757,9 +708,6 @@ describe("openapi capability", () => {
   })
 
   it("keeps caller-owned required path query and body fields in tool schemas", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         openapi({
@@ -787,8 +735,6 @@ describe("openapi capability", () => {
 
   it("prepares generated OpenAPI CLI requests with runtime hook values", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -844,8 +790,6 @@ describe("openapi capability", () => {
 
   it("allows generated OpenAPI CLI requests to pass partial path input before hooks", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -884,8 +828,6 @@ describe("openapi capability", () => {
 
   it("keeps generated OpenAPI CLI caller-owned query fields required when hooks provide other query fields", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -928,8 +870,6 @@ describe("openapi capability", () => {
 
   it("validates generated OpenAPI CLI inputs before requests", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -961,8 +901,6 @@ describe("openapi capability", () => {
 
   it("accepts nullable generated OpenAPI CLI input values", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -994,8 +932,6 @@ describe("openapi capability", () => {
 
   it("preserves non-object request bodies in generated OpenAPI CLI validation", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -1044,8 +980,6 @@ describe("openapi capability", () => {
       headers: { "content-type": "text/plain" },
       status: 200,
     }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -1071,8 +1005,6 @@ describe("openapi capability", () => {
 
   it("accepts visible request body fields at the top level", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [
@@ -1109,8 +1041,6 @@ describe("openapi capability", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({
       data: [{ "Product.sku": "sku-1", "PurchaseOrder.quantity": 12 }],
     }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [

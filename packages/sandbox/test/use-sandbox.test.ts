@@ -2,7 +2,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
+import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest"
 
 import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 
@@ -125,16 +125,14 @@ describe("useSandbox", () => {
       expect(request.redirect).toBe("manual")
       return Response.redirect("http://127.0.0.1:3000/next")
     })
-    try {
-      const [error, response] = await sandbox.fetch(3000, new Request("https://sandbox.test/path?query=1", { body: "sent", method: "POST" }))
-      expect(error).toBeUndefined()
-      expect(response?.status).toBe(302)
-      expect(send).toHaveBeenCalledOnce()
-    }
-    finally {
+    onTestFinished(async () => {
       send.mockRestore()
       await sandbox.close()
-    }
+    })
+    const [error, response] = await sandbox.fetch(3000, new Request("https://sandbox.test/path?query=1", { body: "sent", method: "POST" }))
+    expect(error).toBeUndefined()
+    expect(response?.status).toBe(302)
+    expect(send).toHaveBeenCalledOnce()
   })
 
   it("reads the driver of the app config, and throws without one", async () => {

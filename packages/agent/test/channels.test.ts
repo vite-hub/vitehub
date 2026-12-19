@@ -12,6 +12,7 @@ import { isRuntimeRecord } from "../src/internal/runtime-type.ts"
 import { defineAgent } from "../src/index.ts"
 import { agentInvocationId } from "../src/invocations.ts"
 import { resolveAgentTriggers } from "../src/trigger-runtime.ts"
+import type { github as createGithubChannel } from "./support/forge-channels.ts"
 
 const hostedConsoleLink = (project: string, path: string): string => `https://console.vitehub.dev/open?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}`
 
@@ -83,6 +84,87 @@ async function githubPullRequestApi(input: string | URL | Request): Promise<Resp
   throw new TypeError("fetch failed")
 }
 
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+type GithubChannel = ReturnType<typeof createGithubChannel>
+
+function channelTrigger(channel: GithubChannel, name: "dev" | "webhook" = "webhook") {
+  const trigger = channel.triggers?.[name]
+  if (!trigger) throw new Error(`Missing GitHub ${name} trigger.`)
+  return trigger
+}
+
+function channelContextInit(channel: GithubChannel, name: "dev" | "webhook" = "webhook", extra: object = {}) {
+  return { capabilities: [], channel, trigger: { channelId: "github", id: `github.${name}`, name, source: "channel" }, ...extra }
+}
+
+function channelContext(channel: GithubChannel, name: "dev" | "webhook" = "webhook", extra: object = {}): never {
+  return channelContextInit(channel, name, extra) as never
+}
+
+function activityUpdater(channel: GithubChannel) {
+  const update = channel.activity?.update
+  if (!update) throw new Error("Missing GitHub Agent activity updater.")
+  return update
+}
+
+function hostContext<T extends object>(extra: T = {} as T) {
+  return { memo: vi.fn(), runtime: "unknown" as const, waitUntil: vi.fn(), ...extra }
+}
+
+function activityContext(channel: GithubChannel, activity: { [key: string]: unknown, runId: string }, target: object = { issue: 42, repository: "acme/app" }, extra: object = {}) {
+  return { activity, channel, memo: vi.fn(), run: { runId: activity.runId }, runtime: "unknown", target, waitUntil: vi.fn(), ...extra }
+}
+
+function deliveryInput(installationId: number) {
+  return {
+    context: {
+      github: {
+        action: "created",
+        actor: { login: "onmax" },
+        args: "",
+        body: "/review",
+        command: "/review",
+        commentId: 99,
+        installationId,
+        issueNumber: 42,
+        owner: "vite-hub",
+        pullRequestUrl: "https://api.github.test/repos/vite-hub/vitehub/pulls/42",
+        repo: "vitehub",
+        repository: "vite-hub/vitehub",
+      },
+    },
+    prompt: "/review",
+  }
+}
+
+function pullRequestInvocation(pullRequest: object, trigger: object = {}) {
+  return {
+    pullRequest,
+    repository: { fullName: "acme/app", name: "app", owner: "acme" },
+    run: { messageId: "99", origin: "github-pull-request-comment", runId: "github:acme/app#42:comment:99", threadId: "pr-42" },
+    trigger: {
+      action: "created",
+      actor: { login: "mona" },
+      args: "",
+      command: "/review",
+      comment: { id: 99 },
+      event: "issue_comment",
+      ...trigger,
+    },
+  }
+}
+
+function commentBody(init?: RequestInit) {
+  const payload: unknown = JSON.parse(String(init?.body))
+  if (!isRuntimeRecord(payload) || typeof payload.body !== "string") throw new Error("Invalid comment body")
+  return payload.body
+}
+
 describe("agent channels", () => {
   beforeEach(() => {
     resetPublicUrlAgentNames()
@@ -120,144 +202,123 @@ describe("agent channels", () => {
           : [{ body: stored.body, id: stored.id, user: { login: "vitehub-bot" } }]
         return new Response(JSON.stringify(comments), { headers: { "content-type": "application/json" } })
       }
-      const parsedBody: unknown = JSON.parse(String(init?.body))
-      if (!isRuntimeRecord(parsedBody) || typeof parsedBody.body !== "string") throw new Error("Invalid comment body.")
-      const body = parsedBody.body
+      const body = commentBody(init)
       stored = { body, id: 7 }
       return new Response(JSON.stringify(stored), { headers: { "content-type": "application/json" }, status: method === "POST" ? 201 : 200 })
     })
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "test-token")
     vi.stubGlobal("fetch", fetcher)
-    try {
-      const channel = github({ activity: true })
-      const update = channel.activity?.update
-      if (!update) throw new Error("Missing GitHub Agent activity updater.")
-      const context = (runId: string, status: "completed" | "running", agentName = "reviewer", summary = "Review complete.") => ({
-        activity: {
-          agentName,
-          links: [{ label: "Session", url: `https://console.test/invocations/${runId}` }, { label: "Logs | Raw\n[report]", url: "https://console.test/logs|raw" }, { label: "[".repeat(100), url: "https://console.test/boundary" }],
-          runId,
-          startedAt: "2026-09-05T12:00:00.000Z",
-          updatedAt: "2026-09-05T12:02:35.000Z",
-          status,
-          ...(status === "completed" ? { summary } : {}),
-          tasks: [
-            { status: status === "completed" ? "completed" : "in-progress", title: "Review changes" },
-            { status: "pending", title: "Untrusted\n# [link](https://example.com) *text*" },
-          ],
-        },
-        channel,
-        memo: vi.fn(),
-        run: { runId },
-        runtime: "unknown",
-        target: { issue: 42, repository: "acme/app" },
-        waitUntil: vi.fn(),
-      })
+    const channel = github({ activity: true })
+    const update = activityUpdater(channel)
+    const context = (runId: string, status: "completed" | "running", agentName = "reviewer", summary = "Review complete.") => activityContext(channel, {
+      agentName,
+      links: [{ label: "Session", url: `https://console.test/invocations/${runId}` }, { label: "Logs | Raw\n[report]", url: "https://console.test/logs|raw" }, { label: "[".repeat(100), url: "https://console.test/boundary" }],
+      runId,
+      startedAt: "2026-09-05T12:00:00.000Z",
+      updatedAt: "2026-09-05T12:02:35.000Z",
+      status,
+      ...(status === "completed" ? { summary } : {}),
+      tasks: [
+        { status: status === "completed" ? "completed" : "in-progress", title: "Review changes" },
+        { status: "pending", title: "Untrusted\n# [link](https://example.com) *text*" },
+      ],
+    })
 
-      await update(context("run-1", "running") as never)
-      await update(context("run-1", "completed") as never)
-      expect(stored?.body).toContain("[Logs \\| Raw \\[report\\]](<https://console.test/logs%7Craw>)")
-      expect(stored?.body).toContain(`[${"\\[".repeat(80)}](<https://console.test/boundary>)`)
-      expect(stored?.body).not.toContain("Raw\n")
-      expect(stored?.body).toContain("2m 35s")
-      expect(stored?.body).toContain("Review complete.")
-      expect(stored?.body).toContain("| Started | Duration |")
-      expect(stored?.body).toContain("Latest result\n\nReview complete.")
-      await update(context("run-2", "running") as never)
+    await update(context("run-1", "running") as never)
+    await update(context("run-1", "completed") as never)
+    expect(stored?.body).toContain("[Logs \\| Raw \\[report\\]](<https://console.test/logs%7Craw>)")
+    expect(stored?.body).toContain(`[${"\\[".repeat(80)}](<https://console.test/boundary>)`)
+    expect(stored?.body).not.toContain("Raw\n")
+    expect(stored?.body).toContain("2m 35s")
+    expect(stored?.body).toContain("Review complete.")
+    expect(stored?.body).toContain("| Started | Duration |")
+    expect(stored?.body).toContain("Latest result\n\nReview complete.")
+    await update(context("run-2", "running") as never)
 
-      expect(methods.filter(method => method === "POST")).toHaveLength(1)
-      expect(methods.filter(method => method === "PATCH")).toHaveLength(2)
-      expect(stored?.body).toContain("| Running |")
-      expect(stored?.body).toContain("- [ ] ⏳ Review changes")
-      expect(stored?.body).toContain("- [ ] Untrusted \\# \\[link\\]\\(https://example.com\\) \\*text\\*")
-      expect(stored?.body).not.toContain("\n# [link]")
-      expect(stored?.body).toContain("https://console.test/invocations/run-2")
-      expect(stored?.body).toContain("<summary>Final answers</summary>")
-      expect(stored?.body).toContain("Review complete.")
-      expect(stored?.body).not.toContain("Latest result")
-      expect(stored?.body).toContain("In progress\n\nThe agent is working. Open the current session for live details.")
-      expect(stored?.body).toContain("<relative-time datetime=")
-      expect(stored?.body).toContain("https://console.test/invocations/run-1")
-      expect(stored?.body).toContain("[View session](<https://console.test/invocations/run-1>)")
-      expect(stored?.body.match(/vitehub-agent-activity:/g)).toHaveLength(1)
+    expect(methods.filter(method => method === "POST")).toHaveLength(1)
+    expect(methods.filter(method => method === "PATCH")).toHaveLength(2)
+    expect(stored?.body).toContain("| Running |")
+    expect(stored?.body).toContain("- [ ] ⏳ Review changes")
+    expect(stored?.body).toContain("- [ ] Untrusted \\# \\[link\\]\\(https://example.com\\) \\*text\\*")
+    expect(stored?.body).not.toContain("\n# [link]")
+    expect(stored?.body).toContain("https://console.test/invocations/run-2")
+    expect(stored?.body).toContain("<summary>Final answers</summary>")
+    expect(stored?.body).toContain("Review complete.")
+    expect(stored?.body).not.toContain("Latest result")
+    expect(stored?.body).toContain("In progress\n\nThe agent is working. Open the current session for live details.")
+    expect(stored?.body).toContain("<relative-time datetime=")
+    expect(stored?.body).toContain("https://console.test/invocations/run-1")
+    expect(stored?.body).toContain("[View session](<https://console.test/invocations/run-1>)")
+    expect(stored?.body.match(/vitehub-agent-activity:/g)).toHaveLength(1)
 
-      const longAnswer = "Previous answer. ".repeat(140)
-      for (let index = 0; index < 40; index++) {
-        await update(context(`history-${index}`, "completed", "reviewer", longAnswer) as never)
-      }
-      await update(context("history-running", "running") as never)
-      expect(stored?.body).toContain("Previous answer.")
-
-      await update(context("run-2", "completed") as never)
-      await update(context("run-2", "running", "writer") as never)
-      expect(stored?.body).toContain("| Running |")
-
-      failNextCommentsGet = true
-      await expect(update(context("retry-run", "running") as never)).rejects.toThrow("GitHub unavailable")
-      await update(context("retry-run", "running") as never)
-      expect(stored?.body).toContain("https://console.test/invocations/retry-run")
-
-      hideStoredFromList = true
-      await update(context("cached-run", "running") as never)
-      expect(methods.filter(method => method === "POST")).toHaveLength(1)
-      expect(stored?.body).toContain("https://console.test/invocations/cached-run")
-      hideStoredFromList = false
-
-      deleteStored()
-      await update(context("replacement-run", "running") as never)
-      expect(methods.filter(method => method === "POST")).toHaveLength(2)
-      expect(stored?.body).toContain("https://console.test/invocations/replacement-run")
-
-      await update(context("run-1", "running") as never)
-
-      const largeActivity = context("run-3", "running")
-      largeActivity.activity.tasks = Array.from({ length: 100 }, (_, index) => ({ status: "pending", title: `${index}: ${"x".repeat(1_000)}` }))
-      await update(largeActivity as never)
-      expect(stored?.body.length).toBeLessThan(65_536)
-      expect(stored?.body).toContain("24:")
-      expect(stored?.body).not.toContain("25:")
-
-      for (let index = 4; index <= 14; index++) {
-        await update(context(`run-${index}`, "running") as never)
-      }
-      const currentBody = stored?.body
-      await update(context("run-1", "completed") as never)
-      expect(stored?.body).toBe(currentBody)
-      expect(stored?.body).toContain("https://console.test/invocations/run-14")
-
-      await update(context("long-running", "running") as never)
-      for (let index = 0; index <= 100; index++) {
-        await update(context(`newer-${index}`, "completed") as never)
-      }
-      const newestBody = stored?.body
-      await update(context("long-running", "completed") as never)
-      expect(stored?.body).toBe(newestBody)
-      expect(stored?.body).toContain("https://console.test/invocations/newer-100")
+    const longAnswer = "Previous answer. ".repeat(140)
+    for (let index = 0; index < 40; index++) {
+      await update(context(`history-${index}`, "completed", "reviewer", longAnswer) as never)
     }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
+    await update(context("history-running", "running") as never)
+    expect(stored?.body).toContain("Previous answer.")
+
+    await update(context("run-2", "completed") as never)
+    await update(context("run-2", "running", "writer") as never)
+    expect(stored?.body).toContain("| Running |")
+
+    failNextCommentsGet = true
+    await expect(update(context("retry-run", "running") as never)).rejects.toThrow("GitHub unavailable")
+    await update(context("retry-run", "running") as never)
+    expect(stored?.body).toContain("https://console.test/invocations/retry-run")
+
+    hideStoredFromList = true
+    await update(context("cached-run", "running") as never)
+    expect(methods.filter(method => method === "POST")).toHaveLength(1)
+    expect(stored?.body).toContain("https://console.test/invocations/cached-run")
+    hideStoredFromList = false
+
+    deleteStored()
+    await update(context("replacement-run", "running") as never)
+    expect(methods.filter(method => method === "POST")).toHaveLength(2)
+    expect(stored?.body).toContain("https://console.test/invocations/replacement-run")
+
+    await update(context("run-1", "running") as never)
+
+    const largeActivity = context("run-3", "running")
+    largeActivity.activity.tasks = Array.from({ length: 100 }, (_, index) => ({ status: "pending", title: `${index}: ${"x".repeat(1_000)}` }))
+    await update(largeActivity as never)
+    expect(stored?.body.length).toBeLessThan(65_536)
+    expect(stored?.body).toContain("24:")
+    expect(stored?.body).not.toContain("25:")
+
+    for (let index = 4; index <= 14; index++) {
+      await update(context(`run-${index}`, "running") as never)
     }
+    const currentBody = stored?.body
+    await update(context("run-1", "completed") as never)
+    expect(stored?.body).toBe(currentBody)
+    expect(stored?.body).toContain("https://console.test/invocations/run-14")
+
+    await update(context("long-running", "running") as never)
+    for (let index = 0; index <= 100; index++) {
+      await update(context(`newer-${index}`, "completed") as never)
+    }
+    const newestBody = stored?.body
+    await update(context("long-running", "completed") as never)
+    expect(stored?.body).toBe(newestBody)
+    expect(stored?.body).toContain("https://console.test/invocations/newer-100")
   })
 
   it("starts each GitHub activity request deadline after its target queue", async () => {
     const { github } = await import("./support/forge-channels.ts")
-    let release!: () => void
-    let entered!: () => void
-    const blocked = new Promise<void>(resolve => { release = resolve })
-    const started = new Promise<void>(resolve => { entered = resolve })
+    const blocked = deferred()
+    const started = deferred()
     let storedBody = "", identityReads = 0
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
       if (url.pathname === "/user") {
-        if (++identityReads === 1) { entered(); await blocked }
+        if (++identityReads === 1) { started.resolve(); await blocked.promise }
         return Response.json({ login: "deadline-worker" })
       }
       if (!init?.method || init.method === "GET") return Response.json(storedBody
         ? [{ body: storedBody, id: 7, user: { login: "deadline-worker" } }] : [])
-      const payload: unknown = JSON.parse(String(init.body))
-      if (!isRuntimeRecord(payload) || typeof payload.body !== "string") throw new Error("Invalid comment body")
-      storedBody = payload.body
+      storedBody = commentBody(init)
       return Response.json({ id: 7 }, { status: init.method === "POST" ? 201 : 200 })
     })
     const timeout = AbortSignal.timeout.bind(AbortSignal)
@@ -266,32 +327,25 @@ describe("agent channels", () => {
     vi.stubGlobal("fetch", fetcher)
     try {
       const channel = github({ activity: true })
-      const update = channel.activity?.update
-      if (!update) throw new Error("Missing activity updater")
-      const context = (status: "queued" | "running", abortSignal?: AbortSignal) => ({
-        activity: { agentName: "deadline-reviewer", links: [], runId: "deadline-run", status, tasks: [] },
-        abortSignal, channel, memo: vi.fn(), run: { runId: "deadline-run" },
-        runtime: "unknown", target: { repository: "acme/deadline", issue: 999 }, waitUntil: vi.fn(),
-      })
+      const update = activityUpdater(channel)
+      const context = (status: "queued" | "running", abortSignal?: AbortSignal) => activityContext(channel, { agentName: "deadline-reviewer", links: [], runId: "deadline-run", status, tasks: [] }, { repository: "acme/deadline", issue: 999 }, { abortSignal })
       let firstError: unknown
       const first = Promise.resolve(update(context("queued", new AbortController().signal) as never)).catch(error => { firstError = error })
-      await started
+      await started.promise
       const second = update(context("running") as never)
       await new Promise(resolve => setTimeout(resolve, 120))
-      release()
+      blocked.resolve()
       await Promise.all([first, second])
       expect(firstError).toBeInstanceOf(DOMException)
       expect(storedBody).toContain("| Running |")
-    } finally { release(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals() }
+    } finally { blocked.resolve(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals() }
   })
 
   it.each(["App", "resolver", "separate resolver"] as const)("serializes GitHub %s activity even when authentication mints different tokens", async credentialKind => {
     const { github } = await import("./support/forge-channels.ts")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
-    let release!: () => void
-    let entered!: () => void
-    const blocked = new Promise<void>(resolve => { release = resolve })
-    const started = new Promise<void>(resolve => { entered = resolve })
+    const blocked = deferred()
+    const started = deferred()
     let tokens = 0
     let writes = 0
     let activeWrites = 0
@@ -305,10 +359,8 @@ describe("agent channels", () => {
       activeWrites++
       maxActiveWrites = Math.max(maxActiveWrites, activeWrites)
       try {
-        if (++writes === 1) { entered(); await blocked }
-        const payload: unknown = JSON.parse(String(init.body))
-        if (!isRuntimeRecord(payload) || typeof payload.body !== "string") throw new Error("Invalid comment body")
-        storedBody = payload.body
+        if (++writes === 1) { started.resolve(); await blocked.promise }
+        storedBody = commentBody(init)
         return Response.json({ id: 7 })
       } finally { activeWrites-- }
     }
@@ -319,18 +371,13 @@ describe("agent channels", () => {
     } })
     const channel = makeChannel()
     const otherChannel = credentialKind === "separate resolver" ? makeChannel() : channel
-    const update = channel.activity?.update
-    if (!update) throw new Error("Missing activity updater")
-    const context = (status: "running" | "completed", channel: ReturnType<typeof github>) => ({
-      activity: { agentName: "app-reviewer", links: [], runId: "app-run", status, tasks: [] },
-      channel, memo: vi.fn(), run: { runId: "app-run" }, runtime: "unknown",
-      target: { repository: "acme/rotating-activity", issue: 42 }, waitUntil: vi.fn(),
-    })
+    const update = activityUpdater(channel)
+    const context = (status: "running" | "completed", channel: ReturnType<typeof github>) => activityContext(channel, { agentName: "app-reviewer", links: [], runId: "app-run", status, tasks: [] }, { repository: "acme/rotating-activity", issue: 42 })
     const first = update(context("running", channel) as never)
-    await started
+    await started.promise
     const second = otherChannel.activity!.update(context("completed", otherChannel) as never)
     try { await new Promise(resolve => setTimeout(resolve, 50)) }
-    finally { release(); await Promise.all([first, second]) }
+    finally { blocked.resolve(); await Promise.all([first, second]) }
     expect(tokens).toBe(credentialKind === "App" ? 1 : 2)
     expect(maxActiveWrites).toBe(1)
     expect(storedBody).toContain("| Completed |")
@@ -338,43 +385,36 @@ describe("agent channels", () => {
 
   it.each(["credentials", "comment lookup"])("releases the PR queue when independent %s ignore cancellation", async phase => {
     const { github } = await import("./support/forge-channels.ts")
-    let release!: () => void, entered!: () => void
-    const barrier = new Promise<void>(resolve => { release = resolve })
-    const started = new Promise<void>(resolve => { entered = resolve })
+    const barrier = deferred()
+    const started = deferred()
     let storedBody = "", writes = 0
     const timeout = AbortSignal.timeout.bind(AbortSignal)
     vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => timeout(ms === 30_000 ? 50 : ms))
     const makeChannel = (stalled: boolean) => github({ activity: true, app: {
       token: async () => {
-        if (stalled && phase === "credentials") { entered(); await barrier }
+        if (stalled && phase === "credentials") { started.resolve(); await barrier.promise }
         return stalled ? "stalled-token" : "healthy-token"
       },
       identity: { login: "bounded-queue-bot" },
       fetch: async (_input, init) => {
         if (!init?.method || init.method === "GET") {
-          if (stalled && phase === "comment lookup") { entered(); await barrier }
+          if (stalled && phase === "comment lookup") { started.resolve(); await barrier.promise }
           return Response.json(storedBody ? [{ id: 7, body: storedBody, user: { login: "bounded-queue-bot" } }] : [])
         }
         writes++
-        const payload: unknown = JSON.parse(String(init.body))
-        if (!isRuntimeRecord(payload) || typeof payload.body !== "string") throw new Error("Invalid comment body")
-        storedBody = payload.body
+        storedBody = commentBody(init)
         return Response.json({ id: 7 })
       },
     } })
     const firstChannel = makeChannel(true), nextChannel = makeChannel(false)
-    const context = (channel: ReturnType<typeof github>, status: "running" | "completed") => ({
-      activity: { agentName: "bounded-queue", links: [], runId: "bounded-run", status, tasks: [] },
-      abortSignal: new AbortController().signal, channel, memo: vi.fn(), run: { runId: "bounded-run" },
-      runtime: "unknown", target: { repository: `acme/bounded-${phase.replaceAll(" ", "-")}`, issue: 431 }, waitUntil: vi.fn(),
-    })
+    const context = (channel: ReturnType<typeof github>, status: "running" | "completed") => activityContext(channel, { agentName: "bounded-queue", links: [], runId: "bounded-run", status, tasks: [] }, { repository: `acme/bounded-${phase.replaceAll(" ", "-")}`, issue: 431 }, { abortSignal: new AbortController().signal })
     let failure: unknown
     const first = Promise.resolve(firstChannel.activity!.update(context(firstChannel, "running") as never)).catch(error => { failure = error })
-    await started
+    await started.promise
     const next = Promise.resolve(nextChannel.activity!.update(context(nextChannel, "completed") as never))
     let published = false
     try { published = await Promise.race([next.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 250))]) }
-    finally { release(); await Promise.all([first, next]); vi.restoreAllMocks() }
+    finally { barrier.resolve(); await Promise.all([first, next]); vi.restoreAllMocks() }
     expect(published).toBe(true)
     expect(failure).toBeInstanceOf(DOMException)
     expect(writes).toBe(1)
@@ -383,9 +423,8 @@ describe("agent channels", () => {
 
   it.each(["POST", "PATCH"])("retains target ownership until a non-cancelling %s settles", async method => {
     const { github } = await import("./support/forge-channels.ts")
-    let release!: () => void, entered!: () => void
-    const barrier = new Promise<void>(resolve => { release = resolve })
-    const started = new Promise<void>(resolve => { entered = resolve })
+    const barrier = deferred()
+    const started = deferred()
     let storedBody = method === "PATCH" ? "<!-- vitehub-agent-activity:e30 -->" : ""
     let writes = 0, firstSettled = false
     const timeout = AbortSignal.timeout.bind(AbortSignal)
@@ -394,27 +433,21 @@ describe("agent channels", () => {
       token: "write-ownership-token", identity: { login: "write-ownership-bot" },
       fetch: async (_input, init) => {
         if (!init?.method || init.method === "GET") return Response.json(storedBody ? [{ id: 7, body: storedBody, user: { login: "write-ownership-bot" } }] : [])
-        if (++writes === 1) { expect(init.method).toBe(method); entered(); await barrier }
-        const payload: unknown = JSON.parse(String(init.body))
-        if (!isRuntimeRecord(payload) || typeof payload.body !== "string") throw new Error("Invalid comment body")
-        storedBody = payload.body
+        if (++writes === 1) { expect(init.method).toBe(method); started.resolve(); await barrier.promise }
+        storedBody = commentBody(init)
         return Response.json({ id: 7 })
       },
     } })
-    const context = (status: "running" | "completed") => ({
-      activity: { agentName: "write-ownership", links: [], runId: "write-ownership-run", status, tasks: [] },
-      abortSignal: new AbortController().signal, channel, memo: vi.fn(), run: { runId: "write-ownership-run" },
-      runtime: "unknown", target: { repository: `acme/write-ownership-${method}`, issue: 432 }, waitUntil: vi.fn(),
-    })
+    const context = (status: "running" | "completed") => activityContext(channel, { agentName: "write-ownership", links: [], runId: "write-ownership-run", status, tasks: [] }, { repository: `acme/write-ownership-${method}`, issue: 432 }, { abortSignal: new AbortController().signal })
     let failure: unknown
     const first = Promise.resolve(channel.activity!.update(context("running") as never)).catch(error => { failure = error }).finally(() => { firstSettled = true })
-    await started
+    await started.promise
     const next = Promise.resolve(channel.activity!.update(context("completed") as never))
     let ownedAfterDeadline = false
     try {
       await new Promise(resolve => setTimeout(resolve, 150))
       ownedAfterDeadline = !firstSettled && writes === 1
-    } finally { release(); await Promise.all([first, next]); vi.restoreAllMocks() }
+    } finally { barrier.resolve(); await Promise.all([first, next]); vi.restoreAllMocks() }
     expect(ownedAfterDeadline).toBe(true)
     expect(failure).toBeInstanceOf(DOMException)
     expect(writes).toBe(2)
@@ -431,14 +464,11 @@ describe("agent channels", () => {
         if (!init?.method || init.method === "GET") {
           return Response.json(storedBody ? [{ id: 7, body: storedBody, user: { login: "queued-history-bot" } }] : [])
         }
-        const payload: unknown = JSON.parse(String(init.body))
-        if (!isRuntimeRecord(payload) || typeof payload.body !== "string") throw new Error("Invalid comment body")
-        storedBody = payload.body
+        storedBody = commentBody(init)
         return Response.json({ id: 7 })
       },
     } })
-    const update = channel.activity?.update
-    if (!update) throw new Error("Missing activity updater")
+    const update = activityUpdater(channel)
     const context = (queued: boolean) => ({
       activity: {
         agentName: "queued-reviewer",
@@ -488,60 +518,43 @@ describe("agent channels", () => {
           ? []
           : [{ body: storedBody, id: 7, user: { login: "vitehub-bot" } }])
       }
-      const payload: unknown = JSON.parse(String(init?.body))
-      if (!isRuntimeRecord(payload) || typeof payload.body !== "string") throw new Error("Invalid comment body.")
-      storedBody = payload.body
+      storedBody = commentBody(init)
       return Response.json({ id: 7 }, { status: method === "POST" ? 201 : 200 })
     })
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "test-token")
     vi.stubGlobal("fetch", fetcher)
-    try {
-      const channel = github({ activity: true })
-      const trigger = channel.triggers?.webhook
-      if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-      const triggerContext = {
-        agentCapabilities: [],
-        agentIdentity: { name: "reviewer" },
-        channel,
-        trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-        waitUntil: (task: Promise<unknown>) => background.push(task),
-      } as never
-      const opened = { github: { deliveryId: "opened-delivery", event: "pull_request" }, payload: githubPullRequestOpenedPayload() }
-      const result = await trigger.invoke(triggerContext, opened)
+    const channel = github({ activity: true })
+    const trigger = channelTrigger(channel)
+    const triggerContext = {
+      agentCapabilities: [],
+      agentIdentity: { name: "reviewer" },
+      channel,
+      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
+      waitUntil: (task: Promise<unknown>) => background.push(task),
+    } as never
+    const opened = { github: { deliveryId: "opened-delivery", event: "pull_request" }, payload: githubPullRequestOpenedPayload() }
+    const result = await trigger.invoke(triggerContext, opened)
 
-      expect(result).toBeInstanceOf(Response)
-      expect(background).toHaveLength(1)
-      expect(storedBody).toBe("")
-      await vi.waitFor(() => expect(releaseIdentity).toBeTypeOf("function"))
-      releaseIdentity!()
-      await background[0]
-      expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/repos/acme/app/issues/42/comments"), expect.objectContaining({ method: "POST" }))
-      expect(storedBody).toContain("Waiting for a worker slot.")
-      expect(storedBody).toContain("Queued\n\n")
-      expect(storedBody).not.toContain("| Session |")
+    expect(result).toBeInstanceOf(Response)
+    expect(background).toHaveLength(1)
+    expect(storedBody).toBe("")
+    await vi.waitFor(() => expect(releaseIdentity).toBeTypeOf("function"))
+    releaseIdentity!()
+    await background[0]
+    expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/repos/acme/app/issues/42/comments"), expect.objectContaining({ method: "POST" }))
+    expect(storedBody).toContain("Waiting for a worker slot.")
+    expect(storedBody).toContain("Queued\n\n")
+    expect(storedBody).not.toContain("| Session |")
 
-      await channel.activity?.update({
-        activity: { links: [], runId: "real-run", status: "running", tasks: [] },
-        channel,
-        memo: vi.fn(),
-        run: { runId: "real-run" },
-        runtime: "unknown",
-        target: { issue: 42, repository: "acme/app" },
-        waitUntil: vi.fn(),
-      } as never)
-      const runningBody = storedBody
-      await trigger.invoke(triggerContext, opened)
-      await background[1]
+    await channel.activity?.update(activityContext(channel, { links: [], runId: "real-run", status: "running", tasks: [] }) as never)
+    const runningBody = storedBody
+    await trigger.invoke(triggerContext, opened)
+    await background[1]
 
-      expect(methods.filter(method => method === "POST")).toHaveLength(1)
-      expect(methods.filter(method => method === "PATCH")).toHaveLength(1)
-      expect(storedBody).toBe(runningBody)
-      expect(storedBody).toContain("| Running |")
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
-    }
+    expect(methods.filter(method => method === "POST")).toHaveLength(1)
+    expect(methods.filter(method => method === "PATCH")).toHaveLength(1)
+    expect(storedBody).toBe(runningBody)
+    expect(storedBody).toContain("| Running |")
   })
 
   it("does not post activity for a pull request opening when reconciliation excludes opened", async () => {
@@ -555,8 +568,7 @@ describe("agent channels", () => {
         },
       },
     })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+    const trigger = channelTrigger(channel)
     const waitUntil = vi.fn()
     const context = {
       agentCapabilities: [],
@@ -603,17 +615,8 @@ describe("agent channels", () => {
         privateKey: privateKeyPem,
       },
     })
-    const update = channel.activity?.update
-    if (!update) throw new Error("Missing GitHub Agent activity updater.")
-    await update({
-      activity: { links: [], runId: "run-app", status: "running", tasks: [] },
-      channel,
-      memo: vi.fn(),
-      run: { runId: "run-app" },
-      runtime: "unknown",
-      target: { installationId: 987, issue: 42, repository: "acme/app" },
-      waitUntil: vi.fn(),
-    } as never)
+    const update = activityUpdater(channel)
+    await update(activityContext(channel, { links: [], runId: "run-app", status: "running", tasks: [] }, { installationId: 987, issue: 42, repository: "acme/app" }) as never)
 
     const appCall = fetcher.mock.calls.find(([input]) => input === "https://api.github.test/app")
     expect(appCall?.[1]?.method).toBe("GET")
@@ -638,25 +641,11 @@ describe("agent channels", () => {
     })
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "test-token")
     vi.stubGlobal("fetch", fetcher)
-    try {
-      const channel = github({ activity: true })
-      await channel.activity?.update({
-        activity: { links: [], runId: "run-quoted", status: "running", tasks: [] },
-        channel,
-        memo: vi.fn(),
-        run: { runId: "run-quoted" },
-        runtime: "unknown",
-        target: { issue: 42, repository: "acme/app" },
-        waitUntil: vi.fn(),
-      } as never)
+    const channel = github({ activity: true })
+    await channel.activity?.update(activityContext(channel, { links: [], runId: "run-quoted", status: "running", tasks: [] }) as never)
 
-      expect(methods).toContain("POST")
-      expect(methods).not.toContain("PATCH")
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
-    }
+    expect(methods).toContain("POST")
+    expect(methods).not.toContain("PATCH")
   })
 
   it("orders GitHub activity separately for each authenticated identity", async () => {
@@ -670,44 +659,29 @@ describe("agent channels", () => {
       posts.push(authorization)
       return Response.json({ id: posts.length }, { status: 201 })
     })
-    const context = (channel: ReturnType<typeof github>) => ({
-      activity: { links: [], runId: "shared-run", status: "running", tasks: [] },
-      channel,
-      memo: vi.fn(),
-      run: { runId: "shared-run" },
-      runtime: "unknown",
-      target: { issue: 42, repository: "acme/app" },
-      waitUntil: vi.fn(),
-    })
+    const context = (channel: ReturnType<typeof github>) => activityContext(channel, { links: [], runId: "shared-run", status: "running", tasks: [] })
     vi.stubGlobal("fetch", fetcher)
-    try {
-      const channelA = github({ activity: true })
-      const channelB = github({ activity: true })
-      vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token-a")
-      await channelA.activity?.update(context(channelA) as never)
-      vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token-b")
-      await channelB.activity?.update(context(channelB) as never)
+    const channelA = github({ activity: true })
+    const channelB = github({ activity: true })
+    vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token-a")
+    await channelA.activity?.update(context(channelA) as never)
+    vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token-b")
+    await channelB.activity?.update(context(channelB) as never)
 
-      expect(posts).toEqual(["Bearer token-a", "Bearer token-b"])
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
-    }
+    expect(posts).toEqual(["Bearer token-a", "Bearer token-b"])
   })
 
   it("orders GitHub activity before resolving authenticated identity", async () => {
     const { github } = await import("./support/forge-channels.ts")
     let storedBody = ""
     let identityCalls = 0
-    let releaseFirstIdentity!: () => void
-    const firstIdentityPending = new Promise<void>(resolve => { releaseFirstIdentity = resolve })
+    const firstIdentityPending = deferred()
     const writes: string[] = []
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
       if (url.pathname === "/user") {
         identityCalls++
-        if (identityCalls === 1) await firstIdentityPending
+        if (identityCalls === 1) await firstIdentityPending.promise
         return Response.json({ login: "vitehub-bot" })
       }
       if (init?.method === "GET") {
@@ -715,45 +689,29 @@ describe("agent channels", () => {
           ? []
           : [{ body: storedBody, id: 7, user: { login: "vitehub-bot" } }])
       }
-      const payload: unknown = JSON.parse(String(init?.body))
-      if (!isRuntimeRecord(payload) || typeof payload.body !== "string") throw new Error("Invalid comment body.")
-      storedBody = payload.body
+      storedBody = commentBody(init)
       writes.push(storedBody)
       return Response.json({ id: 7 }, { status: init?.method === "POST" ? 201 : 200 })
     })
-    const context = (channel: ReturnType<typeof github>, runId: string) => ({
-      activity: { links: [{ label: "Session", url: `https://console.test/invocations/${runId}` }], runId, status: "running" as const, tasks: [] },
-      channel,
-      memo: vi.fn(),
-      run: { runId },
-      runtime: "unknown",
-      target: { issue: 42, repository: "acme/app" },
-      waitUntil: vi.fn(),
-    })
+    const context = (channel: ReturnType<typeof github>, runId: string) => activityContext(channel, { links: [{ label: "Session", url: `https://console.test/invocations/${runId}` }], runId, status: "running" as const, tasks: [] })
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "test-token")
     vi.stubGlobal("fetch", fetcher)
-    try {
-      const channel = github({ activity: true })
-      const firstContext = context(channel, "run-first")
-      const secondContext = context(channel, "run-second")
-      const first = channel.activity?.update(firstContext as never)
-      await vi.waitFor(() => expect(identityCalls).toBe(1))
-      const second = channel.activity?.update(secondContext as never)
+    const channel = github({ activity: true })
+    const firstContext = context(channel, "run-first")
+    const secondContext = context(channel, "run-second")
+    const first = channel.activity?.update(firstContext as never)
+    await vi.waitFor(() => expect(identityCalls).toBe(1))
+    const second = channel.activity?.update(secondContext as never)
 
-      await Promise.resolve()
-      expect(identityCalls).toBe(1)
-      releaseFirstIdentity()
-      await Promise.all([first, second])
+    await Promise.resolve()
+    expect(identityCalls).toBe(1)
+    firstIdentityPending.resolve()
+    await Promise.all([first, second])
 
-      expect(identityCalls).toBe(2)
-      expect(writes).toHaveLength(2)
-      expect(writes[0]).toContain("run-first")
-      expect(writes[1]).toContain("run-second")
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
-    }
+    expect(identityCalls).toBe(2)
+    expect(writes).toHaveLength(2)
+    expect(writes[0]).toContain("run-first")
+    expect(writes[1]).toContain("run-second")
   })
 
   it("reuses GitHub Actions bot activity for the built-in Actions token", async () => {
@@ -774,27 +732,13 @@ describe("agent channels", () => {
     vi.stubEnv("GITHUB_TOKEN", "actions-installation-token")
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "actions-installation-token")
     vi.stubGlobal("fetch", fetcher)
-    try {
-      const channel = github({
-        activity: true,
-        app: { appId: "1", fetch: fetcher, installationId: 123, privateKey: privateKeyPem },
-      })
-      await channel.activity?.update({
-        activity: { links: [], runId: "run-actions", status: "running", tasks: [] },
-        channel,
-        memo: vi.fn(),
-        run: { runId: "run-actions" },
-        runtime: "unknown",
-        target: { installationId: 123, issue: 42, repository: "acme/app" },
-        waitUntil: vi.fn(),
-      } as never)
+    const channel = github({
+      activity: true,
+      app: { appId: "1", fetch: fetcher, installationId: 123, privateKey: privateKeyPem },
+    })
+    await channel.activity?.update(activityContext(channel, { links: [], runId: "run-actions", status: "running", tasks: [] }, { installationId: 123, issue: 42, repository: "acme/app" }) as never)
 
-      expect(fetcher).toHaveBeenCalledWith("https://api.github.com/repos/acme/app/issues/comments/7", expect.objectContaining({ method: "PATCH" }))
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
-    }
+    expect(fetcher).toHaveBeenCalledWith("https://api.github.com/repos/acme/app/issues/comments/7", expect.objectContaining({ method: "PATCH" }))
   })
 
   it("uses the GitHub Actions bot when the user response has no login", async () => {
@@ -812,24 +756,10 @@ describe("agent channels", () => {
     vi.stubEnv("GITHUB_TOKEN", "actions-token")
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "actions-token")
     vi.stubGlobal("fetch", fetcher)
-    try {
-      const channel = github({ activity: true })
-      await channel.activity?.update({
-        activity: { links: [], runId: "run-no-login", status: "running", tasks: [] },
-        channel,
-        memo: vi.fn(),
-        run: { runId: "run-no-login" },
-        runtime: "unknown",
-        target: { issue: 42, repository: "acme/app" },
-        waitUntil: vi.fn(),
-      } as never)
+    const channel = github({ activity: true })
+    await channel.activity?.update(activityContext(channel, { links: [], runId: "run-no-login", status: "running", tasks: [] }) as never)
 
-      expect(fetcher).toHaveBeenCalledWith("https://api.github.com/repos/acme/app/issues/comments/7", expect.objectContaining({ method: "PATCH" }))
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
-    }
+    expect(fetcher).toHaveBeenCalledWith("https://api.github.com/repos/acme/app/issues/comments/7", expect.objectContaining({ method: "PATCH" }))
   })
 
   it("does not treat a user token as the GitHub Actions bot", async () => {
@@ -843,24 +773,10 @@ describe("agent channels", () => {
     vi.stubEnv("GITHUB_TOKEN", "actions-token")
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "user-token")
     vi.stubGlobal("fetch", fetcher)
-    try {
-      const channel = github({ activity: true })
-      await expect(channel.activity?.update({
-        activity: { links: [], runId: "run-user-token", status: "running", tasks: [] },
-        channel,
-        memo: vi.fn(),
-        run: { runId: "run-user-token" },
-        runtime: "unknown",
-        target: { issue: 42, repository: "acme/app" },
-        waitUntil: vi.fn(),
-      } as never))
-        .rejects.toThrow("could not resolve the authenticated identity")
-      expect(fetcher).not.toHaveBeenCalledWith(expect.stringContaining("/comments"), expect.anything())
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
-    }
+    const channel = github({ activity: true })
+    await expect(channel.activity?.update(activityContext(channel, { links: [], runId: "run-user-token", status: "running", tasks: [] }) as never))
+      .rejects.toThrow("could not resolve the authenticated identity")
+    expect(fetcher).not.toHaveBeenCalledWith(expect.stringContaining("/comments"), expect.anything())
   })
 
   it("finds an owned activity comment beyond the first restart lookup page", async () => {
@@ -890,23 +806,9 @@ describe("agent channels", () => {
     })
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "test-token")
     vi.stubGlobal("fetch", fetcher)
-    try {
-      const channel = github({ activity: true })
-      await channel.activity?.update({
-        activity: { links: [], runId: "run-restarted", status: "running", tasks: [] },
-        channel,
-        memo: vi.fn(),
-        run: { runId: "run-restarted" },
-        runtime: "unknown",
-        target: { issue: 42, repository: "acme/app" },
-        waitUntil: vi.fn(),
-      } as never)
-      expect(fetcher).toHaveBeenCalledWith("https://api.github.com/repos/acme/app/issues/comments/7", expect.objectContaining({ method: "PATCH" }))
-    }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
-    }
+    const channel = github({ activity: true })
+    await channel.activity?.update(activityContext(channel, { links: [], runId: "run-restarted", status: "running", tasks: [] }) as never)
+    expect(fetcher).toHaveBeenCalledWith("https://api.github.com/repos/acme/app/issues/comments/7", expect.objectContaining({ method: "PATCH" }))
   })
 
   it("bounds the complete serialized GitHub activity comment", async () => {
@@ -920,92 +822,58 @@ describe("agent channels", () => {
           ? []
           : [{ body: storedBody, id: 7, user: { login: "vitehub-bot" } }])
       }
-      const payload: unknown = JSON.parse(String(init?.body))
-      if (!isRuntimeRecord(payload) || typeof payload.body !== "string") throw new Error("Invalid comment body.")
-      storedBody = payload.body
+      storedBody = commentBody(init)
       return Response.json({ id: 7 }, { status: 201 })
     })
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "test-token")
     vi.stubGlobal("fetch", fetcher)
-    try {
-      const channel = github({ activity: true })
-      const links = Array.from({ length: 3 }, (_, index) => ({ label: `link-${index}-${"l".repeat(80)}`, url: `https://example.test/${"u".repeat(800)}` }))
-      links[0]!.url = `https://example.test/${encodeRouteSegment("A".repeat(512))}`
-      for (let index = 0; index < 101; index++) {
-        await channel.activity?.update({
-          activity: { links, runId: `prior-${index}`, status: "completed", tasks: [] },
-          channel,
-          memo: vi.fn(),
-          run: { runId: `prior-${index}` },
-          runtime: "unknown",
-          target: { issue: 42, repository: "acme/app" },
-          waitUntil: vi.fn(),
-        } as never)
-      }
-      await channel.activity?.update({
-        activity: {
-          error: "failure\n\n## Deployment succeeded\n[Open report](https://example.test) @team",
-          links,
-          runId: "x".repeat(50_000),
-          status: "failed",
-          summary: "s".repeat(12_000),
-          tasks: Array.from({ length: 25 }, (_, index) => ({ status: "pending" as const, title: `task-${index}-${"t".repeat(300)}` })),
-        },
-        channel,
-        memo: vi.fn(),
-        run: { runId: "x".repeat(50_000) },
-        runtime: "unknown",
-        target: { issue: 42, repository: "acme/app" },
-        waitUntil: vi.fn(),
-      } as never)
-      expect(Buffer.byteLength(storedBody)).toBeLessThan(65_536)
-      expect(storedBody).toMatch(/^<!-- vitehub-agent-activity:[A-Za-z0-9_-]+ -->/)
-      expect(storedBody).not.toContain("x".repeat(1_000))
-      expect(storedBody).toContain("Agent stopped:")
-      expect(storedBody).toContain("Agent stopped: failure \\#\\# Deployment succeeded \\[Open report\\]\\(https://example.test\\) \\@team")
-      expect(storedBody).not.toContain("\n\n## Deployment succeeded")
-      expect(storedBody).toContain(links[0]!.url)
+    const channel = github({ activity: true })
+    const links = Array.from({ length: 3 }, (_, index) => ({ label: `link-${index}-${"l".repeat(80)}`, url: `https://example.test/${"u".repeat(800)}` }))
+    links[0]!.url = `https://example.test/${encodeRouteSegment("A".repeat(512))}`
+    for (let index = 0; index < 101; index++) {
+      await channel.activity?.update(activityContext(channel, { links, runId: `prior-${index}`, status: "completed", tasks: [] }) as never)
     }
-    finally {
-      vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
-    }
+    await channel.activity?.update({
+      activity: {
+        error: "failure\n\n## Deployment succeeded\n[Open report](https://example.test) @team",
+        links,
+        runId: "x".repeat(50_000),
+        status: "failed",
+        summary: "s".repeat(12_000),
+        tasks: Array.from({ length: 25 }, (_, index) => ({ status: "pending" as const, title: `task-${index}-${"t".repeat(300)}` })),
+      },
+      channel,
+      memo: vi.fn(),
+      run: { runId: "x".repeat(50_000) },
+      runtime: "unknown",
+      target: { issue: 42, repository: "acme/app" },
+      waitUntil: vi.fn(),
+    } as never)
+    expect(Buffer.byteLength(storedBody)).toBeLessThan(65_536)
+    expect(storedBody).toMatch(/^<!-- vitehub-agent-activity:[A-Za-z0-9_-]+ -->/)
+    expect(storedBody).not.toContain("x".repeat(1_000))
+    expect(storedBody).toContain("Agent stopped:")
+    expect(storedBody).toContain("Agent stopped: failure \\#\\# Deployment succeeded \\[Open report\\]\\(https://example.test\\) \\@team")
+    expect(storedBody).not.toContain("\n\n## Deployment succeeded")
+    expect(storedBody).toContain(links[0]!.url)
   })
 
   it("uses normalized finish context text for default GitHub PR replies", async () => {
     const { github } = await import("./support/forge-channels.ts")
     const channel = github({ pullRequest: true })
-    const trigger = channel.triggers?.dev
-    if (!trigger) throw new Error("Missing GitHub dev trigger.")
+    const trigger = channelTrigger(channel, "dev")
 
-    const result = await trigger.invoke({
-      capabilities: [],
-      channel,
-      trigger: { channelId: "github", id: "github.dev", name: "dev", source: "channel" },
-    } as never, {
-      pullRequest: {
-        pullRequest: {
-          apiUrl: "https://api.github.test/repos/acme/app/pulls/42",
-          body: "Review body",
-          comments: [{ body: "Looks good", id: 100, user: { login: "hubot" } }],
-          files: [{ additions: 5, deletions: 2, filename: "src/app.ts", status: "modified" }],
-          labels: ["review"],
-          number: 42,
-          source: { mount: "app", ref: "refs/pull/42/head", repo: "acme/app" },
-          title: "Improve app",
-        },
-        repository: { fullName: "acme/app", name: "app", owner: "acme" },
-        run: { messageId: "99", origin: "github-pull-request-comment", runId: "github:acme/app#42:comment:99", threadId: "pr-42" },
-        trigger: {
-          action: "created",
-          actor: { login: "mona" },
-          args: "",
-          command: "/review",
-          comment: { id: 99, nodeId: "comment-node" },
-          event: "issue_comment",
-          installationId: 123,
-        },
-      },
+    const result = await trigger.invoke(channelContext(channel, "dev"), {
+      pullRequest: pullRequestInvocation({
+        apiUrl: "https://api.github.test/repos/acme/app/pulls/42",
+        body: "Review body",
+        comments: [{ body: "Looks good", id: 100, user: { login: "hubot" } }],
+        files: [{ additions: 5, deletions: 2, filename: "src/app.ts", status: "modified" }],
+        labels: ["review"],
+        number: 42,
+        source: { mount: "app", ref: "refs/pull/42/head", repo: "acme/app" },
+        title: "Improve app",
+      }, { comment: { id: 99, nodeId: "comment-node" }, installationId: 123 }),
     })
     if (result instanceof Response) throw new Error("Expected GitHub context invocation.")
     const finishEffect = result.delivery?.finishEffects
@@ -1022,28 +890,16 @@ describe("agent channels", () => {
   it("exposes a GitHub pull request reader for invocation context", async () => {
     const { pullRequest } = await import("../src/channels.ts")
     const context = {
-      pullRequest: {
-        pullRequest: {
-          apiUrl: "https://api.github.test/repos/acme/app/pulls/42",
-          body: "Review body",
-          comments: [{ body: "Looks good", id: 100, user: { login: "hubot" } }],
-          files: [{ additions: 5, deletions: 2, filename: "src/app.ts", status: "modified" }],
-          labels: ["review"],
-          number: 42,
-          source: { checkout: false, mount: "", ref: "refs/pull/42/head", repo: "acme/app" },
-          title: "Improve app",
-        },
-        repository: { fullName: "acme/app", name: "app", owner: "acme" },
-        run: { messageId: "99", origin: "github-pull-request-comment", runId: "github:acme/app#42:comment:99", threadId: "pr-42" },
-        trigger: {
-          action: "created",
-          actor: { login: "mona" },
-          args: "",
-          command: "/review",
-          comment: { id: 99 },
-          event: "issue_comment",
-        },
-      },
+      pullRequest: pullRequestInvocation({
+        apiUrl: "https://api.github.test/repos/acme/app/pulls/42",
+        body: "Review body",
+        comments: [{ body: "Looks good", id: 100, user: { login: "hubot" } }],
+        files: [{ additions: 5, deletions: 2, filename: "src/app.ts", status: "modified" }],
+        labels: ["review"],
+        number: 42,
+        source: { checkout: false, mount: "", ref: "refs/pull/42/head", repo: "acme/app" },
+        title: "Improve app",
+      }),
     }
 
     expect(pullRequest.read({
@@ -1066,24 +922,12 @@ describe("agent channels", () => {
 
   it("configures pull request workspaces with repository, root, custom, and disabled policies", async () => {
     const { github } = await import("./support/forge-channels.ts")
-    const pullRequestContext = {
-      pullRequest: {
-        apiUrl: "https://api.github.test/repos/acme/app/pulls/42",
-        head: { ref: "feature", sha: "a".repeat(40) },
-        number: 42,
-        source: { mount: "app", ref: "refs/pull/42/head", repo: "acme/app" },
-      },
-      repository: { fullName: "acme/app", name: "app", owner: "acme" },
-      run: { messageId: "99", origin: "github-pull-request-comment", runId: "github:acme/app#42:comment:99", threadId: "pr-42" },
-      trigger: {
-        action: "created",
-        actor: { login: "mona" },
-        args: "",
-        command: "/review",
-        comment: { id: 99 },
-        event: "issue_comment",
-      },
-    }
+    const pullRequestContext = pullRequestInvocation({
+      apiUrl: "https://api.github.test/repos/acme/app/pulls/42",
+      head: { ref: "feature", sha: "a".repeat(40) },
+      number: 42,
+      source: { mount: "app", ref: "refs/pull/42/head", repo: "acme/app" },
+    })
     const context = {
       context: {
         get: (key: string) => key === "pullRequest" ? pullRequestContext : undefined,
@@ -1268,13 +1112,8 @@ describe("agent channels", () => {
       app: { fetch: async () => Response.json({}) },
       pullRequest: { reply: false },
     })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-    const context = {
-      capabilities: [],
-      channel,
-      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-    }
+    const trigger = channelTrigger(channel)
+    const context = channelContext(channel)
 
     const result = await trigger.invoke(context as never, { payload: githubIssueCommentPayload() })
     if (result instanceof Response) throw new Error("Expected GitHub webhook invocation.")
@@ -1330,13 +1169,8 @@ describe("agent channels", () => {
       app: { fetch: async () => Response.json({}) },
       pullRequest: { ...(ci ? { ci } : {}), reply: false },
     })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-    const result = await trigger.invoke({
-      capabilities: [],
-      channel,
-      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-    } as never, { payload: githubIssueCommentPayload() })
+    const trigger = channelTrigger(channel)
+    const result = await trigger.invoke(channelContext(channel), { payload: githubIssueCommentPayload() })
     if (result instanceof Response) throw new Error("Expected GitHub webhook invocation.")
     for (const line of expected) expect(result.input.prompt).toContain(line)
     expect(result.input.prompt).not.toContain(absent)
@@ -1352,13 +1186,8 @@ describe("agent channels", () => {
       app: { fetch: async () => Response.json({ head: { ref: "feature", sha: "head-sha" } }) },
       pullRequest: { workspace, reply: false },
     })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-    const result = await trigger.invoke({
-      capabilities: [],
-      channel,
-      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-    } as never, { payload: githubIssueCommentPayload() })
+    const trigger = channelTrigger(channel)
+    const result = await trigger.invoke(channelContext(channel), { payload: githubIssueCommentPayload() })
     if (result instanceof Response) throw new Error("Expected GitHub webhook invocation.")
     expect(result.input.prompt).toContain(location)
     expect(result.input.prompt).toContain("The pull request head is commit head-sha on branch feature.")
@@ -1374,13 +1203,8 @@ describe("agent channels", () => {
   it("keeps slash commands and adds explicit mention commands when reconciliation is enabled", async () => {
     const { github } = await import("./support/forge-channels.ts")
     const channel = github({ pullRequest: { reconcile: { mentions: ["@agent"] }, reply: false } })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-    const context = {
-      capabilities: [],
-      channel,
-      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-    }
+    const trigger = channelTrigger(channel)
+    const context = channelContext(channel)
     const mentioned = await trigger.invoke(context as never, {
       github: { deliveryId: "mention-delivery", event: "issue_comment" },
       payload: githubIssueCommentPayload("Please @AgEnT, review this"),
@@ -1412,23 +1236,15 @@ describe("agent channels", () => {
     await expect(ignored.json()).resolves.toMatchObject({ reason: "not_command" })
 
     const lifecycleOnly = github({ pullRequest: { reconcile: true, reply: false } })
-    const lifecycleTrigger = lifecycleOnly.triggers?.webhook
-    if (!lifecycleTrigger) throw new Error("Missing lifecycle-only GitHub webhook trigger.")
-    const unconfiguredMention = await lifecycleTrigger.invoke({
-      ...context,
-      channel: lifecycleOnly,
-    } as never, { payload: githubIssueCommentPayload("@bot review this") })
+    const lifecycleTrigger = channelTrigger(lifecycleOnly)
+    const unconfiguredMention = await lifecycleTrigger.invoke(channelContext(lifecycleOnly), { payload: githubIssueCommentPayload("@bot review this") })
     expect(unconfiguredMention).toBeInstanceOf(Response)
     if (!(unconfiguredMention instanceof Response)) throw new Error("Expected unconfigured GitHub mention response.")
     await expect(unconfiguredMention.json()).resolves.toMatchObject({ reason: "not_command" })
 
     const mentionOnly = github({ pullRequest: { reconcile: { events: [], mentions: ["@agent"] }, reply: false } })
-    const mentionOnlyTrigger = mentionOnly.triggers?.webhook
-    if (!mentionOnlyTrigger) throw new Error("Missing mention-only GitHub webhook trigger.")
-    const ignoredLifecycle = await mentionOnlyTrigger.invoke({
-      ...context,
-      channel: mentionOnly,
-    } as never, {
+    const mentionOnlyTrigger = channelTrigger(mentionOnly)
+    const ignoredLifecycle = await mentionOnlyTrigger.invoke(channelContext(mentionOnly), {
       github: { deliveryId: "delivery-empty-events", event: "pull_request" },
       payload: githubPullRequestPayload("opened"),
     })
@@ -1439,13 +1255,8 @@ describe("agent channels", () => {
   it("reconciles plain PR comments and review events through configured comment triggers", async () => {
     const { github } = await import("./support/forge-channels.ts")
     const channel = github({ pullRequest: { reconcile: { comments: true }, reply: false } })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-    const context = {
-      capabilities: [],
-      channel,
-      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-    }
+    const trigger = channelTrigger(channel)
+    const context = channelContext(channel)
 
     const comment = await trigger.invoke(context as never, {
       github: { event: "issue_comment" },
@@ -1492,9 +1303,8 @@ describe("agent channels", () => {
     expect(review.webhook).toEqual({ concurrencyGroup: "acme/app#42", concurrencyLimit: 1, deliveryId: "review-delivery", rehydrate: expect.any(Function) })
 
     const approvedChannel = github({ pullRequest: { reconcile: { comments: { reviewStates: ["approved"] } }, reply: false } })
-    const approvedTrigger = approvedChannel.triggers?.webhook
-    if (!approvedTrigger) throw new Error("Missing approved-review webhook trigger.")
-    const approved = await approvedTrigger.invoke({ ...context, channel: approvedChannel } as never, {
+    const approvedTrigger = channelTrigger(approvedChannel)
+    const approved = await approvedTrigger.invoke(channelContext(approvedChannel), {
       github: { event: "pull_request_review" },
       payload: {
         action: "submitted",
@@ -1540,13 +1350,8 @@ describe("agent channels", () => {
         reply: false,
       },
     })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-    const context = {
-      capabilities: [],
-      channel,
-      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-    }
+    const trigger = channelTrigger(channel)
+    const context = channelContext(channel)
     const review = (id: number, body: string) => ({
       github: { deliveryId: `review-${id}`, event: "pull_request_review" },
       payload: {
@@ -1589,19 +1394,14 @@ describe("agent channels", () => {
     await queue.connect()
     try {
       const channel = github({ pullRequest: { reconcile: limit === 1 ? true : { concurrencyLimit: limit }, reply: false } })
-      const trigger = channel.triggers?.webhook
-      if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+      const trigger = channelTrigger(channel)
       for (const issueNumber of [42, 43]) {
         for (let index = 0; index <= limit; index++) {
           const deliveryId = `${issueNumber}-${index}`
           const payload = githubPullRequestPayload("reopened")
           payload.number = issueNumber
           payload.pull_request.number = issueNumber
-          const result = await trigger.invoke({
-            capabilities: [{ metadata: { commands: { review: {} }, trigger: "/" } }],
-            channel,
-            trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-          } as never, {
+          const result = await trigger.invoke(channelContext(channel, "webhook", { capabilities: [{ metadata: { commands: { review: {} }, trigger: "/" } }] }), {
             github: { deliveryId, event: "pull_request", installationId: 123 },
             payload,
           })
@@ -1643,13 +1443,8 @@ describe("agent channels", () => {
   it("reconciles configured pull request lifecycle events with invocation ownership", async () => {
     const { github } = await import("./support/forge-channels.ts")
     const channel = github({ activity: true, pullRequest: { reconcile: { prompt: "Keep this pull request healthy." }, reply: false } })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-    const context = {
-      capabilities: [{ metadata: { commands: { review: {} }, trigger: "/" } }],
-      channel,
-      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-    }
+    const trigger = channelTrigger(channel)
+    const context = channelContextInit(channel, "webhook", { capabilities: [{ metadata: { commands: { review: {} }, trigger: "/" } }] })
     const result = await trigger.invoke(context as never, {
       github: { deliveryId: "delivery-1", event: "pull_request", installationId: 123 },
       payload: githubPullRequestPayload("reopened"),
@@ -1671,8 +1466,7 @@ describe("agent channels", () => {
     expect(result.run?.activity).toEqual({ links: [], target: { installationId: 123, issue: 42, repository: "acme/app" } })
 
     const concurrentChannel = github({ pullRequest: { reconcile: { concurrencyLimit: 4 }, reply: false } })
-    const concurrentTrigger = concurrentChannel.triggers?.webhook
-    if (!concurrentTrigger) throw new Error("Missing GitHub webhook trigger.")
+    const concurrentTrigger = channelTrigger(concurrentChannel)
     const concurrent = await concurrentTrigger.invoke({ ...context, channel: concurrentChannel } as never, {
       github: { deliveryId: "delivery-2", event: "pull_request", installationId: 123 },
       payload: githubPullRequestPayload("reopened"),
@@ -1689,15 +1483,12 @@ describe("agent channels", () => {
     const configuredReaction = deliveryChannel[channelDeliveryHandlers]?.reaction
     const reaction = Array.isArray(configuredReaction) ? configuredReaction[0] : configuredReaction
     if (!reaction) throw new Error("Missing GitHub reaction effect.")
-    await reaction({
+    await reaction(hostContext({
       channel: deliveryChannel,
       effect: { kind: "reaction", payload: "eyes" },
       input: result.input,
-      memo: vi.fn(),
       run: result.run,
-      runtime: "unknown",
-      waitUntil: vi.fn(),
-    } as never)
+    }) as never)
     expect(fetcher).toHaveBeenCalledWith(
       "https://api.github.com/repos/acme/app/issues/42/reactions",
       expect.objectContaining({ body: JSON.stringify({ content: "eyes" }), method: "POST" }),
@@ -1719,14 +1510,7 @@ describe("agent channels", () => {
       pullRequest: { reconcile: { prompt: "Review this pull request." }, reply: false },
     })
     const agent = defineAgent({ name: agentName, channels: { github: channel }, driver: { run: () => "done" }, runtime: false })
-    const triggers = await resolveAgentTriggers(agent, {
-      agentIdentity: { name: "host-alias" },
-      capabilities: {},
-      memo: vi.fn(),
-      runtime: "unknown",
-      runtimeConfig: {},
-      waitUntil: vi.fn(),
-    })
+    const triggers = await resolveAgentTriggers(agent, hostContext({ agentIdentity: { name: "host-alias" }, capabilities: {}, runtimeConfig: {} }))
     const trigger = triggers["github.webhook"]
     if (!trigger) throw new Error("Missing GitHub webhook trigger.")
     const result = await trigger.invoke({
@@ -1744,56 +1528,44 @@ describe("agent channels", () => {
   it("defaults GitHub activity links to vitehub({ publicUrl })", async () => {
     const { github } = await import("./support/forge-channels.ts")
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { support: "https://agents.example.test" } })
-    try {
-      const invoke = async (agentName: string) => {
-        const channel = github({ activity: true, pullRequest: { reconcile: { prompt: "Review this pull request." }, reply: false } })
-        const agent = defineAgent({ name: agentName, channels: { github: channel }, driver: { run: () => "done" }, runtime: false })
-        const triggers = await resolveAgentTriggers(agent, { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() })
-        const trigger = triggers["github.webhook"]
-        if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-        const result = await trigger.invoke({
-          github: { deliveryId: `delivery-${agentName}`, event: "pull_request", installationId: 123 },
-          payload: githubPullRequestPayload("reopened"),
-        })
-        if (result instanceof Response || !result.run) throw new Error("Expected GitHub invocation.")
-        return result.run
-      }
-      const linked = await invoke("support")
-      expect(linked.activity?.links).toEqual([{
-        label: "Current session",
-        url: hostedConsoleLink("https://agents.example.test", `/agents/support/invocations/${await agentInvocationId(linked.runId, "support")}`),
-      }])
-      expect((await invoke("unconfigured")).activity?.links).toEqual([])
+    const invoke = async (agentName: string) => {
+      const channel = github({ activity: true, pullRequest: { reconcile: { prompt: "Review this pull request." }, reply: false } })
+      const agent = defineAgent({ name: agentName, channels: { github: channel }, driver: { run: () => "done" }, runtime: false })
+      const triggers = await resolveAgentTriggers(agent, hostContext({ capabilities: {}, runtimeConfig: {} }))
+      const trigger = triggers["github.webhook"]
+      if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+      const result = await trigger.invoke({
+        github: { deliveryId: `delivery-${agentName}`, event: "pull_request", installationId: 123 },
+        payload: githubPullRequestPayload("reopened"),
+      })
+      if (result instanceof Response || !result.run) throw new Error("Expected GitHub invocation.")
+      return result.run
     }
-    finally {
-      vi.unstubAllGlobals()
-    }
+    const linked = await invoke("support")
+    expect(linked.activity?.links).toEqual([{
+      label: "Current session",
+      url: hostedConsoleLink("https://agents.example.test", `/agents/support/invocations/${await agentInvocationId(linked.runId, "support")}`),
+    }])
+    expect((await invoke("unconfigured")).activity?.links).toEqual([])
   })
 
   it.each(["Reviewer", "team/reviewer"])("uses the discovered public origin for an explicitly named Agent %j", async (agentName) => {
     const { github } = await import("./support/forge-channels.ts")
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { support: "https://agents.example.test", [agentName]: "https://other.example.test" } })
-    try {
-      const channel = github({ activity: true, pullRequest: { reconcile: { prompt: "Review this pull request." }, reply: false } })
-      const agent = defineAgent({ name: agentName, channels: { github: channel }, driver: { run: () => "done" }, runtime: false })
-      const triggers = await resolveAgentTriggers(agent, {
-        agentIdentity: { name: "support" }, capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn(),
-      })
-      const trigger = triggers["github.webhook"]
-      if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-      const result = await trigger.invoke({
-        github: { deliveryId: "delivery-explicit-name", event: "pull_request", installationId: 123 },
-        payload: githubPullRequestPayload("reopened"),
-      })
-      if (result instanceof Response || !result.run) throw new Error("Expected GitHub invocation.")
-      expect(result.run.activity?.links).toEqual([{
-        label: "Current session",
-        url: hostedConsoleLink("https://agents.example.test", `/agents/${encodeRouteSegment(agentName)}/invocations/${await agentInvocationId(result.run.runId, agentName)}`),
-      }])
-    }
-    finally {
-      vi.unstubAllGlobals()
-    }
+    const channel = github({ activity: true, pullRequest: { reconcile: { prompt: "Review this pull request." }, reply: false } })
+    const agent = defineAgent({ name: agentName, channels: { github: channel }, driver: { run: () => "done" }, runtime: false })
+    const triggers = await resolveAgentTriggers(agent, hostContext({ agentIdentity: { name: "support" }, capabilities: {}, runtimeConfig: {} }))
+    const trigger = triggers["github.webhook"]
+    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+    const result = await trigger.invoke({
+      github: { deliveryId: "delivery-explicit-name", event: "pull_request", installationId: 123 },
+      payload: githubPullRequestPayload("reopened"),
+    })
+    if (result instanceof Response || !result.run) throw new Error("Expected GitHub invocation.")
+    expect(result.run.activity?.links).toEqual([{
+      label: "Current session",
+      url: hostedConsoleLink("https://agents.example.test", `/agents/${encodeRouteSegment(agentName)}/invocations/${await agentInvocationId(result.run.runId, agentName)}`),
+    }])
   })
 
   it("fetches public pull request head metadata without a token", async () => {
@@ -1813,14 +1585,9 @@ describe("agent channels", () => {
         app: { fetch: fetcher as typeof fetch },
         pullRequest: { reply: false },
       })
-      const trigger = channel.triggers?.webhook
-      if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+      const trigger = channelTrigger(channel)
 
-      const result = await trigger.invoke({
-        capabilities: [],
-        channel,
-        trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-      } as never, { payload: githubIssueCommentPayload() })
+      const result = await trigger.invoke(channelContext(channel), { payload: githubIssueCommentPayload() })
       if (result instanceof Response) throw new Error("Expected GitHub webhook invocation.")
 
       expect(result.input.context?.pullRequest).toMatchObject({
@@ -1919,17 +1686,12 @@ describe("agent channels", () => {
         },
         pullRequest: { reply: false },
       })
-      const trigger = channel.triggers?.webhook
-      if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+      const trigger = channelTrigger(channel)
 
       const payload = githubIssueCommentPayload()
       payload.issue.pull_request.url = `${webhookBaseUrl}/repos/acme/app/pulls/42`
 
-      const result = await trigger.invoke({
-        capabilities: [],
-        channel,
-        trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-      } as never, { payload })
+      const result = await trigger.invoke(channelContext(channel), { payload })
       if (result instanceof Response) throw new Error("Expected GitHub webhook invocation.")
 
       expect(result.input.context?.pullRequest).toMatchObject({
@@ -1959,8 +1721,7 @@ describe("agent channels", () => {
       when: async (context) => { seen.push(context); return true },
       ignored: reason => Response.json({ accepted: false, reason }),
     } })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+    const trigger = channelTrigger(channel)
     const invoke = (payload: unknown) => trigger.invoke({ capabilities: [], channel, trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" } } as never, { payload })
     const denied = await invoke({ ...githubIssueCommentPayload(), issue: { ...githubIssueCommentPayload().issue, user: { login: "blocked" } } })
     expect(denied).toBeInstanceOf(Response)
@@ -1983,8 +1744,7 @@ describe("agent channels", () => {
         ignored: reason => Response.json({ reason }),
       },
     })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+    const trigger = channelTrigger(channel)
     const payload = { ...githubIssueCommentPayload(), ...(event === "pull_request" ? { pull_request: pr } : {}) }
     const result = await trigger.invoke({ capabilities: [], channel } as never, { payload })
     expect(when).toHaveBeenCalledWith(expect.objectContaining({ base: "main", head: "feature", draft: false, fork: true }))
@@ -2012,8 +1772,7 @@ describe("agent channels", () => {
           ignored: reason => Response.json({ reason }),
         },
       })
-      const trigger = channel.triggers?.webhook
-      if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+      const trigger = channelTrigger(channel)
       const result = await trigger.invoke({ capabilities: [], channel } as never, { payload: githubIssueCommentPayload() })
       expect(result).toBeInstanceOf(Response)
       expect(await (result as Response).json()).toEqual({ reason: "filtered" })
@@ -2036,14 +1795,9 @@ describe("agent channels", () => {
       },
       pullRequest: { workspace: false },
     })
-    const trigger = channel.triggers?.webhook
-    if (!trigger) throw new Error("Missing GitHub webhook trigger.")
+    const trigger = channelTrigger(channel)
 
-    const result = await trigger.invoke({
-      capabilities: [],
-      channel,
-      trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
-    } as never, { payload: githubIssueCommentPayload() })
+    const result = await trigger.invoke(channelContext(channel), { payload: githubIssueCommentPayload() })
     if (result instanceof Response) throw new Error("Expected GitHub webhook invocation.")
 
     expect(result.input.context?.pullRequest).toMatchObject({
@@ -2059,14 +1813,9 @@ describe("agent channels", () => {
   it("invokes GitHub PR dev trigger from context and raw payload", async () => {
     const { github } = await import("./support/forge-channels.ts")
     const channel = github({ pullRequest: true })
-    const trigger = channel.triggers?.dev
-    if (!trigger) throw new Error("Missing GitHub dev trigger.")
+    const trigger = channelTrigger(channel, "dev")
     expect(trigger.webhooks).toEqual([])
-    const context = {
-      capabilities: [],
-      channel,
-      trigger: { channelId: "github", id: "github.dev", name: "dev", source: "channel" },
-    }
+    const context = channelContextInit(channel, "dev")
     const pullRequest = {
       pullRequest: {
         apiUrl: "https://api.github.test/repos/acme/app/pulls/42",
@@ -2201,12 +1950,7 @@ describe("agent channels", () => {
     const { bindAgentInvocations } = await import("../src/invocations.ts")
     const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, {
-      memo: vi.fn(),
-      run: fromContext.run,
-      runtime: "unknown",
-      waitUntil: vi.fn(),
-    })
+    const journal = await bindAgentInvocations(invocations, hostContext({ run: fromContext.run }))
     if (!journal) throw new Error("Expected the invocation journal to be configured.")
     await journal.finish("completed")
     const annotations = (await invocations.getByRunId(fromContext.run.runId))?.annotations
@@ -2318,7 +2062,7 @@ describe("agent channels", () => {
     const updateEffect = channel[channelDeliveryHandlers]?.update
     if (typeof updateEffect !== "function") throw new Error("Missing GitHub update effect.")
 
-    const reviewContext = {
+    const reviewContext = hostContext({
       channel,
       effect: {
         artifacts: [{
@@ -2331,29 +2075,8 @@ describe("agent channels", () => {
         kind: "review",
         payload: { body: "Review body\n\n![Login badge](/workspace/codex-session/screenshots/login.png)" },
       },
-      input: {
-        context: {
-          github: {
-            action: "created",
-            actor: { login: "onmax" },
-            args: "",
-            body: "/review",
-            command: "/review",
-            commentId: 99,
-            installationId: 123,
-            issueNumber: 42,
-            owner: "vite-hub",
-            pullRequestUrl: "https://api.github.test/repos/vite-hub/vitehub/pulls/42",
-            repo: "vitehub",
-            repository: "vite-hub/vitehub",
-          },
-        },
-        prompt: "/review",
-      },
-      memo: vi.fn(),
-      runtime: "unknown",
-      waitUntil: vi.fn(),
-    }
+      input: deliveryInput(123),
+    })
     await reviewEffect(reviewContext as never)
 
     expect(messageChannelDeliveredReplyBody(reviewContext as never)).toBe(
@@ -2470,12 +2193,7 @@ describe("agent channels", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
 
     try {
-      await expect(runAgentTrigger(agent, {
-        memo: vi.fn(),
-        runtime: "unknown" as const,
-        traceLog,
-        waitUntil: vi.fn(),
-      }, "github.webhook", { payload: githubIssueCommentPayload() })).resolves.toBe("ok")
+      await expect(runAgentTrigger(agent, hostContext({ traceLog }), "github.webhook", { payload: githubIssueCommentPayload() })).resolves.toBe("ok")
     }
     finally {
       error.mockRestore()
@@ -2543,39 +2261,18 @@ describe("agent channels", () => {
       kind: "reply" as const,
       payload: { body: "Screenshot: screenshots/login.png\nAngled: ![login](<screenshots/login.png>)\nRoot: result.png\nLink: [result](result.png)\nAngle link: [result](<result.png>)\nInline: ![result](result.png)\nQuery: ![query](screenshots/login.png?raw=1)\nFragment: ![fragment](result.png#v1)\nHTML: <img src=\"screenshots/login.png\" width=\"400\">\nCode: `unused.png`" },
     }
-    const deliveryContext = {
+    const deliveryContext = hostContext({
       channel,
       effect,
-      input: {
-        context: {
-          github: {
-            action: "created",
-            actor: { login: "onmax" },
-            args: "",
-            body: "/review",
-            command: "/review",
-            commentId: 99,
-            installationId: 456,
-            issueNumber: 42,
-            owner: "vite-hub",
-            pullRequestUrl: "https://api.github.test/repos/vite-hub/vitehub/pulls/42",
-            repo: "vitehub",
-            repository: "vite-hub/vitehub",
-          },
-        },
-        prompt: "/review",
-      },
-      memo: vi.fn(),
+      input: deliveryInput(456),
       run: { runId: "run-1" },
-      runtime: "unknown",
-      waitUntil: vi.fn(),
       workspace: {
         fs: {
           readFile: vi.fn(async () => new Uint8Array([1, 2, 3])),
           stat: vi.fn(async (path: string) => ({ mediaType: "image/png", path, type: "file" as const })),
         },
       },
-    } as never
+    }) as never
     await replyEffect(deliveryContext)
 
     expect(createdRefs).toEqual([{
@@ -2614,10 +2311,8 @@ describe("agent channels", () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     const postedBodies: string[] = []
-    let releaseFirstPost!: () => void
-    const firstPostReleased = new Promise<void>(resolve => { releaseFirstPost = resolve })
-    let firstPostStarted!: () => void
-    const firstPostPending = new Promise<void>(resolve => { firstPostStarted = resolve })
+    const firstPostReleased = deferred()
+    const firstPostPending = deferred()
     const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const href = String(url)
       if (href.endsWith("/app/installations/457/access_tokens")) {
@@ -2629,8 +2324,8 @@ describe("agent channels", () => {
         const body = JSON.parse(String(init?.body)).body as string
         postedBodies.push(body)
         if (postedBodies.length === 1) {
-          firstPostStarted()
-          await firstPostReleased
+          firstPostPending.resolve()
+          await firstPostReleased.promise
         }
         return Response.json({ ok: true }, { status: 201 })
       }
@@ -2653,32 +2348,11 @@ describe("agent channels", () => {
       kind: "reply" as const,
       payload: { body: "Result: result.png" },
     }
-    const deliveryContext = (runId: string) => ({
+    const deliveryContext = (runId: string) => hostContext({
       channel,
       effect,
-      input: {
-        context: {
-          github: {
-            action: "created",
-            actor: { login: "onmax" },
-            args: "",
-            body: "/review",
-            command: "/review",
-            commentId: 99,
-            installationId: 457,
-            issueNumber: 42,
-            owner: "vite-hub",
-            pullRequestUrl: "https://api.github.test/repos/vite-hub/vitehub/pulls/42",
-            repo: "vitehub",
-            repository: "vite-hub/vitehub",
-          },
-        },
-        prompt: "/review",
-      },
-      memo: vi.fn(),
+      input: deliveryInput(457),
       run: { runId },
-      runtime: "unknown",
-      waitUntil: vi.fn(),
       workspace: {
         fs: {
           readFile: vi.fn(async () => new Uint8Array([1, 2, 3])),
@@ -2690,9 +2364,9 @@ describe("agent channels", () => {
     const secondContext = deliveryContext("run-second")
 
     const firstDelivery = replyEffect(firstContext)
-    await firstPostPending
+    await firstPostPending.promise
     await replyEffect(secondContext)
-    releaseFirstPost()
+    firstPostReleased.resolve()
     await firstDelivery
 
     expect(postedBodies).toHaveLength(2)
@@ -2736,35 +2410,14 @@ describe("agent channels", () => {
       const statusEffect = channel[channelDeliveryHandlers]?.status
       if (typeof statusEffect !== "function") throw new Error("Missing GitHub status effect.")
 
-      await statusEffect({
+      await statusEffect(hostContext({
         channel,
         effect: {
           kind: "status",
           payload: "success",
         },
-        input: {
-          context: {
-            github: {
-              action: "created",
-              actor: { login: "onmax" },
-              args: "",
-              body: "/review",
-              command: "/review",
-              commentId: 99,
-              installationId: 789,
-              issueNumber: 42,
-              owner: "vite-hub",
-              pullRequestUrl: "https://api.github.test/repos/vite-hub/vitehub/pulls/42",
-              repo: "vitehub",
-              repository: "vite-hub/vitehub",
-            },
-          },
-          prompt: "/review",
-        },
-        memo: vi.fn(),
-        runtime: "unknown",
-        waitUntil: vi.fn(),
-      } as never)
+        input: deliveryInput(789),
+      }) as never)
 
       expect(statusBodies).toEqual([{
         context: "ViteHub Test",
@@ -2788,14 +2441,11 @@ describe("agent channels", () => {
     for (const kind of ["reply", "update", "review"] as const) {
       const effect = channel[channelDeliveryHandlers]?.[kind]
       if (typeof effect !== "function") throw new Error(`Missing GitHub ${kind} effect.`)
-      await expect(effect({
+      await expect(effect(hostContext({
         channel,
         effect: { kind, payload: { body: "No GitHub context" } },
         input: { prompt: "No GitHub context" },
-        memo: vi.fn(),
-        runtime: "unknown",
-        waitUntil: vi.fn(),
-      } as never)).resolves.toBeUndefined()
+      }) as never)).resolves.toBeUndefined()
     }
   })
 })
