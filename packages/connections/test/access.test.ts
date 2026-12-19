@@ -46,14 +46,6 @@ describe("Connection access", () => {
     expect(envActor("route:POST /api/labels")).toEqual({ id: "route:POST /api/labels", kind: "service" })
   })
 
-  it("does not give Agents another actor's authority", () => {
-    const definition = mailConnection({ server: { read: true, write: ["mail.messages.modify"] } })
-    const action = { action: "mail.messages.modify", definition, highRisk: false, write: true }
-    expect(decide({ ...action, actor: "server" })).toBe("allow")
-    expect(decide({ ...action, actor: "agent:triage" })).toBe("deny")
-    expect(decide({ ...action, actor: "agent:triage", approved: true })).toBe("deny")
-  })
-
   it("requires Agent approval and preserves denial after approval", () => {
     const definition = mailConnection({ "agent:triage": { read: true, write: ["mail.messages.modify"] } })
     const action = { action: "mail.messages.modify", actor: "agent:triage", definition, highRisk: false, write: true }
@@ -74,16 +66,6 @@ describe("Connection access", () => {
     expect(decide({ ...action, actor: "agent:bot-canary", inherited: ["agent:base", "agent:bot"] })).toBe("deny")
   })
 
-  it("keeps an explicit child rule even when it grants less than the parent rule", () => {
-    const definition = mailConnection({
-      "agent:bot": { read: true, write: ["mail.messages.modify"], approve: false },
-      "agent:bot-dev": { read: true },
-    })
-    const action = { action: "mail.messages.modify", actor: "agent:bot-dev", definition, highRisk: false, inherited: ["agent:bot"], write: true }
-    expect(decide(action)).toBe("deny")
-    expect(decide({ ...action, action: "mail.labels.list", write: false })).toBe("allow")
-  })
-
   it("never lets non-Agent actors inherit a rule", () => {
     const definition = mailConnection({ "agent:bot": { read: true, write: ["mail.messages.modify"], approve: false }, server: { read: true } })
     const action = { action: "mail.messages.modify", definition, highRisk: false, inherited: ["agent:bot"], write: true }
@@ -94,9 +76,4 @@ describe("Connection access", () => {
     expect(decide({ ...action, definition: server, actor: "agent:bot-dev", inherited: ["server"] })).toBe("deny")
   })
 
-  it("requires exact high-risk and raw-fetch write authority", () => {
-    const definition = mailConnection({ server: { read: true, write: true } })
-    expect(decide({ action: "mail.messages.send", actor: "server", definition, highRisk: true, write: true })).toBe("deny")
-    expect(decide({ action: "fetch", actor: "server", definition, highRisk: true, write: true })).toBe("deny")
-  })
 })

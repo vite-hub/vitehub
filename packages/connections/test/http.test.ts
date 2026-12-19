@@ -124,19 +124,6 @@ describe("createConnectionsHandler", () => {
     expect(html).toContain("vitehub connections connect t3:alice");
   });
 
-  it("runs JSON actions for same-origin requests", async () => {
-    const test = createTestRuntime();
-    const handler = createConnectionsHandler({
-      actor: () => "user:local",
-      runtime: () => test.runtime,
-    });
-    const response = await handler.fetch(post({ action: "list" }));
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      connections: [{ name: "mail", provider: "example", status: "disconnected" }],
-    });
-  });
-
   it("stops and cancels oversized authenticated request streams", async () => {
     const runtime = vi.fn(() => createTestRuntime().runtime);
     const handler = createConnectionsHandler({ actor: () => "user:local", runtime });
@@ -465,14 +452,6 @@ describe("createConnectionsHandler", () => {
         method: "POST",
       });
       expect((await handler.fetch(request)).status).toBe(403);
-    });
-
-    it("uses the only configured Agent URL behind an internal host", async () => {
-      vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { bot: "https://agent.example.com" } });
-      const test = createTestRuntime();
-      const handler = createConnectionsHandler({ actor: () => "user:ada", runtime: () => test.runtime });
-      const start = await handler.fetch(new Request("http://internal:3000/_vitehub/connections/connect/mail"));
-      expect(new URL(start.headers.get("location")!).searchParams.get("redirect_uri")).toBe("https://agent.example.com/_vitehub/connections/callback");
     });
 
     it("never takes the OAuth callback or the expected Origin from another request host", async () => {

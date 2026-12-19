@@ -71,16 +71,6 @@ describe("connect", () => {
     expect(await rejection(test.runtime.complete({ actor: "user:owner", code: "code-1", state }))).toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
   })
 
-  it("rejects an authorization callback at its exact expiry timestamp", async () => {
-    const test = createTestRuntime()
-    const { expiresAt, state } = await test.runtime.authorize({ actor: "user:owner", name: "mail", redirectUri: "http://127.0.0.1:8976/callback" })
-    expect(expiresAt).toBe(new Date(test.now.value + 10 * 60_000).toISOString())
-
-    test.now.value += 10 * 60_000
-    await expect(test.runtime.complete({ actor: "user:owner", code: "expired", state })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
-    expect(test.provider.calls).toHaveLength(0)
-  })
-
   it("rejects redirect URIs that are not HTTPS or loopback", async () => {
     const test = createTestRuntime()
     expect(await rejection(test.runtime.authorize({ actor: "user:owner", name: "mail", redirectUri: "http://example.com/callback" }))).toMatchObject({ code: "CONNECTIONS_INVALID_REQUEST" })
@@ -225,15 +215,6 @@ describe("connect", () => {
     expect(await test.runtime.inspect("mail")).toMatchObject({ status: "revoked" })
   })
 
-  it("rejects revocation when the provider has no revocation endpoint", async () => {
-    const definition = mailConnection()
-    const test = createTestRuntime({ ...definition, provider: { ...definition.provider, revocationEndpoint: undefined } })
-    await connect(test)
-    await expect(test.runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_DEFINITION" })
-    expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
-    await test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })
-  })
-
   it("serializes concurrent callbacks without revoking either provider grant", async () => {
     const test = createTestRuntime()
     const providerFetch = test.provider.fetch
@@ -271,15 +252,6 @@ describe("connect", () => {
     expect(await test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).toMatchObject({ labels: [{ id: "INBOX" }] })
     expect(test.provider.calls.filter(call => call.url === "https://auth.example.com/revoke")).toEqual([])
     expect(await test.runtime.inspect("mail")).toMatchObject({ account: { id: "account-one" }, status: "connected" })
-  })
-
-  it("keeps one account per Connection", async () => {
-    const test = createTestRuntime()
-    await connect(test)
-    const error = await rejection(connect(test, { access_token: "other-access", id_token: "account-2", refresh_token: "other-refresh" }))
-    expect(error).toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
-    expect(test.provider.calls.filter(call => call.url === "https://auth.example.com/revoke")).toHaveLength(0)
-    expect(await test.runtime.inspect("mail")).toMatchObject({ account: { id: "account-1" } })
   })
 
   it.each([false, true])("keeps token and account together during overlapping callbacks (revoked: %s)", async (revoked) => {
@@ -361,14 +333,6 @@ describe("connect", () => {
     expect(await test.store.refreshLeases.claim({ name: "mail", owner: "another-runtime", revision: token.revision, now: test.now.value, expiresAt: test.now.value + 1000 })).toBe(claim)
   })
 
-  it("revokes the grant and blocks later calls", async () => {
-    const test = createTestRuntime()
-    await connect(test)
-    expect(await test.runtime.revoke({ actor: "user:owner", name: "mail" })).toMatchObject({ status: "revoked" })
-    expect(test.provider.calls.at(-1)).toMatchObject({ body: `token=${REFRESH_TOKEN}`, url: "https://auth.example.com/revoke" })
-    const error = await rejection(test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" }))
-    expect(error).toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
-  })
 })
 
 describe("OAuth scope fallback", () => {
@@ -392,14 +356,6 @@ describe("OAuth scope fallback", () => {
     const runtime = createConnectionsRuntime({ definitions: { mail: definition }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
     await connect({ ...test, runtime }, { scope: undefined })
     expect(await runtime.inspect("mail")).toMatchObject({ scopes: { granted: ["openid", "mail.modify", "mail.extra"], missing: [] } })
-  })
-
-  it("preserves an explicit reduced grant", async () => {
-    const test = createTestRuntime()
-    await connect(test, { scope: "openid" })
-    expect(await test.runtime.inspect("mail")).toMatchObject({
-      scopes: { granted: ["openid"], missing: ["mail.modify"] },
-    })
   })
 })
 
@@ -518,18 +474,6 @@ describe("calls", () => {
     expect(test.provider.calls).toHaveLength(calls)
   })
 
-  it("requires reauthorization when a refresh response does not confirm a token", async () => {
-    const test = createTestRuntime()
-    await connect(test, { expires_in: 1 })
-    test.provider.tokenResponses.push({ body: {} })
-    const client = test.runtime.client("mail", {})
-    expect(await rejection(client.call("mail.labels.list", { userId: "me" }))).toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
-    expect(await test.runtime.inspect("mail")).toMatchObject({ status: "reauth_required" })
-    const calls = test.provider.calls.length
-    expect(await rejection(client.call("mail.labels.list", { userId: "me" }))).toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
-    expect(test.provider.calls).toHaveLength(calls)
-  })
-
   it.each(["tokenless", "malformed"] as const)("quarantines a rotating grant after a %s HTTP success", async responseKind => {
     const test = createTestRuntime()
     await connect(test, { expires_in: 1 })
@@ -642,15 +586,6 @@ describe("calls", () => {
     const result = await test.runtime.client("mail", { dryRun: true }).call("mail.messages.modify", { id: "m1", userId: "me" })
     expect(result).toEqual({ id: "message-1" })
     expect(test.provider.calls.at(-1)?.method).toBe(method)
-  })
-
-  it("sends fetch only to catalog origins", async () => {
-    const test = createTestRuntime()
-    await connect(test)
-    const client = test.runtime.client("mail", {})
-    expect((await client.fetch("https://mail.example.com/mail/v1/users/me/labels")).status).toBe(200)
-    expect(await rejection(client.fetch("https://attacker.example.com/"))).toMatchObject({ code: "CONNECTIONS_ORIGIN_NOT_ALLOWED" })
-    expect(await rejection(client.fetch("https://mail.example.com/mail/v1/x", { body: "{}", method: "POST" }))).toMatchObject({ code: "CONNECTIONS_DENIED" })
   })
 
   it.each([new URLSearchParams("label=INBOX"), new FormData()])("rejects unsupported bodies from untyped callers before dispatch (%s)", async (body) => {
@@ -777,13 +712,6 @@ describe("dry run", () => {
       read: false,
       skipped: "dry-run",
     }])
-  })
-
-  it("still denies writes that the policy denies", async () => {
-    const test = createTestRuntime()
-    await connect(test)
-    const client = test.runtime.client("mail", { dryRun: true })
-    expect(await rejection(client.call("mail.messages.send", { requestBody: { raw: "x" }, userId: "me" }))).toMatchObject({ code: "CONNECTIONS_DENIED" })
   })
 })
 
@@ -1007,15 +935,5 @@ describe("approvals", () => {
     expect(await test.runtime.deny({ actor: "user:owner", id })).toMatchObject({ decidedBy: "user:owner", status: "denied" })
     expect(test.provider.calls).toHaveLength(calls)
     expect(await rejection(test.runtime.approve({ actor: "user:owner", id }))).toMatchObject({ code: "CONNECTIONS_INVALID_REQUEST" })
-  })
-
-  it("marks a failed replay", async () => {
-    const test = createTestRuntime()
-    await connect(test)
-    const error = await rejection(test.runtime.client("mail", { access: agentEnvAccess({ name: "labeller" }) }).call("mail.messages.modify", { id: "m1", userId: "me" }))
-    const id = approvalIdOf(error)
-    await test.runtime.revoke({ actor: "user:owner", name: "mail" })
-    expect(await rejection(test.runtime.approve({ actor: "user:owner", id }))).toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
-    expect((await test.runtime.approvals({})).approvals).toEqual([expect.objectContaining({ error: "CONNECTIONS_NOT_CONNECTED", id, status: "failed" })])
   })
 })

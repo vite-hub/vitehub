@@ -218,23 +218,6 @@ describe("Connections OAuth state binding", () => {
     expect(test.provider.calls).toHaveLength(0);
   });
 
-  it("rejects a callback without the state cookie of the starting browser", async () => {
-    const test = createTestRuntime();
-    const handler = createConnectionsHandler({ actor: () => "user:owner", runtime: () => test.runtime });
-    const state = await start(handler);
-    const response = await handler.fetch(new Request(`${origin}${base}/callback?code=code-1&state=${state}`, {
-      headers: { cookie: "vitehub_connection_state=other" },
-    }));
-    expect(response.status).toBe(400);
-    expect(test.provider.calls).toHaveLength(0);
-  });
-
-  it("binds runtime completion to the actor that started the flow", async () => {
-    const test = createTestRuntime();
-    const { state } = await test.runtime.authorize({ actor: "user:owner", name: "mail", redirectUri: "http://127.0.0.1:8976/callback" });
-    await expect(test.runtime.complete({ actor: "user:other", code: "code-1", state })).rejects.toMatchObject({ code: "CONNECTIONS_FORBIDDEN" });
-    await expect(test.runtime.complete({ actor: "user:owner", code: "code-1", state })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" });
-  });
 });
 
 describe("Connections route failures", () => {

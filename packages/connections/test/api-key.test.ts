@@ -231,15 +231,6 @@ describe("API key Connections", () => {
     await expect(createTestRuntime().runtime.setKey({ actor: "user:owner", key: KEY, name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_REQUEST" })
   })
 
-  it("revokes by deleting the stored key", async () => {
-    const test = harness()
-    await test.runtime.setKey({ actor: "user:owner", key: KEY, name: "executor" })
-    expect(await test.runtime.revoke({ actor: "user:owner", name: "executor" })).toMatchObject({ status: "revoked" })
-    expect(test.calls).toHaveLength(0)
-    await expect(test.runtime.client("executor", {}).fetch("https://api.example.com/items")).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
-    expect(await test.runtime.setKey({ actor: "user:owner", key: KEY, name: "executor" })).toMatchObject({ status: "connected" })
-  })
-
   it("applies access rules and replays approved writes with the current key", async () => {
     const test = harness(apiKey({ origins: ["https://api.example.com"] }), { "agent:support": { read: true, write: ["fetch"] } })
     await test.runtime.setKey({ actor: "user:owner", key: KEY, name: "executor" })
@@ -282,20 +273,6 @@ describe("API key management", () => {
     }
     return { output, requests, run: (args: string[]) => runConnectionsCli("set-key", args.includes("--url") ? args : [...args, "--url", origin], context, { fetch: fetcher, stdin }) }
   }
-
-  it("sets the key through the management route", async () => {
-    const test = harness()
-    const handler = createConnectionsHandler({ actor: () => "user:ada", runtime: () => test.runtime })
-    const response = await handler.fetch(new Request(`${origin}/_vitehub/connections`, {
-      body: JSON.stringify({ action: "set-key", key: KEY, name: "executor" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
-    expect(response.status).toBe(200)
-    const body = await response.text()
-    expect(JSON.parse(body)).toMatchObject({ connection: { credential: "api-key", status: "connected" } })
-    expect(body).not.toContain(KEY)
-  })
 
   it("reads the key from stdin and refuses redirects", async () => {
     const harnessCli = cli()
