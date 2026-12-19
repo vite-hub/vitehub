@@ -6,8 +6,6 @@ export { createViteHubConsoleActionError, readViteHubConsoleActionFailure, type 
 
 import type { ViteHubDefinitionField, ViteHubDefinitionSummary } from "./inspect.ts"
 
-export { createViteHubConsoleActionError, readViteHubConsoleActionFailure, type ViteHubConsoleActionFailure } from "./console-action-failure.ts"
-
 const consoleContentAccess = Symbol.for("vitehub.console.content-access")
 
 /** Bind the checked Content section to this request's Console user. Copies and serialized users carry no access. */
