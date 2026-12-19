@@ -8,6 +8,7 @@ import type { PropertyMeta } from "vue-component-meta"
 export const entrySources: Readonly<Record<string, string>> = {
   ".": "src/index.ts",
   "./diffs": "src/diffs.ts",
+  "./editor-preview": "src/editor-preview.ts",
   "./editor": "src/editor.ts",
   "./file-tree": "src/file-tree.ts",
   "./headless": "src/headless.ts",
