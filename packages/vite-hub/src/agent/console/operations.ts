@@ -195,6 +195,55 @@ const invocationsUsage = defineConsoleOperation({
   section: "usage",
 })
 
+const traceStatus = v.picklist(["pending", "running", "completed", "failed", "cancelled"])
+const traceContent = v.optional(v.boolean())
+const traceId = v.pipe(text, v.minLength(1))
+
+const tracesGet = defineConsoleOperation({
+  description: "Read one run with its summary line. With content, also the prompt and result that the trace content policy kept.",
+  exclude: { cli: "Run `vitehub agent traces get`, which calls it." },
+  input: v.strictObject({ content: traceContent, id: traceId }),
+  kind: "read",
+  mcp: { catalog: true },
+  name: "traces.get",
+  run: async input => (await import("./traces.ts")).getConsoleTrace(input),
+  section: "agents",
+})
+
+const tracesImport = defineConsoleOperation({
+  description: "Write the spans of one OTLP/JSON payload into the journal as runs.",
+  exclude: { cli: "Run `vitehub agent traces import <file.jsonl>`, which reads the file and calls it.", mcp: "A trace file lives on the machine of the person who runs the CLI. Run `vitehub agent traces import` in a terminal." },
+  http: { maxBytes: consoleOperationRequestBytes["traces.import"] },
+  input: v.strictObject({ payload: record }),
+  kind: "write",
+  name: "traces.import",
+  run: async input => (await import("./traces.ts")).importConsoleTraces(input),
+  report: output => `Imported ${output.acceptedSpans} spans into ${output.runIds.length} runs.`,
+  section: "agents",
+})
+
+const tracesList = defineConsoleOperation({
+  description: "List runs of this app and runs ingested over OTLP, newest first, each with one summary line.",
+  exclude: { cli: "Run `vitehub agent traces list`, which calls it." },
+  input: v.strictObject({ agent: optionalText, cursor: optionalText, limit: optionalCount, origin: v.optional(v.picklist(["native", "otlp"])), session: optionalText, status: v.optional(traceStatus) }),
+  kind: "read",
+  mcp: { catalog: true },
+  name: "traces.list",
+  run: async input => (await import("./traces.ts")).listConsoleTraces(input),
+  section: "agents",
+})
+
+const tracesSpans = defineConsoleOperation({
+  description: "List the spans of one run, oldest first: model calls, tool calls, approvals, and subagents with their parent, timing, and tokens.",
+  exclude: { cli: "Run `vitehub agent traces spans`, which calls it." },
+  input: v.strictObject({ content: traceContent, cursor: optionalText, id: traceId, kind: v.optional(v.picklist(["agent", "approval", "chat", "other", "tool"])), limit: optionalCount }),
+  kind: "read",
+  mcp: { catalog: true },
+  name: "traces.spans",
+  run: async input => (await import("./traces.ts")).listConsoleTraceSpans(input),
+  section: "agents",
+})
+
 /** The Console operations of the Agents, Skills, Usage, and Channels sections. The Console registers them only when the app has Agents. */
 export const agentConsoleOperations: readonly AnyOperation[] = [
   agentsInvoke,
@@ -212,6 +261,10 @@ export const agentConsoleOperations: readonly AnyOperation[] = [
   skillsInspect,
   skillsSelect,
   statusGet,
+  tracesGet,
+  tracesImport,
+  tracesList,
+  tracesSpans,
 ]
 
 /** Lets the Console ask an open page to undo a change. The generated Console app module installs it only when the app has Realtime. */

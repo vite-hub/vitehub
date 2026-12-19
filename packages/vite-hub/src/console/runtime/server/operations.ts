@@ -72,6 +72,7 @@ export const consoleOperationRequestBytes = {
   "media.action": maximumConsoleMediaRequestBytes + maximumConsoleRpcRequestBytes,
   "media.crop": consoleMediaUploadRequestBytes,
   "media.upload": consoleMediaUploadRequestBytes,
+  "traces.import": 4 * 1024 * 1024 + maximumConsoleRpcRequestBytes,
 } as const
 
 /** Defines an operation that checks the Console access of the caller and loads the Console runtime before it runs. */

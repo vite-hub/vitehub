@@ -428,6 +428,14 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The Vite server of vite-hub/test did not start in 60 seconds.",
       fix: ({ directory }: { directory: string }) => `Delete ${directory} and run the tests again. To see the server error, run one test file with \`node --import vite-hub/test/register --test-isolation=none <file>\`.`,
     },
+    VITE_HUB_TRACE_IMPORT_REJECTED: {
+      why: ({ reason }: { reason: string }) => `[vitehub] The trace import was rejected: ${reason}`,
+      fix: "Pass a file with one OTLP/JSON `resourceSpans` payload per line, such as the output of an OpenTelemetry file exporter. Each payload can hold at most 512 spans.",
+    },
+    VITE_HUB_TRACE_NOT_FOUND: {
+      why: ({ id }: { id: string }) => `[vitehub] The journal has no trace ${JSON.stringify(id)}.`,
+      fix: "Pass a trace id that `vitehub agent traces list` shows. The journal removes old runs after its retention limit.",
+    },
     VITE_HUB_UNKNOWN_OPTION: {
       why: ({ key, where }: { key: string, suggestion: string, where: string }) => `\`${key}\` in ${where} is not a ViteHub option. ViteHub would ignore it.`,
       fix: ({ key, suggestion }: { key: string, suggestion: string, where: string }) => suggestion ? `Rename \`${key}\` to \`${suggestion}\`.` : `Remove \`${key}\`, or use an option from https://vitehub.dev/docs/reference/config-options.`,

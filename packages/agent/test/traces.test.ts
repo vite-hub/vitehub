@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest"
+
+import { agentTraceSpans, agentTraceSummary } from "../src/traces.ts"
+
+const record = { agentName: "support", completedAt: "2026-12-19T10:02:05.000Z", createdAt: "2026-12-19T10:00:00.000Z", status: "completed", updatedAt: "2026-12-19T10:02:05.000Z" } as const
+const entry = (name: string, sequence: number, timestamp: string, attributes: Record<string, unknown>) => ({ attributes, name, sequence, timestamp, type: "run" as const })
+
+describe("agent trace spans", () => {
+  it("pairs start and finish by span identity and nests by the parent id", () => {
+    const spans = agentTraceSpans([
+      entry("agent.subagent.start", 1, "2026-12-19T10:00:00.000Z", { "otlp.span.id": "a", "gen_ai.agent.name": "researcher" }),
+      entry("agent.tool.start", 2, "2026-12-19T10:00:01.000Z", { "gen_ai.tool.name": "search", "otlp.span.id": "b", "otlp.span.parent_id": "a" }),
+      entry("agent.tool.error", 3, "2026-12-19T10:00:02.500Z", { "otlp.span.id": "b", "otlp.span.parent_id": "a" }),
+      entry("agent.subagent.finish", 4, "2026-12-19T10:00:03.000Z", { "otlp.span.id": "a" }),
+    ])
+    expect(spans).toEqual([
+      { durationMs: 3_000, id: "a", kind: "agent", name: "researcher", startedAt: "2026-12-19T10:00:00.000Z", status: "ok" },
+      { durationMs: 1_500, id: "b", kind: "tool", name: "search", parentId: "a", startedAt: "2026-12-19T10:00:01.000Z", status: "error", tool: "search" },
+    ])
+  })
+
+  it("keeps content out unless it is asked for", () => {
+    const observations = [
+      entry("agent.model.call.start", 1, "2026-12-19T10:00:00.000Z", { "model.call.id": "g:1", "input.messages": "secret" }),
+      entry("agent.model.call.finish", 2, "2026-12-19T10:00:01.000Z", { "model.call.id": "g:1", "output.text": "answer" }),
+    ]
+    expect(agentTraceSpans(observations)[0]).not.toHaveProperty("content")
+    expect(agentTraceSpans(observations, { content: true })[0]?.content).toEqual({ "input.messages": "secret", "output.text": "answer" })
+  })
+})
+
+describe("agent trace summary", () => {
+  it("writes one line with plural nouns and a short token count", () => {
+    const spans = agentTraceSpans([
+      entry("agent.model.call.start", 1, "2026-12-19T10:00:00.000Z", { "model.call.id": "g:1" }),
+      entry("agent.model.call.finish", 2, "2026-12-19T10:00:01.000Z", { "gen_ai.usage.input_tokens": 1_000_000, "gen_ai.usage.output_tokens": 500_000, "model.call.id": "g:1" }),
+      entry("agent.tool.start", 3, "2026-12-19T10:00:01.000Z", { "step.id": "t" }),
+      entry("agent.tool.error", 4, "2026-12-19T10:00:02.000Z", { "step.id": "t" }),
+    ])
+    expect(agentTraceSummary(record, spans).line).toBe("support ran 2m 5s, 1 model call, 1 tool call, 1.5M tokens, 1 error")
+  })
+
+  it("says a run is running until it finishes", () => {
+    expect(agentTraceSummary({ createdAt: record.createdAt, status: "running", updatedAt: record.updatedAt }, []).line).toBe("run is running, 0 model calls, 0 tool calls, 0 tokens, 0 errors")
+  })
+})

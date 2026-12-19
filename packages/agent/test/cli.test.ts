@@ -78,7 +78,7 @@ function contributedNamespaces(extraFeatures: string[] = []) {
   return {
     namespaces: [{
       description: "Agent development workflows.",
-      features: [...extraFeatures, "get", "dev", "conversations", "emulator", "invocations"].map(feature),
+      features: [...extraFeatures, "get", "dev", "conversations", "emulator", "invocations", "traces"].map(feature),
       name: "agent",
     }, {
       description: "External Channel registration workflows.",
