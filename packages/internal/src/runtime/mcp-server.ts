@@ -260,6 +260,8 @@ export interface McpServer {
    * from the same principal as the `tools/call` that asked.
    */
   principal?: string
+  /** Origins besides the origin of the request that may call the server from a browser, such as `https://app.example.com`. */
+  allowedOrigins?: readonly string[]
   /**
    * Runs once for each answered request that has an id and a method, with the final answer. A `tools/call` that elicits
    * is observed when its last message is produced. An error that it throws is logged and does not change the answer.
@@ -727,7 +729,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     return response
   }
   const origin = request.headers.get("origin")
-  if (origin && origin !== applicationRequestOrigin(request)) return rpcError(null, -32600, `This origin may not call ${server.serverInfo.title}.`, 403)
+  if (origin && origin !== applicationRequestOrigin(request) && !server.allowedOrigins?.includes(origin)) return rpcError(null, -32600, `This origin may not call ${server.serverInfo.title}.`, 403)
   const readLimit = Math.max(maximumBodyBytes, ...(typeof server.tools === "function" ? [] : server.tools).map(tool => tool.maxRequestBytes ?? 0))
   const tooLarge = (limit: number) => rpcError(null, -32600, `The request is larger than ${limit} bytes.`, 413)
   let message: Record<string, unknown> | undefined

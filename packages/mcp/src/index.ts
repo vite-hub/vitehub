@@ -497,4 +497,10 @@ export interface McpOptions {
   instructions?: string
   /** The name, title, version, description, website, and icons that MCP clients show. */
   serverInfo?: McpServerInfoOptions
+  /**
+   * Other origins that may call the server from a browser, such as `["https://app.example.com"]`. The server always
+   * answers its own origin. A request whose `Origin` header names any other origin gets HTTP 403. Requests without
+   * `Origin`, as most MCP clients send them, are not checked.
+   */
+  allowedOrigins?: string[]
 }
