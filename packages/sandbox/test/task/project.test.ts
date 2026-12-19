@@ -18,6 +18,45 @@ async function createRoot() {
   return root
 }
 
+async function createModuleProject() {
+  const root = await createRoot()
+  await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+  return { entry: join(root, "index.ts"), root }
+}
+
+async function createHelperWorkspace(
+  helperManifest: Record<string, unknown>,
+  importSpecifier = "@fixture/helper",
+  dependencyField = "dependencies",
+) {
+  const root = await createRoot()
+  const sandbox = join(root, "sandboxes/image")
+  const helper = join(root, "packages/helper")
+  const entry = join(sandbox, "index.ts")
+  await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
+  await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
+  await writeFile(join(sandbox, "package.json"), JSON.stringify({
+    [dependencyField]: { "@fixture/helper": "workspace:*" },
+    private: true,
+    type: "module",
+  }))
+  await writeFile(join(helper, "package.json"), JSON.stringify({
+    name: "@fixture/helper",
+    type: "module",
+    ...helperManifest,
+  }))
+  await writeFile(entry, `import helper from '${importSpecifier}'\nexport default helper\n`)
+  return { entry, helper, root, sandbox }
+}
+
+async function bundleModule(entry: string, root: string) {
+  const project = await resolveSandboxTaskProject(entry, root)
+  return await bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
+    execution: "module",
+    project,
+  })
+}
+
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
@@ -155,55 +194,35 @@ describe("resolveSandboxTaskProject", () => {
       .rejects.toThrow("Sandbox pnpm patch must stay inside its install root: ../patches/example.patch")
   })
 
-  it("includes pnpm patch files from the install root", async () => {
+  it.each([
+    [
+      "includes pnpm patch files from the install root",
+      { packageManager: "pnpm@10.33.0", pnpm: { patchedDependencies: { kleur: "patches/kleur.patch" } }, private: true },
+      "packages: ['sandboxes/*']\n",
+    ],
+    [
+      "includes pnpm patch files declared by the workspace",
+      { packageManager: "pnpm@10.33.0", private: true },
+      [
+        "packages: ['sandboxes/*']",
+        "patchedDependencies:",
+        "  'kleur@4.1.5': patches/kleur.patch",
+        "",
+      ].join("\n"),
+    ],
+    [
+      "includes pnpm patch files from an inline workspace map",
+      { packageManager: "pnpm@10.33.0", private: true },
+      "packages: ['sandboxes/*']\npatchedDependencies: { 'kleur@4.1.5': patches/kleur.patch }\n",
+    ],
+  ])("%s", async (_name, rootManifest, workspaceYaml) => {
     const root = await createRoot()
     const sandbox = join(root, "sandboxes/task")
     await mkdir(join(root, "patches"), { recursive: true })
     await mkdir(sandbox, { recursive: true })
-    await writeFile(join(root, "package.json"), JSON.stringify({
-      packageManager: "pnpm@10.33.0",
-      pnpm: { patchedDependencies: { kleur: "patches/kleur.patch" } },
-      private: true,
-    }))
+    await writeFile(join(root, "package.json"), JSON.stringify(rootManifest))
     await writeFile(join(root, "patches/kleur.patch"), "patched dependency\n")
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({ name: "task", private: true, type: "module" }))
-    await writeFile(join(sandbox, "index.ts"), "export default null\n")
-
-    const project = await resolveSandboxTaskProject(join(sandbox, "index.ts"), root)
-
-    expect(project.files["patches/kleur.patch"]).toMatchObject({ encoding: "base64" })
-  })
-
-  it("includes pnpm patch files declared by the workspace", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/task")
-    await mkdir(join(root, "patches"), { recursive: true })
-    await mkdir(sandbox, { recursive: true })
-    await writeFile(join(root, "package.json"), JSON.stringify({ packageManager: "pnpm@10.33.0", private: true }))
-    await writeFile(join(root, "patches/kleur.patch"), "patched dependency\n")
-    await writeFile(join(root, "pnpm-workspace.yaml"), [
-      "packages: ['sandboxes/*']",
-      "patchedDependencies:",
-      "  'kleur@4.1.5': patches/kleur.patch",
-      "",
-    ].join("\n"))
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({ name: "task", private: true, type: "module" }))
-    await writeFile(join(sandbox, "index.ts"), "export default null\n")
-
-    const project = await resolveSandboxTaskProject(join(sandbox, "index.ts"), root)
-
-    expect(project.files["patches/kleur.patch"]).toMatchObject({ encoding: "base64" })
-  })
-
-  it("includes pnpm patch files from an inline workspace map", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/task")
-    await mkdir(join(root, "patches"), { recursive: true })
-    await mkdir(sandbox, { recursive: true })
-    await writeFile(join(root, "package.json"), JSON.stringify({ packageManager: "pnpm@10.33.0", private: true }))
-    await writeFile(join(root, "patches/kleur.patch"), "patched dependency\n")
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*']\npatchedDependencies: { 'kleur@4.1.5': patches/kleur.patch }\n")
+    await writeFile(join(root, "pnpm-workspace.yaml"), workspaceYaml)
     await writeFile(join(sandbox, "package.json"), JSON.stringify({ name: "task", private: true, type: "module" }))
     await writeFile(join(sandbox, "index.ts"), "export default null\n")
 
@@ -231,24 +250,14 @@ describe("resolveSandboxTaskProject", () => {
     const entry = join(root, "index.ts")
     await writeFile(join(root, "package.json"), JSON.stringify({ private: true }))
     await writeFile(entry, "export default null\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('must set "type" to "module"')
+    await expect(bundleModule(entry, root)).rejects.toThrow('must set "type" to "module"')
   })
 
   it.each(["cjs", "cts"])("rejects local CommonJS .%s modules", async (extension) => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(join(root, `helper.${extension}`), "export default true\n")
     await writeFile(entry, `import helper from './helper.${extension}'\nexport default helper\n`)
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow(`imports CommonJS module "./helper.${extension}"`)
+    await expect(bundleModule(entry, root)).rejects.toThrow(`imports CommonJS module "./helper.${extension}"`)
   })
 
   it.each([
@@ -275,23 +284,15 @@ describe("resolveSandboxTaskProject", () => {
     ["const [value = exports] = []\nexport default value\n", "exports reference"],
     ["const { value: { nested = module } = {} } = {}\nexport default nested\n", "module reference"],
   ])("rejects CommonJS package syntax", async (contents, syntax) => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(join(root, "helper.js"), "export default true\n")
     await writeFile(join(root, "types.d.ts"), "export interface exports {}\n")
     await writeFile(entry, contents)
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow(`uses CommonJS ${syntax}`)
+    await expect(bundleModule(entry, root)).rejects.toThrow(`uses CommonJS ${syntax}`)
   })
 
   it("allows locally bound CommonJS-like identifiers", async () => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(entry, [
       "const require = (value: string) => value",
       "const module = { exports: true }",
@@ -299,17 +300,11 @@ describe("resolveSandboxTaskProject", () => {
       "export default { exports, module: module.exports, value: require('ok') }",
       "",
     ].join("\n"))
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).resolves.toMatchObject({ entry: "index.ts.mjs" })
+    await expect(bundleModule(entry, root)).resolves.toMatchObject({ entry: "index.ts.mjs" })
   })
 
   it("allows CommonJS-like type and class property names", async () => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(entry, [
       "interface SandboxTaskPayload { module: string; exports: string }",
       "class Result { module = 'esm'; exports = 'value' }",
@@ -318,11 +313,7 @@ describe("resolveSandboxTaskProject", () => {
       "export default { module: kind, exports: value } satisfies SandboxTaskPayload",
       "",
     ].join("\n"))
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).resolves.toMatchObject({ entry: "index.ts.mjs" })
+    await expect(bundleModule(entry, root)).resolves.toMatchObject({ entry: "index.ts.mjs" })
   })
 
   it.each([
@@ -383,41 +374,23 @@ describe("resolveSandboxTaskProject", () => {
       "const { module = () => module } = {}\nexport default module()\n",
     ],
   ])("allows %s in emitted package modules", async (_name, contents) => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(join(root, "source.js"), "export const module = 'esm'\n")
     await writeFile(entry, contents)
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).resolves.toMatchObject({ entry: "index.ts.mjs" })
+    await expect(bundleModule(entry, root)).resolves.toMatchObject({ entry: "index.ts.mjs" })
   })
 
   it("rejects non-literal dynamic imports", async () => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(join(root, "helper.ts"), "export default true\n")
     await writeFile(entry, "const extension = 'ts'\nexport default await import('./helper.' + extension)\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow("uses a non-literal dynamic import")
+    await expect(bundleModule(entry, root)).rejects.toThrow("uses a non-literal dynamic import")
   })
 
   it("rejects zero-argument dynamic imports with the package diagnostic", async () => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(entry, "export default import()\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow("uses a non-literal dynamic import")
+    await expect(bundleModule(entry, root)).rejects.toThrow("uses a non-literal dynamic import")
   })
 
   it.each([
@@ -425,15 +398,9 @@ describe("resolveSandboxTaskProject", () => {
     ["file:///tmp/outside.mjs"],
     ["data:text/javascript,export default true"],
   ])("rejects absolute and URL package imports from %s", async (specifier) => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(entry, `import value from ${JSON.stringify(specifier)}\nexport default value\n`)
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow(`imports absolute or URL module "${specifier}"`)
+    await expect(bundleModule(entry, root)).rejects.toThrow(`imports absolute or URL module "${specifier}"`)
   })
 
   it.each([
@@ -450,56 +417,26 @@ describe("resolveSandboxTaskProject", () => {
     }))
     await writeFile(join(root, "helper.ts"), "export default true\n")
     await writeFile(entry, `import helper from ${JSON.stringify(specifier)}\nexport default helper\n`)
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow(message)
+    await expect(bundleModule(entry, root)).rejects.toThrow(message)
   })
 
   it("rejects relative imports that escape the selected package", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({ exports: "./index.js", name: "@fixture/helper", type: "module" }))
+    const { entry, helper, root } = await createHelperWorkspace(
+      { exports: "./index.js" },
+      "../../packages/helper/index.ts",
+    )
     await writeFile(join(helper, "index.js"), "export default true\n")
     await writeFile(join(helper, "index.ts"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '../../packages/helper/index.ts'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('imports "../../packages/helper/index.ts" outside its package')
+    await expect(bundleModule(entry, root))
+      .rejects.toThrow('imports "../../packages/helper/index.ts" outside its package')
   })
 
   it("rejects TypeScript runtime exports from captured workspace dependencies", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    const fixture = join(sandbox, "fixtures/helper")
-    await Promise.all([
-      mkdir(fixture, { recursive: true }),
-      mkdir(helper, { recursive: true }),
-    ])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
+    const { entry, helper, root, sandbox } = await createHelperWorkspace({
       exports: { import: { types: "./index.d.ts" }, default: "./index.ts" },
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    })
+    const fixture = join(sandbox, "fixtures/helper")
+    await mkdir(fixture, { recursive: true })
     await writeFile(join(helper, "index.d.ts"), "declare const value: true\nexport default value\n")
     await writeFile(join(helper, "index.ts"), "export default true\n")
     await writeFile(join(fixture, "package.json"), JSON.stringify({
@@ -508,68 +445,27 @@ describe("resolveSandboxTaskProject", () => {
       type: "module",
     }))
     await writeFile(join(fixture, "index.js"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/helper" exposes TypeScript runtime target "./index.ts"')
+    await expect(bundleModule(entry, root))
+      .rejects.toThrow(`workspace dependency "@fixture/helper" exposes TypeScript runtime target "./index.ts"`)
   })
 
   it("rejects TypeScript edges behind workspace JavaScript exports", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
-      exports: "./index.js",
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    const { entry, helper, root } = await createHelperWorkspace({ exports: "./index.js" })
     await writeFile(join(helper, "index.js"), "import value from './helper.ts'\nexport default value\n")
     await writeFile(join(helper, "helper.ts"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/helper" exposes TypeScript runtime target "./helper.ts"')
+    await expect(bundleModule(entry, root))
+      .rejects.toThrow(`workspace dependency "@fixture/helper" exposes TypeScript runtime target "./helper.ts"`)
   })
 
   it("rejects TypeScript workspace package import aliases", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
+    const { entry, helper, root } = await createHelperWorkspace({
       exports: "./index.js",
       imports: { "#internal": "./helper.ts" },
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    })
     await writeFile(join(helper, "index.js"), "export { default } from '#internal'\n")
     await writeFile(join(helper, "helper.ts"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/helper" exposes TypeScript runtime target "./helper.ts" through package import "#internal"')
+    await expect(bundleModule(entry, root))
+      .rejects.toThrow(`workspace dependency "@fixture/helper" exposes TypeScript runtime target "./helper.ts" through package import "#internal"`)
   })
 
   it("rejects TypeScript workspace subpaths imported by dependency JavaScript", async () => {
@@ -603,63 +499,22 @@ describe("resolveSandboxTaskProject", () => {
     await writeFile(join(second, "src/source.ts"), "export default true\n")
     const entry = join(sandbox, "index.ts")
     await writeFile(entry, "import helper from '@fixture/first'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/second" exposes TypeScript runtime target "./src/source.ts"')
+    await expect(bundleModule(entry, root)).rejects.toThrow('workspace dependency "@fixture/second" exposes TypeScript runtime target "./src/source.ts"')
   })
 
   it("validates the default index.js workspace entry", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    const { entry, helper, root } = await createHelperWorkspace({})
     await writeFile(join(helper, "index.js"), "export { default } from './helper.ts'\n")
     await writeFile(join(helper, "helper.ts"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/helper" exposes TypeScript runtime target "./helper.ts"')
+    await expect(bundleModule(entry, root))
+      .rejects.toThrow(`workspace dependency "@fixture/helper" exposes TypeScript runtime target "./helper.ts"`)
   })
 
   it("continues past invalid workspace export array targets", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
-      exports: ["invalid-target", "./index.ts"],
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    const { entry, helper, root } = await createHelperWorkspace({ exports: ["invalid-target", "./index.ts"] })
     await writeFile(join(helper, "index.ts"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/helper" exposes TypeScript runtime target "./index.ts"')
+    await expect(bundleModule(entry, root))
+      .rejects.toThrow(`workspace dependency "@fixture/helper" exposes TypeScript runtime target "./index.ts"`)
   })
 
   it("rejects TypeScript runtime exports from the pnpm workspace root", async () => {
@@ -681,93 +536,40 @@ describe("resolveSandboxTaskProject", () => {
     }))
     const entry = join(sandbox, "index.ts")
     await writeFile(entry, "import helper from '@fixture/root'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/root" exposes TypeScript runtime target "./index.ts"')
+    await expect(bundleModule(entry, root)).rejects.toThrow('workspace dependency "@fixture/root" exposes TypeScript runtime target "./index.ts"')
   })
 
   it("rejects TypeScript package subpath imports", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({ name: "@fixture/helper", type: "module" }))
+    const { entry, helper, root } = await createHelperWorkspace({}, "@fixture/helper/index.ts")
     await writeFile(join(helper, "index.ts"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper/index.ts'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/helper" exposes TypeScript runtime target "./index.ts"')
+    await expect(bundleModule(entry, root))
+      .rejects.toThrow(`workspace dependency "@fixture/helper" exposes TypeScript runtime target "./index.ts"`)
   })
 
   it("allows TypeScript-named package subpaths that export runtime JavaScript", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
-      exports: { "./*.ts": "./dist/*.js" },
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    const { entry, helper, root } = await createHelperWorkspace(
+      { exports: { "./*.ts": "./dist/*.js" } },
+      "@fixture/helper/index.ts",
+    )
     await mkdir(join(helper, "dist"))
     await writeFile(join(helper, "dist/index.js"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper/index.ts'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).resolves.toMatchObject({ entry: "sandboxes/image/index.ts.mjs" })
+    await expect(bundleModule(entry, root))
+      .resolves.toMatchObject({ entry: "sandboxes/image/index.ts.mjs" })
   })
 
   it("rejects TypeScript runtime targets selected by workspace export patterns", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
-      exports: { "./*": "./src/*.ts" },
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    const { entry, helper, root } = await createHelperWorkspace(
+      { exports: { "./*": "./src/*.ts" } },
+      "@fixture/helper/value",
+    )
     await mkdir(join(helper, "src"))
     await writeFile(join(helper, "src/value.ts"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper/value'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/helper" exposes TypeScript runtime target "./src/value.ts"')
+    await expect(bundleModule(entry, root))
+      .rejects.toThrow(`workspace dependency "@fixture/helper" exposes TypeScript runtime target "./src/value.ts"`)
   })
 
   it("erases named type-only imports and exports without treating them as runtime edges", async () => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(join(root, "types.d.ts"), "export interface Input { ok: boolean }\n")
     await writeFile(entry, [
       "import { type Input } from './types.d.ts'",
@@ -776,62 +578,33 @@ describe("resolveSandboxTaskProject", () => {
       "export default value",
       "",
     ].join("\n"))
-    const project = await resolveSandboxTaskProject(entry, root)
-    const bundle = await bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })
+    const bundle = await bundleModule(entry, root)
     const output = Buffer.from(bundle.project!.files["index.ts.mjs"]!.contents, "base64").toString()
     expect(output).not.toContain("types.d.ts")
     expect(output).toContain("export default value")
   })
 
   it("does not reject unused workspace development dependencies with TypeScript exports", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      devDependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({ exports: "./index.ts", name: "@fixture/helper", type: "module" }))
+    const { entry, helper, root } = await createHelperWorkspace(
+      { exports: "./index.ts" },
+      "@fixture/helper",
+      "devDependencies",
+    )
     await writeFile(join(helper, "index.ts"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
     await writeFile(entry, "export default true\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).resolves.toMatchObject({ entry: "sandboxes/image/index.ts.mjs" })
+    await expect(bundleModule(entry, root))
+      .resolves.toMatchObject({ entry: "sandboxes/image/index.ts.mjs" })
   })
 
   it("rejects imported workspace development dependencies with TypeScript exports", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      devDependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
-      exports: "./index.ts",
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    const { entry, helper, root } = await createHelperWorkspace(
+      { exports: "./index.ts" },
+      "@fixture/helper",
+      "devDependencies",
+    )
     await writeFile(join(helper, "index.ts"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/helper" exposes TypeScript runtime target "./index.ts"')
+    await expect(bundleModule(entry, root))
+      .rejects.toThrow(`workspace dependency "@fixture/helper" exposes TypeScript runtime target "./index.ts"`)
   })
 
   it("ignores unrelated package manifests outside the runtime dependency graph", async () => {
@@ -855,155 +628,73 @@ describe("resolveSandboxTaskProject", () => {
       type: "module",
     }))
     await writeFile(entry, "import sharp from 'sharp'\nexport default sharp\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).resolves.toMatchObject({ entry: "index.ts.mjs" })
+    await expect(bundleModule(entry, root)).resolves.toMatchObject({ entry: "index.ts.mjs" })
   })
 
   it("prefers workspace exports over an ignored TypeScript main field", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
+    const { entry, helper, root } = await createHelperWorkspace({
       exports: "./dist/index.js",
       main: "./src/index.ts",
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    })
     await mkdir(join(helper, "dist"))
     await writeFile(join(helper, "dist/index.js"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).resolves.toMatchObject({ entry: "sandboxes/image/index.ts.mjs" })
+    await expect(bundleModule(entry, root))
+      .resolves.toMatchObject({ entry: "sandboxes/image/index.ts.mjs" })
   })
 
   it("ignores inactive TypeScript workspace export conditions", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
+    const { entry, helper, root } = await createHelperWorkspace({
       exports: { development: "./src/index.ts", default: "./dist/index.js" },
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    })
     await mkdir(join(helper, "dist"))
     await mkdir(join(helper, "src"))
     await writeFile(join(helper, "dist/index.js"), "export default true\n")
     await writeFile(join(helper, "src/index.ts"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).resolves.toMatchObject({ entry: "sandboxes/image/index.ts.mjs" })
+    await expect(bundleModule(entry, root))
+      .resolves.toMatchObject({ entry: "sandboxes/image/index.ts.mjs" })
   })
 
   it("rejects TypeScript workspace exports selected by module-sync", async () => {
-    const root = await createRoot()
-    const sandbox = join(root, "sandboxes/image")
-    const helper = join(root, "packages/helper")
-    await Promise.all([mkdir(sandbox, { recursive: true }), mkdir(helper, { recursive: true })])
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['sandboxes/*', 'packages/*']\n")
-    await writeFile(join(sandbox, "package.json"), JSON.stringify({
-      dependencies: { "@fixture/helper": "workspace:*" },
-      private: true,
-      type: "module",
-    }))
-    await writeFile(join(helper, "package.json"), JSON.stringify({
+    const { entry, helper, root } = await createHelperWorkspace({
       exports: { "module-sync": "./index.ts", default: "./dist/index.js" },
-      name: "@fixture/helper",
-      type: "module",
-    }))
+    })
     await writeFile(join(helper, "index.ts"), "export default true\n")
     await mkdir(join(helper, "dist"))
     await writeFile(join(helper, "dist/index.js"), "export default true\n")
-    const entry = join(sandbox, "index.ts")
-    await writeFile(entry, "import helper from '@fixture/helper'\nexport default helper\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('workspace dependency "@fixture/helper" exposes TypeScript runtime target "./index.ts"')
+    await expect(bundleModule(entry, root))
+      .rejects.toThrow(`workspace dependency "@fixture/helper" exposes TypeScript runtime target "./index.ts"`)
   })
 
   it("rejects package imports that Node cannot resolve directly", async () => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(join(root, "helper.ts"), "export const ok = true\n")
     await writeFile(join(root, "unused.ts"), "export { missing } from './missing'\n")
     await writeFile(entry, "import { ok } from './helper'\nexport default { ok }\n")
 
-    const project = await resolveSandboxTaskProject(entry, root)
-
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('imports "./helper", which is not an executable package file')
+    await expect(bundleModule(entry, root)).rejects.toThrow('imports "./helper", which is not an executable package file')
   })
 
   it.each(["jsx", "tsx"])("rejects package %s imports that Node cannot execute directly", async (extension) => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(join(root, `helper.${extension}`), "export const element = <div />\n")
     await writeFile(entry, `import { element } from './helper.${extension}'\nexport default element\n`)
 
-    const project = await resolveSandboxTaskProject(entry, root)
-
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow(`imports JSX module "./helper.${extension}"`)
+    await expect(bundleModule(entry, root)).rejects.toThrow(`imports JSX module "./helper.${extension}"`)
   })
 
   it("rejects package files that conflict with generated executables", async () => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(join(root, "index.ts.mjs"), "export default 'existing'\n")
     await writeFile(entry, "export default 'source'\n")
-    const project = await resolveSandboxTaskProject(entry, root)
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).rejects.toThrow('module "index.ts" conflicts with generated executable "index.ts.mjs"')
+    await expect(bundleModule(entry, root)).rejects.toThrow('module "index.ts" conflicts with generated executable "index.ts.mjs"')
   })
 
   it("ignores invalid imports outside the executable package graph", async () => {
-    const root = await createRoot()
-    const entry = join(root, "index.ts")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    const { entry, root } = await createModuleProject()
     await writeFile(join(root, "unused.ts"), "export { missing } from './missing'\n")
     await writeFile(entry, "export default { ok: true }\n")
 
-    const project = await resolveSandboxTaskProject(entry, root)
-
-    await expect(bundleSandboxTaskDefinition(await readFile(entry, "utf8"), entry, {
-      execution: "module",
-      project,
-    })).resolves.toMatchObject({ entry: "index.ts.mjs", execution: "module" })
+    await expect(bundleModule(entry, root)).resolves.toMatchObject({ entry: "index.ts.mjs", execution: "module" })
   })
 
   it.each([

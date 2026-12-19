@@ -16,53 +16,7 @@ your Resend account and can cost money.
 
 ## Keep the credential in server secrets
 
-Read the key from the environment at runtime, not from a literal:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-  	host: 'vercel',
-  	email: {
-  		driver: 'resend',
-  		options: {
-  			apiKey: env({ secret: true, source: env.source('RESEND_API_KEY') }),
-  		},
-  	},
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-	plugins: [vitehub({
-		host: 'vercel',
-		email: {
-			driver: 'resend',
-			options: {
-				apiKey: env({ secret: true, source: env.source('RESEND_API_KEY') }),
-			},
-		},
-	})],
-})
-```
-:::
-::
-
-Set `RESEND_API_KEY` in the server environment. Keep `driver: 'resend'` when
-you move to `node`, `netlify`, `cloudflare`, or another host. The same config
-works on every host. On Cloudflare, `email: true` picks Cloudflare Email
-instead.
+Configure `driver: 'resend'` with `RESEND_API_KEY` from the environment as in [Email configuration](/docs/email/configure#configure-vite), adding `host: 'vercel'` or another host as needed. Set `RESEND_API_KEY` in the server environment. The same config works on `node`, `netlify`, `cloudflare`, and other hosts. On Cloudflare, `email: true` picks Cloudflare Email instead.
 
 ## Send a deployment check
 

@@ -60,6 +60,7 @@ import type {
   WriteFileOptions,
   SnapshotOptions,
   WorkspaceAuthor,
+  WorkspaceListPartitionsOptions,
 } from "./types.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -116,6 +117,11 @@ export interface UseWorkspaceOptions {
   definition?: WorkspaceDefinition
   mode?: "read" | "write"
   refresh?: boolean
+  /**
+   * Open one partition of the Workspace, such as a tenant id. A partition has its own files, history, and metadata, and starts
+   * empty. Only Stores with the `partitions` capability have partitions.
+   */
+  partition?: string
 }
 
 export interface WorkspaceFacadeToolOptions extends WorkspaceReadOperations {
@@ -233,6 +239,10 @@ export interface WritableWorkspaceFiles<Name extends WorkspaceLookupName = Works
   snapshot(options?: SnapshotOptions): Promise<WorkspaceSnapshot>
   startSession(options?: WorkspaceSessionOptions): Promise<WorkspaceSession>
   sync(options: WorkspaceSyncOptions): Promise<WorkspaceSourceSyncResult>
+  /** The partitions of the Workspace that are not deleted, sorted. With `ref`, only partitions where that ref has a head. */
+  listPartitions(options?: WorkspaceListPartitionsOptions): Promise<string[]>
+  /** Delete a partition with its files, history, and metadata. A deleted partition cannot be used again. */
+  deletePartition(partition: string): Promise<void>
 }
 
 export interface WritableWorkspaceFacade<Name extends WorkspaceLookupName = WorkspaceName> extends WritableWorkspaceFiles<Name> {
@@ -273,7 +283,7 @@ async function materializeWorkspaceSources(workspace: Workspace, options?: Works
   return await workspace.materializeSources(options)
 }
 
-function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDefinition, options: { reuseStartupSnapshots?: boolean } = {}): Workspace {
+function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDefinition, options: { reuseStartupSnapshots?: boolean, partition?: string } = {}): Workspace {
   let workspacePromise: Promise<Workspace> | undefined
   let resolved: Workspace | undefined
 
@@ -443,6 +453,12 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
     async startSession(options) {
       return await (await resolveSyncedWorkspace()).startSession(options)
     },
+    async listPartitions(options) {
+      return await (await resolveWorkspace()).listPartitions(options)
+    },
+    async deletePartition(partition) {
+      await (await resolveWorkspace()).deletePartition(partition)
+    },
   } as Workspace
   attachWorkspaceReplacement(workspace, async (replacement, check) =>
     await requireWorkspaceReplacement(await resolveSyncedWorkspace())(replacement, check))
@@ -565,8 +581,9 @@ function uniqueSearchHits(hits: WorkspaceSearchHit[], seen: Set<string>) {
 export function createReadonlyFs<Name extends WorkspaceLookupName>(
   name: Name,
   workspace: Workspace,
+  partition?: string,
 ): ReadonlyWorkspaceFs<Name> {
-  const assets = useOptionalWorkspaceAssets(name)
+  const assets = partition === undefined ? useOptionalWorkspaceAssets(name) : undefined
   let readonlyFs: ReadonlyWorkspaceFs<Name>
   readonlyFs = attachWorkspaceSourceRequestExecution({
     readFile: async (path, options) => {
@@ -671,7 +688,7 @@ export function createReadonlyFs<Name extends WorkspaceLookupName>(
 
 export function createWorkspaceFileRuntime<Name extends WorkspaceLookupName>(name: Name, options?: UseWorkspaceOptions) {
   if (options?.mode === "write") {
-    const workspace = createLazyWorkspace(name, options.definition)
+    const workspace = createLazyWorkspace(name, options.definition, { partition: options.partition })
     const facade: WritableWorkspaceFiles<Name> = {
       capabilities: async () => await workspace.capabilities!(),
       get storeCapabilities() {
@@ -691,14 +708,16 @@ export function createWorkspaceFileRuntime<Name extends WorkspaceLookupName>(nam
       snapshot: async options => await workspace.snapshot(options),
       startSession: async options => await workspace.startSession(options),
       sync: async options => await workspace.sync(options),
+      listPartitions: async options => await workspace.listPartitions(options),
+      deletePartition: async partition => await workspace.deletePartition(partition),
     }
     forwardWorkspaceMetadataTarget(workspace, facade)
     forwardWorkspaceStoreTarget(workspace, facade)
     return { mode: "write" as const, workspace, facade }
   }
 
-  const workspace = createLazyWorkspace(name, options?.definition, { reuseStartupSnapshots: options?.refresh === false })
-  const fs = createReadonlyFs(name, workspace)
+  const workspace = createLazyWorkspace(name, options?.definition, { reuseStartupSnapshots: options?.refresh === false, partition: options?.partition })
+  const fs = createReadonlyFs(name, workspace, options?.partition)
   const facade = {
     fs,
     history: {

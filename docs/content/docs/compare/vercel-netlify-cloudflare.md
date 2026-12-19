@@ -16,11 +16,7 @@ icon: i-lucide-columns-3
 
 For a ViteHub app, the hosts differ in which features have a default provider,
 how long work can run, and how the host bills. The `cloudflare` host rejects
-no ViteHub feature. The `vercel` host counts Rate Limits in Upstash Redis. The `netlify`
-host rejects Queue, Rate Limit, and Sandbox when you turn them on with
-`true`.
-
-The ViteHub column in each table comes from the
+no ViteHub feature; see the tables below and the
 [Cloudflare](/docs/hosts/cloudflare),
 [Vercel](/docs/hosts/vercel), and
 [Netlify](/docs/hosts/netlify) pages and the
@@ -141,7 +137,7 @@ Netlify Blobs needs no provisioning.
 Route code imports `vite-hub/*` paths, so it stays the same when the host
 changes. To switch hosts:
 
-1. Change `host` in your app config.
+1. Change `host` in your app config (for example, from `'vercel'` to `'cloudflare'`).
 2. Check each feature you use against the
    [support matrix](/docs/hosts/support-matrix). A feature the new
    host cannot provide fails the build.
@@ -153,38 +149,6 @@ changes. To switch hosts:
    `--host vercel`. Read [Provisioning](/docs/development/provisioning).
 6. Move existing data with the provider's own tools. After the switch, new
    data goes to the new provider.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'cloudflare', // was 'vercel'
-    blob: true,
-    queue: true,
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare', // was 'vercel'
-      blob: true,
-      queue: true,
-    }),
-  ],
-})
-```
-:::
-::
 
 Read [Prepare a production deployment](/docs/hosts/production)
 before you serve traffic.
