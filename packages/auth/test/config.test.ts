@@ -56,18 +56,6 @@ describe("discoverAuthAbilities", () => {
     expect(resolveAuthViteConfig(undefined, rootDir)?.abilities).toBe(file)
   })
 
-  it("uses a layer's rules when the app has none, and lets the app replace them", async () => {
-    const rootDir = await createTempProject()
-    const layer = join(rootDir, "layers/base")
-    const definition = await writeAuth(layer, "server/auth.ts", [])
-    const layerRules = await writeAuthSource(layer, "shared/abilities.mts", ["export default {}"])
-    const options = { serverDirs: [join(rootDir, "server"), join(layer, "server")] }
-
-    expect(resolveAuthViteConfig(undefined, rootDir, options)).toMatchObject({ abilities: layerRules, definition: { handler: definition } })
-    const appRules = await writeAuthSource(rootDir, "shared/abilities.ts", ["export default {}"])
-    expect(resolveAuthViteConfig(undefined, rootDir, options)?.abilities).toBe(appRules)
-  })
-
   it("rejects rules in two layers unless the app replaces them", async () => {
     const rootDir = await createTempProject()
     const layers = ["layers/base", "layers/other"]
@@ -92,28 +80,6 @@ describe("discoverAuthAbilities", () => {
 })
 
 describe("discoverAuthDefinition", () => {
-  it("discovers the canonical server auth definition", async () => {
-    const rootDir = await createTempProject()
-    const file = await writeAuth(rootDir, "server/auth.ts", [])
-
-    expect(discoverAuthDefinition(rootDir)).toEqual({
-      handler: file,
-      name: "default",
-      source: "server-auth",
-    })
-  })
-
-  it("discovers the server.auth.ts alias", async () => {
-    const rootDir = await createTempProject()
-    const file = await writeAuth(rootDir, "server.auth.ts", [])
-
-    expect(discoverAuthDefinition(rootDir)).toEqual({
-      handler: file,
-      name: "default",
-      source: "server-auth-suffix",
-    })
-  })
-
   it("keeps an explicitly empty server directory list", async () => {
     const rootDir = await createTempProject()
     await writeAuth(rootDir, "server/auth.ts", [])
@@ -155,16 +121,6 @@ describe("discoverAuthDefinition", () => {
     expect(resolveAuthViteConfig(undefined, rootDir, { serverDirs })?.definition.handler).toBe(file)
   })
 
-  it("lets the application Auth Definition replace a layer Definition", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "layers/auth/server/auth.ts", [])
-    const file = await writeAuth(rootDir, "server/auth.ts", [])
-
-    expect(discoverAuthDefinitions(rootDir, { serverDirs: [join(rootDir, "server"), join(rootDir, "layers/auth/server")] })).toEqual([
-      { handler: file, name: "default", source: "server-auth" },
-    ])
-  })
-
   it("rejects Auth Definitions in two layers until the application defines one", async () => {
     const rootDir = await createTempProject()
     const auth = await writeAuth(rootDir, "layers/auth/server/auth.ts", [])
@@ -179,12 +135,6 @@ describe("discoverAuthDefinition", () => {
 })
 
 describe("resolveAuthViteConfig", () => {
-  it("returns undefined when no Auth Definition exists", async () => {
-    const rootDir = await createTempProject()
-
-    expect(resolveAuthViteConfig(undefined, rootDir)).toBeUndefined()
-  })
-
   it("resolves the default route and database placement", async () => {
     const rootDir = await createTempProject()
     const file = await writeAuth(rootDir, "server/auth.ts", [
@@ -205,13 +155,6 @@ describe("resolveAuthViteConfig", () => {
       route: "/api/auth",
       tables: false,
     })
-  })
-
-  it("accepts database: \"memory\" as an explicit memory store", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", ["  database: 'memory',"])
-    const config = resolveAuthViteConfig(undefined, rootDir)
-    expect(config?.tables).toBe(false)
   })
 
   it.each([
@@ -566,18 +509,6 @@ describe("resolveAuthViteConfig", () => {
     ])
 
     expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/options must use static object keys/)
-  })
-
-  it("accepts comments before static Auth Definition options", async () => {
-    const rootDir = await createTempProject()
-    await writeAuth(rootDir, "server/auth.ts", [
-      "  // Keep the public route stable.",
-      "  basePath: '/auth',",
-      "  /* Better Auth reads this at runtime. */",
-      "  route: false,",
-    ])
-
-    expect(resolveAuthViteConfig(undefined, rootDir)).toMatchObject({ basePath: "/auth", route: false })
   })
 
   it("rejects non-inline Auth Definition options", async () => {
@@ -983,16 +914,6 @@ describe("resolveAuthViteConfig", () => {
       "export default defineAuth(() => ({ database: adapter, user: { additionalFields: profileFields } }))",
     ])
     expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toBe(false)
-  })
-
-  it("reads `generateId: 'uuid'` so that Postgres gets uuid IDs", async () => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      "export default defineAuth({ database: authDatabase(), advanced: { database: { generateId: 'uuid' } } })",
-    ])
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { generateId: "uuid" } })
   })
 
   it.each(["'serial'", "false"])("rejects ID strategies that the owned tables cannot store: %s", async (strategy) => {

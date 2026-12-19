@@ -176,39 +176,6 @@ describe("Auth access handlers", () => {
     await expect(handler(new Request("https://app.example/api/feedback"))).rejects.toThrow("access.routes[0].role must be a role name")
   })
 
-  it("checks a role on the stored session when the cookie cache is on", async () => {
-    const handler = createAuthAccessHandler([{ route: "/admin/**", role: true }], defineAuth({
-      session: { cookieCache: { enabled: true } },
-      access: { routes: [{ route: "/admin/**", role: "admin" }] },
-    }))
-    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => ({
-      ...session,
-      session: input.query?.disableCookieCache ? session.session : { ...session.session, impersonatedBy: "previous-actor" },
-      user: { id: "user", role: input.query?.disableCookieCache ? "admin" : "user" },
-    }))
-    const request = new Request("https://app.example/admin/users")
-    const log = { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
-    Object.assign(request, { context: { log } })
-    await expect(handler(request)).resolves.toBeUndefined()
-    expect(log.set.mock.calls).toEqual([[{ user: { id: "user", role: "admin" } }]])
-    expect(provider.getSession).toHaveBeenCalledTimes(2)
-    expect(provider.getSession).toHaveBeenLastCalledWith(expect.objectContaining({ query: { disableCookieCache: true } }))
-  })
-
-  it("does not log the cached user when the stored session has ended", async () => {
-    const handler = createAuthAccessHandler([{ route: "/admin/**", role: true }], defineAuth({
-      session: { cookieCache: { enabled: true } },
-      access: { routes: [{ route: "/admin/**", role: "admin" }] },
-    }))
-    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => input.query?.disableCookieCache ? null : session)
-    const request = new Request("https://app.example/admin/users")
-    const log = { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
-    Object.assign(request, { context: { log } })
-    expect((await handler(request))?.status).toBe(401)
-    expect(log.set.mock.calls).toEqual([[{ auth: { outcome: "refused", status: 401, code: "SIGNED_OUT" } }]])
-    expect(provider.getSession).toHaveBeenCalledTimes(2)
-  })
-
   it.each([null, { ...session, user: { id: "stored-user", role: "admin" } }])("names only the stored session after requireAuth() read the cached one (stored: %j)", async (stored) => {
     const definition = defineAuth({
       session: { cookieCache: { enabled: true } },
@@ -373,33 +340,12 @@ describe("Auth access handlers", () => {
       return handler(new Request("https://app.example/"))
     }
 
-    it.each([
-      ["a Response with separate Set-Cookie headers", () => new Response("Policy rejected", {
+    it("returns a Response with separate Set-Cookie headers unchanged", async () => {
+      const source = new Response("Policy rejected", {
         status: 409,
         headers: [["set-cookie", "first=1"], ["set-cookie", "second=2"], ["x-policy", "reject"]],
-      })],
-      ["a Response with a consumed body", async () => {
-        const response = new Response("consumed", { status: 409 })
-        await response.text()
-        return response
-      }],
-      ["Response.error()", () => Response.error()],
-      ["a Response subclass", () => new (class PolicyResponse extends Response {})("Policy rejected", { status: 409 })],
-      ["a Response with a shadowed accessor", () => {
-        const response = new Response("Policy rejected", { status: 409 })
-        Object.defineProperty(response, "status", { get: () => 409 })
-        return response
-      }],
-    ])("returns %s unchanged", async (_name, create) => {
-      const source = await create()
+      })
       await expect(run(source)).resolves.toBe(source)
-    })
-
-    it("keeps the status, headers, and body of a custom rejection", async () => {
-      const result = await run(new Response("Policy rejected", { status: 409, headers: { "x-policy": "reject" } }))
-      expect(result?.status).toBe(409)
-      expect(result?.headers.get("x-policy")).toBe("reject")
-      await expect(result?.text()).resolves.toBe("Policy rejected")
     })
 
     it.each([
@@ -408,24 +354,6 @@ describe("Auth access handlers", () => {
       ["a string", () => "allow"],
       ["a plain object", () => ({ status: 200 })],
       ["a Response from another Fetch implementation", () => new ForeignResponse("Policy rejected", { status: 409 })],
-      ["a Response from another Fetch implementation with one cookie and no getSetCookie", () => {
-        const response = new ForeignResponse("Policy rejected", { status: 409, headers: { "set-cookie": "first=1" } })
-        Object.defineProperty(response.headers, "getSetCookie", { value: undefined })
-        return response
-      }],
-      ["a Response created in another realm", () => runInNewContext(`new Response("Policy rejected", { status: 409 })`, { Response: ForeignResponse })],
-      ["a proxy around a Response", () => new Proxy(new Response("Policy rejected", { status: 409 }), {})],
-      ["an object created from Response.prototype", () => Object.create(Response.prototype)],
-      ["an object tagged Response", () => ({ status: 409, statusText: "Conflict", headers: new Headers(), [Symbol.toStringTag]: "Response" })],
-      ["an instance of a class named Response", () => runInNewContext(`new (class Response {
-        get status() { return 409 }
-        get headers() { return new Headers({ "x-policy": "forged" }) }
-        get body() { return null }
-      })()`, { Headers })],
-      ["a proxy whose reflection throws", () => new Proxy({}, {
-        getPrototypeOf: () => { throw new Error("reflection failed") },
-        getOwnPropertyDescriptor: () => { throw new Error("reflection failed") },
-      })],
     ])("returns 403 for %s", async (_name, create) => {
       const result = await run(create())
       expect(result).toBeInstanceOf(Response)

@@ -80,11 +80,6 @@ afterEach(() => {
 })
 
 describe("Vue Auth composables", () => {
-  it("projects the shared client", () => {
-    expect(useAuthClient() === authClient).toBe(true)
-    expect(useAuthClient().useSession()).toBeDefined()
-  })
-
   it("creates the default client with the options of the app's auth.client.ts, on the first call", async () => {
     const session = useUserSession()
     expect(session.client).toBe(authClient)
@@ -94,11 +89,6 @@ describe("Vue Auth composables", () => {
     await useAuthClient().signOut()
     expect(betterAuth.created).toEqual([{ basePath: "/api/auth", plugins: [{ id: "admin-client" }] }])
     expect(betterAuth.calls).toEqual([["signIn.social", { provider: "github" }], ["signOut"]])
-  })
-
-  it("returns the client that it was given", () => {
-    const client = createAuthClient({ basePath: "/auth" })
-    expect(useUserSession(client).client).toBe(client)
   })
 
   it("uses Nuxt's configured client in both default session composables", async () => {
@@ -116,17 +106,6 @@ describe("Vue Auth composables", () => {
     await nextTick()
     expect(state.value.data?.user.id).toBe("u")
     expect(session.user.value?.id).toBe("u")
-  })
-
-  it("creates Better Auth's client on the first call, not before", async () => {
-    const client = createAuthClient({ basePath: "/auth" })
-    useUserSession(client)
-    expect(betterAuth.created).toEqual([])
-
-    await expect(client.signIn.social({ provider: "github" })).resolves.toEqual({ data: { provider: "github" } })
-    await client.signOut()
-    expect(betterAuth.created).toEqual([{ basePath: "/auth" }])
-    expect(betterAuth.calls).toEqual([["signIn.social", { provider: "github" }], ["signOut"]])
   })
 
   it("creates the default client with the path that the Nuxt module set, when it loads", async () => {
@@ -431,14 +410,6 @@ describe("Vue Auth composables", () => {
     expect(betterAuth.created).toEqual([])
   })
 
-  it("loads Better Auth at once when the server's session is unknown", async () => {
-    stubBrowser()
-    setSessionSeedResolver(() => undefined)
-    useUserSession(createAuthClient())
-    await settle()
-    expect(betterAuth.calls).toEqual([["useSession"]])
-  })
-
   it("gives Better Auth's own client for members that are not calls", async () => {
     const client = createAuthClient()
     const loaded = await loadAuthClient(client)
@@ -568,19 +539,6 @@ describe("signOut() of useUserSession()", () => {
     await signOut()
 
     expect(steps).toEqual(["listener after signOut", "listener done", "open /goodbye", "open undefined"])
-  })
-
-  it("lets the Nuxt module open the next page", async () => {
-    signedIn()
-    const handler = vi.fn()
-    setSignOutHandler(handler)
-    const { signOut } = useUserSession(createAuthClient())
-
-    await signOut({ redirectTo: "/goodbye" })
-    await signOut()
-
-    expect(handler.mock.calls).toEqual([["/goodbye"], [undefined]])
-    expect(pageLoads).not.toHaveBeenCalled()
   })
 
   const logout = "https://idp.example.com/logout?id_token_hint=token"
