@@ -708,6 +708,7 @@ ViteHub translates provider output into normalized Invocation events covering te
 | --- | --- |
 | `credentialProfile` | Codex only. Persistent Home name at `.vitehub/data/codex/<credentialProfile>`. Requires `credentials`. |
 | `isolated` | Codex only. Defaults to `false`. Gives each Invocation an empty `HOME` and Codex Home and disables plugins, apps, browser use, computer use, image generation, and bundled Skills. See [Run Codex in isolation for evals](#run-codex-in-isolation-for-evals). |
+| `plugins` | Codex (requires `isolated: true`) and Claude Code. Keys from `agentPlugins({ plugins })` that the harness loads natively instead of ViteHub. See [Run plugins natively in Codex or Claude Code](/docs/agents/capabilities/plugins#run-plugins-natively-in-codex-or-claude-code). |
 | `credentials` | Codex only. `auth.json` string, sealed Server Env value, or per-Invocation resolver. Inspection reports only whether it is set. |
 | `reasoningEffort` | Codex only. Model-supported effort such as `"low"`, `"high"`, or `"xhigh"`. Requires `model`. |
 | `reasoningSummary` | Codex only. `"auto"`, `"concise"`, `"detailed"`, or `"none"`. Requires `model`. |

@@ -231,6 +231,7 @@ On Cloudflare Workers, use a model-backed Driver instead, also with the ChatGPT 
 ## Related pages
 
 - [Agent Drivers](/docs/agents/agent-drivers): all provider Driver options.
+- [Agent Plugins](/docs/agents/capabilities/plugins#run-plugins-natively-in-codex-or-claude-code): opt `codexDriver({ isolated: true, plugins })` into native plugin hooks.
 - [AI gateways](/docs/gateways): presets, variables, and custom gateways.
 - [ChatGPT Connection](/docs/connections/chatgpt): run Codex on a ChatGPT plan.
 - [Run the Claude Agent SDK with ViteHub](/docs/agents/claude-agent-sdk): the same setup for Claude Code.
