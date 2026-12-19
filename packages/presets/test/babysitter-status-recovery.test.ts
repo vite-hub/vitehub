@@ -730,6 +730,19 @@ test('same-head feedback supersedes an older saved waiting activity', async t =>
   assert.deepEqual(published, [], 'backfill must not regenerate a superseded result')
 })
 
+test('feedback after the worker repair head arrives supersedes its waiting status', async t => {
+  const { inbox, claim } = await fixture(t)
+  const repaired = 'd'.repeat(40)
+  await inbox.finish(claim, { text: 'Repair pushed.', wait: { kind: 'checks', headSha: repaired, reason: 'Waiting for CI.', evidenceKey: 'repair' } })
+  const updated = { ...pr, head: { ...pr.head, sha: repaired } }
+  await inbox.seed(repository, updated)
+  await inbox.ingest('repair-review', 'pull_request_review', { repository: { full_name: repository }, action: 'submitted', pull_request: updated,
+    review: { id: 42, body: 'Repair another finding.', user: { login: 'reviewer' }, state: 'COMMENTED', commit_id: repaired } })
+  const published: string[] = []
+  await createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: async delivery => { published.push(delivery.text) } }).flush()
+  assert.deepEqual(published, [])
+})
+
 test('a confirmed terminal result survives the PR closure webhook', async t => {
   const { inbox, claim } = await fixture(t)
   await inbox.finish(claim, { text: 'Merged the verified repair.', terminal: true })
@@ -1057,6 +1070,17 @@ test('a status writer heartbeat preserves its marker beyond the original retirem
   assert.ok(stored.some(entry => entry.lease === writer.lease && entry.expiresAt > originalLeaseUntil + 20 * 60_000), 'live renewal must extend durable writer retirement')
   assert.equal(await inbox.finishStatusDelivery(writer, 'delivered'), true)
   assert.deepEqual(await inbox.metaEntries('status-writers:v1:'), [])
+})
+
+
+test('ordinary feedback persists queued status before another worker can claim the PR', async t => {
+  const { inbox, claim } = await fixture(t)
+  await inbox.finish(claim, blocked())
+  await createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: async () => {} }).flush()
+  assert.equal((await inbox.pendingStatusDeliveries()).length, 0)
+  await inbox.wake((await inbox.get(repository, 239))!, 'actionable-same-head-feedback')
+  assert.equal((await inbox.get(repository, 239))?.status, 'ready')
+  assert.equal((await inbox.pendingStatusDeliveries())[0]?.text, 'New pull request evidence is queued.')
 })
 
 

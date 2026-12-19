@@ -127,6 +127,15 @@ describe("native auto-merge", () => {
     await expect(f.operations.mention("stefina", "Also notify @another.")).rejects.toThrow(/another mention/)
   })
 
+  it("does not let ordinary Babysitter comments bypass the mention allowlist", async () => {
+    const f = await fixture({ mentionAllowlist: ["stefina"], restrictCommentMentions: true })
+    await expect(f.operations.comment("Please ask @stefina to confirm.")).rejects.toThrow(/guarded mention capability/)
+    await expect(f.operations.comment("Please ask @other-user to confirm.")).rejects.toThrow(/guarded mention capability/)
+    await expect(f.operations.comment("Please ask @stefina and @other-user to confirm.")).rejects.toThrow(/guarded mention capability/)
+    await expect(f.operations.comment("Please ask @acme/ops to confirm.")).rejects.toThrow(/guarded mention capability/)
+    await expect(f.operations.resolveThread("THREAD_1", { outcome: "fixed", reason: "Please ask @other-user to confirm." })).rejects.toThrow(/guarded mention capability/)
+  })
+
   it.each([
     "Contact ops@example.com to restore service.",
     "Contact ops+alerts@example.com to restore service.",

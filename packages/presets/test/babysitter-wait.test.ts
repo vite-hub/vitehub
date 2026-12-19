@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { diagnosedWait, recheckDiagnosis } from "../src/babysitter/ci-diagnosis.ts";
 import { PullRequestInbox, type Snapshot } from "../src/babysitter/inbox/store.ts";
 import { checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failureKeys, hasPendingChecks, pushCause, reviewCheckRunning, reviewPushBudgetWork, shouldKeepWaiting, wakeReasons, type BabysitterWaitPolicy } from "../src/babysitter/wait.ts";
+import { feedbackFingerprints } from "../src/babysitter/merge.ts";
 import { stackRetargetBase } from "../src/babysitter/stack.ts";
 
 const repository = "acme/app";
@@ -79,6 +80,10 @@ describe("Babysitter check waits", () => {
     expect(shouldKeepWaiting(await parked(s => { s.wait = { ...s.wait!, headSha: "b".repeat(40) } }), "unknown", policy)).toBe(true);
   });
 
+  it("infers waits from check evidence rather than result prose", async () => {
+    expect(hasPendingChecks(await parked(), policy)).toBe(false);
+    expect(hasPendingChecks(await parked(s => { s.checks["queued"] = { id: 8, name: "test", status: "queued", head_sha: head, app: { id: 5 } } }), policy)).toBe(true);
+  });
   it.each(["failure", "in_progress"])("ignores superseded %s runs when recording and waking waits", async state => {
     const snapshot = await parked(s => {
       s.checks = {};
@@ -214,6 +219,14 @@ describe("Babysitter review push budget", () => {
     expect(wakeReasons(await spent(s => { s.comments["20"] = { id: 20, body: codex, user: bot } }, 4), "pending", budget)).toEqual([]);
   });
 
+  it("ends a check deferral without a review-check failure counting as new", async () => {
+    const deferred = await spent(s => {
+      s.wait = { ...s.wait!, defer: "checks" };
+      s.checks["check_run:3"] = { id: 3, name: "review-bot", head_sha: head, status: "completed", conclusion: "failure", app: { id: 6 } };
+    });
+    expect(wakeReasons(deferred, "pending", budget)).toEqual(["gates-settled"]);
+  });
+
   it("stops holding a pass or a deferral for a running review once the budget is spent", async () => {
     const now = Date.now();
     const review = { id: 3, name: "review-bot", head_sha: head, status: "queued", started_at: new Date(now - 5 * 60_000).toISOString(), app: { id: 6 } };
@@ -295,6 +308,13 @@ describe("Babysitter conflict-only repairs", () => {
     s.checks = {};
     s.pr!.mergeable_state = "dirty";
     update(s);
+  });
+
+  it("needs no model pass when the conflict is the only work", async () => {
+    expect(conflictOnlyBlockers(await conflicting(), { state: "passed", inheritedCheckIds: [] }, policy, new Set())).toEqual([]);
+    const comment = { id: 9, body: "Please fix", user: { login: "reviewer" } };
+    const assessed = await conflicting(s => { s.comments["9"] = comment });
+    expect(conflictOnlyBlockers(assessed, { state: "pending", inheritedCheckIds: [] }, policy, new Set(feedbackFingerprints(assessed, policy)))).toEqual([]);
   });
 
   it("names the work that still needs a model pass", async () => {
