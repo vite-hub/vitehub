@@ -55,6 +55,7 @@ Import factories from `vite-hub/agent/capabilities`. [Attach a Capability](/docs
 | Ability | Capability | Use it when |
 | --- | --- | --- |
 | MCP servers | [`mcp()`](/docs/agents/capabilities/mcp) | Add tools from MCP servers, such as an Executor catalog. |
+| Agent Plugins | [`agentPlugins()`](/docs/agents/capabilities/plugins) | Load Agent Plugins 1.0 and 1.1 packages (Skills, MCP servers, and portable hooks). |
 | Web search | [`webSearch()`](/docs/agents/capabilities/web-search) | Model web search, or normalized search and read tools. |
 | Fetch tools | [`fetch()`](/docs/agents/capabilities/fetch) | Named tools for HTTP endpoints you approve. |
 | OpenAPI tools | [`openapi()`](/docs/agents/capabilities/openapi) | Selected OpenAPI operations as bounded HTTP tools or a generated CLI. |
