@@ -138,6 +138,8 @@ Available namespaces:
 | `vitehub content restore` | Available | Content Package | Save the version of a document from `--revision` as its draft, pinned to the draft digest that it read. Publishes nothing. |
 | `vitehub content revert` | Available | Content Package | In a tenant, drop the tenant's change to a base document from the draft, pinned to the draft digest that it read. |
 | `vitehub content rebase` | Available | Content Package | In a tenant, merge the base changes into the tenant's change to a base document. Prints the clashes and saves nothing when both changed the same part. |
+| `vitehub content trash` | Available | Content Package | List the documents deleted from the draft and not restored. |
+| `vitehub content purge` | Available | Content Package | Drop the trash record of one document, or of every document deleted longer ago than `--older-than`. |
 | `vitehub content publish` | Available | Content Package | Publish the listed draft documents in one revision after confirmation, pinned to their digests. |
 | `vitehub content export` | Available | Content Package | Save published documents and the Blob files selected with `--media` to an archive. |
 | `vitehub content load` | Available | Content Package | Check a [Content archive](/docs/content/cli#move-published-content) against the destination. Add `--yes` to copy missing files and publish documents. |

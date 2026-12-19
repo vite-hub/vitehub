@@ -109,7 +109,7 @@ export const getPost = defineCachedFunction(
 )
 ```
 
-`content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`. In a [tenant](#tenants), the tags carry it: `content.tenant("acme").tags("posts")` returns `["content@acme:posts"]`. In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), a tenant's tags end with the base tags, such as `["content@acme:pages", "content:pages"]`, so a base publish drops the cached pages of every tenant. With `tenants.resolve`, `content.tags()` inside a request does the same, and outside a request it throws `CONTENT_TENANT_REQUIRED`.
+`content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`. In a [tenant](#tenants), the tags carry it: `content.tenant("acme").tags("posts")` returns `["content@acme:posts"]`. In a collection with [`tenants: 'override'`](/docs/cms/tenants#base-documents-in-every-tenant), a tenant's tags end with the base tags, such as `["content@acme:pages", "content:pages"]`, so a base publish drops the cached pages of every tenant. With `tenants.resolve`, `content.tags()` inside a request does the same, and outside a request it throws `CONTENT_TENANT_REQUIRED`.
 
 ### Types
 
@@ -161,8 +161,8 @@ export default defineEventHandler(async (event) => {
 | `posts.get(id, options?)` | One document, or `null`. Reads `published` unless `ref: 'draft'` or a preview request, or one history revision with `revision`. A Markdown document has the parsed `nodes` for `renderContentHtml()`. |
 | `posts.raw(id, options?)` | The stored file as `{ collection, id, path, text, digest, revision }`, or `null`, not parsed or validated. Takes `ref` or `revision` like `get()`. |
 | `posts.save(id, { data, body }, options?)` | Commits the file to `draft` and returns the document. Invalid fields are stored and returned as `issues`. See [Drafts in progress](/docs/content/configure#drafts-in-progress). |
-| `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. In a tenant, it hides a [base document](/docs/cms/configure#base-documents-in-every-tenant) for that tenant instead. |
-| `posts.revert(id, options?)` | In a tenant, drops the override or hide of a [base document](/docs/cms/configure#base-documents-in-every-tenant) from `draft` and returns the base document. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
+| `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. In a tenant, it hides a [base document](/docs/cms/tenants#base-documents-in-every-tenant) for that tenant instead. |
+| `posts.revert(id, options?)` | In a tenant, drops the override or hide of a [base document](/docs/cms/tenants#base-documents-in-every-tenant) from `draft` and returns the base document. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
 | `posts.rebase(id, options?)` | In a tenant, merges the base changes since an override started into it on `draft` and returns `{ document }`, or `{ conflicts }` without saving. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
 | `posts.rename(id, to, options?)` | Moves the document and its translations to `to` in one `draft` revision. The old id stays published until the next `publish()`. See [Rename](#rename). |
 | `posts.restore(id, revision, options?)` | Saves the document from an earlier revision as the new draft. |
@@ -482,7 +482,7 @@ export async function tenantPosts(site: string) {
 
 `content.tenant(id)` returns the collections runtime of one tenant: `collection()`, `publish()`, `schedule()`, `revisions()`, `sessions`, `can()`, and the other methods of this section. It has no Sources or SEO routes. `content.base` is the runtime without a tenant. The methods on `content` use it, or, with `tenants.resolve`, the tenant of the current request. `tenant` is the id, or `null` on `content.base`. Without `tenants` in `defineContent()`, `content.tenant(id)` and the `tenant` input of an operation throw `CONTENT_TENANTS_UNDEFINED`.
 
-`content.tenants.list()` returns the ids of the tenants that have a save, sorted. `content.tenants.remove(id)` deletes a tenant and its history. A removed id cannot be used again: a later save in it throws `WORKSPACE_NOT_FOUND`. A bad id throws `CONTENT_TENANT_ID_INVALID`. See [Tenants](/docs/cms/configure#tenants) for the setup.
+`content.tenants.list()` returns the ids of the tenants that have a save, sorted. `content.tenants.remove(id)` deletes a tenant and its history. A removed id cannot be used again: a later save in it throws `WORKSPACE_NOT_FOUND`. A bad id throws `CONTENT_TENANT_ID_INVALID`. See [Tenants](/docs/cms/tenants) for the setup.
 
 `content.tenants.run(request, callback)` runs `callback` in the tenant that `tenants.resolve` gives `request`, for code that ViteHub does not serve, such as a test or a custom server. ViteHub already runs each request of the app this way. Without `resolve`, it only runs `callback`. `content.tenants.current()` returns the tenant of the current request, `null` for the base content, or `undefined` outside a request.
 

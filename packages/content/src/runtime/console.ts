@@ -52,8 +52,9 @@ import { contentLive } from "../live.ts"
 import { contentPreviewDraftTag, contentPreviewFrameParameter } from "../preview.ts"
 import { mapContentReferrers } from "../reference.ts"
 import { revisionDocuments } from "../renames.ts"
+import { contentConsoleTenantActions } from "./console-tenants.ts"
 
-type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "trash" | "unschedule">
+type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "tenant" | "tenants" | "trash" | "unschedule">
   & Partial<Pick<ContentDocumentsRuntime, "hasPolicy" | "live" | "preview" | "sessions">>
 
 const sessionActions: readonly ViteHubConsoleDocumentSessionAction[] = ["report", "acquire", "takeover", "release"]
@@ -77,6 +78,7 @@ function isContentRuntime(value: unknown): value is ContentRuntime {
     && value.supportsScheduling instanceof Function
     && value.schedule instanceof Function
     && value.schedules instanceof Function
+    && value.tenant instanceof Function
     && value.trash instanceof Function
     && value.unschedule instanceof Function
 }
@@ -274,8 +276,10 @@ function sessionsUnavailable(error: unknown): string | undefined {
  * Create the Console document actions for the default export of `server/content.ts`. Every action checks
  * `content.can()` with the signed-in Console user before it calls the trusted runtime method.
  */
-export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory = (module) => {
-  const content = contentRuntime(module.default)
+export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory = module => contentConsoleTenantActions(contentRuntime(module.default), contentConsoleActions, translate)
+
+/** The Console document actions of one Content runtime, without the tenant picker of {@link createContentConsoleActions}. */
+export function contentConsoleActions(content: ContentRuntime): ViteHubConsoleDocumentActions {
   const collectionsRuntime = contentCollectionsRuntimeOf(content)
 
   function canReadDocument(context: ViteHubConsoleDocumentActionContext) {

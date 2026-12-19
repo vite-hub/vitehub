@@ -1,5 +1,6 @@
 import { ConsoleRequestError, requestConsole } from "./request"
 import { consoleQueryText } from "./route-query"
+import { consoleTenant } from "./tenant"
 import { dayLabel } from "./format"
 import { openSiteAction } from "./site-link"
 
@@ -343,11 +344,12 @@ const localizedActions: ReadonlySet<keyof ConsoleDocumentActionResults> = new Se
 /**
  * Calls the owner document actions of one document editor section. With `locale`, the actions on one document read and
  * write that locale of a collection with locales, and `publish` publishes it. `schedule` stays on the source locale.
+ * Each action runs in the tenant picked for the section, if any.
  */
 export function createConsoleDocumentsClient(base: string, section: string, locale?: string): ConsoleDocumentsClient {
   async function call<TAction extends keyof ConsoleDocumentActionResults>(action: TAction, input: Record<string, unknown>, signal?: AbortSignal, keepalive?: boolean): Promise<ConsoleDocumentActionResults[TAction]> {
     const body = locale && localizedActions.has(action) ? { ...input, locale } : input
-    const options: Parameters<typeof requestConsole>[1] = { body, method: "POST", query: { action, section } }
+    const options: Parameters<typeof requestConsole>[1] = { body, method: "POST", query: { action, section, tenant: consoleTenant(section) } }
     if (signal) options.signal = signal
     if (keepalive) options.keepalive = true
     const value = await requestConsole(base, options)

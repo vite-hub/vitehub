@@ -963,9 +963,11 @@ export function defineContent<
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
     const runtime = createCollections({ ...collectionsOptions, tenant, base: requireDocuments().base, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => preview.frame() })
     let tenantHubs: CollectionHubs | undefined
+    const api = contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender)
+    registerContentCollectionsRuntime(api, runtime)
     return {
       documents: runtime,
-      api: contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender),
+      api,
       hubs: () => tenantHubs ??= createCollectionHubs(sourceInstances, runtime, (name, source) => openCollection(name, source, tenant), hubOptions, refreshed(tenant)),
       close: async () => await tenantHubs?.dispose(),
     }

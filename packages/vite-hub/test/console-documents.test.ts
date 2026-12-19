@@ -240,6 +240,55 @@ describe("Console document editor route", () => {
     await expect(documents("get", { collection: "posts", id: "a" })).resolves.toEqual({ body: { ok: true, value: { user: null } }, status: 200 })
   })
 
+  it("passes the picked tenant to the owner actions and lists the tenants of the user", async () => {
+    installConsoleAccess({ mode: "open" })
+    const tenantOf = (_input: unknown, context: { tenant?: string }) => context.tenant ?? null
+    install(fakeActions({
+      collections: context => [{ access: { publish: true, read: true, write: true }, label: context.tenant ?? "base", name: "posts", path: "posts/**/*.md", schema: { type: "object" } }],
+      get: tenantOf,
+      save: tenantOf,
+      tenants: context => context.tenant === undefined ? ["a", "b"] : [],
+    }))
+    await expect(call("documents.action", { action: "get", body: {}, section: "content", tenant: "a" })).resolves.toMatchObject({ body: { value: "a" } })
+    await expect(call("documents.action", { action: "save", section: "content", tenant: "b" })).resolves.toMatchObject({ body: { value: "b" } })
+    await expect(documents("save", {})).resolves.toMatchObject({ body: { value: null } })
+    await expect(call("definitions.list", { section: "content", tenant: "a" })).resolves.toMatchObject({ body: { value: { collections: [{ label: "a" }], tenants: ["a", "b"] } } })
+    await expect(call("definitions.list", { section: "content" })).resolves.toMatchObject({ body: { value: { collections: [{ label: "base" }], tenants: ["a", "b"] } } })
+  })
+
+  it("refuses a picked tenant whose content the user cannot read", async ({ onTestFinished }) => {
+    const cleanup: Array<() => Promise<void> | void> = []
+    const content = defineContent({
+      authorize: ({ user, tenant }) => user?.id === `editor-${tenant}`,
+      collections: { posts: documentCollection({ path: "posts/*.md", fields: {} }) },
+      tenants: true,
+      workspace: await historyWorkspace(cleanup),
+    })
+    onTestFinished(async () => {
+      await content.dispose()
+      for (const dispose of cleanup.reverse()) await dispose()
+    })
+    await content.tenant("a").collection("posts").save("hello", { body: "Hello", data: {} })
+    await content.tenant("b").collection("posts").save("hello", { body: "Hello", data: {} })
+    const signer = await signedConsoleAccess()
+    signAs = request => signer.sign(request, { id: "editor-a" })
+    onTestFinished(() => {
+      signAs = undefined
+      signer.restore()
+    })
+    const actions = createContentConsoleActions({ default: content })
+    install(fakeActions({
+      collections: context => actions.collections(context),
+      list: (_, context) => actions.list({ collection: "posts" }, context),
+      tenants: context => actions.tenants?.(context) ?? [],
+    }))
+    const list = (tenant: string) => call("documents.action", { action: "list", body: {}, section: "content", tenant })
+    await expect(list("a")).resolves.toMatchObject({ body: { value: { items: [{ id: "hello" }] } }, status: 200 })
+    await expect(list("b")).resolves.toMatchObject({ body: { ok: false, code: "CONTENT_FORBIDDEN" }, status: 403 })
+    await expect(call("definitions.list", { section: "content", tenant: "b" })).resolves.toMatchObject({ status: 403 })
+    await expect(call("definitions.list", { section: "content" })).resolves.toMatchObject({ body: { value: { collections: [], tenants: ["a"] } } })
+  })
+
   it("returns 403 when the access scope leaves out the document section", async () => {
     installConsoleAccess({ authorize: () => ({ sections: ["kv"] }), mode: "open" })
     const save = vi.fn()
