@@ -662,6 +662,50 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect((await cli(content).run("delete", "posts", "hello", "--yes")).stderr).toContain("exists on neither draft")
   })
 
+  it("reverts, rebases, and hides a base document in the tenant of the request", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string(), summary: z.string().optional() }, tenants: "override" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const base = content.base.collection("pages")
+    await base.save("about", { data: { title: "Base about" } })
+    await base.save("contact", { data: { title: "Base contact" } })
+    await content.base.publish()
+    const fetch = devServer(content)
+    const request = new Request("https://a.test/", { headers: { "x-site": "a" } })
+    const { run } = cli(content, { fetch: (url, init) => content.tenants.run(request, () => fetch(url, init)) })
+    const a = content.tenant("a").collection("pages")
+
+    await a.save("about", { data: { title: "About a" } })
+    await base.save("about", { data: { title: "Base about", summary: "New summary" } })
+    await content.base.publish()
+    expect((await run("status", "pages")).stdout).toBe("changed    pages/about  (override; base changed)\npublished  pages/contact  (base)\n")
+    expect((await run("list", "pages")).stdout).toBe("changed    about    About a  (override; base changed)\npublished  contact  Base contact  (base)\n")
+
+    expect(await run("rebase", "pages", "about")).toMatchObject({ code: 0, stdout: expect.stringMatching(/^Merged the base changes into pages\/about on the draft as [0-9a-f]{12}\. Publish to put it on the site\.\n$/) })
+    expect(await a.get("about", { ref: "draft" })).toMatchObject({ data: { title: "About a", summary: "New summary" } })
+
+    await a.save("about", { data: { title: "About a, again", summary: "New summary" } })
+    await base.save("about", { data: { title: "Base about, new", summary: "New summary" } })
+    await content.base.publish()
+    expect(await run("rebase", "pages", "about")).toEqual({ code: 1, stderr: "The base and this tenant both changed pages/about in: title. Nothing was saved. Edit the draft, or revert it to the base document.\n", stdout: "" })
+    const conflicts = await run("rebase", "pages", "about", "--json")
+    expect(JSON.parse(conflicts.stdout)).toEqual({ collection: "pages", conflicts: [{ field: "title" }], id: "about" })
+
+    expect(await run("revert", "pages", "about")).toMatchObject({ code: 0, stdout: expect.stringMatching(/^Reverted pages\/about to the base document on the draft as [0-9a-f]{12}\. Publish to put it on the site\.\n$/) })
+    expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("Base about, new")
+
+    const hidden = await cli(content, { confirm: async () => true, fetch: (url, init) => content.tenants.run(request, () => fetch(url, init)) }).run("delete", "pages", "contact")
+    expect(hidden).toEqual({ code: 0, stderr: "Hide pages/contact for this tenant on the draft. The next publish hides it from the site.\n", stdout: "Hid pages/contact for this tenant on the draft. Publish to hide it from the site.\n" })
+    expect((await run("status", "pages", "contact")).stdout).toBe("deleted  pages/contact  (base; hidden)\n")
+    expect(JSON.parse((await run("rebase", "pages", "contact", "--json")).stdout)).toMatchObject({ error: { code: "CONTENT_OVERRIDE_HIDDEN" } })
+    expect(await run("revert", "pages", "contact")).toMatchObject({ code: 0, stdout: expect.stringContaining("Reverted pages/contact to the base document") })
+    expect((await a.get("contact", { ref: "draft" }))?.data.title).toBe("Base contact")
+  })
+
   it("renames a document on the draft, and status and publish --dry-run print one rename", async () => {
     const { content, posts } = await setup()
     const saved = await posts.save("old-id", hello)
@@ -915,10 +959,10 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--json] [--url <url>]")
     expect(help.stdout).toContain("With --url it calls a deployed app")
-    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, rename, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check, infer, import, export, load\n")
+    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, rename, restore, revert, rebase, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check, infer, import, export, load\n")
     const [namespace] = createContentCliContributor().namespaces
     expect(namespace?.name).toBe("content")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check", "infer", "import", "export", "load"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "revert", "rebase", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check", "infer", "import", "export", "load"])
   })
 })
 

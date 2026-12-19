@@ -7,7 +7,9 @@ import { contentInputErrorCodes } from "./input-errors.ts"
 
 import type { OperationActor, OperationRunContext } from "@vite-hub/internal/operations"
 import type { AnyContentCollection, ContentDocumentStatus, ContentWriteOptions } from "./collections-types.ts"
+import type { ContentFieldIssue } from "./documents.ts"
 import type { ContentAction, ContentActor, ContentDocumentsRuntime } from "./index.ts"
+import type { ContentDevSaveResult } from "./results.ts"
 
 type CollectionAction = Exclude<ContentAction, "read">
 
@@ -36,6 +38,7 @@ const errorStatus = new Map([
   ["CONTENT_NOT_FOUND", 404],
   ["CONTENT_NOT_IN_TRASH", 404],
   ["CONTENT_OVERRIDE_BASE_MISSING", 404],
+  ["CONTENT_OVERRIDE_HIDDEN", 409],
   ["CONTENT_R0007", 409],
   ["CONTENT_R0009", 400],
   ["CONTENT_R0011", 400],
@@ -207,3 +210,9 @@ export const ref: v.PicklistSchema<readonly ["draft", "published"], undefined> =
 export const digest: v.NullableSchema<typeof text, undefined> = v.nullable(text)
 export const expectation: v.ObjectSchema<{ readonly collection: typeof text, readonly digest: typeof digest, readonly id: typeof text, readonly locale: typeof optionalText }, undefined> = v.object({ collection: text, digest, id: text, locale: optionalText })
 export const limit: v.SchemaWithPipe<readonly [v.NumberSchema<undefined>, v.IntegerAction<number, undefined>, v.MinValueAction<number, 1, undefined>]> = v.pipe(v.number(), v.integer(), v.minValue(1))
+
+export function saveResult(document: { collection: string, digest: string, id: string, issues?: ContentFieldIssue[] | undefined, path: string, revision: string }): ContentDevSaveResult {
+  const result: ContentDevSaveResult = { collection: document.collection, digest: document.digest, id: document.id, path: document.path, revision: document.revision }
+  if (document.issues?.length) result.issues = document.issues
+  return result
+}

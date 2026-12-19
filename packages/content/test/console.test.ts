@@ -913,6 +913,39 @@ describe("Content Console section", () => {
     return entry !== undefined
   }
 
+  it("shows whether a tenant's document comes from the base, overrides it, or hides it", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string(), summary: z.string().optional() }, tenants: "override" }) },
+      authorize: roles,
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const actions = createContentConsoleActions({ default: content })
+    const base = content.base.collection("pages")
+    await base.save("about", { data: { title: "Base about" } })
+    await base.save("contact", { data: { title: "Base contact" } })
+    await content.base.publish()
+    const a = content.tenant("a").collection("pages")
+    await a.save("about", { data: { title: "About a" } })
+    await a.save("team", { data: { title: "Team of a" } })
+    await a.remove("contact")
+    await base.save("about", { data: { title: "Base about", summary: "New summary" } })
+    await content.base.publish()
+    const request = new Request("https://a.test/", { headers: { "x-site": "a" } })
+    const inA = <T>(work: () => T | Promise<T>) => content.tenants.run(request, async () => await work())
+
+    expect(await inA(() => actions.get({ collection: "pages", id: "about" }, editor))).toMatchObject({ origin: "override", baseChanged: true })
+    const page = await inA(() => actions.list({ collection: "pages" }, editor))
+    expect(page.items.map(({ id, origin, baseChanged }) => ({ id, origin, baseChanged }))).toEqual([
+      { id: "about", origin: "override", baseChanged: true },
+      { id: "team", origin: "own", baseChanged: undefined },
+    ])
+    const deleted = await inA(() => actions.list({ collection: "pages", state: "deleted" }, editor))
+    expect(deleted.items.find(item => item.id === "contact")).toMatchObject({ origin: "base", hidden: true })
+  })
+
   it("names the fix for scheduled publishes when no Schedule Definition calls publishDue()", async () => {
     const root = await temporaryRoot()
     await writeFile(join(root, "content.ts"), `import { defineContent } from "vite-hub/content"\nexport default defineContent({ collections: {} })\n`)

@@ -39,6 +39,8 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content delete <collection> [id]` | Delete one document from the draft. The next publish removes it from the site. |
 | `vitehub content rename <collection> <id> <to>` | Move one document and its translations to a new id on the draft. The site keeps the old URL until you publish. |
 | `vitehub content restore <collection> [id] --revision <id>` | Save one document's version from an earlier revision as its draft. |
+| `vitehub content revert <collection> <id>` | In a tenant, drop the tenant's change to a base document from the draft. |
+| `vitehub content rebase <collection> <id>` | In a tenant, merge the base changes into the tenant's change to a base document. |
 | `vitehub content publish` | Publish the listed drafts, exactly as listed, in one revision. |
 | `vitehub content schedule --at <time>` | Publish the listed drafts, exactly as listed, later. |
 | `vitehub content scheduled [collection] [id]` | List pending, overdue, and failed schedules. |
@@ -172,6 +174,18 @@ pnpm vitehub content restore posts hello --revision 01JB8Z7Q4M3T5V2X9K6N8P1R0S
 `rm` reads the draft, asks `Delete? [y/N]`, and deletes it pinned to the digest it read. If someone saves in between, nothing is deleted. `--yes` skips the prompt and is required without a terminal. The document stays on the site until you publish. `status` shows it as `deleted`, and `publish` lists it as a `delete`.
 
 `restore` saves the `--revision` version as the draft and publishes nothing. It also brings back a deleted draft. Like `edit`, it fails if the draft changed after the read. Get revision ids from `vitehub content revisions`, with `--ref published` for a published version.
+
+## Base documents in a tenant
+
+In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), the commands act on the tenant that the request resolves to, or on the base content when it resolves none.
+
+```bash [Terminal]
+pnpm vitehub content status pages
+pnpm vitehub content rebase pages about
+pnpm vitehub content revert pages about
+```
+
+`status` and `list` note `base`, `override`, or `own` for each document, `hidden` for a base document the tenant hides, and `base changed` when the base changed since the tenant's change started. `delete` on a base document hides it for the tenant and asks `Delete? [y/N]` after `Hide pages/about for this tenant on the draft.` `revert` drops the tenant's change or hide, so the draft shows the base document. `rebase` merges the base changes into the tenant's change. When both changed the same field or words, it prints them, saves nothing, and exits 1; `--json` prints the `conflicts`. Both fail if the draft changed after the read.
 
 ## Rename
 

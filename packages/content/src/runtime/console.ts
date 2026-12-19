@@ -363,6 +363,8 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
     if (status?.renamedFrom !== undefined || status?.renamedTo !== undefined) result.pendingRename = true
     if (status?.schedule) result.schedule = scheduleView(status.schedule)
     if (status?.conflict) result.conflict = { published: status.published }
+    if (status?.origin) result.origin = status.origin
+    if (status?.base?.changed) result.baseChanged = true
     const translations = (source ?? status)?.translations
     if (translations) result.translations = { ...translations }
     return result
@@ -525,6 +527,9 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
             if (status?.issues) summary.issues = status.issues
             if (status?.conflict) summary.conflict = { published: status.published }
             if (status?.translations) summary.translations = { ...status.translations }
+            if (status?.origin) summary.origin = status.origin
+            if (status?.hidden) summary.hidden = true
+            if (status?.base?.changed) summary.baseChanged = true
             return summary
           }),
           nextCursor: page.nextCursor,

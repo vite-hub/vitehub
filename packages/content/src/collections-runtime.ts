@@ -612,10 +612,11 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
   /** A Comark Source over the `published` ref of one collection. `withRef("draft")` pins the draft. */
   comarkSource(name: string): ContentHistorySource
   readonly events: ContentEvents
-  /** The revision a Comark Source of `ref` reads: its head, or the `published` head for an empty draft. Null before any. */
+  /**
+   * The revision a Comark Source of `ref` reads: its head, or the `published` head for an empty draft. Null before any.
+   * A tenant's names the merged revision of its own head and the base, which reads take as `revision`.
+   */
   head(ref: ContentRef): Promise<string | null>
-  /** The `loadedRevision` that a Comark Source of `ref` has once it is current. A tenant's includes the base revision. */
-  sourceHead(ref: ContentRef): Promise<string | null>
   /** The published documents of collections with `tenants: "override"`, for tenant runtimes. */
   readonly base: ContentBaseReader
   /** Every document of one collection on a revision, with its text and its field issues, for `content.check()`. */
@@ -643,6 +644,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const inflightHeads = new Map<string, Promise<WorkspaceRevision | null>>()
   const events = createContentEvents(options.tenant ?? null)
   const history = createCollectionHistory(options, isDocumentPath, {
+    folders: documentFolders,
+    publishing: commit => contentWrites.run("publish", commit),
     match: path => [...collections.values()].some(collection => collection.overridable && collection.compiled.match(path)),
     updated: async paths => await dropTags(options.invalidate, publishedTags(paths.flatMap((path) => {
       const collection = [...collections.values()].find(candidate => candidate.compiled.match(path))
@@ -719,6 +722,20 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     return { revision: head, opened }
   }
 
+  /** A revision id, or the key of a tenant's merged revision, which `head()` and list pages return. */
+  async function openRead(revision: string): Promise<OpenedRevision> {
+    const reader = options.base
+    const split = reader ? revision.lastIndexOf("+") : -1
+    if (!reader || split < 0) return await openRevision(revision)
+    let opened = overlays.get(revision)
+    if (!opened) {
+      const [own, base] = await Promise.all([split ? openRevision(revision.slice(0, split)) : undefined, reader.revision(revision.slice(split + 1))])
+      opened = overlayRevision(own, base)
+      overlays.set(revision, opened)
+    }
+    return opened
+  }
+
   async function baseOf(own: OpenedRevision | undefined, path: string): Promise<{ digest: string | null, base: string } | undefined> {
     if (!options.base) return
     const digest = (await options.base.published())?.files.get(path) ?? null
@@ -728,18 +745,21 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   }
 
   const baseFiles = new BoundedCache<ContentBaseRevision>(4)
+  const overriding = () => [...collections.values()].filter(collection => collection.overridable)
+  function baseSnapshot(opened: OpenedRevision): ContentBaseRevision {
+    const cached = baseFiles.get(opened.key)
+    if (cached) return cached
+    const files = new Map([...opened.files].filter(([path]) => overriding().some(collection => collection.compiled.match(path))))
+    const snapshot = { revision: opened.revision, view: opened.view, files, updatedAt: (paths: readonly string[]) => updatedAtOf(opened, paths) }
+    baseFiles.set(opened.key, snapshot)
+    return snapshot
+  }
   const base: ContentBaseReader = {
     async published() {
-      const overriding = [...collections.values()].filter(collection => collection.overridable)
-      const { opened } = overriding.length ? await refState("published") : {}
-      if (!opened) return
-      const cached = baseFiles.get(opened.key)
-      if (cached) return cached
-      const files = new Map([...opened.files].filter(([path]) => overriding.some(collection => collection.compiled.match(path))))
-      const snapshot = { revision: opened.revision, view: opened.view, files, updatedAt: (paths: readonly string[]) => updatedAtOf(opened, paths) }
-      baseFiles.set(opened.key, snapshot)
-      return snapshot
+      const { opened } = overriding().length ? await refState("published") : {}
+      return opened && baseSnapshot(opened)
     },
+    revision: async id => baseSnapshot(await openRevision(id)),
     async text(path, digest) {
       const retained = await history()
       let cursor: string | undefined
@@ -1508,7 +1528,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const page = await listed.page({ cursor: options.cursor, limit: options.limit, query, signal: options.signal })
       const facets = page.facets && Object.fromEntries(Object.entries(page.facets).map(([path, values]) => [path.replace(/^data\./, ""), values]))
       const dated = allDates || !opened ? page.items : await withUpdatedAt(opened, page.items, draftItem ?? undefined)
-      const result: ContentPage = { items: dated, nextCursor: page.nextCursor, total: page.total ?? page.items.length, revision: opened?.revision.id ?? null }
+      const result: ContentPage = { items: dated, nextCursor: page.nextCursor, total: page.total ?? page.items.length, revision: opened?.key ?? null }
       if (facets) result.facets = facets
       return result
     }
@@ -1518,7 +1538,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         throw contentErrorDiagnostics.CONTENT_READ_REF_CONFLICT({ method })
       }
       return options.revision !== undefined
-        ? await openRevision(String(options.revision))
+        ? await openRead(String(options.revision))
         : (await refState(assertRef(options.ref, defaultRef()))).opened
     }
 
@@ -1824,7 +1844,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const locale = localeOf(writeOptions.locale)
       const path = pathFor(id, locale)
       const { reader, published, current, own } = await overridden(id, path)
-      if (own?.hidden?.has(path)) throw contentNotFound(name, id)
+      if (own?.hidden?.has(path)) throw contentErrorDiagnostics.CONTENT_OVERRIDE_HIDDEN({ collection: name, id })
       const recorded = own?.metadata?.get(path)?.base
       // SAFETY: The draft shows the base document or the tenant's override, since it does not hide it.
       if (!own?.files.has(path) || recorded === current) return { document: (await get(id, { ref: "draft", ...localeKey(locale) }))! }
@@ -2622,12 +2642,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     history: contentHistory,
     comarkSource: name => comarkSource(name),
     events,
-    head: headId,
-    sourceHead: async ref => options.base ? (await refState(ref)).opened?.key ?? null : await headId(ref),
+    head: async ref => options.base ? (await refState(ref)).opened?.key ?? null : await headId(ref),
     base,
     async checkDocuments(name, revision, canRead) {
       const collection = requireCollection(name)
-      const opened = await openRevision(revision)
+      const opened = await openRead(revision)
       const found = (collection.locales ?? [undefined]).flatMap(locale => [...collection.entries(opened.files, locale)].map(([id, entry]) => ({ id, entry, locale })))
       const allowed = canRead ? await mapLimit(found, 8, ({ id }) => canRead(id)) : undefined
       const readable = allowed ? found.filter((_document, index) => allowed[index]) : found

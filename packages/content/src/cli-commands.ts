@@ -5,7 +5,7 @@ type ContentCliOption =
 
 type ContentCliCommandName =
   | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "rename" | "restore"
-  | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
+  | "revert" | "rebase" | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
   | "check" | "infer" | "import" | "export" | "load"
 
 export interface ContentCliCommand {
@@ -28,6 +28,8 @@ export const contentCommands: readonly ContentCliCommand[] = [
   { description: "Delete one document from the draft. The next publish deletes it from the site. Asks for confirmation unless --yes. Fails while someone else holds the edit lease, unless --override-lease.", name: "delete", options: ["message", "override-lease", "yes"], positionals: ["collection", "id?"] },
   { description: "Move one document and its translations to a new id on the draft, pinned to the draft you read. The site keeps the old URL until the next publish. Fails when the new id exists or a schedule for the old id is pending.", name: "rename", options: ["message", "override-lease"], positionals: ["collection", "id", "to"] },
   { description: "Save the version of one document from an earlier revision as its draft. Publishes nothing. Fails while someone else holds the edit lease, unless --override-lease.", name: "restore", options: ["revision", "message", "override-lease"], positionals: ["collection", "id?"] },
+  { description: "Inside a tenant, drop the tenant's override or hide of a base document from the draft, so the draft shows the base document. Fails when the base has no such document.", name: "revert", options: ["message", "override-lease"], positionals: ["collection", "id"] },
+  { description: "Inside a tenant, merge the base changes since the override started into it, and save the result to the draft. Lists the fields that both changed and saves nothing when they clash. Exits 1 then.", name: "rebase", options: ["message", "override-lease"], positionals: ["collection", "id"] },
   { description: "Publish the listed draft documents in one revision, pinned to the digests shown. Asks for confirmation unless --yes. A draft saved after the list fails the publish.", name: "publish", options: ["collection", "id", "message", "dry-run", "yes"], positionals: [] },
   { description: "Publish the listed source-locale drafts at a later time, pinned to the digests shown. A Schedule Definition that calls content.publishDue() runs it.", name: "schedule", options: ["at", "collection", "id", "message", "dry-run", "yes"], positionals: [] },
   { description: "List pending, overdue, and failed schedules, earliest first.", name: "scheduled", options: ["status"], positionals: ["collection?", "id?"] },

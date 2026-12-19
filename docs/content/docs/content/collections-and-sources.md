@@ -139,7 +139,7 @@ When the Markdown files must stay in your repository, keep using a collection an
 
 ## Share base documents across tenants
 
-With `tenants` in `defineContent()`, a collection with `tenants: 'override'` gives each tenant the published base documents, and a tenant saves its own version of any of them. Seed files of the collection follow the repository on each deploy. See [Base documents in every tenant](/docs/cms/configure#base-documents-in-every-tenant).
+With `tenants` in `defineContent()`, a collection with `tenants: 'override'` gives each tenant the published base documents, and a tenant saves its own version of any of them. Seed files of the collection follow the repository on each deploy, deleted files included. `vitehub content revert` and `rebase` manage a tenant's changes. See [Base documents in every tenant](/docs/cms/configure#base-documents-in-every-tenant).
 
 ## Move existing Markdown into a collection
 

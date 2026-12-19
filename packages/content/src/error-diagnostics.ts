@@ -352,6 +352,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Revert or rebase only a document that the published base content has. A document that only the tenant has is its own: remove it or save it instead.",
       why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] The published base content has no document ${JSON.stringify(`${collection}/${id}`)} to revert or rebase to.`,
     },
+    CONTENT_OVERRIDE_HIDDEN: {
+      fix: "Revert the document to show the base document again, then edit it.",
+      why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] This tenant hides the base document ${JSON.stringify(`${collection}/${id}`)}, so it has no override to rebase.`,
+    },
     CONTENT_PAGE_URL_MISSING: {
       fix: "Give the collection a page `url` in `defineContent()`, such as `url: \"/blog/:id\"`. When the call has no request origin, such as from an Agent, also set `defineContent({ seo: { site } })`.",
       why: ({ document, path }: { document: string, path?: string }) => path === undefined
