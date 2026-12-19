@@ -21,7 +21,7 @@ import { createCloudflareQueueRuntimeClient } from "../src/internal/runtime/clou
 import { createQueueClient } from "../src/internal/runtime/create-client.ts"
 import { createVercelQueueRuntimeClient } from "../src/internal/runtime/vercel-client.ts"
 import { resolveVercelQueueRegion } from "../src/internal/vercel-region.ts"
-import { getQueueRuntimeClientFactory, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRequestEvent, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
+import { getQueueRuntimeClientFactory, getQueueRuntimeEvent, loadQueueDefinition, missingQueueDefinitionError, runWithQueueRequestEvent, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 
 import type { QueueDefinition, QueueJob, VercelQueueCallbackOptions, VercelQueueSDK } from "../src/types.ts"
 
@@ -78,6 +78,14 @@ function installVercelDefinition(definition: QueueDefinition) {
   setQueueRuntimeConfig({ driver: "vercel", region: "iad1" }, createVercelQueueRuntimeClient)
   setQueueRuntimeRegistry({ welcome: async () => ({ default: definition }) })
 }
+
+it("identifies a missing generated Queue Definition", () => {
+  expect(missingQueueDefinitionError("welcome")).toMatchObject({
+    code: "QUEUE_DEFINITION_NOT_FOUND",
+    docs: "https://vitehub.dev/docs/queue/diagnostics/queue_definition_not_found",
+    why: "No Queue Definition has the name \"welcome\".",
+  })
+})
 
 it("does not load inherited Queue Definitions", async () => {
   const inherited = async () => ({ run: async () => {} })
@@ -381,6 +389,7 @@ describe("cloudflare queue runtime", () => {
   })
 
   it.each([
+    [undefined, 3, 40],
     [{ delay: "1 day" }, 1, 12 * 60 * 60],
     [{ delay: "1500ms" }, 1, 2],
     [{ delay: "10s", maxDelay: "1500ms" }, 1, 1],
@@ -815,6 +824,16 @@ describe("cloudflare queue runtime", () => {
       return message
     }
 
+    it.each([["90s", 90], ["5m", 300], ["1200ms", 2]] as const)("retries the message after delay %j in %s seconds, with no error", async (delay, delaySeconds) => {
+      const report = vi.spyOn(console, "error").mockImplementation(() => {})
+      const onError = vi.fn()
+      const message = await deliver({ onError, run: ({ retry }) => { retry({ delay }); return new Response(null, { status: 500 }) } })
+      expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds })
+      expect(message.ack).not.toHaveBeenCalled()
+      expect(onError).not.toHaveBeenCalled()
+      expect(report).not.toHaveBeenCalled()
+    })
+
     it("reports exhausted retries and leaves the message to Cloudflare", async () => {
       const report = vi.spyOn(console, "error").mockImplementation(() => {})
       const onError = vi.fn()
@@ -829,6 +848,13 @@ describe("cloudflare queue runtime", () => {
       expect(report).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({
         error: expect.objectContaining({ code: "QUEUE_RETRY_EXHAUSTED" }), retryable: false,
       }))
+    })
+
+    it("honors explicit acknowledgement of exhausted retries", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      const message = await deliver({ onError: () => "ack", retries: { limit: 0 }, run: ({ retry }) => retry({ delay: "0s" }) })
+      expect(message.ack).toHaveBeenCalledOnce()
+      expect(message.retry).not.toHaveBeenCalled()
     })
 
     it("acknowledges a successful handler without serializing its result", async () => {
@@ -1363,6 +1389,19 @@ describe("vercel provider", () => {
     })
   })
 
+  it("infers the sdk region from Nitro request headers", async () => {
+    await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "fra1::iad1::request" } } }, async () => {
+      const client = await createVercelQueueClient({
+        driver: "vercel",
+        topic: "topic--77656c636f6d65",
+      })
+
+      await client.send({ email: "ava@example.com" })
+    })
+
+    expect(vercelQueueMock.options).toEqual({ region: "fra1" })
+  })
+
   it("does not cache regions inferred from Vercel requests", async () => {
     setQueueRuntimeConfig({ driver: "vercel" }, createVercelQueueRuntimeClient)
     setQueueRuntimeRegistry({
@@ -1440,4 +1479,11 @@ it("reads regions from a request created in another realm", () => {
   })()`, { BaseRequest: ForeignRequest, BaseHeaders: ForeignHeaders })
   expect(request).not.toBeInstanceOf(Request)
   expect(runWithQueueRuntimeEvent({ request }, () => resolveVercelQueueRegion(undefined))).toMatchObject({ region: "ams1" })
+})
+
+it("falls back to Vercel ID when a request has no queue-region header", () => {
+  const request = new Request("https://example.com", {
+    headers: { "x-vercel-id": "iad1::request" },
+  })
+  expect(runWithQueueRuntimeEvent({ request }, () => resolveVercelQueueRegion(undefined))).toMatchObject({ region: "iad1" })
 })

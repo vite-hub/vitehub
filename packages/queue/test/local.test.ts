@@ -844,6 +844,18 @@ describe("local queue delivery with hosted provider rules", () => {
     await vi.waitFor(async () => expect(await readdir(base)).toEqual([]))
   })
 
+  it("retries after the default 10 seconds with Vercel rules", async () => {
+    const handler = vi.fn(async (_job: QueueJob) => { throw new Error("SMTP down") })
+    const engine = rulesEngine("vercel", { welcome: { run: handler } })
+
+    const before = Date.now()
+    await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
+
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
+    await vi.waitFor(async () => expect((await engine.jobs())[0]).toMatchObject({ attempts: 1, error: { message: "[vitehub] Queue Delivery failed." }, state: "pending" }))
+    expect((await engine.jobs())[0]!.availableAt.getTime()).toBeGreaterThanOrEqual(before + 10_000)
+  })
+
   it("keeps the message and stack of a plain Error in development, in the job and in the log", async () => {
     const error = new Error("SMTP down")
     const engine = createLocalQueueEngine({
