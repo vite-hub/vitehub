@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { afterAll, describe, expect, it, vi } from "vitest"
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest"
 import { createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot, withProviderDeploymentOutputLock } from "@vite-hub/internal/build/deployment-output"
 import * as rolldown from "@vite-hub/internal/build/rolldown"
 import * as providerSources from "@vite-hub/internal/build/provider-output-sources"
@@ -318,10 +318,7 @@ describe("schedule provider output", () => {
       writeFile(join(vercelRoot, "existing.txt"), "old vercel\n"),
     ])
 
-    await expect(generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })).rejects.toThrow()
+    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow()
 
     await expect(readFile(cloudflareWorker, "utf8")).resolves.toBe("old worker\n")
     await expect(readFile(cloudflareConfig, "utf8").then(JSON.parse)).resolves.toEqual({ main: "index.js" })
@@ -373,10 +370,7 @@ describe("schedule provider output", () => {
   it("emits Cloudflare, Vercel, and Netlify schedule provider wake output", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
     const cloudflareWorker = join(cloudflareRoot, "index.js")
@@ -421,20 +415,16 @@ describe("schedule provider output", () => {
     const { default: worker } = await import(pathToFileURL(entry).href)
     const listener = vi.fn()
     const stop = onRunFailed(listener)
-    try {
-      await expect(worker.scheduled({ cron: "0 0 * * *", scheduledTime: Date.parse("2026-11-18T00:00:00Z") }, {}, { waitUntil: vi.fn() }))
-        .rejects.toThrow("Cleanup failed")
-      expect(listener).toHaveBeenCalledExactlyOnceWith({
-        event: "schedule.failed",
-        schedule: "cleanup",
-        runId: "srun_static_cleanup_2026-11-18T00:00:00.000Z",
-        error: { message: "Cleanup failed" },
-        failedAt: expect.any(String),
-      })
-    }
-    finally {
-      stop()
-    }
+    onTestFinished(() => stop())
+    await expect(worker.scheduled({ cron: "0 0 * * *", scheduledTime: Date.parse("2026-11-18T00:00:00Z") }, {}, { waitUntil: vi.fn() }))
+      .rejects.toThrow("Cleanup failed")
+    expect(listener).toHaveBeenCalledExactlyOnceWith({
+      event: "schedule.failed",
+      schedule: "cleanup",
+      runId: "srun_static_cleanup_2026-11-18T00:00:00.000Z",
+      error: { message: "Cleanup failed" },
+      failedAt: expect.any(String),
+    })
   })
 
   it("preserves Node built-ins for the Cloudflare runtime", async () => {
@@ -587,10 +577,7 @@ describe("schedule provider output", () => {
       ].join("\n"), "utf8")
     }
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const denoCron = join(rootDir, ".vitehub", "schedule", "deno-cron.mjs")
     const source = await readFile(denoCron, "utf8")
@@ -709,18 +696,16 @@ describe("schedule provider output", () => {
     await symlink(join(packageRoot, "..", "runtime"), join(packagesDir, "runtime"), "junction")
     const registrations: Record<string, string> = {}
     vi.stubGlobal("Deno", { cron: (name: string, cron: string) => { registrations[name] = cron } })
-    try {
-      await import(pathToFileURL(denoCron).href)
-      const registered = (name: string) => Object.entries(registrations).find(([id]) => id.endsWith(`-${name}`))?.[1]
-      expect(registered("sydney")).toBe("0 22,23 * * SUN,MON,TUE,WED,THU")
-      expect(registered("sunday")).toBe("0 9 * * SUN")
-      expect(registered("weekdays")).toBe("0 9 * * MON,TUE,WED,THU,FRI")
-      expect(registered("steps")).toBe("0 9 * * SUN,TUE,THU,SAT")
-      expect(registered("cleanup")).toBe("0 0 * * *")
-    }
-    finally {
+    onTestFinished(() => {
       vi.unstubAllGlobals()
-    }
+    })
+    await import(pathToFileURL(denoCron).href)
+    const registered = (name: string) => Object.entries(registrations).find(([id]) => id.endsWith(`-${name}`))?.[1]
+    expect(registered("sydney")).toBe("0 22,23 * * SUN,MON,TUE,WED,THU")
+    expect(registered("sunday")).toBe("0 9 * * SUN")
+    expect(registered("weekdays")).toBe("0 9 * * MON,TUE,WED,THU,FRI")
+    expect(registered("steps")).toBe("0 9 * * SUN,TUE,THU,SAT")
+    expect(registered("cleanup")).toBe("0 0 * * *")
   })
 
   it("preserves published Deno cron output when closure bundling fails", async () => {
@@ -730,11 +715,7 @@ describe("schedule provider output", () => {
     await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
     const publishedSource = await readFile(denoCron, "utf8")
 
-    await expect(generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-      runtimeImport: "./missing-runtime.mjs",
-    })).rejects.toThrow()
+    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir, runtimeImport: "./missing-runtime.mjs" })).rejects.toThrow()
 
     expect(await readFile(denoCron, "utf8")).toBe(publishedSource)
     expect(existsSync(`${denoCron}.vitehub-input-tmp.mjs`)).toBe(false)
@@ -848,11 +829,7 @@ describe("schedule provider output", () => {
   it("can route Deno cron provider wake output through a preset facade", async () => {
     const rootDir = await createTempProject("vitehub-schedule-deno-facade-output-")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-      runtimeImport: "#app/schedule/runtime",
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir, runtimeImport: "#app/schedule/runtime" })
 
     const denoCron = join(rootDir, ".vitehub", "schedule", "deno-cron.mjs")
     const source = await readFile(denoCron, "utf8")
@@ -879,10 +856,7 @@ describe("schedule provider output", () => {
       triggers: { crons: ["0 1 * * *"] },
     }), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     await expect(readFile(join(cloudflareRoot, "existing.txt"), "utf8")).resolves.toBe("keep\n")
     await expect(readFile(join(vercelRoot, "existing.txt"), "utf8")).resolves.toBe("keep\n")
@@ -1173,10 +1147,7 @@ describe("schedule provider output", () => {
       main: "worker.js",
     }), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     expect(existsSync(join(cloudflareRoot, "worker.js"))).toBe(true)
     expect(existsSync(join(cloudflareRoot, "index.js"))).toBe(false)
@@ -1191,10 +1162,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await expect(generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })).rejects.toThrow(/must declare a static cron string/)
+    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow(/must declare a static cron string/)
   })
 
   it("writes Cloudflare triggers with weekday names and matches each trigger to its Schedule", async () => {
@@ -1312,10 +1280,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const vercelConfig = join(rootDir, ".vercel", "output", "config.json")
     expect(JSON.parse(await readFile(vercelConfig, "utf8")).crons).toEqual([{
@@ -1334,10 +1299,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const vercelConfig = join(rootDir, ".vercel", "output", "config.json")
     expect(JSON.parse(await readFile(vercelConfig, "utf8")).crons).toEqual([{
@@ -1356,10 +1318,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
     expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
@@ -1375,10 +1334,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
     expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
@@ -1394,10 +1350,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
     expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
@@ -1413,10 +1366,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
     expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
@@ -1432,10 +1382,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
     expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
@@ -1449,10 +1396,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
     expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
@@ -1466,10 +1410,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
     expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
@@ -1482,10 +1423,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
     expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
@@ -1617,10 +1555,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
     const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
     expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
@@ -1675,10 +1610,7 @@ describe("schedule provider output", () => {
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"),
       `export default defineSchedule({ cron: '0 2 * * *' } ${assertion})\n`, "utf8")
 
-    await expect(generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })).rejects.toThrow(/Schedule discovery requires a direct default export/)
+    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow(/Schedule discovery requires a direct default export/)
   })
 
   it.each([">fallback", ">>fallback", ">>>fallback", ">=fallback", "<fallback", "<<fallback", "<=fallback"])("rejects compact relational cron assertions: %s", async (operator) => {
@@ -1686,10 +1618,7 @@ describe("schedule provider output", () => {
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"),
       `export default defineSchedule({ cron: '0 2 * * *' } as Foo${operator})\n`, "utf8")
 
-    await expect(generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })).rejects.toThrow(/Schedule discovery requires a direct default export/)
+    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow(/Schedule discovery requires a direct default export/)
   })
 
   it.each([
@@ -1700,10 +1629,7 @@ describe("schedule provider output", () => {
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"),
       `export default defineSchedule(${expression})\n`, "utf8")
 
-    await expect(generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })).rejects.toThrow(/Schedule discovery requires a direct default export/)
+    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow(/Schedule discovery requires a direct default export/)
   })
 
   it("rejects raw default objects for provider cron extraction", async () => {
@@ -1714,10 +1640,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await expect(generateProviderOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
-    })).rejects.toThrow(/must declare a static cron string/)
+    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow(/must declare a static cron string/)
   })
 
   it("preserves existing Vercel output config when adding schedule crons", async () => {
@@ -1824,11 +1747,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      bundleAlias: { "#schedule-helper": aliasFile },
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ bundleAlias: { "#schedule-helper": aliasFile }, clientOutDir: "dist/client", rootDir })
 
     await expect(readFile(join(createDefaultCloudflareOutputRoot(rootDir), "index.js"), "utf8")).resolves.toContain("vite-alias-marker")
     await expect(readFile(join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs"), "utf8")).resolves.toContain("vite-alias-marker")
@@ -1842,11 +1761,7 @@ describe("schedule provider output", () => {
       "",
     ].join("\n"), "utf8")
 
-    await generateProviderOutputs({
-      bundleExternal: ["cloudflare:email"],
-      clientOutDir: "dist/client",
-      rootDir,
-    })
+    await generateProviderOutputs({ bundleExternal: ["cloudflare:email"], clientOutDir: "dist/client", rootDir })
 
     await expect(readFile(join(createDefaultCloudflareOutputRoot(rootDir), "index.js"), "utf8")).resolves.toContain("cloudflare:email")
   })
@@ -1934,24 +1849,22 @@ describe("schedule provider output", () => {
       return res.statusCode
     }
     const previousSecret = process.env.CRON_SECRET
-    try {
-      for (const secret of [undefined, ""]) {
-        if (secret === undefined) delete process.env.CRON_SECRET
-        else process.env.CRON_SECRET = secret
-        for (const authorization of [undefined, "Bearer ", "Bearer undefined", "Bearer cron-secret"]) {
-          expect(await run(authorization)).toBe(401)
-        }
-      }
-      process.env.CRON_SECRET = "cron-secret"
-      for (const authorization of [undefined, "Bearer cron", "Bearer cron-secret-", "Bearer cron-secreT", "Basic cron-secret"]) {
-        expect(await run(authorization)).toBe(401)
-      }
-      expect(await run("Bearer cron-secret")).toBe(404)
-    }
-    finally {
+    onTestFinished(() => {
       if (previousSecret === undefined) delete process.env.CRON_SECRET
       else process.env.CRON_SECRET = previousSecret
+    })
+    for (const secret of [undefined, ""]) {
+      if (secret === undefined) delete process.env.CRON_SECRET
+      else process.env.CRON_SECRET = secret
+      for (const authorization of [undefined, "Bearer ", "Bearer undefined", "Bearer cron-secret"]) {
+        expect(await run(authorization)).toBe(401)
+      }
     }
+    process.env.CRON_SECRET = "cron-secret"
+    for (const authorization of [undefined, "Bearer cron", "Bearer cron-secret-", "Bearer cron-secreT", "Basic cron-secret"]) {
+      expect(await run(authorization)).toBe(401)
+    }
+    expect(await run("Bearer cron-secret")).toBe(404)
   })
 
   it("emits Vercel handlers that load unsanitized schedule names", async () => {

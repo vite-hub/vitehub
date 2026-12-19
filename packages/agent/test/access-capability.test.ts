@@ -6,9 +6,12 @@ import { join } from "node:path"
 
 import type { AgentToolSet, ResolvedAgentRuntimeContext } from "../src/types.ts"
 import { createWorkspace as createRuntimeWorkspace, custom, file, github, type ReadonlyWorkspaceFacade, type WorkspaceDefinition, type WorkspaceEntry, type WorkspaceSearchHit, type WorkspaceSourceRequestDescriptor, type WorkspaceSession, type WorkspaceStat } from "@vite-hub/workspace"
-import { attachWorkspaceSourceRequestExecution, registerWorkspace } from "@vite-hub/workspace/runtime"
+import { attachWorkspaceSourceRequestExecution, registerWorkspace, normalizeWorkspaceSourcesMetadata } from "@vite-hub/workspace/runtime"
 import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { listMaterializedWorkspaceSourceEntries, normalizeWorkspaceSourceMetadata, readWorkspaceSourceMaterializationStatus } from "@vite-hub/workspace/source-metadata"
+import { access, workspaceShell } from "../src/capabilities.ts"
+import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import { defineCapability, resolveAgentCapabilities } from "../src/capability-runtime.ts"
 
 function runtime(): ResolvedAgentRuntimeContext {
   return {
@@ -240,8 +243,6 @@ function createWorkspaceWithCustomerIngestion(): ReadonlyWorkspaceFacade {
 
 describe("access capability", () => {
   it("denies complete folder history through a selected path scope", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
     const workspace = createWorkspace()
     const head = vi.spyOn(workspace.history, "head")
     const resolved = await resolveAgentCapabilities({
@@ -258,9 +259,6 @@ describe("access capability", () => {
   })
 
   it("accepts chat admission without requiring a workspace", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -276,14 +274,10 @@ describe("access capability", () => {
   })
 
   it("fails fast when no access surface is configured", async () => {
-    const { access } = await import("../src/capabilities.ts")
-
     expect(() => access({} as never)).toThrow("access() requires at least one access surface")
   })
 
   it("applies the selected Workspace Scope before later capabilities resolve tools", async () => {
-    const { defineCapability, resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
     const workspace = createWorkspace()
     const probe = defineCapability({
       id: "probe",
@@ -316,8 +310,6 @@ describe("access capability", () => {
   })
 
   it.each(["memory", "local"] as const)("inspects root startup Sources through a restricted Workspace Scope with a %s Store", async (provider) => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
     const name = `scoped-root-source-${crypto.randomUUID()}`
     const source = custom({
       files: [
@@ -352,9 +344,6 @@ describe("access capability", () => {
   })
 
   it("bounds model-facing glob patterns before preserving Workspace Scope filtering", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -413,9 +402,6 @@ describe("access capability", () => {
   })
 
   it("can select Workspace Scope from an explicit trusted resolver", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -435,9 +421,6 @@ describe("access capability", () => {
   })
 
   it("uses Agent Invoker meta across access resolution", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -473,9 +456,6 @@ describe("access capability", () => {
   })
 
   it("can resolve an inline Workspace Scope definition", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -503,9 +483,6 @@ describe("access capability", () => {
   })
 
   it("uses registered Workspace Scopes when inline scope markers are empty", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -530,9 +507,6 @@ describe("access capability", () => {
   })
 
   it("can resolve an inline all-scopes Workspace Scope definition for admin roles", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -558,8 +532,6 @@ describe("access capability", () => {
   })
 
   it("bounds model-facing glob patterns on Workspace Sessions", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
     const base = createWorkspace()
     const createSession = () => asUnknownBoundary({
       glob: vi.fn(async () => []),
@@ -600,8 +572,6 @@ describe("access capability", () => {
   })
 
   it("preserves prototype methods on model-safe Workspace facades and sessions", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
     const base = createWorkspace()
 
     class Files {
@@ -669,8 +639,6 @@ describe("access capability", () => {
   })
 
   it("wraps frozen Workspace facades and sessions without violating proxy invariants", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
     const base = createWorkspace()
     const session = asUnknownBoundary(Object.freeze({
       async glob() {
@@ -714,8 +682,6 @@ describe("access capability", () => {
   })
 
   it("preserves own Workspace properties when model-safe facades are spread", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
     const base = createWorkspace()
     const history = { rebase: vi.fn() }
     const capabilities = vi.fn(() => ({ sync: true }))
@@ -739,8 +705,6 @@ describe("access capability", () => {
   })
 
   it("binds own Workspace methods to the original receiver", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
     const base = createWorkspace()
     const receiverState = new WeakMap<object, string>([[base.fs, "receiver"]])
     const fs = {
@@ -761,9 +725,6 @@ describe("access capability", () => {
   })
 
   it("falls back to default scope when an explicit resolver returns no scope", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -783,9 +744,6 @@ describe("access capability", () => {
   })
 
   it("does not accept ambient workspaceScope context without an explicit resolver", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     await expect(resolveAgentCapabilities({
       capabilities: [
         access({
@@ -800,9 +758,6 @@ describe("access capability", () => {
   })
 
   it("scopes workspace shell commands through the same filtered Workspace facade", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access, workspaceShell } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -824,8 +779,6 @@ describe("access capability", () => {
   })
 
   it("keeps scoped workspace shell searches on executable sessions", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access, workspaceShell } = await import("../src/capabilities.ts")
     const exec = vi.fn(async (command: string, args: string[] = [], options?: { cwd?: string }) => ({
       args,
       command,
@@ -870,8 +823,6 @@ describe("access capability", () => {
   })
 
   it("preserves source request execution on scoped workspace shell commands", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access, workspaceShell } = await import("../src/capabilities.ts")
     const executeSourceRequest = vi.fn(async () => ({
       content: JSON.stringify({ status: "ok" }),
       status: 200,
@@ -932,8 +883,6 @@ describe("access capability", () => {
   })
 
   it("matches reordered nested body fields through scoped workspace shell commands", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access, workspaceShell } = await import("../src/capabilities.ts")
     const executeSourceRequest = vi.fn(async () => ({
       content: JSON.stringify({ status: "ok" }),
       status: 200,
@@ -994,8 +943,6 @@ describe("access capability", () => {
   })
 
   it("denies scoped source request execution for hidden workspace sources", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access, workspaceShell } = await import("../src/capabilities.ts")
     const executeSourceRequest = vi.fn(async () => ({
       content: JSON.stringify({ status: "ok" }),
       status: 200,
@@ -1054,9 +1001,6 @@ describe("access capability", () => {
   })
 
   it("applies Invocation-Scoped Source Resolution after selecting Workspace Scope", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access, workspaceShell } = await import("../src/capabilities.ts")
-    const { createAgentInvocationContextStore } = await import("../src/invocation-context.ts")
     const resolverScopes: unknown[] = []
     const invocationContext = createAgentInvocationContextStore({
       "support.customerScope": { customers: ["acme", "globex"] },
@@ -1123,9 +1067,6 @@ describe("access capability", () => {
   })
 
   it("narrows source grants to resolved Source mounts after Source Resolution", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-    const { createAgentInvocationContextStore } = await import("../src/invocation-context.ts")
     const invocationContext = createAgentInvocationContextStore()
     const workspaceDefinition: WorkspaceDefinition = {
       name: "support",
@@ -1176,10 +1117,6 @@ describe("access capability", () => {
   })
 
   it("resolves one access-granted GitHub Source for support and technical scopes", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-    const { createAgentInvocationContextStore } = await import("../src/invocation-context.ts")
-    const { normalizeWorkspaceSourcesMetadata } = await import("@vite-hub/workspace/runtime")
     const resolutions: Array<{ customer: string, scope: string | undefined, sources: readonly string[] | undefined }> = []
     const workspaceDefinition: WorkspaceDefinition = {
       name: "support",
@@ -1252,8 +1189,6 @@ describe("access capability", () => {
   })
 
   it("forwards lazy Source materialization through scoped workspace facades", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
     const calls: unknown[] = []
     const base = createWorkspace()
     const workspace: ReadonlyWorkspaceFacade = {
@@ -1400,9 +1335,6 @@ describe("access capability", () => {
   })
 
   it("omits resolved sources outside access scope", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-    const { createAgentInvocationContextStore } = await import("../src/invocation-context.ts")
     const invocationContext = createAgentInvocationContextStore()
     const workspaceDefinition: WorkspaceDefinition = {
       name: "support",
@@ -1449,9 +1381,6 @@ describe("access capability", () => {
   })
 
   it("fails closed when access is ordered after another capability", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access, workspaceShell } = await import("../src/capabilities.ts")
-
     await expect(resolveAgentCapabilities({
       capabilities: [
         workspaceShell(),
@@ -1468,9 +1397,6 @@ describe("access capability", () => {
   })
 
   it("fails closed when no Workspace Scope can be selected", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     await expect(resolveAgentCapabilities({
       capabilities: [
         access({
@@ -1485,9 +1411,6 @@ describe("access capability", () => {
   })
 
   it("validates later capability requirements against the scoped Workspace", async () => {
-    const { defineCapability, resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     await expect(resolveAgentCapabilities({
       capabilities: [
         access({
@@ -1507,9 +1430,6 @@ describe("access capability", () => {
   })
 
   it("requires admin role for explicit all-scopes Workspace Scope", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     await expect(resolveAgentCapabilities({
       capabilities: [
         access({
@@ -1541,9 +1461,6 @@ describe("access capability", () => {
   })
 
   it("maps source grants through the workspace definition mount", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -1569,9 +1486,6 @@ describe("access capability", () => {
   })
 
   it("honors root file Sources granted explicitly by Access", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -1597,8 +1511,6 @@ describe("access capability", () => {
   })
 
   it("resolves access-granted resolver sources before applying final scope paths", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
     const resolveSource = vi.fn(({ selectedWorkspaceScope }) => ({
       materialize: "lazy" as const,
       mount: `customers/${selectedWorkspaceScope?.name}`,
@@ -1659,9 +1571,6 @@ describe("access capability", () => {
   })
 
   it("keeps explicit Workspace path and Source grants additive", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -1688,9 +1597,6 @@ describe("access capability", () => {
   })
 
   it("omits sources outside the selected Access grants", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -1714,9 +1620,6 @@ describe("access capability", () => {
   })
 
   it("combines explicit path and Source grants from an Access resolver", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -1740,9 +1643,6 @@ describe("access capability", () => {
   })
 
   it("does not convert unscoped root-mounted sources into source grants", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     const resolved = await resolveAgentCapabilities({
       capabilities: [
         access({
@@ -1768,9 +1668,6 @@ describe("access capability", () => {
   })
 
   it("fails closed for unknown source grants", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     await expect(resolveAgentCapabilities({
       capabilities: [
         access({
@@ -1793,9 +1690,6 @@ describe("access capability", () => {
   })
 
   it("fails closed for root-mounted source grants", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { access } = await import("../src/capabilities.ts")
-
     await expect(resolveAgentCapabilities({
       capabilities: [
         access({

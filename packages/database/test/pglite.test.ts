@@ -5,7 +5,6 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import type { PGlite } from "@electric-sql/pglite"
 import { defineRelations, sql } from "drizzle-orm"
 import { integer, pgSchema, pgTable, serial, text } from "drizzle-orm/pg-core"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -22,6 +21,8 @@ import { readPostgresConnectionUrl } from "../src/runtime/postgres-connection.ts
 import { postgresEnvNames } from "../src/runtime/postgres-env.ts"
 import { runWithDatabaseRequestStats } from "../src/runtime/request-stats.ts"
 import { hubDatabase } from "../src/vite.ts"
+import { PGlite } from "@electric-sql/pglite"
+import { drizzle } from "drizzle-orm/pglite"
 
 const createDevPostgresDatabase = withDevPglite(createPostgresDatabase)
 const notes = pgTable("notes", {
@@ -353,8 +354,6 @@ describe("a Postgres Database without a server in development", () => {
 
 describe("migrations on start on PGlite", () => {
   it("applies the migrations of each PGlite client to that client, with Drizzle's ledger rows", async () => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const clients = [new PGlite("memory://"), new PGlite("memory://")]
     const migration = (name: string, when: number) => ({ dataLoss: [], hash: name, name, statements: [`CREATE TABLE "${name}" ("id" serial PRIMARY KEY)`], when })
     const log = vi.fn()
@@ -385,8 +384,6 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
   ].join("\n")
 
   it.each(["preserved", "ambiguous", "normalized collision", "fallback", "read-only", "missing drizzle schema"])("handles %s history without skipping pending SQL", async (scenario) => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     const makeDatabase = (name: string, tag: string, statement: string) => ({
       db: drizzle({ client }), dialect: "postgresql" as const,
@@ -439,8 +436,6 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
     ["20260101000000_bootstrap", "bootstrap"],
     ["20260101000000_0001_create-users.postgresql", "0001_create-users"],
   ])("does not replay the PGlite folder %s on start", async (tag, name) => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     const log = vi.fn()
     try {
@@ -459,8 +454,6 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
   })
 
   it("adopts on PGlite", async () => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     const migration = (name: string, when: number, statement: string) => ({ dataLoss: [], hash: `hash-${name}`, name, statements: [statement], when })
     const log = vi.fn()
@@ -490,7 +483,6 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
     { case: "the marked file comes first", order: ["index", "body"] },
     { case: "a stretch comes before the marked file", order: ["body", "index"] },
   ])("writes the queued migrationsSchema ledger rows before a marked file on PGlite when $case", async ({ order }) => {
-    const { PGlite } = await import("@electric-sql/pglite")
     const client = new PGlite("memory://")
     const log = vi.fn()
     const files = {
@@ -518,8 +510,6 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
   })
 
   it("adopts on PGlite, then runs only the pending marked file outside the transaction", async () => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     const log = vi.fn()
     try {
@@ -552,7 +542,6 @@ describe("NuxtHub's _hub_migrations on PGlite", () => {
     await writeFile(join(migrations, tag, "migration.sql"), "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);\n")
     await mkdir(join(migrations, "20260102000000_add_body"), { recursive: true })
     await writeFile(join(migrations, "20260102000000_add_body/migration.sql"), "ALTER TABLE \"notes\" ADD COLUMN \"body\" text;\n")
-    const { PGlite } = await import("@electric-sql/pglite")
     await mkdir(join(root, ".vitehub/data/database"), { recursive: true })
     const seeded = new PGlite(join(root, ".vitehub/data/database/pglite"))
     await seeded.exec(nuxtHubHistory)
@@ -592,7 +581,6 @@ describe("migrationsSchema on PGlite", () => {
   it.each(appSchemaCases)("creates migrationsSchema in a fresh PGlite folder after the migrations when $case, and after a reset", async ({ migrations, table }) => {
     const root = await createProject(["  migrationsSchema: 'app',"])
     await writeMigrationFolders(join(root, "server/databases/default/migrations"), migrations)
-    const { PGlite } = await import("@electric-sql/pglite")
     const folder = join(root, ".vitehub/data/database/pglite")
     const plugin = await startVite(root, "serve")
     const readFolder = async () => {
@@ -628,8 +616,6 @@ describe("-- vitehub:no-transaction migrations on PGlite", () => {
   const init = migration("init", 1, ["CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY, \"title\" text)", "INSERT INTO \"notes\" (\"title\") VALUES ('a'), ('b')"])
 
   it("runs a marked migration outside the transaction, statement by statement, and records it after its last statement", async () => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     const log = vi.fn()
     try {
@@ -650,8 +636,6 @@ describe("-- vitehub:no-transaction migrations on PGlite", () => {
   })
 
   it("names the marker when Postgres refuses a statement in the transaction", async () => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     try {
       await expect(migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations: [init, migration("index", 2, ["CREATE INDEX CONCURRENTLY \"notes_title\" ON \"notes\" (\"title\")"])], name: "default" }], { log: () => {} }))
@@ -664,8 +648,6 @@ describe("-- vitehub:no-transaction migrations on PGlite", () => {
   })
 
   it("runs BEGIN, COMMIT, and an unnamed CREATE INDEX CONCURRENTLY in a marked migration", async () => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     try {
       await migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations: [
@@ -683,8 +665,6 @@ describe("-- vitehub:no-transaction migrations on PGlite", () => {
   })
 
   it("lists only the invalid index that a marked file left, and keeps the file pending while that index is invalid", async () => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     const run = () => migrateOnStart([{ db: drizzle({ client }), dialect: "postgresql", migrations: [
       init,
@@ -712,8 +692,6 @@ describe("-- vitehub:no-transaction migrations on PGlite", () => {
   })
 
   it("rolls back a failed BEGIN block of a marked file, so the next run on the same client applies the fixed file", async () => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     const db = drizzle({ client })
     const run = (statement: string) => migrateOnStart([{ db, dialect: "postgresql", migrations: [init, migration("marked", 2, ["BEGIN", "INSERT INTO \"notes\" (\"title\") VALUES ('c')", statement, "COMMIT"], true)], name: "default" }], { log: () => {} })
@@ -730,8 +708,6 @@ describe("-- vitehub:no-transaction migrations on PGlite", () => {
   }, 15_000)
 
   it("does not record a marked file that ends inside an open transaction", async () => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     const db = drizzle({ client })
     const run = (statements: string[]) => migrateOnStart([{ db, dialect: "postgresql", migrations: [init, migration("marked", 2, statements, true)], name: "default" }], { log: () => {} })
@@ -748,8 +724,6 @@ describe("-- vitehub:no-transaction migrations on PGlite", () => {
   }, 15_000)
 
   it("reports that marked SQL stays applied when its ledger write fails", async () => {
-    const { PGlite } = await import("@electric-sql/pglite")
-    const { drizzle } = await import("drizzle-orm/pglite")
     const client = new PGlite("memory://")
     const db = drizzle({ client })
     const run = (migrations: ReturnType<typeof migration>[]) => migrateOnStart([{ db, dialect: "postgresql", migrations, name: "default" }], { log: () => {} })

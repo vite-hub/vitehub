@@ -14,6 +14,15 @@ import { installStubPackages } from "./support/stub-packages.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Connect } from "vite"
 import type { AgentRunInput } from "../src/index.ts"
+import { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } from "../src/invocation-stream.ts"
+import { agentInvocationsDevHeader, agentInvocationsDevRoute, agentInvocationsDevRuntimeRoute, agentInvocationsDevTokenServerHeader } from "../src/invocations-dev.ts"
+import { channelAdapter, defineChannelTrigger, webChat } from "../src/channels.ts"
+import { chat, db, openapi } from "../src/capabilities.ts"
+import { defineAgent, defineCapability, runAgentTrigger } from "../src/index.ts"
+import { github, telegram } from "@vite-hub/channels/adapters"
+import { hubAgent } from "../src/vite.ts"
+import { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServerId } from "@vite-hub/workspace/server"
+import { resolveConfig } from "vite"
 
 async function createTempRoot(prefix: string) {
   return await mkdtemp(join(tmpdir(), prefix))
@@ -77,7 +86,6 @@ function createFakeServer(root: string, module: unknown) {
 }
 
 async function devLoopTokenHeaders(root: string): Promise<Record<string, string>> {
-  const { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("@vite-hub/workspace/server")
   const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
   if (!token) throw new Error("The Agent Dev Loop endpoint must write its private token.")
   return { [workspaceDevTokenHeader]: token }
@@ -187,8 +195,6 @@ describe("open Channel authority", () => {
       }
       await writeFile(join(root, "server", "agents", "portal.ts"), agent(`channels: ["portal"], capabilities: [email()]`))
       await writeFile(join(root, "server", "channels", "portal.ts"), `export default defineChannel({ adapter: webChat() })`)
-      const { resolveConfig } = await import("vite")
-      const { hubAgent } = await import("../src/vite.ts")
       await resolveConfig({ configFile: false, logLevel: "silent", plugins: [hubAgent()], root }, "build")
       const { hints } = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8"))
       expect(hints).toEqual(expect.arrayContaining(["one", "two"].map(name => expect.objectContaining({
@@ -604,9 +610,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { chat } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     let abortSignal: AbortSignal | undefined
     const agent = defineAgent({
       capabilities: [chat()],
@@ -616,7 +619,7 @@ describe("agent chat capability discovery", () => {
         } },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -653,10 +656,9 @@ describe("agent chat capability discovery", () => {
     const agentRuntime = await import("../src/index.ts")
     const { defineAgent } = agentRuntime
     const resolveTriggerInvocation = vi.spyOn(agentRuntime, "resolveAgentTriggerInvocation")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({ driver: { run: () => "unused" } })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -687,9 +689,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { chat } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       capabilities: [chat({ triggerHistory: { maxMessages: 3, source: "thread" } })],
       driver: {
@@ -697,7 +696,7 @@ describe("agent chat capability discovery", () => {
       },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -742,8 +741,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
 
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -770,7 +767,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: () => "chat fallback" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -805,8 +802,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
 
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     let closeResponse: (() => void) | undefined
     let commandSignal: AbortSignal | undefined
     const agent = defineAgent({
@@ -836,7 +831,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: () => "chat fallback" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -872,9 +867,6 @@ describe("agent chat capability discovery", () => {
     }))
 
     try {
-      const { openapi } = await import("../src/capabilities.ts")
-      const { defineAgent } = await import("../src/index.ts")
-      const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
       const agent = defineAgent({
         capabilities: [
           openapi({
@@ -896,7 +888,7 @@ describe("agent chat capability discovery", () => {
         driver: { model: {} as never },
       })
       const { handlers, server } = createFakeServer(root, { default: agent })
-      const plugin = (await import("../src/vite.ts")).hubAgent()
+      const plugin = hubAgent()
 
       await configurePluginServer(plugin, server)
 
@@ -931,9 +923,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
 
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const reactionEffect = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -962,7 +951,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: () => "chat fallback" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -996,8 +985,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
 
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -1022,7 +1009,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: () => "chat fallback" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1050,8 +1037,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
 
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const renderOutput = vi.fn(() => ({ wrapped: true }))
     const agent = defineAgent({
       capabilities: [
@@ -1074,7 +1059,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: () => "chat fallback" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1107,8 +1092,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
 
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -1130,7 +1113,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: () => "chat fallback" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1160,8 +1143,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
 
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -1182,7 +1163,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: () => "chat fallback" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1207,8 +1188,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
 
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -1226,7 +1205,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: () => "chat fallback" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1252,8 +1231,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
 
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -1273,7 +1250,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: () => "chat fallback" },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1299,8 +1276,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const usage = { inputTokens: 2, outputTokens: 3, totalTokens: 5 }
     const agent = defineAgent({
       driver: {
@@ -1311,7 +1286,7 @@ describe("agent chat capability discovery", () => {
       },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1345,9 +1320,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { webChat } = await import("../src/channels.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const headers = {
       "content-type": "application/json",
       [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
@@ -1359,7 +1331,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: ({ context, invoker, messages }) => `payload ${context.get("chat")?.meta?.audience} ${invoker.id} ${getMessageText(messages[0]!)}` },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1404,9 +1376,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "nuxt.ts"), "export default {}", "utf8")
 
-    const { telegram } = await import("@vite-hub/channels/adapters")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       channels: {
         telegram: telegram({
@@ -1417,7 +1386,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: ({ messages }) => `nuxt ${getMessageText(messages[0]!)}` },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1451,9 +1420,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
 
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const triggerInputs: unknown[] = []
     const agent = defineAgent({
       channels: {
@@ -1479,7 +1445,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: ({ context, input }) => `context ${context.get("review.context")?.number} ${input.prompt}` },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1521,9 +1487,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
 
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const triggerInputs: unknown[] = []
     const inheritedInput = Object.create({ "~standard": { vendor: "forged" } })
     const agent = defineAgent({
@@ -1544,7 +1507,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: ({ input }) => input.prompt },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1570,9 +1533,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
 
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     class ClassSchema {
       get ["~standard"]() {
         return {
@@ -1603,7 +1563,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: ({ input }) => input.prompt },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
     await configurePluginServer(plugin, server)
 
     const response = await invokeMiddleware(handlers, {
@@ -1626,9 +1586,6 @@ describe("agent chat capability discovery", () => {
     await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
 
     const v = await import("valibot")
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const invoke = vi.fn((_context: unknown, input: { text: string, prompt: string }) => ({ input: { prompt: `${input.prompt}: ${input.text}` } }))
     const agent = defineAgent({
       channels: {
@@ -1656,7 +1613,7 @@ describe("agent chat capability discovery", () => {
       } },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
     await configurePluginServer(plugin, server)
 
     for (const payload of [{ text: "  review this  " }, { text: "review this", unexpected: true }]) {
@@ -1688,9 +1645,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
 
-    const { github } = await import("@vite-hub/channels/adapters")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const agent = defineAgent({
       channels: {
         github: github({ pullRequest: { reply: false, workspace: false }, webhooks: { secret: () => "secret-token" } }),
@@ -1702,7 +1656,7 @@ describe("agent chat capability discovery", () => {
         } },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1751,8 +1705,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents", "review"), { recursive: true })
     await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default {}", "utf8")
 
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const headers = {
       "content-type": "application/json",
       [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
@@ -1763,7 +1715,7 @@ describe("agent chat capability discovery", () => {
       workspace: {},
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1809,8 +1761,6 @@ describe("agent chat capability discovery", () => {
     await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default {}", "utf8")
     await writeFile(join(root, "server", "agents", "summary.ts"), "export default {}", "utf8")
 
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const headers = {
       "content-type": "application/json",
       [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
@@ -1827,7 +1777,7 @@ describe("agent chat capability discovery", () => {
     server.ssrLoadModule.mockImplementation(async (...args: unknown[]) => String(args[0] || "").includes("/summary.ts")
       ? { default: exactAgent }
       : { default: aliasAgent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1857,9 +1807,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
 
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const reactionEffect = vi.fn()
     const replyEffect = vi.fn()
     let abortSignal: AbortSignal | undefined
@@ -1905,7 +1852,7 @@ describe("agent chat capability discovery", () => {
     replyEffect.mockClear()
 
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1944,8 +1891,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "ping.ts"), "export default {}", "utf8")
 
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     let abortSignal: AbortSignal | undefined
     const agent = defineAgent({
       driver: { run: ({ input }) => {
@@ -1954,7 +1899,7 @@ describe("agent chat capability discovery", () => {
         } },
     })
     const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -1989,16 +1934,13 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { chat } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const { handlers, server } = createFakeServer(root, {
       default: defineAgent({
         capabilities: [chat()],
         driver: { run: () => "unused" },
       }),
     })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -2018,16 +1960,13 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { chat } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const { handlers, server } = createFakeServer(root, {
       default: defineAgent({
         capabilities: [chat()],
         driver: { run: () => "unused" },
       }),
     })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -2042,8 +1981,6 @@ describe("agent chat capability discovery", () => {
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const { handlers, server } = createFakeServer(root, {
       default: defineAgent({
         capabilities: ({ invoker }) => invoker.kind === "inspection"
@@ -2054,7 +1991,7 @@ describe("agent chat capability discovery", () => {
       }),
     })
 
-    await configurePluginServer((await import("../src/vite.ts")).hubAgent(), server)
+    await configurePluginServer(hubAgent(), server)
 
     const response = await invokeMiddleware(
       handlers,
@@ -2078,9 +2015,6 @@ describe("agent chat capability discovery", () => {
   it("initializes standalone Agent cancellation credentials before discovery", async () => {
     const root = await createTempRoot("vitehub-agent-cancel-discovery-")
     try {
-      const { hubAgent } = await import("../src/vite.ts")
-      const { agentInvocationsDevHeader, agentInvocationsDevRoute, agentInvocationsDevRuntimeRoute, agentInvocationsDevTokenServerHeader } = await import("../src/invocations-dev.ts")
-      const { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("@vite-hub/workspace/server")
       const serverId = workspaceDevTokenServerId(3000)
       expect(await readWorkspaceDevToken(root, { serverId })).toBeUndefined()
       const { handlers, server } = createFakeServer(root, {})
@@ -2127,9 +2061,6 @@ describe("agent chat capability discovery", () => {
     await writeFile(join(root, "server", "agents", "calories.ts"), "export default {}", "utf8")
     await installStubPackages(root, ["@vite-hub/database/runtime/registry"])
 
-    const { db } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const initialAgentDb = { query: vi.fn() }
     let agentDb = initialAgentDb
     const runtimeDbs: unknown[] = []
@@ -2149,7 +2080,7 @@ describe("agent chat capability discovery", () => {
       if (args[0] === "@vite-hub/database/runtime/registry") return { agentDb }
       return { default: agent }
     })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
     if (typeof plugin.configResolved === "function") {
       await plugin.configResolved.call({} as never, {
         command: "serve",
@@ -2195,15 +2126,11 @@ describe("agent chat capability discovery", () => {
     expect(runtimeDbs).toEqual([initialAgentDb, refreshedAgentDb])
   })
 
-
   it("consumes Response outputs from the Agent Invocation Stream endpoint", async () => {
     const root = await createTempRoot("vitehub-agent-invocation-stream-response-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
-    const { chat } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } = await import("../src/invocation-stream.ts")
     const finish = vi.fn()
     const { handlers, server } = createFakeServer(root, {
       default: defineAgent({
@@ -2212,7 +2139,7 @@ describe("agent chat capability discovery", () => {
         driver: { run: () => new Response("hello from response") },
       }),
     })
-    const plugin = (await import("../src/vite.ts")).hubAgent()
+    const plugin = hubAgent()
 
     await configurePluginServer(plugin, server)
 
@@ -2241,9 +2168,7 @@ describe("agent chat capability discovery", () => {
     expect(finish).toHaveBeenCalledTimes(1)
   })
 
-
 })
-
 
 it.each([
   ['export default process.env.USE_WORKSPACE ? defineAgent({ workspace: {} }) : defineAgent({})', true],
