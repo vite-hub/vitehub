@@ -894,6 +894,7 @@
         "browser-frame-address",
         "browser-frame-address-icon",
         "browser-frame-bar",
+        "browser-frame-button",
         "browser-frame-dots",
         "browser-frame-spinner",
         "browser-frame-url",
