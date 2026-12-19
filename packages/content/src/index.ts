@@ -687,7 +687,6 @@ export function defineContent<
   const reuseParsed = !customPlugins.some(Boolean) && !options.plugins?.some(Boolean)
   const sourceOptions = withSourcePathRules({ ...sharedOptions, basePath: "/api/content" })
   const tenantRequests = createContentTenantRequests(tenants)
-  const liveMode = tenantRequests.resolves ? false : live
   const heads = createContentSourceHeads(sourceOptions, {
     tenant: tenantRequests.require,
     privateBranches: defaultStore?.privateBranches ?? [],
@@ -750,7 +749,7 @@ export function defineContent<
   const collectionsOptions: ContentCollectionsOptions = {
     workspace: workspace!,
     collections: Object.fromEntries(collectionEntries),
-    live: liveMode,
+    live,
     ...(defaultStore ? { defaultStore: true } : {}),
     ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
     ...(invalidate ? { invalidate } : {}),
@@ -956,7 +955,7 @@ export function defineContent<
   }
   const tenantRuntimes = createContentTenants(() => requireDocuments().partitions, (tenant) => {
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
-    const runtime = createCollections({ ...collectionsOptions, live: false, tenant, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => preview.frame() })
+    const runtime = createCollections({ ...collectionsOptions, tenant, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => preview.frame() })
     let tenantHubs: CollectionHubs | undefined
     return {
       documents: runtime,
@@ -964,12 +963,12 @@ export function defineContent<
       hubs: () => tenantHubs ??= createCollectionHubs(sourceInstances, runtime, (name, source) => openCollection(name, source, tenant), hubOptions, refreshed),
       close: async () => await tenantHubs?.dispose(),
     }
-  }, tenantRequests.run, async opened => await opened.close())
+  }, tenantRequests, async opened => await opened.close())
   // SAFETY: collection(), base.collection() and tenant(id).collection() return the runtime built from TCollections[TName], whose fields type its documents.
   const documentsApi = {
     preview,
     seo,
-    live: liveMode,
+    live,
     route,
     ...access ? { access } : {},
     hasPolicy: policy !== undefined,

@@ -129,7 +129,7 @@ ViteHub runs every request of the app in the tenant that `resolve` returns, once
 - **Outside a request, top-level calls throw.** A Schedule, a Queue job, or a script has no tenant, so `content.collection()` throws `CONTENT_TENANT_REQUIRED` instead of reading the base. Use `content.tenant(id)` or `content.base` there, or wrap the call in `content.tenants.run(request, callback)`.
 - **Previews stay on their tenant.** A preview frame or a share link signed on one tenant gets 403 with `CONTENT_TENANT_MISMATCH` on another tenant or on the base content, and a base one on a tenant. A preview cookie of another tenant counts as no cookie, so the request reads published content.
 - **An invalid id** from `resolve` answers 400 with `CONTENT_TENANT_ID_INVALID`.
-- **No live co-editing.** With `resolve`, editors take turns with edit leases. Realtime rooms are not split by tenant yet.
+- **Live rooms stay in their tenant.** Editors of one tenant co-edit a document in one room. The server picks the room from the request's tenant, so the same document of another tenant is a separate room, and a room of another tenant gets 403 with `CONTENT_TENANT_MISMATCH`.
 
 ## GitHub store
 
