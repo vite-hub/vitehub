@@ -1,24 +1,21 @@
-import { mkdir, mkdtemp, readdir, rm, stat, utimes } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, rmdir, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { acquireFileLock } from "../src/internal/file-lock.ts";
 
 let slowFirstRemoval = true;
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
-  const slow = <Args extends unknown[], Result>(fn: (...args: Args) => Promise<Result>) =>
-    async (...args: Args) => {
-      if (slowFirstRemoval) {
-        slowFirstRemoval = false;
-        await new Promise((resolve) => setTimeout(resolve, 150));
-      }
-      return fn(...args);
-    };
-  return { ...actual, rename: slow(actual.rename), rmdir: slow(actual.rmdir) };
-});
-
-const { acquireFileLock } = await import("../src/internal/file-lock.ts");
+const slow = <Args extends unknown[], Result>(fn: (...args: Args) => Promise<Result>) =>
+  async (...args: Args) => {
+    if (slowFirstRemoval) {
+      slowFirstRemoval = false;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    return fn(...args);
+  };
+const slowRemoval = { rename: slow(rename), rmdir: slow(rmdir) };
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -40,7 +37,7 @@ describe("acquireFileLock", () => {
     let maxHolders = 0;
     let ownerLostWhileHeld = false;
     const worker = async () => {
-      const release = await acquireFileLock(path);
+      const release = await acquireFileLock(path, undefined, slowRemoval);
       holders += 1;
       maxHolders = Math.max(maxHolders, holders);
       await new Promise((resolve) => setTimeout(resolve, 300));

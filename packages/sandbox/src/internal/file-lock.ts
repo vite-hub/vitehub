@@ -13,7 +13,10 @@ import { runtimeRecord } from "./runtime-type.ts";
 export async function acquireFileLock(
   path: string,
   abortSignal?: AbortSignal,
+  options: { rename?: typeof rename; rmdir?: typeof rmdir } = {},
 ): Promise<() => Promise<void>> {
+  const moveLock = options.rename ?? rename;
+  const removeLock = options.rmdir ?? rmdir;
   const token = randomUUID();
   while (true) {
     abortSignal?.throwIfAborted();
@@ -23,9 +26,11 @@ export async function acquireFileLock(
         if (error.code !== "EEXIST") throw error;
         const staleToken = await staleLock(path);
         if (staleToken) {
-          await rmdir(path).catch(async () => {
-            if ((await staleLock(path)) === staleToken) await rename(path, `${path}.stale-${staleToken}`);
-          }).catch(() => undefined);
+          const stillStale = async () => (await staleLock(path)) === staleToken;
+          if (await stillStale())
+            await removeLock(path).catch(async () => {
+              if (await stillStale()) await moveLock(path, `${path}.stale-${staleToken}`);
+            }).catch(() => undefined);
           return false;
         }
         return false;
