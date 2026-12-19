@@ -13,12 +13,7 @@ You need a server with Docker, a domain name with TLS, and a GitHub account to c
 
 ## Create the secrets
 
-The Console needs two secrets. Create each one with `openssl rand -hex 32`:
-
-| Variable | Use |
-| --- | --- |
-| `BETTER_AUTH_SECRET` | Signs sessions. At least 32 characters. |
-| `VITEHUB_CONSOLE_SECRET` | Encrypts the private keys of your app links. At least 32 characters. |
+Create `BETTER_AUTH_SECRET` and `VITEHUB_CONSOLE_SECRET`, each at least 32 characters, with `openssl rand -hex 32`. See [Reference](#reference) for every variable.
 
 ::warning
 Back up `VITEHUB_CONSOLE_SECRET` in a password manager. If it is lost or changed, the Console cannot open the stored keys. Every team must then link its apps again.
@@ -72,7 +67,7 @@ docker compose pull
 docker compose up -d --no-build
 ```
 
-Compose publishes the Console on `127.0.0.1:3000`. Set `VITEHUB_CONSOLE_PORT` in `.env` to use another port.
+Compose publishes the Console on `127.0.0.1:3000`. Set `VITEHUB_CONSOLE_PORT` in `.env` to use another port. Always mount a volume at `/data` so teams and links survive container replacement, and back up and restore the volume with the secrets.
 
 ## Put it behind TLS
 
@@ -91,11 +86,7 @@ Passkeys work without GitHub, unless you restrict sign-up as described next.
 
 ## Restrict who can sign up
 
-By default, anyone who reaches the Console can sign up. To restrict access to a GitHub organization, add `VITEHUB_MEMBERS` to `.env` with the organization's name:
-
-```sh
-VITEHUB_MEMBERS=github-org:acme
-```
+By default, anyone who reaches the Console can sign up. To restrict access to a GitHub organization, add `VITEHUB_MEMBERS=github-org:acme` to `.env`.
 
 Then only active members of that organization can sign up and sign in:
 
@@ -119,12 +110,6 @@ To skip this prompt, set `VITEHUB_CONSOLE_AUTO_ACCEPT_INVITES=true`. On sign-in,
 Compose passes `VITEHUB_MEMBERS`, the default team settings and the GitHub credentials from `.env` to the service. Run `docker compose up -d --no-build` after editing `.env` to apply the new values.
 
 For `docker run`, stop and remove the old container with `docker stop vitehub-console && docker rm vitehub-console`. Run the [same command](#with-docker-run) again with the updated `.env` and the same volume. A restart alone does not apply the new values.
-
-## Keep the data
-
-The database lives in `/data`. Mount a volume there, as the commands above do. Without a volume, the Console loses its teams and links when the container is replaced.
-
-Back up the volume with the secrets. Restore both together.
 
 ## Run it on Kubernetes
 
@@ -223,15 +208,7 @@ The pod runs as the `node` user, which has id `1000`. `fsGroup` lets it write to
 
 ## Link an app
 
-1. Open your Console, sign in, and select **Link an app**. Enter the public URL of the app. The Console shows one line:
-
-   ```txt
-   VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>
-   ```
-
-2. Set that key variable on the app's server. To build the app yourself, set [`console.url` in your app config](/docs/console/get-started#self-host-the-console) to your Console's HTTPS origin. To use a prebuilt image, it must already have been built with `console: true` or a `console` options object to enable `/_vitehub/rpc`. If that build does not set `console.url`, set `VITEHUB_CONSOLE_URL` on the app's server to your Console's HTTPS origin. If the build injects the Hosted Comments loader into prerendered pages, it must set `console.url` at build time.
-3. If the app runs on Node, set `publicUrl` in its ViteHub config to the app's own origin, without a path. If the build does not set `publicUrl`, you can set `VITEHUB_PUBLIC_URL` on the app's host instead. Keep an existing setting if it already matches the origin you link.
-4. Deploy the app, then select **Check connection** in the Console.
+Follow [Link from the Console](/docs/console/get-started#link-from-the-console) and [Self-host the Console](/docs/console/get-started#self-host-the-console) to create the `VITEHUB_CONSOLE_KEY_*` variable, point the app at your Console origin (`console.url` or `VITEHUB_CONSOLE_URL`), set the Node origin when needed, and verify the connection.
 
 The Console calls your app from the container. To link an app on a private address, set `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. Inside the container, `localhost` is the container, not the host.
 
