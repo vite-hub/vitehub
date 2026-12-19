@@ -700,6 +700,96 @@ describe("Agent telemetry", () => {
       ])
   })
 
+  it("exports each trace content category on its own", async () => {
+    const host = hostRuntime()
+    const categories = ["content", "errors", "messages", "systemInstructions", "toolCalls", "tools"] as const
+    const exporters = Object.fromEntries(categories.map(category => [category, vi.fn()]))
+    const everything = vi.fn()
+    const agent = defineAgent({
+      capabilities: [
+        defineCapability({ id: "content-traces", telemetry: { content: { content: true }, exporter: exporters.content! } }),
+        defineCapability({ id: "errors-traces", telemetry: { content: { errors: true }, exporter: exporters.errors! } }),
+        defineCapability({ id: "messages-traces", telemetry: { content: { messages: true }, exporter: exporters.messages! } }),
+        defineCapability({ id: "systemInstructions-traces", telemetry: { content: { systemInstructions: true }, exporter: exporters.systemInstructions! } }),
+        defineCapability({ id: "toolCalls-traces", telemetry: { content: { toolCalls: true }, exporter: exporters.toolCalls! } }),
+        defineCapability({ id: "tools-traces", telemetry: { content: { tools: true }, exporter: exporters.tools! } }),
+        defineCapability({ id: "everything-traces", telemetry: { content: true, exporter: everything } }),
+        defineCapability({ id: "lookup", tools: { lookup: { description: "Find private account records.", execute: () => "unused", name: "lookup" } } }),
+      ],
+      driver: {
+        run: () => (async function* () {
+          yield { id: "lookup-1", input: { query: "tool secret" }, name: "lookup", type: "tool-call" }
+          yield { id: "lookup-1", name: "lookup", output: "tool answer", type: "tool-result" }
+          yield { id: "lookup-2", input: { query: "failing" }, name: "lookup", type: "tool-call" }
+          yield { error: `${"e".repeat(600)}\n    at secretFrame (/srv/app.ts:1:1)`, id: "lookup-2", name: "lookup", type: "tool-result" }
+          yield { type: "finish" }
+        })(),
+      },
+    })
+
+    const stream = await streamAgentInline(agent, host.context({ run: { runId: "run-categories" } }), { prompt: "user prompt" })
+    for await (const _event of stream as AsyncIterable<unknown>) {}
+    await host.settle()
+
+    const exported = (exporter: ReturnType<typeof vi.fn>) => JSON.stringify(exporter.mock.calls[0]![0].spans)
+    const errorMessage = (exporter: ReturnType<typeof vi.fn>) => exporter.mock.calls[0]![0].spans
+      .flatMap((span: { events?: Array<{ attributes: Record<string, unknown> }> }) => span.events || [])
+      .map((event: { attributes: Record<string, unknown> }) => event.attributes["tool.error"])
+      .find((message: unknown): message is string => typeof message === "string")!
+    expect(exported(exporters.messages!)).toContain("user prompt")
+    expect(exported(exporters.messages!)).not.toContain("tool secret")
+    expect(exported(exporters.toolCalls!)).toContain("tool secret")
+    expect(exported(exporters.toolCalls!)).toContain("tool answer")
+    expect(exported(exporters.toolCalls!)).not.toContain("user prompt")
+    expect(exported(exporters.tools!)).toContain("Find private account records.")
+    expect(exported(exporters.messages!)).not.toContain("Find private account records.")
+    for (const category of ["content", "messages", "systemInstructions", "toolCalls", "tools"]) {
+      expect(errorMessage(exporters[category]!)).toHaveLength(500)
+      expect(exported(exporters[category]!)).not.toContain("secretFrame")
+    }
+    expect(errorMessage(exporters.errors!)).toContain("secretFrame")
+    expect(exported(exporters.errors!)).not.toContain("user prompt")
+    expect(exported(exporters.content!)).not.toContain("user prompt")
+    for (const text of ["user prompt", "tool secret", "tool answer", "Find private account records.", "secretFrame"]) {
+      expect(exported(everything)).toContain(text)
+    }
+  })
+
+  it("exports Agent instructions only with the systemInstructions category", async () => {
+    const { MockLanguageModelV3 } = await import("ai/test")
+    const host = hostRuntime()
+    const systemInstructions = vi.fn()
+    const messages = vi.fn()
+    const agent = defineAgent({
+      capabilities: [
+        defineCapability({ id: "instruction-traces", telemetry: { content: { systemInstructions: true }, exporter: systemInstructions } }),
+        defineCapability({ id: "message-traces", telemetry: { content: { messages: true }, exporter: messages } }),
+      ],
+      driver: {
+        instructions: "system instructions",
+        model: new MockLanguageModelV3({
+          doGenerate: {
+            content: [{ text: "assistant answer", type: "text" }],
+            finishReason: { raw: "stop", unified: "stop" },
+            usage: {
+              inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
+              outputTokens: { reasoning: 0, text: 2, total: 2 },
+            },
+            warnings: [],
+          },
+        }),
+      },
+    })
+
+    await runAgentWithContext(agent, host.context({ run: { runId: "run-instructions" } }), { prompt: "user prompt" })
+    await host.settle()
+
+    expect(JSON.stringify(systemInstructions.mock.calls[0]![0].spans)).toContain("system instructions")
+    expect(JSON.stringify(systemInstructions.mock.calls[0]![0].spans)).not.toContain("user prompt")
+    expect(JSON.stringify(messages.mock.calls[0]![0].spans)).toContain("user prompt")
+    expect(JSON.stringify(messages.mock.calls[0]![0].spans)).not.toContain("system instructions")
+  })
+
   it("opts into input and output trace content independently", async () => {
     const inputs = vi.fn()
     const instructions = vi.fn()

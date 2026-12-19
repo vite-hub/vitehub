@@ -3,8 +3,11 @@ import { isRuntimeObject } from "./runtime-type.ts"
 
 const contentAttributeKeys = new Set([
   "args", "body", "content", "data", "input", "message", "messages", "output",
-  "payload", "progress", "prompt", "raw", "request", "response", "result", "text", "title",
+  "payload", "progress", "prompt", "raw", "request", "response", "result", "stack", "stacktrace", "text", "title",
 ])
+
+const errorMessageKeys = new Set(["error.message", "tool.error"])
+const errorMessageLimit = 500
 
 const metadataAttributeKeys = new Set([
   "error.message", "gen_ai.request.model", "gen_ai.response.finish_reasons", "gen_ai.response.id", "gen_ai.response.model",
@@ -57,6 +60,10 @@ function metadataValue(value: unknown, seen: WeakSet<object>): unknown {
   }
 }
 
+function metadataAttributeValue(key: string, value: unknown, seen: WeakSet<object>): unknown {
+  return errorMessageKeys.has(key) && typeof value === "string" ? value.slice(0, errorMessageLimit) : metadataValue(value, seen)
+}
+
 function projectProperties(
   properties: Array<[string, PropertyDescriptor]>,
   content: TraceEventContentPolicy,
@@ -69,7 +76,7 @@ function projectProperties(
       return []
     }
     if (!("value" in descriptor)) return []
-    return [[key, content === "metadata" ? metadataValue(descriptor.value, seen) : descriptor.value]]
+    return [[key, content === "metadata" ? metadataAttributeValue(key, descriptor.value, seen) : descriptor.value]]
   }))
   if (omitted.length) next["content.omitted"] = omitted
   return next
