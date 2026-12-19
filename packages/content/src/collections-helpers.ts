@@ -6,6 +6,7 @@
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { WorkspaceRevision, WorkspaceWriteInput } from "@vite-hub/workspace"
+import type { ContentDerivedFrom } from "./collections-runtime.ts"
 
 export function draftBases(revision: WorkspaceRevision | null | undefined): Record<string, string | null> | undefined {
   const content: unknown = revision?.metadata?.content
@@ -92,4 +93,36 @@ export function coalesce<T>(inflight: Map<string, Promise<T>>, key: string, load
   })
   inflight.set(key, promise)
   return promise
+}
+
+const titleFieldNames = ["title", "name", "label", "heading"]
+
+export function defaultTitleField(schema: Record<string, unknown>): string | undefined {
+  const properties: unknown = schema.properties
+  const isString = (field: string) => {
+    const property: unknown = properties !== null && Object(properties) === properties ? Reflect.get(Object(properties), field) : undefined
+    return property !== null && Object(property) === property && Reflect.get(Object(property), "type") === "string"
+  }
+  const required = Array.isArray(schema.required) ? schema.required.filter((field: unknown): field is string => String(field) === field) : []
+  return titleFieldNames.find(isString) ?? required.find(isString)
+}
+
+export async function mapLimit<TItem, TResult>(items: readonly TItem[], limit: number, run: (item: TItem) => Promise<TResult>): Promise<TResult[]> {
+  const results: TResult[] = Array.from({ length: items.length })
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await run(items[index]!)
+    }
+  }))
+  return results
+}
+
+export function derivedFromOf(fields: Record<string, unknown>): ContentDerivedFrom | undefined {
+  const value: unknown = fields.derivedFrom
+  if (value === null || Object(value) !== value) return
+  const path: unknown = Reflect.get(Object(value), "path")
+  const digest: unknown = Reflect.get(Object(value), "digest")
+  return String(path) === path && path && String(digest) === digest && digest ? { path, digest } : undefined
 }
