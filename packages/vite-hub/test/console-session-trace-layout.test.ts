@@ -2,7 +2,7 @@ import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@vite-hub/ui", () => ({ CopyButton: { render: () => null } }));
+vi.mock("@vite-hub/ui", () => ({ CopyButton: { render: () => null }, RollNumber: { render: () => null } }));
 
 import { rekaLayoutStorage } from "../src/console/runtime/components/console-session-trace-layout";
 import Trace from "../src/console/runtime/components/console-session-trace.vue";
