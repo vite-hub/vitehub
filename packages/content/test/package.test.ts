@@ -85,7 +85,7 @@ describe("@vite-hub/content package contract", () => {
 
   it.each([
     ["editor", `const { createContentEditorCodec } = await import("@vite-hub/content/editor"); const codec = createContentEditorCodec()`],
-    ["realtime", `const { contentRealtime } = await import("@vite-hub/content/realtime"); const codec = await contentRealtime({ collection: () => ({ name: "posts", format: "markdown", kind: "documents" }) }).editor({ documentId: "posts/intro" })`],
+    ["realtime", `const { contentRealtime } = await import("@vite-hub/content/realtime"); const codec = await contentRealtime({ base: { collection: () => ({ name: "posts", format: "markdown", kind: "documents" }) } }).editor({ documentId: "posts/intro" })`],
   ])("names missing Tiptap peers and protects reference links with the bundled ./%s codec", async (_entry, load) => {
     const app = await mkdtemp(join(tmpdir(), "content-editor-peers-"))
     try {
