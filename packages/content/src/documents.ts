@@ -142,6 +142,12 @@ export interface DocumentsOptions<TFields extends ContentFields> {
    * presence still shows who is there, and `ifDigest` still guards each save.
    */
   editing?: ContentEditingOptions
+  /**
+   * What a tenant of `defineContent({ tenants })` reads. `own` (default): only the documents the tenant saved.
+   * `override`: the published documents of the base content, and in their place the documents the tenant saved at the
+   * same path.
+   */
+  tenants?: "own" | "override"
 }
 
 /** The display names of a collection: one document, and the collection. */
@@ -262,6 +268,8 @@ export interface DocumentsDefinition<TFields extends ContentFields = ContentFiel
   readonly search?: ReadonlyArray<string>
   readonly sort?: { readonly field: string, readonly direction: "asc" | "desc" }
   readonly components?: Readonly<Record<string, DocumentComponent>>
+  /** `override` when each tenant reads the base documents under its own. */
+  readonly tenants?: "override"
 }
 
 /** A singleton definition created by `singleton()`: one document at a fixed path, such as site settings. */
@@ -335,6 +343,10 @@ export function documents<const TFields extends ContentFields>(options: Document
     definition.localePaths = [...globs]
   }
   if (options.search) definition.search = [...options.search]
+  if (options.tenants !== undefined && options.tenants !== "own" && options.tenants !== "override") {
+    throw contentErrorDiagnostics.CONTENT_DOCUMENTS_OPTIONS_INVALID({ problem: `documents(${JSON.stringify(display)}) tenants must be "own" or "override".` })
+  }
+  if (options.tenants === "override") definition.tenants = "override"
   if (sort) definition.sort = sort
   if (options.components !== undefined) definition.components = documentComponents("documents", display, options.components)
   if (options.url !== undefined) definition.url = options.url

@@ -1,0 +1,131 @@
+import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
+import { afterEach, describe, expect, it } from "vitest"
+import { z } from "zod"
+
+import { documents } from "../src/collections.ts"
+import { defineContent, defineContentHandler } from "../src/index.ts"
+import { historyWorkspace } from "./history-workspace.ts"
+
+const cleanup: Array<() => Promise<void> | void> = []
+
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0).reverse()) await dispose()
+})
+
+const page = (title: string, body = "") => `---\ntitle: ${title}\n---\n${body}`
+const at = (tenant: string, path: string) => new Request(`https://${tenant}.test${path}`, { headers: { "x-site": tenant } })
+
+function site(workspace: string, seed?: Record<string, string>) {
+  const fields = { title: z.string() }
+  const content = defineContent({
+    workspace,
+    tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+    collections: {
+      pages: documents({ path: "pages/*.md", fields, url: "/:id", tenants: "override" }),
+      posts: documents({ path: "posts/*.md", fields }),
+    },
+    ...(seed ? { seed } : {}),
+    logger: false,
+  })
+  cleanup.push(() => content.dispose())
+  return content
+}
+
+async function setup() {
+  const workspace = await historyWorkspace(cleanup)
+  const content = site(workspace)
+  const base = content.base.collection("pages")
+  await base.save("about", { data: { title: "Base about" }, body: "From the base." })
+  await base.save("contact", { data: { title: "Base contact" } })
+  await content.base.collection("posts").save("news", { data: { title: "Base news" } })
+  await content.base.publish()
+  return { content, workspace }
+}
+
+describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
+  it("lists, gets, resolves, and searches the base documents in a tenant that never wrote them", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a")
+    const pages = a.collection("pages")
+
+    expect((await pages.list()).items.map(item => [item.id, item.data.title])).toEqual([["about", "Base about"], ["contact", "Base contact"]])
+    expect((await pages.list({ search: "contact" })).items.map(item => item.id)).toEqual(["contact"])
+    expect(await pages.get("about")).toMatchObject({ data: { title: "Base about" }, body: "From the base." })
+    expect(await pages.get("about", { ref: "draft" })).toMatchObject({ data: { title: "Base about" } })
+    expect(await a.resolve("/about")).toEqual({ collection: "pages", id: "about" })
+    expect(await pages.status("about")).toMatchObject({ state: "published", origin: "base" })
+    expect((await a.collection("posts").list()).items).toEqual([])
+
+    const response = await defineContentHandler(content).fetch(at("a", "/api/content/get/pages/about"))
+    expect(await response.json()).toMatchObject({ data: { title: "Base about" } })
+  })
+
+  it("lets a tenant document at the same path win in that tenant only", async () => {
+    const { content, workspace } = await setup()
+    const a = content.tenant("a").collection("pages")
+    const base = await a.get("about")
+    await a.save("about", { data: { title: "About a" } }, { ifDigest: base!.digest })
+    await a.save("team", { data: { title: "Team of a" } })
+    await content.tenant("a").publish()
+
+    expect((await a.get("about"))?.data.title).toBe("About a")
+    expect((await a.list()).items.map(item => [item.id, item.data.title])).toEqual([["about", "About a"], ["contact", "Base contact"], ["team", "Team of a"]])
+    expect(await a.status("about")).toMatchObject({ state: "published", origin: "override" })
+    expect(await a.status("team")).toMatchObject({ origin: "own" })
+    expect((await content.tenant("b").collection("pages").get("about"))?.data.title).toBe("Base about")
+    expect((await content.base.collection("pages").get("about"))?.data.title).toBe("Base about")
+
+    const history = openWorkspaceFiles(workspace as never, { mode: "write", partition: "a" }).history!
+    const view = await history.open((await history.head({ ref: "draft" }))!.id)
+    expect((await view.stat("pages/about.md")).metadata).toEqual({ base: base!.digest })
+
+    await a.save("about", { data: { title: "About a, again" } })
+    const again = await history.open((await history.head({ ref: "draft" }))!.id)
+    expect((await again.stat("pages/about.md")).metadata).toEqual({ base: base!.digest })
+  })
+
+  it("shows a tenant the new base text after a base publish, for the documents it did not override", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    const handler = defineContentHandler(content)
+    const title = async (path: string) => (await (await handler.fetch(at("a", path))).json() as { data: { title: string } }).data.title
+    expect(await title("/api/content/get/pages/contact")).toBe("Base contact")
+    await a.save("about", { data: { title: "About a" } })
+    await content.tenant("a").publish()
+
+    const base = content.base.collection("pages")
+    await base.save("about", { data: { title: "Base about, new" } })
+    await base.save("contact", { data: { title: "Base contact, new" } })
+    await content.base.publish()
+
+    expect((await a.get("contact"))?.data.title).toBe("Base contact, new")
+    expect((await a.get("about"))?.data.title).toBe("About a")
+    expect(await title("/api/content/get/pages/contact")).toBe("Base contact, new")
+    expect(await title("/api/content/get/pages/about")).toBe("About a")
+  })
+
+  it("brings a changed seed file to the base on the next start, and to each tenant that did not override it", async () => {
+    const workspace = await historyWorkspace(cleanup)
+    const first = site(workspace, { "pages/about.md": page("Seed about"), "pages/contact.md": page("Seed contact"), "posts/news.md": page("Seed news") })
+    await first.tenant("b").collection("pages").save("about", { data: { title: "About b" } })
+    await first.tenant("b").publish()
+    await first.base.collection("pages").save("contact", { data: { title: "Edited contact" } })
+    await first.base.publish()
+
+    const next = site(workspace, { "pages/about.md": page("Seed about, new"), "pages/contact.md": page("Seed contact, new"), "pages/faq.md": page("Seed faq"), "posts/news.md": page("Seed news, new") })
+    const base = next.base.collection("pages")
+    expect((await base.get("about"))?.data.title).toBe("Seed about, new")
+    expect((await base.get("about", { ref: "draft" }))?.data.title).toBe("Seed about, new")
+    expect((await base.get("faq"))?.data.title).toBe("Seed faq")
+    expect((await base.get("contact"))?.data.title).toBe("Edited contact")
+    expect((await next.base.collection("posts").get("news"))?.data.title).toBe("Seed news")
+    expect((await next.tenant("a").collection("pages").get("about"))?.data.title).toBe("Seed about, new")
+    expect((await next.tenant("b").collection("pages").get("about"))?.data.title).toBe("About b")
+  })
+
+  it("needs tenants in defineContent", () => {
+    expect(() => defineContent({
+      collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string() }, tenants: "override" }) },
+    })).toThrow(expect.objectContaining({ code: "CONTENT_OVERRIDES_TENANTS_REQUIRED" }))
+  })
+})
