@@ -110,16 +110,7 @@ Call `unit.uninstall()`, or `uninstallOsSchedule('photo-sync')` from another pro
 
 ## Time zones
 
-The cron of a Schedule uses UTC unless it sets `timeZone`. An OS timer also accepts `timeZone: 'local'`, the time zone of the computer. Use it for a tool that runs at 09:00 wherever its user is:
-
-```ts [src/install.ts]
-import { installOsSchedule } from '@vite-hub/schedule/os'
-
-const [error] = await installOsSchedule('daily-backup', { cron: '0 9 * * *', timeZone: 'local' }, {
-  command: [process.execPath, process.argv[1], 'backup'],
-})
-if (error) throw error
-```
+The cron of a Schedule uses UTC unless it sets `timeZone`. An OS timer also accepts `timeZone: 'local'` (the time zone of the computer, for example `{ cron: '0 9 * * *', timeZone: 'local' }` in `installOsSchedule()`), for a tool that runs at 09:00 wherever its user is.
 
 - systemd accepts any time zone, so Linux runs every cron in its zone.
 - launchd and Task Scheduler use the time zone of the computer. `installOsSchedule()` accepts the Schedule only when the computer runs it at the same times:

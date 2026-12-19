@@ -693,11 +693,19 @@ const publish = defineOperation({
       dryRun: false,
       revision: await redactRenameRevision(result.revision, canRead),
       ...(result.pullRequest ? { pullRequest: result.pullRequest } : {}),
+      ...(result.cache ? { cache: result.cache } : {}),
       ...(result.previews ? { previews: result.previews.map(preview => ({ ...preview, expiresAt: preview.expiresAt.toISOString() })) } : {}),
     }
   }),
   section: "content",
-  report: (_output, input) => input.dryRun ? "Listed the changes that a publish would make." : "Published the draft documents.",
+  report: (output, input) => {
+    if (input.dryRun) return "Listed the changes that a publish would make."
+    const { dropped = [], failed = [] } = output.cache ?? {}
+    const lines = ["Published the draft documents."]
+    if (dropped.length) lines.push(`Dropped ${dropped.length} cache tag${dropped.length === 1 ? "" : "s"}: ${dropped.join(", ")}.`)
+    if (failed.length) lines.push(`Could not drop ${failed.length} cache tag${failed.length === 1 ? "" : "s"}: ${failed.join(", ")}.`)
+    return lines.join(" ")
+  },
 })
 
 const schedule = defineOperation({

@@ -671,6 +671,35 @@ describe("Agent Channel delivery journal", () => {
     info.mockRestore()
   })
 
+  it.each([
+    [["rejected", "accepted", "duplicate"], "rejected"],
+    [["rejected", "accepted", "duplicate", "received"], "rejected"],
+    [["completed", "invocation.started", "duplicate", "queued"], "completed"],
+  ] as const)("does not replay applied events after a duplicate: %j", async (types, status) => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    const state = stateAdapter()
+    const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: `replay-${types.join("-")}` })
+    for (const type of types) await delivery.event({ type })
+
+    await expect(readAgentChannelDeliveries(state)).resolves.toEqual([expect.objectContaining({ status })])
+    info.mockRestore()
+  })
+
+  it("keeps the status of trimmed events when later events replay", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    const state = stateAdapter()
+    const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "replay-trimmed" })
+    await delivery.event({ type: "rejected" })
+    await delivery.event({ type: "accepted" })
+    for (let index = 0; index < 300; index++) await delivery.event({ type: "duplicate" })
+    await delivery.event({ type: "queued" })
+
+    const [inspection] = await readAgentChannelDeliveries(state)
+    expect(inspection?.events.some(event => event.type === "rejected")).toBe(false)
+    expect(inspection?.status).toBe("rejected")
+    info.mockRestore()
+  })
+
   it("does not let a stale tracker overwrite newer terminal status", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
     const state = stateAdapter()

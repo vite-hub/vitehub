@@ -30,12 +30,14 @@
 @import "./registry/empty/empty.css";
 @import "./registry/filter-search/filter-search.css";
 @import "./registry/device-frame/device-frame.css";
+@import "./registry/browser-frame/browser-frame.css";
 @import "./registry/code-block/code-block.css";
 @import "./registry/code-view/code-view.css";
 @import "./registry/review-diff/review-diff.css";
 @import "./registry/file-tree/file-tree.css";
 @import "./registry/markdown/markdown.css";
 @import "./registry/markdown-editor/markdown-editor.css";
+@import "./registry/editor-preview/editor-preview.css";
 @import "./registry/comments/comments.css";
 @import "./registry/chat/chat.css";
 @import "./registry/message-parts/message-parts.css";
@@ -48,6 +50,12 @@
 @import "./registry/document-header/document-header.css";
 @import "./registry/document-editor/document-editor.css";
 @import "./registry/workbench/workbench.css";
+@import "./registry/avatar/avatar.css";
+@import "./registry/badge/badge.css";
+@import "./registry/skeleton/skeleton.css";
+@import "./registry/pull-request-view/pull-request-view.css";
+@import "./registry/ticket-view/ticket-view.css";
+@import "./registry/activity-timeline/activity-timeline.css";
 @import "./styles/tokens.css";
 @import "./styles/comment-remove-badge.css";
 @import "./styles/primitive-rail-parts.css";
