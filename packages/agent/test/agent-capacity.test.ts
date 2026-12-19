@@ -1831,14 +1831,16 @@ describe("Agent Driver capacity", () => {
 
   it.each(Object.entries({
     "awaits converted async iterable cancellation before releasing capacity": {
+      signal: true,
       cancel: async (_first: ReadableStream<unknown>, controller: AbortController) => {
         controller.abort(new DOMException("stop", "AbortError"))
       },
     },
     "awaits converted async iterable consumer cancellation before releasing capacity": {
+      signal: false,
       cancel: (first: ReadableStream<unknown>) => first.cancel(),
     },
-  }))("%s", async (_title, { cancel }) => {
+  }))("%s", async (_title, { cancel, signal }) => {
     const starts: string[] = []
     const controller = new AbortController()
     const returnGate = deferred()
@@ -1848,7 +1850,7 @@ describe("Agent Driver capacity", () => {
       return hangingIterator(() => { returned = true }, returnGate.promise)
     })
 
-    const first = await streamAgentInline(agent, runtime(), { abortSignal: controller.signal, prompt: "first" }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const first = await streamAgentInline(agent, runtime(), { ...(signal && { abortSignal: controller.signal }), prompt: "first" }, { output: "ui-message-stream" }) as ReadableStream<unknown>
     const second = runAgentInline(agent, runtime(), { prompt: "second" })
     const cancelled = cancel(first, controller)
     await vi.waitFor(() => expect(returned).toBe(true))
