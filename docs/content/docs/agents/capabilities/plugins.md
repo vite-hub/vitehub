@@ -52,37 +52,35 @@ export default defineAgent({
 | `plugins.<key>.source` | `AgentPluginSource` | required | Local directory path, pinned `github()` or local Workspace Source, or `pluginArchive()`. |
 | `plugins.<key>.components` | `{ skills?, mcp?, hooks? }` | all `true` | Set a component type to `false` to skip it for this plugin. |
 | `plugins.<key>.mcp` | `Record<string, { connection: string }>` | none | Bind an HTTP or SSE MCP server of the plugin to a [Connection](/docs/connections), keyed by server name in `mcp.json`. |
-| `dataDir` | `string` | `".vitehub/data"` | Directory that holds materialized remote plugin roots and persistent `PLUGIN_DATA` directories. |
-
-`pluginArchive({ url, integrity })` from `vite-hub/agent/capabilities` defines a remote archive source for loading. To build a `.tar.gz` archive when publishing an app, use `pluginArchive(plugin, options)` from `vite-hub/agent-plugins`.
+| `dataDir` | `string` | `".vitehub/data"` | Directory that holds materialized plugin roots and the `PLUGIN_DATA` directories. |
 
 ## Plugin sources
 
-Remote sources must be pinned when the Agent is defined so plugin code cannot change without a review.
+Remote sources must be pinned, so plugin code cannot change without a review.
 
 | Source | Pinning rule | Notes |
 | --- | --- | --- |
 | Local directory path (`string`) | Local only | Loads in place. Needs a filesystem host; fails on Cloudflare Workers with [`AGENT_PLUGIN_SOURCE_INVALID`](/docs/agents/diagnostics/agent_plugin_source_invalid). |
-| `pluginArchive({ url, integrity })` | Required `integrity` (`sha256-<base64>` or `sha256:<64-hex>`) | Copy `digest` from `/.well-known/agent-plugin/index.json`. Strips one top-level wrapper folder if every entry shares it. Decompresses up to 64 MiB. |
+| `pluginArchive({ url, integrity })` | Required `integrity` (`sha256-<base64>` or `sha256:<64-hex>`) | Copy `digest` from the app's `/.well-known/agent-plugin/index.json`. One top-level folder shared by every entry is stripped. Up to 64 MiB decompressed. This is not the `pluginArchive()` of `vite-hub/agent-plugins`, which builds an archive. |
 | `github({ repo, ref })` | Required full 40-character commit SHA in `ref` | Branch or tag refs fail at definition time with [`AGENT_PLUGIN_SOURCE_UNPINNED`](/docs/agents/diagnostics/agent_plugin_source_unpinned). |
-| `file()`, `glob()`, `files()` | Local only | Accepted as local Workspace Sources. `fetch()`, `mcpResources()`, and custom sources are refused with [`AGENT_PLUGIN_SOURCE_UNPINNED`](/docs/agents/diagnostics/agent_plugin_source_unpinned). |
+| `file()`, `glob()`, `files()` | Local only | Local Workspace Sources. `fetch()`, `mcpResources()`, and custom sources fail with [`AGENT_PLUGIN_SOURCE_UNPINNED`](/docs/agents/diagnostics/agent_plugin_source_unpinned). |
 
-## Skills and MCP servers
+An archive or pinned `github()` plugin is loaded once per Agent and reused by later Invocations. A local directory is read again on every Invocation, so edits show up on the next run.
 
-### Skills
+## Skills
 
-`agentPlugins()` scans `skills/<name>/SKILL.md` inside each plugin root. Each `SKILL.md` must start with a YAML frontmatter mapping whose `name` matches its folder name (lowercase letters, digits, and single hyphens, up to 64 characters) and whose `description` has 1 to 1024 non-whitespace characters. Valid Skills mount into the run Workspace at `.agents/skills/<name>/`.
+`agentPlugins()` reads `skills/<name>/SKILL.md` in each plugin root. The YAML frontmatter needs a `name` equal to the folder name (lowercase letters, digits, and single hyphens, up to 64 characters) and a `description` of 1 to 1024 characters that is not blank. Valid Skills mount into the run Workspace at `.agents/skills/<name>/`.
 
-### MCP servers
+## MCP servers
 
-`agentPlugins()` parses `mcp.json` and connects valid `stdio`, `streamable-http`, and `sse` servers. Each tool is exposed to the Agent as `plugin_<plugin>_<server>_<tool>`, with non-word characters replaced by `_`.
+`agentPlugins()` connects the valid `stdio`, `streamable-http`, and `sse` servers in `mcp.json`. Each tool reaches the Agent as `plugin_<key>_<server>_<tool>`, with non-word characters replaced by `_`.
 
-- **`stdio` servers** run through a trusted-host Sandbox session opened once per Invocation and closed when the Invocation ends. `cwd` defaults to `PLUGIN_ROOT` and must start with `./`, `${PLUGIN_ROOT}`, or `${PLUGIN_DATA}`. Hosts that cannot start processes skip stdio servers with an `mcp.transport-unsupported` report.
-- **`streamable-http` and `sse` servers** accept HTTPS URLs, or HTTP only for `localhost` and loopback IP literals (`127.x.x.x`, `[::1]`). Pass `mcp: { <server>: { connection } }` to authenticate through a Connection. Configured headers from `mcp.json` are sent only to the origin of `url`: any cross-origin request or redirect fails with [`AGENT_PLUGIN_MCP_ORIGIN_REFUSED`](/docs/agents/diagnostics/agent_plugin_mcp_origin_refused), and more than 5 redirects fail with [`AGENT_PLUGIN_MCP_REDIRECT_LIMIT`](/docs/agents/diagnostics/agent_plugin_mcp_redirect_limit).
+- **`stdio` servers** run in a trusted-host Sandbox session that opens once per Invocation and closes with it. `cwd` defaults to `PLUGIN_ROOT` and must start with `./`, `${PLUGIN_ROOT}`, or `${PLUGIN_DATA}`. Hosts that cannot start processes skip them with an `mcp.transport-unsupported` report.
+- **`streamable-http` and `sse` servers** need an HTTPS URL. HTTP works only for `localhost`, `127.x.x.x`, and `[::1]`. Set `mcp: { <server>: { connection } }` to authenticate through a Connection. Headers from `mcp.json` go only to the origin of `url`: a cross-origin request or redirect fails with [`AGENT_PLUGIN_MCP_ORIGIN_REFUSED`](/docs/agents/diagnostics/agent_plugin_mcp_origin_refused), and a sixth redirect fails with [`AGENT_PLUGIN_MCP_REDIRECT_LIMIT`](/docs/agents/diagnostics/agent_plugin_mcp_redirect_limit).
 
 ## Portable hooks
 
-Plugins that declare Agent Plugins 1.1.0 can ship `hooks.json` with handlers for five lifecycle events. Loading a plugin with `hooks.json` on a host that cannot start processes fails with [`AGENT_PLUGIN_HOOKS_HOST_UNSUPPORTED`](/docs/agents/diagnostics/agent_plugin_hooks_host_unsupported) unless `components: { hooks: false }` is set.
+Agent Plugins 1.1.0 packages can ship `hooks.json` with handlers for five events. On a host that cannot start processes, a plugin with `hooks.json` fails with [`AGENT_PLUGIN_HOOKS_HOST_UNSUPPORTED`](/docs/agents/diagnostics/agent_plugin_hooks_host_unsupported) unless `components: { hooks: false }` is set.
 
 | Event | When it runs | Allowed stdout JSON | Effect |
 | --- | --- | --- | --- |
@@ -92,17 +90,17 @@ Plugins that declare Agent Plugins 1.1.0 can ship `hooks.json` with handlers for
 | `PostToolUse` | After each tool call (`tool_result`, optional `tool_profile` with `result`). | `{ "additional_context": "..." }` | Injects context into the next step. |
 | `Stop` | On root Invocations after a normal `generate` finish (`finishReason === "stop"`). Not run in stream mode or child Invocations. | `{ "decision": "continue", "reason": "..." }` | Continues the run with the reasons as steering, up to 4 times in a row (`continuation_active: true` after the first), then reports `hooks.continuation-limit` and stops. |
 
-Each handler runs as a fresh process in a trusted-host Sandbox session with `PLUGIN_ROOT` as its working directory and the event JSON written to stdin. Handlers run with concurrency 4, a 60-second timeout, a 1 MiB stdout cap, and 8 KiB of trailing stderr kept for reports. Exit status `0` with empty or whitespace-only stdout means no opinion. Returning `{}` or exiting nonzero fails that handler with a `hooks.invocation-failed` report and never stops the turn.
+Each handler runs as a new process in a trusted-host Sandbox session, in `PLUGIN_ROOT`, with the event JSON on stdin. Up to 4 handlers run at once, each with a 60-second timeout and a 1 MiB stdout limit. Exit `0` with empty or whitespace-only stdout means no opinion. Output the event does not allow, such as `{}`, or a nonzero exit fails that handler with a `hooks.invocation-failed` report. The turn goes on.
 
-On a provider Driver (`codexDriver()`, `claudeCodeDriver()`, and other harness Drivers) without native opt-in, ViteHub mediates `SessionStart`, `UserPromptSubmit`, `Stop`, and `PreToolUse`/`PostToolUse` for Agent Capability tools served over MCP. ViteHub cannot mediate the harness's own built-in tools (such as its shell and file edits) and records [`AGENT_PLUGIN_HOOKS_UNMEDIATED`](/docs/agents/diagnostics/agent_plugin_hooks_unmediated) in the plugin reports.
+On a provider Driver such as `codexDriver()` or `claudeCodeDriver()`, ViteHub runs `SessionStart`, `UserPromptSubmit`, and `Stop` itself, and runs `PreToolUse` and `PostToolUse` around the Agent tools it serves to the harness over MCP. It cannot see the harness's own tools, such as its shell and file edits. For a plugin with `PreToolUse` or `PostToolUse` hooks, it adds a `hooks.unmediated` report whose message comes from [`AGENT_PLUGIN_HOOKS_UNMEDIATED`](/docs/agents/diagnostics/agent_plugin_hooks_unmediated). To have the harness run the hooks, see [Run plugins natively](#run-plugins-natively-in-codex-or-claude-code).
 
 ## Tool profiles
 
-`PreToolUse` and `PostToolUse` accept an optional `tool_profile` so portable hooks can inspect tool calls without matching client-specific tool names.
+`PreToolUse` and `PostToolUse` input can carry a `tool_profile`, so a hook can check a tool call without knowing client-specific tool names.
 
-- **MCP tools** get `tool_profile` with `name: "mcp"` automatically from `metadata.mcpServer` and `metadata.originalName` (`input: { name, arguments }`, plus `result` in `PostToolUse`).
-- **Built-in ViteHub tools** declare profiles directly: Workspace `shell` (`"shell"`), Workspace `writeFile` and `appendFile` (`"file.modify"`), `fetch()` GET tools (`"web.fetch"`), and `webSearch({ mode: "tool" })` tools `web_read` (`"web.fetch"`) and `web_search` (`"web.search"`).
-- **Custom tools** opt in by setting `pluginProfile` on the tool definition. ViteHub never infers a profile from a tool name.
+- **MCP tools** get `name: "mcp"` with `input: { name, arguments }`, plus `result` in `PostToolUse`.
+- **ViteHub tools** declare their own: Workspace `shell` (`"shell"`), Workspace `writeFile` and `appendFile` (`"file.modify"`), `fetch()` GET tools (`"web.fetch"`), and the `webSearch({ mode: "tool" })` tools `web_read` (`"web.fetch"`) and `web_search` (`"web.search"`).
+- **Custom tools** set `pluginProfile`. ViteHub never guesses a profile from a tool name.
 
 ```ts [server/capabilities/docs-reader.ts]
 import { readFile } from 'node:fs/promises'
@@ -135,31 +133,31 @@ export function docsReader(root: string) {
 }
 ```
 
-Supported profile names are `"file.read"`, `"file.modify"`, `"shell"`, `"web.fetch"`, and `"web.search"`. If `input` or `result` returns `undefined`, throws, or produces a shape that fails the profile schema, ViteHub omits `tool_profile` and continues the call.
+Profile names are `"file.read"`, `"file.modify"`, `"shell"`, `"web.fetch"`, and `"web.search"`. If `input` or `result` returns `undefined`, throws, or returns a shape the profile does not allow, the hook gets no `tool_profile` and the call goes on.
 
 ## Plugin variables and path containment
 
-ViteHub sets two variables for every plugin process:
+Every plugin process gets two variables:
 
-- `PLUGIN_ROOT`: the absolute, symlink-resolved root directory of the plugin. Remote sources materialize once to `<dataDir>/plugins/<agent>/<key>/root@<digest>`.
-- `PLUGIN_DATA`: `<dataDir>/plugins/<agent>/<key>/data`. It does not depend on the digest, so data persists when you update the plugin pin. ViteHub creates it before starting the first plugin process.
+- `PLUGIN_ROOT`: the absolute plugin root, with symlinks resolved. Remote sources materialize to `<dataDir>/plugins/<agent>/<key>/root@<digest>`.
+- `PLUGIN_DATA`: `<dataDir>/plugins/<agent>/<key>/data`. The path has no digest, so data survives a new pin. ViteHub creates it before the first plugin process starts.
 
-Placeholders `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` expand once in stdio MCP `args`, `env` values, and `cwd`, and in hook `args`. `command` is never expanded. Both variables are added to the process environment after configured `env`, and `mcp.json` cannot declare `PLUGIN_ROOT` or `PLUGIN_DATA` in `env`.
+`${PLUGIN_ROOT}` and `${PLUGIN_DATA}` expand once in stdio MCP `args`, `env` values, and `cwd`, and in hook `args`. `command` never expands. Both variables override the configured `env`, and `mcp.json` may not set them.
 
-Every path read or started from a plugin is checked both lexically and after symlink resolution (`realpath`):
+Paths are checked as written and again after symlinks are resolved:
 
-- A `plugin.json` or archive entry that resolves outside the plugin root rejects the plugin with [`AGENT_PLUGIN_PATH_ESCAPES_ROOT`](/docs/agents/diagnostics/agent_plugin_path_escapes_root).
-- A component location (`skills`, `mcp.json`, `hooks.json`), Skill file, `./` command, or stdio `cwd` that resolves outside its base directory is skipped and reported without stopping the rest of the plugin.
+- A `plugin.json` or archive entry outside the plugin root rejects the plugin with [`AGENT_PLUGIN_PATH_ESCAPES_ROOT`](/docs/agents/diagnostics/agent_plugin_path_escapes_root).
+- A component location (`skills`, `mcp.json`, `hooks.json`), Skill file, `./` command, or stdio `cwd` outside its base directory is skipped with a report. The rest of the plugin still loads.
 
 ## Failure isolation and reports
 
-`agentPlugins()` applies the narrowest failure boundary defined by Agent Plugins:
+A failure stops only the smallest part it touches:
 
-1. Missing, invalid, or escaping `plugin.json`, or an unsupported `$schema` version, rejects the plugin and stops the Invocation with an `AGENT_PLUGIN_*` error.
-2. An invalid fixed location or top-level error in `mcp.json` or `hooks.json` disables only that component type.
-3. An invalid Skill, an invalid or unreachable MCP server, or a failed hook handler is skipped and recorded in reports while other Skills, servers, hooks, and the turn continue.
+1. A missing, invalid, or escaping `plugin.json`, or an unsupported `$schema` version, rejects the plugin and stops the Invocation with an `AGENT_PLUGIN_*` error.
+2. An invalid location or a top-level error in `mcp.json` or `hooks.json` turns off only that component.
+3. An invalid Skill, a broken MCP server, or a failed hook handler is skipped with a report. Everything else keeps running.
 
-Read recorded reports from the Invocation input with `getPluginReports()` from `vite-hub/agent/capabilities`, or open the **Plugins** panel in the Console.
+Read the reports with `getPluginReports()` from `vite-hub/agent/capabilities`, or in the **Plugins** view of the Console's **Capabilities** tab.
 
 ```ts [server/lib/inspect-plugin-reports.ts]
 import { getPluginReports } from 'vite-hub/agent/capabilities'
@@ -172,7 +170,7 @@ export function listPluginIssues(input: AgentRunInput) {
 
 ## Run plugins natively in Codex or Claude Code
 
-By default, ViteHub loads every plugin component itself and cannot mediate the built-in shell or file-edit tools of a provider harness. To hand a plugin to the harness instead, name its `agentPlugins()` key in `codexDriver({ isolated: true, plugins })` or `claudeCodeDriver({ plugins })`.
+To hand a plugin to the harness, so its hooks also see the harness's own tools, name its `agentPlugins()` key in `codexDriver({ isolated: true, plugins })` or `claudeCodeDriver({ plugins })`.
 
 ```ts [server/agents/codex-reviewer.ts]
 import { codexDriver, defineAgent } from 'vite-hub/agent'
@@ -208,52 +206,40 @@ export default defineAgent({
 })
 ```
 
-Neither Codex nor Claude Code reads Agent Plugins 1.1.0 packages unchanged. ViteHub stages a native wrapper per Invocation and starts hook handlers (and Claude Code stdio MCP servers) through a shim (`vitehub-plugin-shim.mjs`) that maps native input and output to the portable format, sets `PLUGIN_ROOT` and `PLUGIN_DATA`, enforces the 60-second timeout and 1 MiB stdout cap, and exits `1` on failure (never `2`, which blocks natively). Native hook input omits `tool_profile`.
+Neither harness reads an Agent Plugins package as it is, so ViteHub stages a native copy per Invocation. Hook handlers, and Claude Code's stdio MCP servers, start through a shim (`vitehub-plugin-shim.mjs`). It translates native input and output, sets `PLUGIN_ROOT` and `PLUGIN_DATA`, applies the same 60-second and 1 MiB limits, and exits `1` on failure, never `2`, which would block. Native hook input has no `tool_profile`.
 
 | Behavior | `codexDriver({ isolated: true, plugins })` | `claudeCodeDriver({ plugins })` |
 | --- | --- | --- |
-| Parts loaded by the harness | **Hooks only.** Skills and MCP servers stay with `agentPlugins()`. | **Skills, MCP servers, and hooks** through `--plugin-dir`. ViteHub skips loading them itself. |
-| Staging | Copies plugin files without `skills/` or `mcp.json`, writes `.codex-plugin/plugin.json` and `hooks/hooks.json`, installs via a staged local marketplace (`codex plugin marketplace add` and `codex plugin add`), and trusts each hook hash via `codex app-server` `hooks/list`. | Writes a wrapper with `.claude-plugin/plugin.json`, `.claude-plugin/mcp.json`, `.claude-plugin/hooks.json`, and `skills/` without copying the full root. |
-| Isolation and auth | Requires `isolated: true`. Rejects `credentials`, `driver.env.CODEX_HOME`, `providerSettings.homePath`, `chatgpt()`, emulator, and Sandboxes with [`AGENT_PLUGIN_CODEX_HOME_REQUIRED`](/docs/agents/diagnostics/agent_plugin_codex_home_required). Sign in with a `gateway` such as `openai()`. | Creates a private empty `CLAUDE_CONFIG_DIR` and disables the five built-in plugins (`cc-plugin-*@builtin`). Rejects Sandboxes and `driver.env.CLAUDE_CONFIG_DIR` with [`AGENT_PLUGIN_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_plugin_driver_unsupported). Sign in with `gateway` or `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` in `driver.env`. |
-| Duplicate `manifest.name` | Refused with [`AGENT_PLUGIN_CODEX_INSTALL_FAILED`](/docs/agents/diagnostics/agent_plugin_codex_install_failed). | Staged per plugin key. |
-| `PreToolUse` `allow` | Maps `{ decision: "allow" }` to native `permissionDecision: "allow"`. | Exits `0` silently so Claude Code's permission rules still apply. |
+| Run by the harness | Hooks only. Skills and MCP servers stay with `agentPlugins()`. | Skills, MCP servers, and hooks, through `--plugin-dir`. ViteHub does not load them itself. |
+| Staging | Copies the plugin without `skills/` and `mcp.json`, adds `.codex-plugin/plugin.json` and `hooks/hooks.json`, installs it with `codex plugin marketplace add` and `codex plugin add`, and trusts the hooks that `codex app-server` lists. | Writes `.claude-plugin/` manifest, MCP, and hooks files plus the valid Skills. The plugin root is not copied. |
+| Home and sign-in | Needs `isolated: true`. `credentials`, `driver.env.CODEX_HOME`, `providerSettings.homePath`, `chatgpt()`, the emulator, and Sandboxes fail with [`AGENT_PLUGIN_CODEX_HOME_REQUIRED`](/docs/agents/diagnostics/agent_plugin_codex_home_required). Sign in with a `gateway` such as `openai()`. | Runs with a private, empty `CLAUDE_CONFIG_DIR` and the built-in plugins off. Sandboxes and `driver.env.CLAUDE_CONFIG_DIR` fail with [`AGENT_PLUGIN_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_plugin_driver_unsupported). Sign in with `gateway`, or `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in `driver.env`. |
+| Two plugins with one `manifest.name` | Fails with [`AGENT_PLUGIN_CODEX_INSTALL_FAILED`](/docs/agents/diagnostics/agent_plugin_codex_install_failed). | Allowed. Each is staged under its key. |
+| `PreToolUse` `allow` | Becomes a native allow. | Ignored, so Claude Code's permission rules still apply. |
 
-Naming a key not present in `agentPlugins({ plugins })` fails with [`AGENT_PLUGIN_DRIVER_UNKNOWN`](/docs/agents/diagnostics/agent_plugin_driver_unknown). Other provider Drivers reject `plugins` with `AGENT_R0454`.
+A key that `agentPlugins({ plugins })` does not have fails with [`AGENT_PLUGIN_DRIVER_UNKNOWN`](/docs/agents/diagnostics/agent_plugin_driver_unknown). Other provider Drivers reject `plugins` with [`AGENT_R0454`](/docs/agents/diagnostics/agent_r0454).
 
-## Diagnostics
+## Other diagnostics
 
-Each error carries a stable code and links to its diagnostics page.
+Besides the codes above, a run can fail with these. [Agent diagnostics](/docs/agents/diagnostics) lists every code.
 
 | Code | When it is raised |
 | --- | --- |
-| [`AGENT_PLUGIN_SOURCE_INVALID`](/docs/agents/diagnostics/agent_plugin_source_invalid) | Invalid plugin key, missing directory, or local directory on a host without a filesystem. |
-| [`AGENT_PLUGIN_SOURCE_UNPINNED`](/docs/agents/diagnostics/agent_plugin_source_unpinned) | Remote source has no full commit SHA (`github()`) or no SHA-256 `integrity` (`pluginArchive()`). |
-| [`AGENT_PLUGIN_ARCHIVE_UNAVAILABLE`](/docs/agents/diagnostics/agent_plugin_archive_unavailable) | `pluginArchive()` URL answered with a non-2xx HTTP status. |
-| [`AGENT_PLUGIN_ARCHIVE_INTEGRITY_MISMATCH`](/docs/agents/diagnostics/agent_plugin_archive_integrity_mismatch) | Downloaded archive SHA-256 digest does not match `integrity`. |
-| [`INTERNAL_TAR_INVALID`](/docs/development/diagnostics/internal_tar_invalid) | Archive is not valid gzip, exceeds 64 MiB decompressed, or has a malformed tar entry size. |
-| [`AGENT_PLUGIN_MANIFEST_INVALID`](/docs/agents/diagnostics/agent_plugin_manifest_invalid) | Missing or invalid root `plugin.json`. |
+| [`AGENT_PLUGIN_SOURCE_INVALID`](/docs/agents/diagnostics/agent_plugin_source_invalid) | Invalid plugin key, a source root that is not a directory, or a local directory on a host without a filesystem. |
+| [`AGENT_PLUGIN_ARCHIVE_UNAVAILABLE`](/docs/agents/diagnostics/agent_plugin_archive_unavailable) | The `pluginArchive()` URL answered with a non-2xx status. |
+| [`AGENT_PLUGIN_ARCHIVE_INTEGRITY_MISMATCH`](/docs/agents/diagnostics/agent_plugin_archive_integrity_mismatch) | The downloaded archive does not match `integrity`. |
+| [`INTERNAL_TAR_INVALID`](/docs/development/diagnostics/internal_tar_invalid) | The archive is not gzip, is over 64 MiB decompressed, or has a bad tar entry size. |
+| [`AGENT_PLUGIN_MANIFEST_INVALID`](/docs/agents/diagnostics/agent_plugin_manifest_invalid) | The root `plugin.json` is missing or invalid. |
 | [`AGENT_PLUGIN_VERSION_UNSUPPORTED`](/docs/agents/diagnostics/agent_plugin_version_unsupported) | `plugin.json` declares a `$schema` version other than 1.0.0 or 1.1.0. |
-| [`AGENT_PLUGIN_PATH_ESCAPES_ROOT`](/docs/agents/diagnostics/agent_plugin_path_escapes_root) | `plugin.json` or an archive/source path resolves outside the plugin root. |
-| [`AGENT_PLUGIN_HOOKS_HOST_UNSUPPORTED`](/docs/agents/diagnostics/agent_plugin_hooks_host_unsupported) | Plugin has `hooks.json` on a host that cannot spawn processes. |
-| [`AGENT_PLUGIN_HOOKS_UNMEDIATED`](/docs/agents/diagnostics/agent_plugin_hooks_unmediated) | Recorded in reports when a provider Driver without native opt-in runs a plugin with `PreToolUse` or `PostToolUse` hooks. |
-| [`AGENT_PLUGIN_SANDBOX_UNSUPPORTED`](/docs/agents/diagnostics/agent_plugin_sandbox_unsupported) | Sandbox session lacks `fs.realpath()`, `spawn()`, or stdin forwarding for plugin processes. |
-| [`AGENT_PLUGIN_MCP_ORIGIN_REFUSED`](/docs/agents/diagnostics/agent_plugin_mcp_origin_refused) | Remote plugin MCP request or redirect left the origin of the server URL. |
-| [`AGENT_PLUGIN_MCP_REDIRECT_LIMIT`](/docs/agents/diagnostics/agent_plugin_mcp_redirect_limit) | Remote plugin MCP server exceeded 5 redirects. |
-| [`AGENT_PLUGIN_MCP_PROCESS_STOPPED`](/docs/agents/diagnostics/agent_plugin_mcp_process_stopped) | Attempted to send a message to a plugin stdio MCP process that already stopped. |
-| [`AGENT_PLUGIN_PROMPT_DENIED`](/docs/agents/diagnostics/agent_plugin_prompt_denied) | A `UserPromptSubmit` hook returned `{ decision: "deny", reason }`. |
-| [`AGENT_PLUGIN_TOOL_DENIED`](/docs/agents/diagnostics/agent_plugin_tool_denied) | A `PreToolUse` hook returned `{ decision: "deny", reason }`. |
-| [`AGENT_PLUGIN_DRIVER_UNKNOWN`](/docs/agents/diagnostics/agent_plugin_driver_unknown) | `codexDriver({ plugins })` or `claudeCodeDriver({ plugins })` named a key not in `agentPlugins()`. |
-| [`AGENT_PLUGIN_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_plugin_driver_unsupported) | `claudeCodeDriver({ plugins })` used with a Sandbox or `driver.env.CLAUDE_CONFIG_DIR`. |
-| [`AGENT_PLUGIN_CODEX_HOME_REQUIRED`](/docs/agents/diagnostics/agent_plugin_codex_home_required) | `codexDriver({ plugins })` used without `isolated: true`, or with a conflicting Home, `chatgpt()`, emulator, or Sandbox. |
-| [`AGENT_PLUGIN_CODEX_INSTALL_FAILED`](/docs/agents/diagnostics/agent_plugin_codex_install_failed) | `codex plugin marketplace add` / `codex plugin add` failed, or two native plugins share one `manifest.name`. |
-| [`AGENT_PLUGIN_CODEX_HOOKS_UNLISTED`](/docs/agents/diagnostics/agent_plugin_codex_hooks_unlisted) | `codex app-server` did not answer `hooks/list` when trusting native plugin hooks. |
+| [`AGENT_PLUGIN_SANDBOX_UNSUPPORTED`](/docs/agents/diagnostics/agent_plugin_sandbox_unsupported) | The Sandbox session cannot resolve real paths or start processes. |
+| [`AGENT_PLUGIN_MCP_PROCESS_STOPPED`](/docs/agents/diagnostics/agent_plugin_mcp_process_stopped) | A message was sent to a stdio MCP process that already stopped. |
+| [`AGENT_PLUGIN_CODEX_HOOKS_UNLISTED`](/docs/agents/diagnostics/agent_plugin_codex_hooks_unlisted) | `codex app-server` did not answer `hooks/list` while ViteHub trusted the plugin hooks. |
 
 ## Known limits
 
-- **Native hook firing in Codex and Claude Code**: Staging, installation, hook listing and trust, and shim translation are tested, but hooks firing inside real Codex or Claude Code requires a live model turn and was not verified end to end (including `PLUGIN_ROOT` and `PLUGIN_DATA` inside harness hook environments and relative MCP command resolution during a live turn).
-- **Stream mode**: `streamAgent()` does not run `Stop` hooks because a closed stream cannot continue. Only `generate` runs `Stop` continuation.
-- **Windows `.cmd` launchers**: ViteHub starts plugin hook and stdio MCP processes through POSIX `sh` (`sh -c 'exec "$0" "$@"'`), so Windows `.cmd` and `.bat` launchers are not supported.
-- **Hosts without processes**: On Cloudflare Workers, local directory sources fail, `hooks.json` fails unless `components: { hooks: false }`, and stdio MCP servers are skipped. Skills and HTTP or SSE MCP servers work.
+- **Native loading**: tests cover staging, install, hook trust, and the shim, but not hooks firing in a live Codex or Claude Code turn.
+- **Stream mode**: `streamAgent()` never runs `Stop`, because a closed stream cannot continue.
+- **POSIX shell**: hook handlers and stdio MCP servers start as `exec <command> <args>` shell text, so the host needs a POSIX `sh`.
+- **Hosts without processes**: on Cloudflare Workers, local directory sources fail, `hooks.json` fails unless `components: { hooks: false }`, and stdio MCP servers are skipped. Skills and HTTP or SSE MCP servers work.
 
 ## Related pages
 
