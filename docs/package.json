@@ -46,7 +46,7 @@
     "comark-ui": "catalog:markdown-ui",
     "drizzle-orm": "catalog:database",
     "h3": "catalog:unjs",
-    "markshape": "catalog:",
+    "markshape": "catalog:markdown-ui",
     "nuxt": "catalog:nuxt",
     "nuxt-schema-org": "catalog:nuxt",
     "shiki": "^4.6.0",
