@@ -28,6 +28,7 @@ import { checkContentCollections } from "./check-collections.ts"
 import type { ContentCheckFinding, ContentCheckInput, ContentCheckOptions, ContentCheckResult } from "./check.ts"
 import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance } from "./content-source.ts"
 import { withSourcePathRules } from "./source-paths.ts"
+import { contentBlockMarks } from "./block-marks.ts"
 import { setContentSnapshotTargets, takeContentSnapshots } from "./snapshots.ts"
 import { createContentHistory } from "./history.ts"
 import type { ContentHistoryOptions, ContentHistoryResult } from "./history.ts"
@@ -731,9 +732,10 @@ export function defineContent<
         ...(defaultStore ? { defaultStore: true } : {}),
         ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
         ...(invalidate ? { invalidate } : {}),
-        async parseMarkdown(name, path, text, schema) {
+        async parseMarkdown(name, path, text, schema, marked) {
           const source: ComarkContentSource = { schema, keys: () => [path], getItem: () => text, getItemRaw: () => text }
-          const instance = createContentInstance(name, source, { ...sharedOptions, cache: false, basePath: "/api/content" })
+          const markdown = marked ? { ...sharedOptions.markdown, plugins: [contentBlockMarks, ...sharedOptions.markdown?.plugins ?? []] } : sharedOptions.markdown
+          const instance = createContentInstance(name, source, { ...sharedOptions, markdown, cache: false, basePath: "/api/content" })
           try {
             return (await instance.get(`${name}/${path}`))?.nodes ?? []
           }
