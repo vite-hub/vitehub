@@ -1,7 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 let projectRoot: string
 
@@ -87,6 +86,7 @@ vi.mock("../src/internal/vite-build.ts", () => ({
 
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
 import { hubWorkflow } from "../src/vite.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 function functionHook(hook: unknown, name: string): (...args: unknown[]) => unknown {
   if (typeof hook !== "function") throw new TypeError(`Expected ${name} hook`)
@@ -128,11 +128,7 @@ async function runRenderFailureLifecycle(plugin: ReturnType<typeof hubWorkflow>,
 
 beforeEach(async () => {
   vi.clearAllMocks()
-  projectRoot = await mkdtemp(join(tmpdir(), "vitehub-workflow-lifecycle-"))
-})
-
-afterEach(async () => {
-  await rm(projectRoot, { recursive: true, force: true })
+  projectRoot = await tempRoot("vitehub-workflow-lifecycle-", tmpdir())
 })
 
 describe("Workflow Provider Output lifecycle", () => {

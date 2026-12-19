@@ -3,7 +3,7 @@ import { workflowRuntimeModule } from "../src/internal/runtime-modules.ts"
 import { EventEmitter } from "node:events"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { build } from "esbuild"
@@ -33,15 +33,31 @@ function workflowModule(name: string, result = name): string {
   ].join("\n")
 }
 
+async function writeFixture(file: string, contents: string) {
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, contents)
+}
+
+async function installNitroStub(projectRoot: string, source: string) {
+  const nitroDir = join(projectRoot, "node_modules/nitro")
+  await writeFixture(join(nitroDir, "package.json"), JSON.stringify({ type: "module", exports: "./index.mjs" }))
+  await writeFixture(join(nitroDir, "index.mjs"), source)
+}
+
 async function createApp(): Promise<string> {
   root = await mkdtemp(join(tmpdir(), "vitehub-workflow-dev-registry-"))
   await writeFile(join(root, "package.json"), "{\"type\":\"module\"}\n")
-  await mkdir(join(root, "server/workflows"), { recursive: true })
-  await writeFile(join(root, "server/workflows/welcome.ts"), workflowModule("welcome"))
+  await writeFixture(join(root, "server/workflows/welcome.ts"), workflowModule("welcome"))
   return root
 }
 
 type ConfigHook = (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
+
+function pluginConfigHook(plugin: ReturnType<typeof hubWorkflow>): ConfigHook {
+  const hook = plugin.config
+  if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
+  return hook.handler as unknown as ConfigHook
+}
 
 function configHook(options?: WorkflowOptions): ConfigHook {
   const hook = hubWorkflow(options).config
@@ -81,10 +97,7 @@ describe("Workflow dev registry", () => {
     const projectRoot = await createApp()
     await configHook(workflow)({ root: projectRoot }, { command: "serve", mode: "development" })
 
-    const nitroDir = join(projectRoot, "node_modules/nitro")
-    await mkdir(nitroDir, { recursive: true })
-    await writeFile(join(nitroDir, "package.json"), JSON.stringify({ type: "module", exports: "./index.mjs" }))
-    await writeFile(join(nitroDir, "index.mjs"), "export const definePlugin = setup => setup\n")
+    await installNitroStub(projectRoot, "export const definePlugin = setup => setup\n")
     const pluginFile = join(projectRoot, workflowDevGeneratedDir, "dev-plugin.mjs")
     expect(await readFile(pluginFile, "utf8")).toContain(`from ${JSON.stringify(workflowRuntimeModule("dev-runs"))}`)
     const workerFile = join(projectRoot, "worker.mjs")
@@ -144,10 +157,7 @@ describe("Workflow dev registry", () => {
     expect(build.nitro).toMatchObject({ handlers: [handler] })
     expect(disabled.nitro).toMatchObject({ handlers: [] })
 
-    const nitroDir = join(projectRoot, "node_modules/nitro")
-    await mkdir(nitroDir, { recursive: true })
-    await writeFile(join(nitroDir, "package.json"), JSON.stringify({ type: "module", exports: "./index.mjs" }))
-    await writeFile(join(nitroDir, "index.mjs"), "export const defineMiddleware = handler => handler\n")
+    await installNitroStub(projectRoot, "export const defineMiddleware = handler => handler\n")
     const { default: middleware } = await import(/* @vite-ignore */ pathToFileURL(middlewareFile).href) as { default: <T>(event: unknown, next: () => T) => T }
     const state = await import(/* @vite-ignore */ pathToFileURL(workflowRuntimeModule("state")).href) as typeof import("../src/runtime/state.ts")
     const event = { req: new Request("https://shop.example/signup") }
@@ -193,8 +203,7 @@ describe("Workflow dev registry", () => {
     const appRoot = join(projectRoot, "custom-vite-root")
     await mkdir(appRoot)
     await writeFile(join(appRoot, "package.json"), '{"type":"module"}')
-    await mkdir(join(projectRoot, "src"))
-    await writeFile(join(projectRoot, "src/report.workflow.ts"), workflowModule("report"))
+    await writeFixture(join(projectRoot, "src/report.workflow.ts"), workflowModule("report"))
     await configHook({ driver: "vercel" })({ root: appRoot, __vitehubProjectRoot: projectRoot }, { command: "serve", mode: "development" })
     const registry = await readFile(join(projectRoot, workflowDevGeneratedDir, "dev-registry.mjs"), "utf8")
     expect(registry).toContain("src/report.workflow.ts")
@@ -204,22 +213,16 @@ describe("Workflow dev registry", () => {
   it.each(["root", "projectRoot"])("uses a final %s change through the startup path Nitro captured", async (changedOption) => {
     const projectRoot = await createApp()
     const finalRoot = join(projectRoot, "final")
-    await mkdir(join(finalRoot, "server/workflows"), { recursive: true })
-    await writeFile(join(finalRoot, "package.json"), '{"type":"module"}')
-    await writeFile(join(finalRoot, "server/workflows/latest.ts"), workflowModule("latest"))
+    await writeFixture(join(finalRoot, "package.json"), '{"type":"module"}')
+    await writeFixture(join(finalRoot, "server/workflows/latest.ts"), workflowModule("latest"))
     const plugin = hubWorkflow({ driver: "vercel" })
     const config: Record<string, unknown> = { root: projectRoot }
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
-    await (hook.handler as unknown as ConfigHook)(config, { command: "serve", mode: "development" })
+    await pluginConfigHook(plugin)(config, { command: "serve", mode: "development" })
     const startupPath = join(projectRoot, workflowDevGeneratedDir, "dev-plugin.mjs")
     expect(config.nitro).toMatchObject({ plugins: [startupPath] })
     const finalConfig = changedOption === "root" ? { root: finalRoot } : { root: projectRoot, __vitehubProjectRoot: finalRoot }
     await (plugin.configResolved as (config: unknown) => Promise<void>)(finalConfig)
-    const nitroDir = join(projectRoot, "node_modules/nitro")
-    await mkdir(nitroDir, { recursive: true })
-    await writeFile(join(nitroDir, "package.json"), JSON.stringify({ type: "module", exports: "./index.mjs" }))
-    await writeFile(join(nitroDir, "index.mjs"), "export const definePlugin = setup => setup\n")
+    await installNitroStub(projectRoot, "export const definePlugin = setup => setup\n")
     const { default: startup } = await import(/* @vite-ignore */ pathToFileURL(startupPath).href)
     await startup()
     const state = await import(/* @vite-ignore */ pathToFileURL(workflowRuntimeModule("state")).href) as typeof import("../src/runtime/state.ts")
@@ -233,8 +236,7 @@ describe("Workflow dev registry", () => {
     const appRoot = join(projectRoot, "app")
     const serverRoot = join(projectRoot, "custom-server")
     await mkdir(appRoot)
-    await mkdir(join(serverRoot, "workflows"), { recursive: true })
-    await writeFile(join(serverRoot, "workflows/custom.ts"), workflowModule("custom"))
+    await writeFixture(join(serverRoot, "workflows/custom.ts"), workflowModule("custom"))
     await configHook({ driver: "vercel" })({
       root: appRoot,
       __vitehubServerDirs: [serverRoot],
@@ -248,12 +250,9 @@ describe("Workflow dev registry", () => {
   it("uses final server directories from configResolved", async () => {
     const projectRoot = await createApp()
     const serverRoot = join(projectRoot, "final-server")
-    await mkdir(join(serverRoot, "workflows"), { recursive: true })
-    await writeFile(join(serverRoot, "workflows/final.ts"), workflowModule("final"))
+    await writeFixture(join(serverRoot, "workflows/final.ts"), workflowModule("final"))
     const plugin = hubWorkflow({ driver: "vercel" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
-    await (hook.handler as unknown as ConfigHook)({ root: projectRoot }, { command: "serve", mode: "development" })
+    await pluginConfigHook(plugin)({ root: projectRoot }, { command: "serve", mode: "development" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({
       root: projectRoot,
       [VITEHUB_SERVER_DIRS]: [serverRoot],
@@ -281,10 +280,8 @@ describe("Workflow dev registry", () => {
   it("keeps the build bootstrap when `vite dev` starts in the same project during a build", async () => {
     const projectRoot = await createApp()
     const plugin = hubWorkflow({ driver: "openworkflow", sqlite: { path: ".data/workflow.sqlite" } }, { hosting: "node" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
     const build: Record<string, unknown> = { root: projectRoot }
-    await (hook.handler as unknown as ConfigHook)(build, { command: "build", mode: "production" })
+    await pluginConfigHook(plugin)(build, { command: "build", mode: "production" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot })
 
     const dev: Record<string, unknown> = { root: projectRoot }
@@ -314,10 +311,8 @@ describe("Workflow dev registry", () => {
   ])("reserves the Node build bootstrap for $provider", async ({ workflow, provider }) => {
     const projectRoot = await createApp()
     const plugin = hubWorkflow(workflow, { hosting: "node" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
     const config: Record<string, unknown> = { root: projectRoot }
-    await (hook.handler as unknown as ConfigHook)(config, { command: "build", mode: "production" })
+    await pluginConfigHook(plugin)(config, { command: "build", mode: "production" })
     expect(config.nitro).toMatchObject({ plugins: [join(projectRoot, workflowDevGeneratedDir, "build-plugin.mjs")] })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot })
     const generated = await readFile(join(projectRoot, workflowDevGeneratedDir, "build-plugin.mjs"), "utf8")
@@ -330,10 +325,8 @@ describe("Workflow dev registry", () => {
   it.each(["build", "serve"] as const)("infers OpenWorkflow and starts its worker for a Node %s without workflow options", async (command) => {
     const projectRoot = await createApp()
     const plugin = hubWorkflow({}, { hosting: "node-server" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
     const config: Record<string, unknown> = { root: projectRoot }
-    await (hook.handler as unknown as ConfigHook)(config, { command, mode: command === "build" ? "production" : "development" })
+    await pluginConfigHook(plugin)(config, { command, mode: command === "build" ? "production" : "development" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot })
     const generated = await readFile(join(projectRoot, workflowDevGeneratedDir, command === "build" ? "build-plugin.mjs" : "dev-plugin.mjs"), "utf8")
     expect(generated).toContain(command === "build"
@@ -345,9 +338,7 @@ describe("Workflow dev registry", () => {
   async function buildWithDatabase(getConfig: () => { databases: Record<string, { dialect?: string }> } | undefined) {
     const projectRoot = await createApp()
     const plugin = hubWorkflow({}, { databaseImport: "vite-hub/database", hosting: "node-server" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
-    await (hook.handler as unknown as ConfigHook)({ root: projectRoot }, { command: "build", mode: "production" })
+    await pluginConfigHook(plugin)({ root: projectRoot }, { command: "build", mode: "production" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ plugins: [[{ api: { getConfig }, name: "@vite-hub/database/vite" }]], root: projectRoot })
     const generated = () => readFile(join(projectRoot, workflowDevGeneratedDir, "build-plugin.mjs"), "utf8")
     return { generated, plugin }
@@ -384,12 +375,9 @@ describe("Workflow dev registry", () => {
 
   it("does not read Database Definition files without the Database plugin", async () => {
     const projectRoot = await createApp()
-    await mkdir(join(projectRoot, "server/databases"), { recursive: true })
-    await writeFile(join(projectRoot, "server/databases/config.ts"), `export default { dialect: "postgresql" }\n`)
+    await writeFixture(join(projectRoot, "server/databases/config.ts"), `export default { dialect: "postgresql" }\n`)
     const plugin = hubWorkflow({}, { hosting: "node-server" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
-    await (hook.handler as unknown as ConfigHook)({ root: projectRoot }, { command: "build", mode: "production" })
+    await pluginConfigHook(plugin)({ root: projectRoot }, { command: "build", mode: "production" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ plugins: [], root: projectRoot })
 
     expect(await readFile(join(projectRoot, workflowDevGeneratedDir, "build-plugin.mjs"), "utf8")).not.toContain("getPostgresConnectionUrl")
@@ -437,9 +425,7 @@ describe("Workflow dev registry", () => {
   ] as const)("leaves the reserved build bootstrap inert for $hosting with $workflow", async ({ hosting, workflow }) => {
     const projectRoot = await createApp()
     const plugin = hubWorkflow(workflow, { hosting })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
-    await (hook.handler as unknown as ConfigHook)({ root: projectRoot }, { command: "build", mode: "production" })
+    await pluginConfigHook(plugin)({ root: projectRoot }, { command: "build", mode: "production" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot })
     const generated = await readFile(join(projectRoot, workflowDevGeneratedDir, "build-plugin.mjs"), "utf8")
     expect(generated).not.toContain("setWorkflowRuntimeConfig")
@@ -450,9 +436,7 @@ describe("Workflow dev registry", () => {
   it("keeps plugin options when config exposes an undefined Workflow value", async () => {
     const projectRoot = await createApp()
     const plugin = hubWorkflow({ driver: "vercel" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
-    await (hook.handler as unknown as ConfigHook)({ root: projectRoot, workflow: undefined }, { command: "serve", mode: "development" })
+    await pluginConfigHook(plugin)({ root: projectRoot, workflow: undefined }, { command: "serve", mode: "development" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot, workflow: undefined })
     const generated = await readFile(join(projectRoot, workflowDevGeneratedDir, "dev-plugin.mjs"), "utf8")
     expect(generated).toContain('"driver":"vercel"')
@@ -462,21 +446,16 @@ describe("Workflow dev registry", () => {
   it.each(["serve", "build"] as const)("clears stale Workflow declarations when Workflow is disabled for %s", async (command) => {
     const projectRoot = await createApp()
     const folder = join(projectRoot, "server/workflows/onboard-user")
-    await mkdir(folder)
-    await writeFile(join(folder, "index.ts"), workflowModule("onboard-user"))
+    await writeFixture(join(folder, "index.ts"), workflowModule("onboard-user"))
     const plugin = hubWorkflow({ driver: "vercel" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
-    await (hook.handler as unknown as ConfigHook)({ root: projectRoot }, { command, mode: "development" })
+    await pluginConfigHook(plugin)({ root: projectRoot }, { command, mode: "development" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot })
     const typesFile = join(projectRoot, ".vitehub/workflow.d.ts")
     expect(await readFile(typesFile, "utf8")).toContain('"onboard-user"')
 
     await rm(folder, { recursive: true })
     const disabledPlugin = hubWorkflow(false)
-    const disabledHook = disabledPlugin.config
-    if (!disabledHook || typeof disabledHook === "function") throw new TypeError("Expected config object hook")
-    await (disabledHook.handler as unknown as ConfigHook)({ root: projectRoot }, { command, mode: "development" })
+    await pluginConfigHook(disabledPlugin)({ root: projectRoot }, { command, mode: "development" })
     await (disabledPlugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot })
 
     const types = await readFile(typesFile, "utf8")
@@ -487,9 +466,7 @@ describe("Workflow dev registry", () => {
   it("keeps a declaration available to the types entry before the first Workflow folder is added", async () => {
     const projectRoot = await createApp()
     const plugin = hubWorkflow({ driver: "vercel" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
-    await (hook.handler as unknown as ConfigHook)({ root: projectRoot }, { command: "serve", mode: "development" })
+    await pluginConfigHook(plugin)({ root: projectRoot }, { command: "serve", mode: "development" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot })
     const typesFile = join(projectRoot, ".vitehub/workflow.d.ts")
     expect(await readFile(typesFile, "utf8")).toContain("interface WorkflowRegistry")
@@ -499,8 +476,7 @@ describe("Workflow dev registry", () => {
     if (typeof plugin.configureServer !== "function") throw new TypeError("Expected configureServer")
     await plugin.configureServer.call({} as never, server as never)
     const folder = join(projectRoot, "server/workflows/onboard-user")
-    await mkdir(folder)
-    await writeFile(join(folder, "index.ts"), workflowModule("onboard-user"))
+    await writeFixture(join(folder, "index.ts"), workflowModule("onboard-user"))
     watcher.emit("add", join(folder, "index.ts"))
 
     await waitFor(async () => (await readFile(typesFile, "utf8")).includes('"onboard-user"'))
@@ -516,9 +492,7 @@ describe("Workflow dev registry", () => {
     await mkdir(join(serverRoot, "workflows"), { recursive: true })
     await writeFile(join(projectRoot, "package.json"), '{"type":"module"}')
     const plugin = hubWorkflow({ driver: "vercel" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
-    await (hook.handler as unknown as ConfigHook)({ root: appRoot }, { command: "serve", mode: "development" })
+    await pluginConfigHook(plugin)({ root: appRoot }, { command: "serve", mode: "development" })
     const discover = vi.spyOn(devRegistry, "discoverWorkflowDevDefinitions")
     await (plugin.configResolved as (config: unknown) => Promise<void>)({
       root: appRoot,
@@ -555,9 +529,7 @@ describe("Workflow dev registry", () => {
   it("serializes overlapping refreshes and writes the latest discovery last", async () => {
     const projectRoot = await createApp()
     const plugin = hubWorkflow({ driver: "vercel" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
-    await (hook.handler as unknown as ConfigHook)({ root: projectRoot }, { command: "serve", mode: "development" })
+    await pluginConfigHook(plugin)({ root: projectRoot }, { command: "serve", mode: "development" })
     let release = () => {}
     const barrier = new Promise<void>(resolve => { release = resolve })
     const originalWrite = devRegistry.writeWorkflowDevRegistryFiles
@@ -585,9 +557,7 @@ describe("Workflow dev registry", () => {
   it.each(["nitro", "ssr"])("refreshes the registry in the %s dev runtime on Workflow add, unlink, and change", async (environmentName) => {
     const projectRoot = await createApp()
     const plugin = hubWorkflow({ driver: "vercel" })
-    const hook = plugin.config
-    if (!hook || typeof hook === "function") throw new TypeError("Expected the hubWorkflow config hook to be an object hook.")
-    await (hook.handler as unknown as ConfigHook)({ root: projectRoot }, { command: "serve", mode: "development" })
+    await pluginConfigHook(plugin)({ root: projectRoot }, { command: "serve", mode: "development" })
 
     const registryFile = join(projectRoot, workflowDevGeneratedDir, "dev-registry.mjs")
     const registryModule = { file: registryFile }
@@ -642,8 +612,7 @@ describe("Workflow dev registry", () => {
     watcher.emit("change", join(projectRoot, "server/workflows/welcome.ts"))
     await waitFor(async () => invalidated.length > 2)
     expect(invalidated).toEqual([registryModule, registryModule, registryModule])
-    await mkdir(join(projectRoot, "server/lib"), { recursive: true })
-    await writeFile(helperFile, 'export const result = "changed helper"\n')
+    await writeFixture(helperFile, 'export const result = "changed helper"\n')
     watcher.emit("change", helperFile)
     await waitFor(async () => invalidated.length > 3)
     expect(invalidated).toEqual([registryModule, registryModule, registryModule, registryModule])
