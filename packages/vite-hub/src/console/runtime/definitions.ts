@@ -231,7 +231,7 @@ export type ConsoleSectionContent =
   | { kind: "webhooks" }
   | { definitions: readonly ConsoleDefinitionSummary[], kind: "definition-catalog" }
   | { kind: "record-table", records: readonly ConsoleRecord[] }
-  | { collections: readonly ConsoleDocumentCollection[], kind: "document-editor", setup?: ConsoleDocumentSetup }
+  | { collections: readonly ConsoleDocumentCollection[], kind: "document-editor", setup?: ConsoleDocumentSetup, tenants?: readonly string[] }
 
 /** A fix that the owner names for a feature the project lacks. It mirrors `ViteHubConsoleDocumentHint`. */
 export interface ConsoleDocumentHint {
@@ -540,7 +540,8 @@ export function parseConsoleSectionContent(value: unknown, section: string): Con
   if (source.kind === "document-editor") {
     if (!Array.isArray(source.collections)) return undefined
     const setup = parseConsoleDocumentSetup(source.setup)
-    return setup ? { collections: parseConsoleDocumentCollections(source.collections), kind: "document-editor", setup } : { collections: parseConsoleDocumentCollections(source.collections), kind: "document-editor" }
+    const tenants = Array.isArray(source.tenants) && source.tenants.length && source.tenants.every(text) ? [...source.tenants] : undefined
+    return { collections: parseConsoleDocumentCollections(source.collections), kind: "document-editor", ...setup ? { setup } : {}, ...tenants ? { tenants } : {} }
   }
   if (source.kind === "console-app") return { kind: "console-app" }
   if (source.kind === "operation-view") return { kind: "operation-view" }
