@@ -41,7 +41,6 @@ export const CommentImageEditor = defineComponent({
   name: "CommentImageEditor",
   props: {
     open: { default: false, type: Boolean },
-    // SAFETY: Vue checks that the prop is an object; the composer is its only caller and passes a CommentEditedImage.
     image: { type: Object as PropType<CommentEditedImage> },
     modelValue: { default: "", type: String },
     placeholder: { type: String },
@@ -172,8 +171,10 @@ export const CommentImageEditor = defineComponent({
             h("span", "Comment"),
             h("textarea", {
               maxlength: props.maxlength,
-              // SAFETY: this listener sits on the textarea, so the event target is that textarea.
-              onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLTextAreaElement).value),
+              onInput: (event: Event) => {
+                // SAFETY: this listener sits on the textarea, so the event target is that textarea.
+                emit("update:modelValue", (event.target as HTMLTextAreaElement).value);
+              },
               onKeydown: textKeydown,
               placeholder: props.placeholder,
               readonly: props.busy,

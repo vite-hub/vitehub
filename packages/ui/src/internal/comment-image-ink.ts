@@ -41,9 +41,7 @@ export const CommentImageInk = defineComponent({
   props: {
     src: { required: true, type: String },
     name: { default: "", type: String },
-    // SAFETY: Vue checks that tip and color are strings; the editor only passes names from markerTips and markerColors.
     tip: { required: true, type: String as PropType<MarkerTip> },
-    // SAFETY: as above, the editor only passes a MarkerColor.
     color: { required: true, type: String as PropType<MarkerColor> },
     size: { required: true, type: Number },
   },
