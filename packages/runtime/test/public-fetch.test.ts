@@ -6,6 +6,7 @@ import { publicFetch as webPublicFetch } from "../src/fetch.ts"
 import { privateAddressRange } from "../src/internal/egress.ts"
 import { createPublicFetch } from "../src/internal/public-fetch.ts"
 import { createNodeTransport } from "../src/internal/public-fetch-node.ts"
+import { stubGlobal } from "./support/lifecycle.ts"
 
 import type { LookupAddress } from "node:dns"
 import type { IncomingMessage, Server } from "node:http"
@@ -131,15 +132,11 @@ describe("publicFetch() on Node.js", () => {
 })
 
 describe("publicFetch() without DNS access", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
   it("rejects integrity metadata from a Request or init before sending", async () => {
     const url = "https://public.example/"
     const init = { method: "GET", integrity: "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
     const hostFetch = vi.fn(async () => new Response("unchecked"))
-    vi.stubGlobal("fetch", hostFetch)
+    stubGlobal("fetch", hostFetch)
 
     await expect(webPublicFetch(new Request(url, init))).rejects.toMatchObject({ code: "RUNTIME_FETCH_INTEGRITY_UNSUPPORTED" })
     await expect(webPublicFetch(url, init)).rejects.toMatchObject({ code: "RUNTIME_FETCH_INTEGRITY_UNSUPPORTED" })
@@ -151,7 +148,7 @@ describe("publicFetch() without DNS access", () => {
     const hostFetch = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "/end" } }))
       .mockResolvedValueOnce(new Response("ok"))
-    vi.stubGlobal("fetch", hostFetch)
+    stubGlobal("fetch", hostFetch)
 
     await webPublicFetch(new Request(url, { cache: "no-store" }))
 
@@ -163,7 +160,7 @@ describe("publicFetch() without DNS access", () => {
     const hostFetch = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => String(url) === "https://short.example/x"
       ? new Response(null, { status: 302, headers: { location: "http://[::ffff:a9fe:a9fe]/latest/meta-data/" } })
       : new Response("secret"))
-    vi.stubGlobal("fetch", hostFetch)
+    stubGlobal("fetch", hostFetch)
     await expect(webPublicFetch("https://short.example/x")).rejects.toMatchObject({
       code: "RUNTIME_FETCH_BLOCKED",
       message: expect.stringContaining("link-local"),

@@ -6,6 +6,7 @@ import { Diagnostic } from "nostics"
 import { ViteHubError } from "../src/errors.ts"
 import { deserializeResponse, isSerializedResponse, serializeResponse, toResponse } from "../src/response.ts"
 import { defineErrors, toResultError } from "../src/result.ts"
+import { serializedResponseRecord } from "./support/runtime.ts"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -167,12 +168,7 @@ describe("durable Response representation", () => {
   })
 
   it("rejects sparse header arrays", () => {
-    const serialized = {
-      body: { data: "", encoding: "base64" as const, mediaType: "text/plain" },
-      headers: new Array(1),
-      status: 200,
-      statusText: "",
-    }
+    const serialized = serializedResponseRecord("", { headers: new Array(1) })
 
     expect(isSerializedResponse(serialized)).toBe(false)
     expect(() => deserializeResponse(serialized as never)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
@@ -193,35 +189,20 @@ describe("durable Response representation", () => {
   })
 
   it.each([204, 205, 304])("rejects a non-empty body for status %s", (status) => {
-    const serialized = {
-      body: { data: "YQ==", encoding: "base64" as const, mediaType: "text/plain" },
-      headers: [],
-      status,
-      statusText: "",
-    }
+    const serialized = serializedResponseRecord("YQ==", { status })
     expect(isSerializedResponse(serialized)).toBe(false)
     expect(() => deserializeResponse(serialized)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
   })
 
   it.each([204, 205, 304])("rejects an explicitly present empty body for status %s", (status) => {
-    const serialized = {
-      body: { data: "", encoding: "base64" as const, mediaType: "text/plain", isNull: false },
-      headers: [],
-      status,
-      statusText: "",
-    }
+    const serialized = serializedResponseRecord("", { isNull: false, status })
     expect(isSerializedResponse(serialized)).toBe(false)
     expect(() => deserializeResponse(serialized)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
   })
 
   it.each([204, 205, 304])("preserves zero-byte legacy Base64 representations for status %s", (status) => {
     for (const data of ["", " ", "\n", "\t\n\f\r "]) {
-      const serialized = {
-        body: { data, encoding: "base64" as const, mediaType: "text/plain" },
-        headers: [],
-        status,
-        statusText: "",
-      }
+      const serialized = serializedResponseRecord(data, { status })
       expect(isSerializedResponse(serialized)).toBe(true)
       expect(deserializeResponse(serialized).body).toBeNull()
       expect(isSerializedResponse({ ...serialized, body: { ...serialized.body, isNull: false } })).toBe(false)
