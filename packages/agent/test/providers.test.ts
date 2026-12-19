@@ -16759,49 +16759,45 @@ describe("server helpers", () => {
   })
 
   it("preserves inline invocation identity when a failed delivery is reconstructed", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-inline-retry-"))
+    const stateDir = await tempRoot("vitehub-chat-inline-retry-")
     const url = `file:${join(stateDir, "state.sqlite")}`
     const runIds: string[] = []
     const invocationIds: string[] = []
-    try {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const state = createLibsqlAgentState({ url })
-        await state.connect()
-        if (attempt > 0) await state.delete("dedupe:telegram:91118")
-        const agent = defineAgent({
-          channels: {
-            telegram: telegram({
-              adapter: () => createTestChatAdapter() as never,
-              messages: { concurrency: "steer", delivery: "manual", durable: false, state },
-              webhooks: { secret: false },
-            }),
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const state = createLibsqlAgentState({ url })
+      await state.connect()
+      if (attempt > 0) await state.delete("dedupe:telegram:91118")
+      const agent = defineAgent({
+        channels: {
+          telegram: telegram({
+            adapter: () => createTestChatAdapter() as never,
+            messages: { concurrency: "steer", delivery: "manual", durable: false, state },
+            webhooks: { secret: false },
+          }),
+        },
+        driver: {
+          async run(context) {
+            const runId = context.run?.runId
+            if (!runId) throw new Error("Expected an invocation run ID")
+            runIds.push(runId)
+            invocationIds.push(await agentInvocationId(runId, context.agentIdentity?.name))
+            if (attempt === 0) throw new Error("Retry this delivery")
+            return "Retried reply"
           },
-          driver: {
-            async run(context) {
-              const runId = context.run?.runId
-              if (!runId) throw new Error("Expected an invocation run ID")
-              runIds.push(runId)
-              invocationIds.push(await agentInvocationId(runId, context.agentIdentity?.name))
-              if (attempt === 0) throw new Error("Retry this delivery")
-              return "Retried reply"
-            },
-          },
-        })
-        const handler = createChannelWebhookRouteHandler(agent as never)
-        try {
-          const response = handler(chatWebhookRequest(91_118, 456, "hello"), "telegram", { agentIdentity: { name: "calories" } })
-          if (attempt === 0) await expect(response).rejects.toThrow("Retry this delivery")
-          else expect((await response).status).toBe(200)
-        } finally {
-          await state.disconnect()
-        }
+        },
+      })
+      const handler = createChannelWebhookRouteHandler(agent as never)
+      try {
+        const response = handler(chatWebhookRequest(91_118, 456, "hello"), "telegram", { agentIdentity: { name: "calories" } })
+        if (attempt === 0) await expect(response).rejects.toThrow("Retry this delivery")
+        else expect((await response).status).toBe(200)
+      } finally {
+        await state.disconnect()
       }
-      expect(runIds).toHaveLength(2)
-      expect(new Set(runIds).size).toBe(1)
-      expect(new Set(invocationIds).size).toBe(1)
-    } finally {
-      await rm(stateDir, { force: true, recursive: true })
     }
+    expect(runIds).toHaveLength(2)
+    expect(new Set(runIds).size).toBe(1)
+    expect(new Set(invocationIds).size).toBe(1)
   })
 
   it.each(["bigint", "circular"])("steers overlapping messages with equivalent %s invoker metadata", async (kind) => {
@@ -17271,15 +17267,7 @@ describe("server helpers", () => {
     }
     const agent = {
       capabilities: [
-        defineChatCapability({
-          delivery: "manual",
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { delivery: "manual" }),
       ],
       hooks: {
         "agent:finish": (event: { reply: (message: string) => unknown; result: { text: string } }) => event.reply(event.result.text),
@@ -17332,16 +17320,7 @@ describe("server helpers", () => {
       [Symbol.for("vitehub.baseAgentOutput")]: { schema },
       capabilities: [
         access({ chat: { resolve: () => true } }),
-        defineChatCapability({
-          delivery: "manual",
-          fallbackStreamingPlaceholderText: "Analyzing…",
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { delivery: "manual", fallbackStreamingPlaceholderText: "Analyzing…" }),
       ],
       resolve: vi.fn(async () => model),
     }
@@ -17855,7 +17834,7 @@ describe("server helpers", () => {
   })
 
   it("quiesces a hanging progress edit before manual error delivery", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     let resolveProgressEdit: (() => void) | undefined
     adapter.editMessage.mockImplementationOnce(
@@ -17887,14 +17866,10 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await expect(handler(chatWebhookRequest(91_015), "telegram")).rejects.toThrow("model timeout")
-      expect(adapter.editMessage).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", "Please send the photo again.")
-      resolveProgressEdit?.()
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(chatWebhookRequest(91_015), "telegram")).rejects.toThrow("model timeout")
+    expect(adapter.editMessage).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", "Please send the photo again.")
+    resolveProgressEdit?.()
   })
 
   it("removes a stalled progress placeholder before the Cloudflare timeout fallback", async () => {
@@ -18332,7 +18307,7 @@ describe("server helpers", () => {
   })
 
   it("does not overwrite the first manual reply when a later reply fails", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     adapter.postMessage
       .mockImplementationOnce(async (threadId) => ({
@@ -18359,20 +18334,16 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await expect(handler(chatWebhookRequest(91_012), "telegram")).rejects.toThrow("post failed")
-      expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1")
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", {
-        markdown: "First reply",
-      })
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(4, "telegram:456", "Delivery failed.")
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(chatWebhookRequest(91_012), "telegram")).rejects.toThrow("post failed")
+    expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1")
+    expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", {
+      markdown: "First reply",
+    })
+    expect(adapter.postMessage).toHaveBeenNthCalledWith(4, "telegram:456", "Delivery failed.")
   })
 
   it("exposes completed tool results to manual error fallbacks", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     let completedToolResults: unknown
     const agent = defineAgent({
@@ -18408,26 +18379,22 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await expect(handler(chatWebhookRequest(91_135), "telegram")).rejects.toThrow("model timeout")
-      expect(completedToolResults).toEqual([
-        {
-          output: { changes: 1 },
-          toolCallId: "call-1",
-          toolName: "db_exec",
-        },
-      ])
-      expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", "Your meal was saved, but the final reply failed.")
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(chatWebhookRequest(91_135), "telegram")).rejects.toThrow("model timeout")
+    expect(completedToolResults).toEqual([
+      {
+        output: { changes: 1 },
+        toolCallId: "call-1",
+        toolName: "db_exec",
+      },
+    ])
+    expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", "Your meal was saved, but the final reply failed.")
   })
 
   it.each([
     ["streamed text", { stream: true }, 91_133],
     ["phased replies", { commentary: "hidden" as const, stream: false }, 91_134],
   ])("exposes completed tool results to automatic %s error fallbacks", async (_delivery, messages, messageId) => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     let completedToolResults: unknown
     const agent = defineAgent({
@@ -18456,23 +18423,19 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await expect(handler(chatWebhookRequest(messageId), "telegram")).rejects.toThrow("model timeout")
-      expect(completedToolResults).toEqual([
-        {
-          output: { changes: 1 },
-          toolCallId: "call-1",
-          toolName: "db_exec",
-        },
-      ])
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Your meal was saved, but the final reply failed.")
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(chatWebhookRequest(messageId), "telegram")).rejects.toThrow("model timeout")
+    expect(completedToolResults).toEqual([
+      {
+        output: { changes: 1 },
+        toolCallId: "call-1",
+        toolName: "db_exec",
+      },
+    ])
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Your meal was saved, but the final reply failed.")
   })
 
   it.each([false, true])("formats citations in error fallback delivery, manual=%s", async (manual) => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
@@ -18485,18 +18448,14 @@ describe("server helpers", () => {
       driver: { run: () => { throw new Error("model timeout") } },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    try {
-      await expect(handler(chatWebhookRequest(manual ? 91_311 : 91_310), "telegram")).rejects.toThrow("model timeout")
-      const delivered = [...adapter.postMessage.mock.calls, ...adapter.editMessage.mock.calls].flat()
-      expect(delivered).toContainEqual("Read [the source](https://example.com). [source link unavailable]")
-      expect(JSON.stringify(delivered)).not.toContain("cite")
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(chatWebhookRequest(manual ? 91_311 : 91_310), "telegram")).rejects.toThrow("model timeout")
+    const delivered = [...adapter.postMessage.mock.calls, ...adapter.editMessage.mock.calls].flat()
+    expect(delivered).toContainEqual("Read [the source](https://example.com). [source link unavailable]")
+    expect(JSON.stringify(delivered)).not.toContain("cite")
   })
 
   it("replaces a manual placeholder with the error fallback", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
@@ -18514,19 +18473,15 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await expect(handler(chatWebhookRequest(91_006), "telegram")).rejects.toThrow("model timeout")
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Analyzing photo…")
-      expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", "Please send the photo again.")
-      expect(adapter.deleteMessage).not.toHaveBeenCalled()
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(chatWebhookRequest(91_006), "telegram")).rejects.toThrow("model timeout")
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Analyzing photo…")
+    expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", "Please send the photo again.")
+    expect(adapter.deleteMessage).not.toHaveBeenCalled()
   })
 
   it("replaces a manual placeholder with a safe transcription quota error", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
@@ -18566,20 +18521,16 @@ describe("server helpers", () => {
       method: "POST",
     })
 
-    try {
-      await expect(handler(request, "telegram")).rejects.toMatchObject({
-        code: "TRANSCRIPTION_QUOTA_EXCEEDED",
-      })
-      expect(run).not.toHaveBeenCalled()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Pensando…")
-      expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", "Audio transcription is unavailable because its provider quota is exhausted.")
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(request, "telegram")).rejects.toMatchObject({
+      code: "TRANSCRIPTION_QUOTA_EXCEEDED",
+    })
+    expect(run).not.toHaveBeenCalled()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Pensando…")
+    expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", "Audio transcription is unavailable because its provider quota is exhausted.")
   })
 
   it("restores manual placeholder ownership when completion cleanup fails", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     adapter.deleteMessage.mockRejectedValue(new Error("delete failed"))
     const agent = defineAgent({
@@ -18594,13 +18545,9 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await expect(handler(chatWebhookRequest(91_028), "telegram")).rejects.toThrow("Manual chat delivery could not remove its placeholder.")
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
-      expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", "Please try again.")
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(chatWebhookRequest(91_028), "telegram")).rejects.toThrow("Manual chat delivery could not remove its placeholder.")
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+    expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", "Please try again.")
   })
 
   it.each([false, true])("preserves the manual error fallback when the cleanup edit finishes after the deadline, Cloudflare: %s", { timeout: 30_000 }, async (cloudflare) => {
@@ -18704,7 +18651,7 @@ describe("server helpers", () => {
   })
 
   it("bounds provider error details in chat logs", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const consoleError = mutedConsole("error")
     const adapter = createTestChatAdapter()
     const providerError = Object.assign(new Error("Service temporarily unavailable"), {
       requestBodyValues: {
@@ -18728,25 +18675,21 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = await handler(chatWebhookRequest(91_020), "telegram")
-      expect(response.status).toBe(503)
-      const logEntry = consoleError.mock.calls[0]?.[0] as { error?: unknown }
-      const serializedLogEntry = JSON.stringify(logEntry)
-      expect(serializedLogEntry.length).toBeLessThan(20_000)
-      expect(serializedLogEntry).not.toContain("data:image/jpeg;base64")
-      expect(logEntry.error).toMatchObject({
-        message: "Service temporarily unavailable",
-        name: "Error",
-        statusCode: 503,
-      })
-    } finally {
-      consoleError.mockRestore()
-    }
+    const response = await handler(chatWebhookRequest(91_020), "telegram")
+    expect(response.status).toBe(503)
+    const logEntry = consoleError.mock.calls[0]?.[0] as { error?: unknown }
+    const serializedLogEntry = JSON.stringify(logEntry)
+    expect(serializedLogEntry.length).toBeLessThan(20_000)
+    expect(serializedLogEntry).not.toContain("data:image/jpeg;base64")
+    expect(logEntry.error).toMatchObject({
+      message: "Service temporarily unavailable",
+      name: "Error",
+      statusCode: 503,
+    })
   })
 
   it("reserves Cloudflare background time for manual error delivery", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const run = vi.fn(({ input }) => {
       expect(input.timeout).toBeGreaterThan(27_000)
@@ -18770,18 +18713,14 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await expect(
-        handler(chatWebhookRequest(91_019), "telegram", {
-          cloudflare: { env: {} },
-          waitUntil: () => undefined,
-        }),
-      ).rejects.toThrow("model timeout")
-      expect(run).toHaveBeenCalledOnce()
-      expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", "Please try again.")
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(
+      handler(chatWebhookRequest(91_019), "telegram", {
+        cloudflare: { env: {} },
+        waitUntil: () => undefined,
+      }),
+    ).rejects.toThrow("model timeout")
+    expect(run).toHaveBeenCalledOnce()
+    expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", "Please try again.")
   })
 
   it.each([
@@ -19338,7 +19277,7 @@ describe("server helpers", () => {
   })
 
   it("removes a manual placeholder when the error fallback is disabled", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
@@ -19356,14 +19295,10 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await expect(handler(chatWebhookRequest(91_010), "telegram")).rejects.toThrow("model timeout")
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
-      expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1")
-      expect(adapter.editMessage).not.toHaveBeenCalled()
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(chatWebhookRequest(91_010), "telegram")).rejects.toThrow("model timeout")
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+    expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1")
+    expect(adapter.editMessage).not.toHaveBeenCalled()
   })
 
   it("removes an unused manual placeholder", async () => {
@@ -19504,15 +19439,7 @@ describe("server helpers", () => {
     }
     const agent = {
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          stream: false,
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { stream: false }),
       ],
       resolve: vi.fn(async () => model),
     }
@@ -19535,16 +19462,7 @@ describe("server helpers", () => {
     const runs: string[][] = []
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          stream: false,
-          threadHistory: { maxMessages: 25 },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { stream: false, threadHistory: { maxMessages: 25 } }),
       ],
       driver: {
         run: ({ messages }) => {
@@ -20036,7 +19954,7 @@ describe("server helpers", () => {
   })
 
   it("passes durable thread history into chat webhook runs after adapter cache resets", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-history-state-"))
+    const stateDir = await tempRoot("vitehub-chat-history-state-")
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const runs: string[][] = []
     const request = (messageId: number, text: string) =>
@@ -20072,18 +19990,14 @@ describe("server helpers", () => {
       return createChannelWebhookRouteHandler(agent as never)
     }
 
-    try {
-      await expect(handler(createTestChatAdapter({ persistThreadHistory: true }))(request(30, "remember DEPLOY-HISTORY"), "telegram")).resolves.toMatchObject({
-        status: 200,
-      })
-      await expect(
-        handler(createTestChatAdapter({ persistThreadHistory: true }))(request(31, "what marker did I ask you to remember?"), "telegram"),
-      ).resolves.toMatchObject({ status: 200 })
+    await expect(handler(createTestChatAdapter({ persistThreadHistory: true }))(request(30, "remember DEPLOY-HISTORY"), "telegram")).resolves.toMatchObject({
+      status: 200,
+    })
+    await expect(
+      handler(createTestChatAdapter({ persistThreadHistory: true }))(request(31, "what marker did I ask you to remember?"), "telegram"),
+    ).resolves.toMatchObject({ status: 200 })
 
-      expect(runs).toEqual([["remember DEPLOY-HISTORY"], ["remember DEPLOY-HISTORY", "reply 1", "what marker did I ask you to remember?"]])
-    } finally {
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(runs).toEqual([["remember DEPLOY-HISTORY"], ["remember DEPLOY-HISTORY", "reply 1", "what marker did I ask you to remember?"]])
   })
 
   it("skips oversized text attachments from durable thread history", async () => {
@@ -20261,15 +20175,7 @@ describe("server helpers", () => {
     }
     const agent = {
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          stream: false,
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { stream: false }),
       ],
       resolve: vi.fn(async () => model),
       runtime: agentWorkflow("support-agent"),
@@ -20326,15 +20232,7 @@ describe("server helpers", () => {
     }
     const agent = {
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          stream: false,
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { stream: false }),
       ],
       hooks: {
         "agent:finish": finish,
@@ -20387,15 +20285,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          stream: false,
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { stream: false }),
       ],
       hooks: {
         "agent:finish": finish,
@@ -20497,15 +20387,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          stream: false,
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { stream: false }),
       ],
       hooks: {
         "agent:finish": finish,
@@ -20724,14 +20606,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter),
       ],
       hooks: {
         "agent:finish": finish,
@@ -20776,7 +20651,7 @@ describe("server helpers", () => {
   })
 
   it("does not fail native streamed chats when the final message is already committed", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const consoleError = mutedConsole("error")
     const adapter = createTestChatAdapter()
     adapter.stream = vi.fn(async (threadId: string, textStream: AsyncIterable<string | StreamChunk>) => {
       let text = ""
@@ -20798,15 +20673,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          errorFallbackText: "Sorry, I couldn't process that message.",
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { errorFallbackText: "Sorry, I couldn't process that message." }),
       ],
       hooks: {
         "agent:finish": finish,
@@ -20815,22 +20682,18 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = await handler(
-        telegramUpdateRequest(90),
-        "telegram",
-      )
+    const response = await handler(
+      telegramUpdateRequest(90),
+      "telegram",
+    )
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ ok: true })
-      expect(adapter.editMessage).not.toHaveBeenCalled()
-      expect(adapter.postMessage).toHaveBeenCalledTimes(1)
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "usage ok" })
-      expect(finish).toHaveBeenCalledOnce()
-      expect(consoleError).not.toHaveBeenCalled()
-    } finally {
-      consoleError.mockRestore()
-    }
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true })
+    expect(adapter.editMessage).not.toHaveBeenCalled()
+    expect(adapter.postMessage).toHaveBeenCalledTimes(1)
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "usage ok" })
+    expect(finish).toHaveBeenCalledOnce()
+    expect(consoleError).not.toHaveBeenCalled()
   })
 
   it("flushes deferred non-streaming chat webhook work before returning", async () => {
@@ -20864,15 +20727,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          stream: false,
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { stream: false }),
       ],
       channels: { github: github() },
       hooks: {
@@ -20924,14 +20779,7 @@ describe("server helpers", () => {
             resolve: () => true,
           },
         }),
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter),
       ],
       hooks: {
         "agent:finish": finish,
@@ -21005,12 +20853,7 @@ describe("server helpers", () => {
             resolve: ({ invoker }) => invoker?.id === "123",
           },
         }),
-        defineChatCapability({
-          platforms: { telegram: () => adapter as never },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter),
       ],
       driver: {
         run,
@@ -21043,7 +20886,7 @@ describe("server helpers", () => {
   })
 
   it("returns Chat SDK adapter webhook responses", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    mutedConsole("info")
     const state = await createChannelState()
     const adapter = createTestChatAdapter({ secret: "secret" })
     const run = vi.fn(() => "unused")
@@ -21064,24 +20907,20 @@ describe("server helpers", () => {
     const url = "https://example.com/_vitehub/agents/support/webhooks/telegram"
     const options = { agentName: "support", state: () => state }
 
-    try {
-      const response = await handler(
-        new Request(url, {
-          body,
-          headers: { "x-test-secret": "wrong" },
-          method: "POST",
-        }),
-        "telegram",
-        options,
-      )
+    const response = await handler(
+      new Request(url, {
+        body,
+        headers: { "x-test-secret": "wrong" },
+        method: "POST",
+      }),
+      "telegram",
+      options,
+    )
 
-      expect(response.status).toBe(401)
-      expect(run).not.toHaveBeenCalled()
-      const deliveries = await handler.deliveries(new Request(url, { body, method: "POST" }), "telegram", options)
-      expect(deliveries.find((delivery) => delivery.sourceId === "987654321")).toBeUndefined()
-    } finally {
-      info.mockRestore()
-    }
+    expect(response.status).toBe(401)
+    expect(run).not.toHaveBeenCalled()
+    const deliveries = await handler.deliveries(new Request(url, { body, method: "POST" }), "telegram", options)
+    expect(deliveries.find((delivery) => delivery.sourceId === "987654321")).toBeUndefined()
   })
 })
 
