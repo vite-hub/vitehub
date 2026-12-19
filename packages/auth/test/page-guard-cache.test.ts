@@ -1,11 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { describe, expect, it } from "vitest"
 
 import hubAuthNuxt from "../src/nuxt.ts"
 import { assertNoCachedPageGuards } from "../src/page-guard-cache.ts"
+import { tempDir, writeAuthFile } from "./support/temp-dir.ts"
 
 import type { AuthNuxtModuleOptions } from "../src/nuxt.ts"
 
@@ -235,29 +232,17 @@ describe("Nuxt page guard of access.pages with cache route rules", () => {
   })
 
   it("reads access.pages of server/auth.ts in the build", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-auth-page-cache-"))
-    try {
-      await mkdir(join(rootDir, "server"))
-      await writeFile(join(rootDir, "server/auth.ts"), "import { defineAuth } from '@vite-hub/auth'\nexport default defineAuth({ access: { pages: { '/dashboard/**': 'user' } } })\n")
-      await expect(buildNuxt([{ path: "/dashboard" }], { "/dashboard": { swr: 60 } }, undefined, { rootDir })).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const rootDir = await tempDir("vitehub-auth-page-cache-")
+    await writeAuthFile(rootDir, ["  access: { pages: { '/dashboard/**': 'user' } },"])
+    await expect(buildNuxt([{ path: "/dashboard" }], { "/dashboard": { swr: 60 } }, undefined, { rootDir })).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
   })
 })
 
 describe("Nuxt sign-in page under access.pages", () => {
   async function build(access: string, pages: Page[]): Promise<NuxtOptions> {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-auth-sign-in-page-"))
-    try {
-      await mkdir(join(rootDir, "server"))
-      await writeFile(join(rootDir, "server/auth.ts"), `import { defineAuth } from '@vite-hub/auth'\nexport default defineAuth({ access: ${access} })\n`)
-      return await buildNuxt(pages, {}, undefined, { rootDir })
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const rootDir = await tempDir("vitehub-auth-sign-in-page-")
+    await writeAuthFile(rootDir, [`  access: ${access},`])
+    return await buildNuxt(pages, {}, undefined, { rootDir })
   }
 
   it("fails the build when a 'user' key is the most specific key of the sign-in page", async () => {

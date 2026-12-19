@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import definition from "#vitehub/auth/definition"
 import { handleAuthRequest, resetAuth, signOut } from "../src/internal/server.ts"
+import { cookieHeader, memoryTables, signUpRequest } from "./support/http.ts"
 
 const stored = vi.hoisted(() => ({ db: {} as Record<string, Record<string, unknown>[]> }))
 
@@ -33,14 +34,10 @@ afterEach(() => {
 })
 
 async function signUp(): Promise<string> {
-  Object.assign(stored.db, { account: [], session: [], user: [], verification: [] })
-  const response = await handleAuthRequest(definition!, new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  Object.assign(stored.db, memoryTables())
+  const response = await handleAuthRequest(definition!, signUpRequest(origin))
   expect(response.status).toBe(200)
-  return response.headers.getSetCookie().map(cookie => cookie.split(";")[0]).filter(pair => !pair?.endsWith("=")).join("; ")
+  return cookieHeader(response)
 }
 
 function cleared(response: Response): string[] {

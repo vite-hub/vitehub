@@ -7,6 +7,7 @@ import { createAuthConsole } from "../src/console-runtime.ts"
 import { defineAuth } from "../src/index.ts"
 import { createAuthForRequest, resetAuth } from "../src/internal/server.ts"
 import { readSignUpMode, writeSignUpMode } from "../src/sign-up-mode.ts"
+import { authRequest, cookieHeader, signUpRequest, socialOAuth, stubGitHub } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 
@@ -38,19 +39,11 @@ function makeAuth(options: { anonymous?: boolean, members?: string } = {}) {
 type Auth = ReturnType<typeof makeAuth>
 
 function signUp(auth: Auth, email: string): Promise<Response> {
-  return auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email, name: email, password: "correct-horse-battery" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  return auth.handler(signUpRequest(origin, { email, name: email, password: "correct-horse-battery" }))
 }
 
 function verifiedSignUpOf(auth: Auth, email: string): Promise<Response> {
-  return auth.handler(new Request(`${origin}/api/auth/test/verified-sign-up`, {
-    body: JSON.stringify({ email }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  return auth.handler(authRequest(origin, "test/verified-sign-up", { email }))
 }
 
 async function seed(auth: Auth): Promise<void> {
@@ -90,11 +83,7 @@ describe("sign-up mode", () => {
   it("keeps existing users signing in", async () => {
     const auth = makeAuth()
     await seed(auth)
-    const response = await auth.handler(new Request(`${origin}/api/auth/sign-in/email`, {
-      body: JSON.stringify({ email: "owner@example.com", password: "correct-horse-battery" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
+    const response = await auth.handler(authRequest(origin, "sign-in/email", { email: "owner@example.com", password: "correct-horse-battery" }))
     expect(response.status).toBe(200)
   })
 
@@ -167,11 +156,7 @@ describe("sign-up mode", () => {
       plugins: [admin(), organization(), magicLink({ sendMagicLink: ({ token }) => void tokens.push(token) })],
     }), new Request(origin))
     await signUp(auth, "owner@example.com")
-    await auth.handler(new Request(`${origin}/api/auth/sign-in/magic-link`, {
-      body: JSON.stringify({ email: "stranger@example.com" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
+    await auth.handler(authRequest(origin, "sign-in/magic-link", { email: "stranger@example.com" }))
     const response = await auth.handler(new Request(`${origin}/api/auth/magic-link/verify?token=${tokens[0]}&callbackURL=/`, { headers: { origin } }))
     expect(response.status).toBe(403)
     expect(await response.json()).toMatchObject({ code: "AUTH_SIGN_UP_INVITATION_REQUIRED" })
@@ -180,36 +165,19 @@ describe("sign-up mode", () => {
 
   it("admits only the GitHub account that VITEHUB_ADMINS lists", async () => {
     vi.stubEnv("VITEHUB_ADMINS", "github:22072217")
-    let profile = { id: 1, email: "stranger@example.com" }
-    vi.stubGlobal("fetch", async (input: Request | string | URL) => {
-      const url = input instanceof Request ? input.url : String(input)
-      if (url.startsWith("https://github.com/login/oauth/access_token")) return Response.json({ access_token: "token", token_type: "bearer", scope: "read:user,user:email" })
-      if (url === "https://api.github.com/user") return Response.json({ id: profile.id, login: "someone", name: "Someone", email: profile.email, avatar_url: "" })
-      if (url === "https://api.github.com/user/emails") return Response.json([{ email: profile.email, primary: true, verified: true, visibility: "public" }])
-      throw new Error(`Unexpected fetch ${url}`)
-    })
     const auth = createAuthForRequest(defineAuth({
       emailAndPassword: { enabled: true },
       socialProviders: { github: { clientId: "client", clientSecret: "secret" } },
       plugins: [admin(), organization()],
     }), new Request(origin))
     await seed(auth)
-    const githubSignIn = async () => {
-      const start = await auth.handler(new Request(`${origin}/api/auth/sign-in/social`, {
-        body: JSON.stringify({ provider: "github", callbackURL: "/" }),
-        headers: { "content-type": "application/json", origin },
-        method: "POST",
-      }))
-      const { url } = await start.json() as { url: string }
-      const state = new URL(url).searchParams.get("state")
-      const cookie = start.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
-      return await auth.handler(new Request(`${origin}/api/auth/callback/github?code=code&state=${state}`, { headers: { cookie } }))
-    }
+    const githubSignIn = async () => (await socialOAuth(request => auth.handler(request), origin)).callback
 
+    stubGitHub({ id: 1, email: "stranger@example.com" })
     expect((await githubSignIn()).headers.get("location")).toContain("error")
     expect(await exists(auth, "stranger@example.com")).toBe(false)
 
-    profile = { id: 22072217, email: "owner-github@example.com" }
+    stubGitHub({ id: 22072217, email: "owner-github@example.com" })
     expect((await githubSignIn()).headers.get("location")).not.toContain("error")
     expect(await exists(auth, "owner-github@example.com")).toBe(true)
   })
@@ -218,21 +186,13 @@ describe("sign-up mode", () => {
     const auth = makeAuth()
     const consoleApi = createAuthConsole(auth, {})
     await seed(auth)
-    const cookie = async (email: string) => {
-      const response = await signUp(auth, email)
-      return response.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
-    }
-    const ownerSession = await auth.handler(new Request(`${origin}/api/auth/sign-in/email`, {
-      body: JSON.stringify({ email: "owner@example.com", password: "correct-horse-battery" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
-    const ownerCookie = ownerSession.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const ownerSession = await auth.handler(authRequest(origin, "sign-in/email", { email: "owner@example.com", password: "correct-horse-battery" }))
+    const ownerCookie = cookieHeader(ownerSession)
     const context = await auth.$context
     const owner = await context.internalAdapter.findUserByEmail("owner@example.com")
     await context.internalAdapter.updateUser(owner!.user.id, { role: "admin" })
     await writeSignUpMode(context, "open")
-    const guestCookie = await cookie("member@example.com")
+    const guestCookie = cookieHeader(await signUp(auth, "member@example.com"))
     await writeSignUpMode(context, "invite")
 
     const [refused] = await consoleApi.setSignUpMode("open", new Request(origin, { headers: { cookie: guestCookie } }))
