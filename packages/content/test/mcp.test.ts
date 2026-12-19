@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { operationInputJsonSchema } from "@vite-hub/internal/operations"
 import { kv } from "@vite-hub/kv"
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { files, github } from "@vite-hub/source"
@@ -11,6 +12,7 @@ import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { documents } from "../src/collections.ts"
 import { contentSource, defineContent, defineContentMcpHandler, registerContentKV, seo } from "../src/index.ts"
 import { contentPageCharacters } from "../src/mcp.ts"
+import { contentOperations } from "../src/operations.ts"
 import { historyWorkspace } from "./history-workspace.ts"
 
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
@@ -353,5 +355,16 @@ describe("seo.mcp for Sources", () => {
     })
     cleanup.push(() => content.dispose())
     expect(await content.page("/notes/a")).toEqual({ title: "A", path: "/notes/a", url: "http://localhost/notes/a", content: "# A\n\nBody of A.\n" })
+  })
+})
+
+describe("content operations over MCP", () => {
+  it("lists the tenants and takes a tenant on every catalog operation", () => {
+    const catalog = contentOperations.filter(operation => operation.mcp !== undefined && "catalog" in operation.mcp)
+    expect(catalog.map(operation => operation.name)).toContain("content.tenants")
+    for (const operation of catalog.filter(operation => operation.name !== "content.tenants")) {
+      expect(operationInputJsonSchema(operation).properties, operation.name).toHaveProperty("tenant")
+    }
+    expect(operationInputJsonSchema(catalog.find(operation => operation.name === "content.tenants")!).properties).not.toHaveProperty("tenant")
   })
 })

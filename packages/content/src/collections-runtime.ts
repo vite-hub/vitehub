@@ -708,7 +708,7 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
   /** Presence and edit leases of documents, in the Database of the Workspace history. */
   readonly sessions: ContentSessions
   /** The tenants of the Workspace: its partitions that have a commit, and the deletion of one. */
-  readonly partitions: { list(): Promise<string[]>, remove(partition: string): Promise<void> }
+  readonly partitions: { list(options?: { ref?: string }): Promise<string[]>, remove(partition: string): Promise<void> }
   /** Remove the Workspace validation plugin. */
   dispose(): void
 }
@@ -2379,7 +2379,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         await events.published(result, ({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale))
       }
       finally {
-        const cache = await dropTags(options.invalidate, publishedTags(result.documents))
+        const cache = await dropTags(options.invalidate, publishedTags(options.tenant ?? null, result.documents))
         if (cache) result = { ...result, cache }
       }
       return result
@@ -2614,7 +2614,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const partitionsWorkspace = () => openWorkspaceFiles(workspaceName as never, { mode: "write" })
   return {
     partitions: {
-      list: async () => await partitionsWorkspace().listPartitions(),
+      list: async options => await partitionsWorkspace().listPartitions(options),
       remove: async partition => await partitionsWorkspace().deletePartition(partition),
     },
     collections: new Map([...collections].map(([name, runtime]) => [name, runtime.collection])),

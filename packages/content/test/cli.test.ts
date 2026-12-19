@@ -913,12 +913,12 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     const { run } = cli(undefined)
     const help = await run("publish", "--help")
     expect(help.code).toBe(0)
-    expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--json] [--url <url>]")
+    expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--tenant <id>] [--json] [--url <url>]")
     expect(help.stdout).toContain("With --url it calls a deployed app")
-    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, rename, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check, infer, import, export, load\n")
+    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, tenants, list, get, status, diff, share, revisions, edit, delete, rename, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check, infer, import, export, load\n")
     const [namespace] = createContentCliContributor().namespaces
     expect(namespace?.name).toBe("content")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check", "infer", "import", "export", "load"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "tenants", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check", "infer", "import", "export", "load"])
   })
 })
 
@@ -1460,9 +1460,55 @@ describe("vitehub content import usage", () => {
     const stdout = stream()
     const stderr = stream()
     expect(await runContentCli(["import", "--help"], { cwd: rootDir, env: {}, rootDir, stderr, stdout })).toBe(0)
-    expect(stdout.output()).toContain("Usage: vitehub content import <collection> <dir> [--dry-run] [--publish] [--message <text>] [--override-lease] [--json] [--url <url>]")
+    expect(stdout.output()).toContain("Usage: vitehub content import <collection> <dir> [--dry-run] [--publish] [--message <text>] [--override-lease] [--tenant <id>] [--json] [--url <url>]")
     const missing = stream()
     expect(await runContentCli(["import", "posts"], { cwd: rootDir, env: {}, rootDir, stderr: missing, stdout: stream() })).toBe(1)
     expect(missing.output()).toContain("Missing dir.")
+  })
+})
+
+describe("vitehub content tenants", { timeout: 30_000 }, () => {
+  async function tenantCli() {
+    const workspace = await historyWorkspace()
+    const content = defineContent({
+      workspace,
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }) },
+      authorize: () => true,
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    return { content, ...cli(content) }
+  }
+
+  it("passes --tenant to the operation of every command", async () => {
+    const { content, run } = await tenantCli()
+    await content.tenant("a").collection("posts").save("hello", { data: { title: "In a" } })
+    expect((await run("status", "--tenant", "a")).stdout).toBe("draft  posts/hello\n")
+    expect((await run("status", "--tenant", "b")).stdout).toBe("")
+    expect((await run("list", "posts", "--tenant=a", "--json")).stdout).toContain("\"hello\"")
+    expect(JSON.parse((await run("collections", "--tenant", "a", "--json")).stdout)).toMatchObject({ collections: [{ name: "posts", documents: 1 }] })
+    expect(JSON.parse((await run("collections", "--tenant", "b", "--json")).stdout)).toMatchObject({ collections: [{ name: "posts", documents: 0 }] })
+  })
+
+  it("fails without --tenant when the app resolves the tenant from the request", async () => {
+    const { run } = await tenantCli()
+    const result = await run("status")
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain("outside a request")
+  })
+
+  it("lists the tenants", async () => {
+    const { content, run } = await tenantCli()
+    for (const tenant of ["b", "a"]) await content.tenant(tenant).collection("posts").save("hello", { data: { title: tenant } })
+    expect(await run("tenants")).toEqual({ code: 0, stderr: "", stdout: "a\nb\n" })
+    expect(JSON.parse((await run("tenants", "--json")).stdout)).toEqual({ tenants: ["a", "b"] })
+    expect((await run("tenants", "--tenant", "a")).code).toBe(1)
+  })
+
+  it("refuses --tenant for the commands that read no running app", async () => {
+    const { run } = await tenantCli()
+    expect((await run("infer", "posts/*.md", "--tenant", "a")).code).toBe(1)
+    expect((await run("check", "--dir", "docs", "--tenant", "a")).code).toBe(1)
   })
 })

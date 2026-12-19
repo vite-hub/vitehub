@@ -11,6 +11,7 @@ import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentPreviewComment, postContentPreviewComment } from "./preview-comment.ts"
+import { writeSchema } from "./cli-schema.ts"
 import { renderContentSitemap } from "./sitemap.ts"
 
 import type { ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliContributor, ViteHubCliStreams } from "@vite-hub/internal/cli"
@@ -38,6 +39,7 @@ import type {
   ContentDevShowResult,
   ContentDevSitemapResult,
   ContentDevStatusResult,
+  ContentDevTenantsResult,
   ContentDevUnscheduleResult,
 } from "./results.ts"
 
@@ -62,7 +64,7 @@ type ContentCliOption =
 type ContentCliCommandName =
   | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "rename" | "restore"
   | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
-  | "check" | "infer" | "import" | "export" | "load"
+  | "check" | "infer" | "import" | "export" | "load" | "tenants"
 
 interface ContentCliCommand {
   description: string
@@ -104,6 +106,7 @@ interface ParsedContentArgs {
   site?: string
   source?: string
   status?: ContentScheduleStatus
+  tenant?: string
   timeout?: number
   titleTemplate?: string
   to?: string
@@ -134,6 +137,7 @@ const contentDevTargetErrors = {
 const contentCommands: readonly ContentCliCommand[] = [
   { description: "List collections and singletons with their fields and document counts.", name: "collections", options: [], positionals: [] },
   { description: "Show a collection's fields, paths, format, URL pattern, and Comark components with their props. --json also prints the JSON Schema.", name: "schema", options: [], positionals: ["collection"] },
+  { description: "List the tenants that have content, and that you may read the drafts of. Pass one to the other commands with --tenant.", name: "tenants", options: [], positionals: [] },
   { description: "List the documents of a collection with their state, title, and field issues. Reads the draft unless --ref published.", name: "list", options: ["ref", "search", "limit", "cursor"], positionals: ["collection"] },
   { description: "Print the stored file of one document, frontmatter included, and its field issues. Omit the id for a singleton.", name: "get", options: ["ref"], positionals: ["collection", "id?"] },
   { description: "Show whether each document is draft, published, changed, or deleted, with field issues and schedules.", name: "status", options: [], positionals: ["collection?", "id?"] },
@@ -226,10 +230,12 @@ const optionHelp: Record<ContentCliOption, string> = {
 const booleanOptions = Object.entries({ "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "publish": "publish", "xml": "xml", "yes": "yes" } as const)
 const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "media", "message", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
 
+const takesTenant = (command: ContentCliCommand) => command.name !== "tenants" && command.name !== "infer"
+
 function commandUsage(command: ContentCliCommand): string {
   const positionals = command.positionals.map(name => name.endsWith("?") ? ` [${name.slice(0, -1)}]` : ` <${name}>`).join("")
   const options = command.options.map(option => ` ${optionUsage[option]}`).join("")
-  return `vitehub content ${command.name}${positionals}${options} [--json] [--url <url>]`
+  return `vitehub content ${command.name}${positionals}${options}${takesTenant(command) ? " [--tenant <id>]" : ""} [--json] [--url <url>]`
 }
 
 function writeUsage(command: ContentCliCommand, stream: ViteHubCliStreams["stdout"]): void {
@@ -246,6 +252,7 @@ function writeUsage(command: ContentCliCommand, stream: ViteHubCliStreams["stdou
     "",
     "Options:",
     ...command.options.map(option => optionHelp[option]),
+    ...takesTenant(command) ? ["  --tenant <id>        Use the content of this tenant. Without it, the app picks the tenant of the request."] : [],
     "  --json               Print JSON.",
     "  --url <url>          Dev server or deployed app URL. Defaults to the dev server of this project (.vitehub/dev-server.json).",
     "  --timeout <ms>       Request timeout.",
@@ -316,6 +323,14 @@ function parseArgs(command: ContentCliCommand, args: readonly string[]): ParsedC
       parsed[field] = true
       return 0
     }
+    if (takesTenant(command)) {
+      const tenant = readCliOptionValue(args, index, "tenant", usageError)
+      if (tenant) {
+        if (!tenant.value) throw usageError("--tenant needs a nonempty value.")
+        parsed.tenant = tenant.value
+        return tenant.consumed
+      }
+    }
     for (const option of valueOptions) {
       if (!command.options.includes(option)) continue
       const read = readCliOptionValue(args, index, option, usageError)
@@ -358,6 +373,7 @@ function parseArgs(command: ContentCliCommand, args: readonly string[]): ParsedC
   }
   if (parsed.ifDigest !== undefined && parsed.file === undefined) throw usageError("--if-digest requires --file. An editor session pins the digest it opened.")
   if (command.name === "check") {
+    if (parsed.dir !== undefined && parsed.tenant !== undefined) throw usageError("--dir checks a folder, which has no tenant. Pass one of --dir and --tenant.")
     if (parsed.dir === undefined && (parsed.pageUrl ?? parsed.schema ?? parsed.site ?? parsed.ignore ?? parsed.titleTemplate) !== undefined) {
       throw usageError("--page-url, --schema, --site, --ignore, and --title-template need --dir. A running app reads them from defineContent({ check }).")
     }
@@ -518,34 +534,6 @@ function writeSchedules(result: ContentDevSchedulesResult, context: ContentCliCo
     const line = `${schedule.status.padEnd(width)}  ${schedule.at}  ${schedule.id}  ${documents}`
     return schedule.failure ? [line, `  ${schedule.failure.code}: ${schedule.failure.message.replace(/^\[vitehub\]\s*/, "").split("\n")[0]}`] : [line]
   })
-  context.stdout.write(`${lines.join("\n")}\n`)
-}
-
-function writeSchema(result: ContentDevSchemaResult, context: ContentCliContext): void {
-  const width = Math.max(0, ...result.fields.map(field => field.name.length))
-  const typeWidth = Math.max(0, ...result.fields.map(field => field.type.length))
-  const lines = result.fields.map((field) => {
-    const notes = [field.required ? "required" : "optional", ...(field.references ? [`references ${field.references}`] : []), ...(field.default === undefined ? [] : [`default ${JSON.stringify(field.default)}`]), ...(field.description ? [field.description] : [])]
-    return `${field.name.padEnd(width)}  ${field.type.padEnd(typeWidth)}  ${notes.join(", ")}`
-  })
-  lines.push(
-    `\n${result.name}  ${result.kind}  ${result.format}`,
-    `  Path: ${result.paths.join(", ")}`,
-    ...(result.url ? [`  URL: ${result.url}`] : []),
-    ...(result.titleField ? [`  Title field: ${result.titleField}`] : []),
-    ...(result.sort ? [`  Sorted by: ${result.sort.field} ${result.sort.direction}`] : []),
-    ...(result.locales ? [`  Locales: ${result.locales.join(", ")}`] : []),
-  )
-  if (result.components) {
-    lines.push("\nComark components")
-    for (const [tag, component] of Object.entries(result.components)) {
-      const marker = component.kind === "inline" ? ":" : "::"
-      lines.push([`${marker}${tag}`, component.label, component.description].filter(Boolean).join("  "))
-      for (const [name, prop] of Object.entries(component.props ?? {})) {
-        lines.push(`  ${name}  ${prop.type}${prop.default === undefined ? "" : `, default ${JSON.stringify(prop.default)}`}`)
-      }
-    }
-  }
   context.stdout.write(`${lines.join("\n")}\n`)
 }
 
@@ -803,6 +791,7 @@ interface ContentDevResults {
   advance: ContentSourceHead
   check: ContentCheckResult
   collections: ContentDevCollectionsResult
+  tenants: ContentDevTenantsResult
   diff: ContentDevDiffResult
   head: ContentDevHeadResult
   list: ContentDevListResult
@@ -1129,7 +1118,7 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
     ...(parsed.url ? { url: parsed.url } : {}),
   }
   const call: ContentDevCall = async <TOperation extends ContentDevOperation>(operation: TOperation, input: ContentDevRequestOptions) => {
-    const result = await callOperationFromCli(target, `content.${operation}`, input)
+    const result = await callOperationFromCli(target, `content.${operation}`, parsed.tenant === undefined ? input : { ...input, tenant: parsed.tenant })
     if (!result.ok) return { failure: contentCliFailure(result.failure) }
     // SAFETY: The Content operation of the same name returns its documented result type.
     return { result: result.output as ContentDevResults[TOperation] }
@@ -1236,6 +1225,13 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       if (failure) return writeFailure(parsed, context, failure)
       if (parsed.json) print(result)
       else writeCollections(result, context)
+      return 0
+    }
+    case "tenants": {
+      const { failure, result } = await call("tenants", {})
+      if (failure) return writeFailure(parsed, context, failure)
+      if (parsed.json) print(result)
+      else for (const tenant of result.tenants) context.stdout.write(`${tenant}\n`)
       return 0
     }
     case "list": {
