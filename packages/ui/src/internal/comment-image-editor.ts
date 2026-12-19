@@ -22,6 +22,7 @@ const pillIcons: Record<MarkerTip | "undo", string[]> = {
 };
 const pillIcon = (name: keyof typeof pillIcons) => h("svg", { "aria-hidden": "true", viewBox: "0 0 256 256" }, pillIcons[name].map((d) => h("path", { d })));
 const savedTypes = ["image/png", "image/jpeg", "image/webp"];
+// SAFETY: markerColors is a const object, so its keys are exactly the MarkerColor names.
 const inkColors = Object.keys(markerColors) as MarkerColor[];
 
 /** The picture that the overlay edits. */
@@ -40,6 +41,7 @@ export const CommentImageEditor = defineComponent({
   name: "CommentImageEditor",
   props: {
     open: { default: false, type: Boolean },
+    // SAFETY: Vue checks that the prop is an object; the composer is its only caller and passes a CommentEditedImage.
     image: { type: Object as PropType<CommentEditedImage> },
     modelValue: { default: "", type: String },
     placeholder: { type: String },
@@ -64,7 +66,7 @@ export const CommentImageEditor = defineComponent({
     const stage = ref<CommentImageInkHandle | null>(null);
     const strokes = ref(0);
     const note = ref<string>();
-    const tool = reactive({ color: "pink" as MarkerColor, sizes: { marker: 1, pen: 1, arrow: 1, text: 1 } satisfies Record<MarkerTip, number>, tip: "marker" as MarkerTip });
+    const tool = reactive<{ color: MarkerColor, sizes: Record<MarkerTip, number>, tip: MarkerTip }>({ color: "pink", sizes: { marker: 1, pen: 1, arrow: 1, text: 1 }, tip: "marker" });
     const width = () => inkSizes[tool.tip][tool.sizes[tool.tip]]!;
     const portals = inject(commentThreadPortals, undefined);
     portals?.add(body);
@@ -170,6 +172,7 @@ export const CommentImageEditor = defineComponent({
             h("span", "Comment"),
             h("textarea", {
               maxlength: props.maxlength,
+              // SAFETY: this listener sits on the textarea, so the event target is that textarea.
               onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLTextAreaElement).value),
               onKeydown: textKeydown,
               placeholder: props.placeholder,

@@ -6,6 +6,7 @@
  */
 import { createCommentInk, markerColors, markerTips, type MarkerColor, type MarkerStroke, type MarkerTip } from "@vite-hub/comments/anchor";
 import { computed, defineComponent, h, onBeforeUnmount, type PropType, ref, watch } from "vue";
+import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 
 const ink = createCommentInk();
 const space = 1280;
@@ -13,6 +14,7 @@ type Point = [number, number];
 type Inked = MarkerStroke & { element: SVGElement };
 
 /** The tools, in the order of the page pill. */
+// SAFETY: markerTips is keyed by MarkerTip, so its keys are exactly the tip names.
 export const inkTips = Object.keys(markerTips) as MarkerTip[];
 /** The widths of each tool, from the thinnest to the widest. Each tool starts on its second width. */
 export const inkSizes: Record<MarkerTip, readonly number[]> = { marker: [8, 14, 22, 32], pen: [2, 3, 5, 8], arrow: [2, 3, 5, 8], text: [16, 20, 28, 36] };
@@ -39,7 +41,9 @@ export const CommentImageInk = defineComponent({
   props: {
     src: { required: true, type: String },
     name: { default: "", type: String },
+    // SAFETY: Vue checks that tip and color are strings; the editor only passes names from markerTips and markerColors.
     tip: { required: true, type: String as PropType<MarkerTip> },
+    // SAFETY: as above, the editor only passes a MarkerColor.
     color: { required: true, type: String as PropType<MarkerColor> },
     size: { required: true, type: Number },
   },
@@ -94,6 +98,7 @@ export const CommentImageInk = defineComponent({
         label.text = text;
         label.color = stroke.color;
         label.width = stroke.width;
+        // SAFETY: drawStroke draws a text stroke as an SVG group, and only text strokes reach this line.
         ink.paintLabel(label.element as SVGGElement, label);
         label.element.removeAttribute("visibility");
       }
@@ -184,13 +189,13 @@ export const CommentImageInk = defineComponent({
       canvas.width = image.naturalWidth;
       canvas.height = image.naturalHeight;
       const context = canvas.getContext("2d");
-      if (!context) throw new Error("The browser cannot draw on this picture.");
+      if (!context) throw uiErrorDiagnostics.UI_IMAGE_DRAWING_UNAVAILABLE();
       context.drawImage(image, 0, 0);
       const scale = canvas.width / space;
       context.setTransform(scale, 0, 0, scale, 0, 0);
       ink.drawInk(context, strokes);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
-      if (!blob) throw new Error("The browser could not save the picture.");
+      if (!blob) throw uiErrorDiagnostics.UI_IMAGE_DRAWING_UNAVAILABLE();
       return blob;
     }
 
