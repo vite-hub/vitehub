@@ -380,6 +380,7 @@ export default defineConfig({
           "console-media-picker.vue",
           "console-media-uploads.vue",
           "console-document-settings.vue",
+          "console-document-trash.vue",
           "console-seo-panel.vue",
           "console-setup-hint.vue",
           "console-document-fields.vue",

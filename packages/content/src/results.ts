@@ -9,6 +9,7 @@ import type { ContentMergeConflict } from "./merge.ts"
 import type { ContentMissingReference, ContentReference, ContentReferrer } from "./reference.ts"
 import type { ContentSchedule } from "./schedules.ts"
 import type { ContentSitemapEntry } from "./sitemap.ts"
+import type { ContentTrashEntry } from "./trash.ts"
 import type { ContentSourceHead } from "./source-heads.ts"
 import type { ContentPreviewLinks } from "./ref-routes.ts"
 
@@ -224,8 +225,22 @@ export interface ContentDevRenderResult {
   truncated: boolean
 }
 
+/** `content.trash`: the documents removed from the draft and not restored, sorted by path. */
+export interface ContentDevTrashResult {
+  entries: ContentTrashEntry[]
+}
+
+/** `content.purge`: the trash records that it dropped. Revisions keep the text. */
+export interface ContentDevPurgeResult {
+  purged: ContentTrashEntry[]
+}
+
 export interface ContentDevSchedulesResult {
   schedules: ContentSchedule[]
+}
+
+export interface ContentDevTenantsResult {
+  tenants: string[]
 }
 
 export interface ContentDevUnscheduleResult {

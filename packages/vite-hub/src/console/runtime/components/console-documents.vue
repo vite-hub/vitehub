@@ -19,6 +19,7 @@ import ConsoleDocumentDashboard from "./console-document-dashboard.vue";
 import ConsoleDocumentList from "./console-document-list.vue";
 import ConsoleDocumentPublish from "./console-document-publish.vue";
 import ConsoleDocumentSettings from "./console-document-settings.vue";
+import ConsoleDocumentTrash from "./console-document-trash.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMediaLibrary from "./console-media-library.vue";
 import ConsoleMediaPicker from "./console-media-picker.vue";
@@ -560,6 +561,13 @@ onBeforeUnmount(() => {
         :section="section"
         :singletons="settings"
         @reload="reload"
+      />
+      <ConsoleDocumentTrash
+        v-else-if="page?.view.kind === 'document-trash'"
+        :client="client"
+        :collections="collections"
+        :label="page.label"
+        @changed="changes++"
       />
       <ConsoleMediaLibrary
         v-else-if="page?.view.kind === 'media-library'"

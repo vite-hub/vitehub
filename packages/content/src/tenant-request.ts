@@ -58,7 +58,7 @@ export function createContentTenantRequests(tenants: true | ContentTenantsOption
   }
 }
 
-const synchronous: ReadonlySet<string> = new Set(["collection", "collections", "onChange"])
+const synchronous: ReadonlySet<string> = new Set(["collection", "collections", "onChange", "tags"])
 
 /** The top-level document operations with `resolve`: each call runs on the runtime of the current request's tenant. */
 export function contentRequestOperations(requests: ContentTenantRequests, base: ContentTenantRuntime, tenant: (id: string) => ContentTenantRuntime): Omit<ContentTenantRuntime, "tenant"> {

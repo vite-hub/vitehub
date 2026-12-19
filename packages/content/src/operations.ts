@@ -16,10 +16,11 @@ import { redactRenameRevision } from "./renames.ts"
 import { schemaOperation } from "./operations-schema.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
-import { attempt, contentModuleKey, contentRuntime, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, readableRename, ref, saveResult, selected, statusesOf, text, withStatus, write } from "./operation-helpers.ts"
+import { attempt, contentModuleKey, contentRuntime, defineContentOperation, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, readableRename, ref, saveResult, selected, statusesOf, tenantRuntime, text, withStatus, write } from "./operation-helpers.ts"
 import { titleOf } from "./title-case.ts"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
+import type { Duration } from "@vite-hub/runtime"
 import type {
   AnyContentCollection,
   ContentDocumentState,
@@ -50,11 +51,14 @@ import type {
   ContentDevRemoveResult,
   ContentDevRevisionsResult,
   ContentDevSaveResult,
+  ContentDevPurgeResult,
   ContentDevSchedulesResult,
   ContentDevShareResult,
   ContentDevShowResult,
   ContentDevSitemapResult,
   ContentDevStatusResult,
+  ContentDevTenantsResult,
+  ContentDevTrashResult,
   ContentDevUnscheduleResult,
 } from "./results.ts"
 
@@ -101,7 +105,7 @@ function pendingChange(state: Exclude<ContentDocumentState, "published">) {
   return state === "draft" ? "add" : state === "changed" ? "update" : "delete"
 }
 
-const collections = defineOperation({
+const collections = defineContentOperation({
   description: "List collections and singletons with their fields and document counts.",
   input: v.strictObject({}),
   kind: "read",
@@ -141,7 +145,7 @@ const collections = defineOperation({
   section: "content",
 })
 
-const snapshot = defineOperation({
+const snapshot = defineContentOperation({
   cli: { command: ["content", "export"] },
   description: "Read all declared collections at one published revision. Excludes drafts, history, Sources and Blob data.",
   input: v.strictObject({}),
@@ -171,7 +175,7 @@ const snapshot = defineOperation({
   section: "content",
 })
 
-const list = defineOperation({
+const list = defineContentOperation({
   cli: { positional: ["collection"] },
   description: "List the documents of a collection with their state, title, and field issues. Reads the draft unless ref is published.",
   input: v.strictObject({ collection: text, cursor: optionalText, limit: v.optional(limit), ref: v.optional(ref), search: optionalText }),
@@ -262,7 +266,7 @@ async function pathIndexOf(content: ContentOperationsRuntime, collection: AnyCon
   return byPath
 }
 
-const resolveDocument = defineOperation({
+const resolveDocument = defineContentOperation({
   cli: { positional: ["path"] },
   description: "Find the document whose public URL is a path, for the Edit button of the comments overlay. Null when no readable document has it.",
   input: v.strictObject({ path: v.pipe(v.string(), v.minLength(1), v.maxLength(2_000)) }),
@@ -304,7 +308,7 @@ function documentTemplate(collection: AnyContentCollection, id: string): { path:
   return { path, text: renderDocumentFile(Object.fromEntries(collection.fields.map(field => [field, null])), "", collection.format) }
 }
 
-const show = defineOperation({
+const show = defineContentOperation({
   cli: { positional: ["collection", "id"] },
   description: "Print the stored file of one document, frontmatter included, and its field issues. Omit the id for a singleton.",
   input: v.strictObject({ collection: text, create: v.optional(v.boolean()), id: optionalText, ref: v.optional(ref) }),
@@ -342,7 +346,7 @@ async function withReferenceWarnings(content: ContentOperationsRuntime, collecti
   return warnings.length ? { documents, warnings } : { documents }
 }
 
-const status = defineOperation({
+const status = defineContentOperation({
   cli: { positional: ["collection", "id"] },
   description: "Show whether each document is draft, published, changed, or deleted, with field issues and schedules.",
   input: v.strictObject({ collection: optionalText, id: optionalText }),
@@ -379,7 +383,7 @@ function diffSide(raw: ContentRawDocument | null): { digest: string, text: strin
   return raw ? { digest: raw.digest, text: raw.text } : null
 }
 
-const diff = defineOperation({
+const diff = defineContentOperation({
   cli: { positional: ["collection", "id"] },
   description: "Read both stored files of one document, published and draft, to compare them. Omit the id for a singleton.",
   input: v.strictObject({ collection: text, id: optionalText }),
@@ -410,7 +414,7 @@ function requestSite(request: Request | undefined): string | undefined {
   return `${origin}${operationRpcBase(pathname)?.slice(0, -operationRpcPath.length) ?? ""}`
 }
 
-const share = defineOperation({
+const share = defineContentOperation({
   cli: { positional: ["collection", "id"] },
   description: "Return a token-free link to the draft of one document. It opens the draft on the page of the document for a person who is signed in to the Console, with no Console page in between. The person who opens it must have draft read access. Omit the id for a singleton.",
   input: v.strictObject({ collection: text, id: optionalText }),
@@ -469,7 +473,7 @@ async function readCapped(response: Response): Promise<{ text: string, truncated
   }
 }
 
-const render = defineOperation({
+const render = defineContentOperation({
   description: "Render one page of the site in the app and return its HTML, from the draft or from the published content, so you can check a saved draft without a browser. Give a path such as /blog/hello. A redirect is not followed: `location` says where it goes. The page renders without a user, and the HTML stops at 256 KiB. Draft rendering needs `authorizeDraftRender` and `read-draft` access to every collection.",
   input: v.strictObject({ path: text, ref: v.optional(ref) }),
   exclude: { cli: "A terminal has no use for the HTML of a page. Read a document with `vitehub content get`." },
@@ -499,7 +503,7 @@ const render = defineOperation({
   section: "content",
 })
 
-const revisions = defineOperation({
+const revisions = defineContentOperation({
   cli: { positional: ["collection", "id"] },
   description: "List the revisions that saved, removed, restored, or published one document, newest first.",
   input: v.strictObject({ collection: text, cursor: optionalText, id: optionalText, limit: v.optional(limit), ref: v.optional(ref) }),
@@ -524,7 +528,7 @@ const revisions = defineOperation({
   section: "content",
 })
 
-const save = defineOperation({
+const save = defineContentOperation({
   cli: { command: ["content", "edit"], positional: ["collection", "id"] },
   description: "Save the whole stored file of one document to the draft. MCP requires ifDigest: the current draft digest, or null for creation. Fails while someone else holds the edit lease, unless lease is override.",
   input: v.strictObject({
@@ -565,7 +569,7 @@ const save = defineOperation({
   report: () => "Saved the document to the draft.",
 })
 
-const remove = defineOperation({
+const remove = defineContentOperation({
   cli: { command: ["content", "delete"], positional: ["collection", "id"] },
   description: "Delete one document from the draft, pinned to the draft digest that you read. The next publish deletes it from the site. Fails while someone else holds the edit lease.",
   input: v.strictObject({
@@ -595,16 +599,16 @@ const remove = defineOperation({
   report: output => output.hidden ? "Hidden for this tenant on the draft. The next publish hides the base document from its site." : "Deleted the document from the draft.",
 })
 
-const restore = defineOperation({
+const restore = defineContentOperation({
   cli: { positional: ["collection", "id"] },
-  description: "Save the version of one document from an earlier revision as its draft. Publishes nothing. Pass ifDigest, the current draft digest or null, to restore only over what you read.",
+  description: "Save the version of one document from an earlier revision as its draft. Without a revision, restore the last version of a document in the trash. Publishes nothing. Pass ifDigest, the current draft digest or null, to restore only over what you read.",
   input: v.strictObject({
     collection: text,
     id: optionalText,
     ifDigest: v.optional(digest),
     lease: v.optional(v.literal("override")),
     message: optionalText,
-    revision: text,
+    revision: optionalText,
   }),
   kind: "write",
   mcp: { catalog: true },
@@ -620,13 +624,64 @@ const restore = defineOperation({
     if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
     if (input.message !== undefined) options.message = input.message
     options.canReadDocument = (name, id) => access.can("read-draft", name, id)
-    return saveResult(await collection.restore(id, input.revision, options))
+    return saveResult(input.revision === undefined ? await collection.restore(id, options) : await collection.restore(id, input.revision, options))
   }),
   section: "content",
   report: () => "Saved the earlier version of the document as its draft.",
 })
 
-const publish = defineOperation({
+const trash = defineContentOperation({
+  cli: { positional: ["collection"] },
+  description: "List the documents removed from the draft and not restored, with when and by whom, sorted by path. A published document stays on the site until the deletion is published. Restore one with content.restore, without a revision.",
+  input: v.strictObject({ collection: optionalText }),
+  kind: "read",
+  mcp: { catalog: true },
+  name: "content.trash",
+  run: async (input, ctx): Promise<ContentDevTrashResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const access = guard(content, ctx)
+    const found = input.collection === undefined ? await content.trash() : await content.collection(input.collection).trash()
+    const readable = new Map<string, Set<string>>()
+    for (const name of new Set(found.map(entry => entry.collection))) {
+      if (await access.can("read-draft", name)) readable.set(name, await access.readable(name, found.filter(entry => entry.collection === name).map(entry => entry.id)))
+    }
+    return { entries: found.filter(entry => readable.get(entry.collection)?.has(entry.id)) }
+  }),
+  section: "content",
+})
+
+const purge = defineContentOperation({
+  cli: { positional: ["collection", "id"] },
+  description: "Drop the trash record of one document, or of every document removed longer ago than olderThan, such as \"30d\". The revisions keep the text. Needs the permission to publish.",
+  input: v.strictObject({
+    collection: optionalText,
+    id: optionalText,
+    olderThan: v.optional(v.custom<Duration>(value => typeof value === "string" && /^\d+(?:\.\d+)? ?[a-z]+$/i.test(value), "Pass a duration such as 30d.")),
+  }),
+  kind: "destructive",
+  mcp: { catalog: true },
+  name: "content.purge",
+  run: async (input, ctx): Promise<ContentDevPurgeResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const access = guard(content, ctx)
+    if (input.olderThan !== undefined) {
+      if (input.collection !== undefined || input.id !== undefined) throw invalid("olderThan purges every collection, so it takes no collection or id.", "Pass a collection and an id, or only olderThan.")
+      for (const name of new Set((await content.trash()).map(entry => entry.collection))) await access.allow("publish", name)
+      return { purged: await content.purgeTrash({ olderThan: input.olderThan }) }
+    }
+    if (input.collection === undefined) throw invalid("Purge needs a collection and an id, or olderThan.", "Pass a collection and an id, or --older-than.")
+    const collection = content.collection(input.collection)
+    const id = documentId(collection, input.id, "purge")
+    await access.allow("publish", collection.name, id)
+    const purged = (await collection.trash()).filter(entry => entry.id === id)
+    await collection.purge(id)
+    return { purged }
+  }),
+  section: "content",
+  report: result => `Dropped ${result.purged.length} trash record${result.purged.length === 1 ? "" : "s"}.`,
+})
+
+const publish = defineContentOperation({
   description: "Publish draft documents in two steps. First call it with dryRun to list the changes and their draft digests: add collection to list one collection, and ids, which need collection, to list some of its documents. Then call it with only expect, the confirmed digests, and an optional message: collection and ids are not allowed then. Publishes in one revision; a draft saved after the dry run fails the publish.",
   input: v.strictObject({
     collection: optionalText,
@@ -706,7 +761,7 @@ const publish = defineOperation({
   },
 })
 
-const schedule = defineOperation({
+const schedule = defineContentOperation({
   description: "Publish the listed source-locale drafts at a later time, pinned to the digests of a dry run with sourceOnly. A Schedule Definition that calls content.publishDue() runs it.",
   input: v.strictObject({ at: text, expect: expectations, message: optionalText }),
   kind: "destructive",
@@ -722,7 +777,7 @@ const schedule = defineOperation({
   report: () => "Scheduled the publish of the drafts.",
 })
 
-const unschedule = defineOperation({
+const unschedule = defineContentOperation({
   cli: { positional: ["schedule"] },
   description: "Cancel a pending schedule, or dismiss a failed one.",
   input: v.strictObject({ schedule: text }),
@@ -742,7 +797,7 @@ const unschedule = defineOperation({
   report: () => "Canceled the schedule.",
 })
 
-const schedules = defineOperation({
+const schedules = defineContentOperation({
   cli: { command: ["content", "scheduled"], positional: ["collection", "id"] },
   description: "List pending, overdue, and failed schedules, earliest first.",
   input: v.strictObject({ collection: optionalText, id: optionalText, status: v.optional(v.picklist(["pending", "overdue", "failed"] satisfies ContentScheduleStatus[])) }),
@@ -770,7 +825,26 @@ const schedules = defineOperation({
   section: "content",
 })
 
-const sitemap = defineOperation({
+const tenants = defineOperation({
+  description: "List the tenants that have content, and that the caller may read the drafts of. Pass a tenant to the other content operations with their `tenant` input.",
+  input: v.strictObject({}),
+  kind: "read",
+  mcp: { catalog: true },
+  name: "content.tenants",
+  run: async (_input, ctx): Promise<ContentDevTenantsResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const listed = await content.tenants.list()
+    const readable = await Promise.all(listed.map(async (id) => {
+      const runtime = tenantRuntime(content, id)
+      const access = guard(runtime, ctx)
+      return (await Promise.all(runtime.collections().map(collection => access.can("read-draft", collection.name)))).includes(true)
+    }))
+    return { tenants: listed.filter((_id, index) => readable[index]) }
+  }),
+  section: "content",
+})
+
+const sitemap = defineContentOperation({
   description: "List the sitemap URLs of published documents of collections, and documents of Sources, with a url.",
   input: v.strictObject({ site: optionalText }),
   kind: "read",
@@ -807,7 +881,7 @@ function headSource(heads: ContentSourceHeads, source: string | undefined): stri
 
 const sourceName = v.optional(text)
 
-const head = defineOperation({
+const head = defineContentOperation({
   cli: { positional: ["source"] },
   description: "Show the commit that each github() Source serves, the rejected commit, the last webhook delivery, and what holds the head back.",
   input: v.strictObject({ source: sourceName }),
@@ -822,7 +896,7 @@ const head = defineOperation({
   section: "content",
 })
 
-const advance = defineOperation({
+const advance = defineContentOperation({
   cli: { positional: ["source"] },
   description: "Move the head of a github() Source to the latest commit of its branch when every document parses and `content check` finds no error. A pinned head does not move.",
   input: v.strictObject({ source: sourceName }),
@@ -837,7 +911,7 @@ const advance = defineOperation({
   report: () => "Moved the head of the Source to the latest commit of its branch.",
 })
 
-const pin = defineOperation({
+const pin = defineContentOperation({
   cli: { positional: ["sha", "source"] },
   description: "Serve one full commit SHA of a github() Source until unpin, for example to roll back. The commit must parse and pass the check.",
   input: v.strictObject({ sha: text, source: sourceName }),
@@ -852,7 +926,7 @@ const pin = defineOperation({
   report: () => "Pinned the Source to the commit.",
 })
 
-const unpin = defineOperation({
+const unpin = defineContentOperation({
   cli: { positional: ["source"] },
   description: "Remove the pin of a github() Source and move its head to the latest valid commit of its branch.",
   input: v.strictObject({ source: sourceName }),
@@ -867,7 +941,7 @@ const unpin = defineOperation({
   report: () => "Removed the pin of the Source.",
 })
 
-const previews = defineOperation({
+const previews = defineContentOperation({
   description: "List the /pr/<number>/<path> preview links of the pages that a pull request adds or changes. A private pull request, such as a CMS publish, gets signed links.",
   input: v.strictObject({
     pr: v.pipe(v.number(), v.integer(), v.minValue(1)),
@@ -897,7 +971,7 @@ function contentChecker(content: ContentOperationsRuntime): (options: { source?:
   return (options, canRead) => Reflect.apply(method, content, [options, canRead]) as Promise<ContentCheckResult>
 }
 
-const check = defineOperation({
+const check = defineContentOperation({
   cli: { positional: ["source"] },
   description: "Check the documents of the Sources: frontmatter against the schema, links to missing pages or headings, and title and description rules. A github() Source is checked at sha, or at the latest commit of its branch. Without source, also check each document of each collection on ref (default published) against its fields, and warn about references with no target. With no github() Source, sha names the commit of the collections on the GitHub store.",
   input: v.strictObject({ source: sourceName, sha: v.optional(text), ref: v.optional(ref) }),
@@ -914,4 +988,4 @@ const check = defineOperation({
 })
 
 /** The Content operations. The Console, `vitehub content`, and agents call them. `content.can()` is the policy. */
-export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, revertOperation, rebaseOperation, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check, snapshot]
+export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, tenants, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, revertOperation, rebaseOperation, trash, purge, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check, snapshot]

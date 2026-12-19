@@ -11,8 +11,10 @@ import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentPreviewComment, postContentPreviewComment } from "./preview-comment.ts"
-import { booleanOptions, contentCommands, optionHelp, optionUsage, valueOptions } from "./cli-commands.ts"
-import { renderContentSitemap } from "./sitemap.ts"
+import { booleanOptions, contentCommands, optionHelp, optionUsage, takesTenant, valueOptions } from "./cli-commands.ts"
+import { writeSchema } from "./cli-schema.ts"
+import { writeRevisions, writeSchedules, writeSitemap } from "./cli-output.ts"
+import { writePurged, writeTrash } from "./cli-trash.ts"
 
 import type { ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliContributor, ViteHubCliStreams } from "@vite-hub/internal/cli"
 import type { Failure } from "@vite-hub/internal/operations"
@@ -36,11 +38,14 @@ import type {
   ContentDevRevisionsResult,
   ContentDevSaveResult,
   ContentDevSchemaResult,
+  ContentDevPurgeResult,
   ContentDevSchedulesResult,
   ContentDevShareResult,
   ContentDevShowResult,
   ContentDevSitemapResult,
   ContentDevStatusResult,
+  ContentDevTenantsResult,
+  ContentDevTrashResult,
   ContentDevUnscheduleResult,
 } from "./results.ts"
 
@@ -75,6 +80,7 @@ interface ParsedContentArgs {
   limit?: number
   maxAge?: number
   message?: string
+  olderThan?: string
   overrideLease: boolean
   pageUrl?: string
   pattern?: string
@@ -90,6 +96,7 @@ interface ParsedContentArgs {
   site?: string
   source?: string
   status?: ContentScheduleStatus
+  tenant?: string
   timeout?: number
   titleTemplate?: string
   to?: string
@@ -120,7 +127,7 @@ const contentDevTargetErrors = {
 function commandUsage(command: ContentCliCommand): string {
   const positionals = command.positionals.map(name => name.endsWith("?") ? ` [${name.slice(0, -1)}]` : ` <${name}>`).join("")
   const options = command.options.map(option => ` ${optionUsage[option]}`).join("")
-  return `vitehub content ${command.name}${positionals}${options} [--json] [--url <url>]`
+  return `vitehub content ${command.name}${positionals}${options}${takesTenant(command) ? " [--tenant <id>]" : ""} [--json] [--url <url>]`
 }
 
 function writeUsage(command: ContentCliCommand, stream: ViteHubCliStreams["stdout"]): void {
@@ -137,6 +144,7 @@ function writeUsage(command: ContentCliCommand, stream: ViteHubCliStreams["stdou
     "",
     "Options:",
     ...command.options.map(option => optionHelp[option]),
+    ...takesTenant(command) ? ["  --tenant <id>        Use the content of this tenant. Without it, the app picks the tenant of the request."] : [],
     "  --json               Print JSON.",
     "  --url <url>          Dev server or deployed app URL. Defaults to the dev server of this project (.vitehub/dev-server.json).",
     "  --timeout <ms>       Request timeout.",
@@ -182,6 +190,9 @@ function setValueOption(parsed: ParsedContentArgs, option: typeof valueOptions[n
     case "ignore":
       (parsed[option] ??= []).push(value)
       return
+    case "older-than":
+      parsed.olderThan = value
+      return
     case "page-url":
       parsed.pageUrl = value
       return
@@ -206,6 +217,14 @@ function parseArgs(command: ContentCliCommand, args: readonly string[]): ParsedC
       if (flag !== `--${option}` || !command.options.some(name => name === option)) continue
       parsed[field] = true
       return 0
+    }
+    if (takesTenant(command)) {
+      const tenant = readCliOptionValue(args, index, "tenant", usageError)
+      if (tenant) {
+        if (!tenant.value) throw usageError("--tenant needs a nonempty value.")
+        parsed.tenant = tenant.value
+        return tenant.consumed
+      }
     }
     for (const option of valueOptions) {
       if (!command.options.includes(option)) continue
@@ -240,7 +259,6 @@ function parseArgs(command: ContentCliCommand, args: readonly string[]): ParsedC
     if (parsed.pr === undefined) throw usageError("Missing --pr.")
   }
   if (command.options.includes("at") && parsed.at === undefined && !parsed.help) throw usageError("Missing --at.")
-  if (command.options.includes("revision") && parsed.revision === undefined && !parsed.help) throw usageError("Missing --revision. `vitehub content revisions` lists them.")
   if (command.options.includes("at") && parsed.at !== undefined && !parsed.help) {
     const value = parsed.at.trim()
     const date = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? new Date(value) : undefined
@@ -249,6 +267,7 @@ function parseArgs(command: ContentCliCommand, args: readonly string[]): ParsedC
   }
   if (parsed.ifDigest !== undefined && parsed.file === undefined) throw usageError("--if-digest requires --file. An editor session pins the digest it opened.")
   if (command.name === "check") {
+    if (parsed.dir !== undefined && parsed.tenant !== undefined) throw usageError("--dir checks a folder, which has no tenant. Pass one of --dir and --tenant.")
     if (parsed.dir === undefined && (parsed.pageUrl ?? parsed.schema ?? parsed.site ?? parsed.ignore ?? parsed.titleTemplate) !== undefined) {
       throw usageError("--page-url, --schema, --site, --ignore, and --title-template need --dir. A running app reads them from defineContent({ check }).")
     }
@@ -389,70 +408,6 @@ function writeList(result: ContentDevListResult, context: ContentCliContext): vo
     }).join("\n")}\n`)
   }
   if (result.cursor) context.stderr.write(`${result.total} documents. Next page: --cursor ${result.cursor}\n`)
-}
-
-function writeRevisions(result: ContentDevRevisionsResult, context: ContentCliContext): void {
-  if (!result.revisions.length) context.stderr.write(`No ${result.ref} revisions of ${result.collection}/${result.id}.\n`)
-  for (const revision of result.revisions) {
-    const content: unknown = revision.metadata?.content
-    const action: unknown = isRecord(content) ? content.action : undefined
-    context.stdout.write(`${[revision.id, new Date(revision.createdAt).toISOString(), String(action) === action ? action : "", revision.message ?? ""].filter(Boolean).join("  ")}\n`)
-  }
-  if (result.cursor) context.stderr.write(`More revisions may exist. Next page: --cursor ${result.cursor}\n`)
-}
-
-function writeSchedules(result: ContentDevSchedulesResult, context: ContentCliContext): void {
-  if (!result.schedules.length) {
-    context.stderr.write("No schedules.\n")
-    return
-  }
-  const width = Math.max(...result.schedules.map(schedule => schedule.status.length))
-  const lines = result.schedules.flatMap((schedule) => {
-    const documents = schedule.expect.map(document => `${document.collection}/${document.id}`).join(", ")
-    const line = `${schedule.status.padEnd(width)}  ${schedule.at}  ${schedule.id}  ${documents}`
-    return schedule.failure ? [line, `  ${schedule.failure.code}: ${schedule.failure.message.replace(/^\[vitehub\]\s*/, "").split("\n")[0]}`] : [line]
-  })
-  context.stdout.write(`${lines.join("\n")}\n`)
-}
-
-function writeSchema(result: ContentDevSchemaResult, context: ContentCliContext): void {
-  const width = Math.max(0, ...result.fields.map(field => field.name.length))
-  const typeWidth = Math.max(0, ...result.fields.map(field => field.type.length))
-  const lines = result.fields.map((field) => {
-    const notes = [field.required ? "required" : "optional", ...(field.references ? [`references ${field.references}`] : []), ...(field.default === undefined ? [] : [`default ${JSON.stringify(field.default)}`]), ...(field.description ? [field.description] : [])]
-    return `${field.name.padEnd(width)}  ${field.type.padEnd(typeWidth)}  ${notes.join(", ")}`
-  })
-  lines.push(
-    `\n${result.name}  ${result.kind}  ${result.format}`,
-    `  Path: ${result.paths.join(", ")}`,
-    ...(result.url ? [`  URL: ${result.url}`] : []),
-    ...(result.titleField ? [`  Title field: ${result.titleField}`] : []),
-    ...(result.sort ? [`  Sorted by: ${result.sort.field} ${result.sort.direction}`] : []),
-    ...(result.locales ? [`  Locales: ${result.locales.join(", ")}`] : []),
-  )
-  if (result.components) {
-    lines.push("\nComark components")
-    for (const [tag, component] of Object.entries(result.components)) {
-      const marker = component.kind === "inline" ? ":" : "::"
-      lines.push([`${marker}${tag}`, component.label, component.description].filter(Boolean).join("  "))
-      for (const [name, prop] of Object.entries(component.props ?? {})) {
-        lines.push(`  ${name}  ${prop.type}${prop.default === undefined ? "" : `, default ${JSON.stringify(prop.default)}`}`)
-      }
-    }
-  }
-  context.stdout.write(`${lines.join("\n")}\n`)
-}
-
-function writeSitemap(result: ContentDevSitemapResult, parsed: Pick<ParsedContentArgs, "xml">, context: ContentCliContext): void {
-  if (parsed.xml) {
-    context.stdout.write(renderContentSitemap(result.entries))
-    return
-  }
-  if (!result.entries.length) {
-    context.stderr.write("No sitemap URLs. Add `url` to documents() and publish documents that are not noindex.\n")
-    return
-  }
-  context.stdout.write(`${result.entries.map(entry => entry.lastmod ? `${entry.loc}  ${entry.lastmod}` : entry.loc).join("\n")}\n`)
 }
 
 function writeCheck(result: ContentCheckResult, parsed: Pick<ParsedContentArgs, "json">, context: ContentCliContext): number {
@@ -697,6 +652,7 @@ interface ContentDevResults {
   advance: ContentSourceHead
   check: ContentCheckResult
   collections: ContentDevCollectionsResult
+  tenants: ContentDevTenantsResult
   diff: ContentDevDiffResult
   head: ContentDevHeadResult
   list: ContentDevListResult
@@ -712,11 +668,13 @@ interface ContentDevResults {
   save: ContentDevSaveResult
   schema: ContentDevSchemaResult
   schedule: ContentSchedule
+  purge: ContentDevPurgeResult
   schedules: ContentDevSchedulesResult
   share: ContentDevShareResult
   show: ContentDevShowResult
   sitemap: ContentDevSitemapResult
   status: ContentDevStatusResult
+  trash: ContentDevTrashResult
   unpin: ContentSourceHead
   unschedule: ContentDevUnscheduleResult
 }
@@ -954,19 +912,19 @@ async function runRename(parsed: ParsedContentArgs, context: ContentCliContext, 
 
 async function runRestore(parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
   const target = { collection: parsed.collection!, ...(parsed.id === undefined ? {} : { id: parsed.id }) }
-  const shown = await call("show", { ...target, create: true })
-  if (shown.failure) return writeFailure(parsed, context, shown.failure)
-  const document = `${shown.result.collection}/${shown.result.id}`
+  const shown = parsed.revision === undefined ? undefined : await call("show", { ...target, create: true })
+  if (shown?.failure) return writeFailure(parsed, context, shown.failure)
+  const document = shown?.result ? `${shown.result.collection}/${shown.result.id}` : `${target.collection}/${target.id ?? ""}`
   const restored = await call("restore", {
     ...target,
-    ifDigest: shown.result.digest,
-    revision: parsed.revision,
+    ...(shown?.result ? { ifDigest: shown.result.digest } : {}),
+    ...(parsed.revision === undefined ? {} : { revision: parsed.revision }),
     ...(parsed.message === undefined ? {} : { message: parsed.message }),
     ...(parsed.overrideLease ? { lease: "override" } : {}),
   })
   if (restored.failure) return writeSaveFailure(parsed, context, restored.failure, document, undefined, "Run the command again.")
   if (parsed.json) context.stdout.write(`${JSON.stringify(restored.result, null, 2)}\n`)
-  else context.stdout.write(`Restored ${document} from revision ${parsed.revision} to the draft as ${shortDigest(restored.result.digest)}. Publish to put it on the site.\n`)
+  else context.stdout.write(`Restored ${document} from ${parsed.revision === undefined ? "the trash" : `revision ${parsed.revision}`} to the draft as ${shortDigest(restored.result.digest)}. Publish to put it on the site.\n`)
   return 0
 }
 
@@ -1050,7 +1008,7 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
     ...(parsed.url ? { url: parsed.url } : {}),
   }
   const call: ContentDevCall = async <TOperation extends ContentDevOperation>(operation: TOperation, input: ContentDevRequestOptions) => {
-    const result = await callOperationFromCli(target, `content.${operation}`, input)
+    const result = await callOperationFromCli(target, `content.${operation}`, parsed.tenant === undefined ? input : { ...input, tenant: parsed.tenant })
     if (!result.ok) return { failure: contentCliFailure(result.failure) }
     // SAFETY: The Content operation of the same name returns its documented result type.
     return { result: result.output as ContentDevResults[TOperation] }
@@ -1162,6 +1120,13 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       else writeCollections(result, context)
       return 0
     }
+    case "tenants": {
+      const { failure, result } = await call("tenants", {})
+      if (failure) return writeFailure(parsed, context, failure)
+      if (parsed.json) print(result)
+      else for (const tenant of result.tenants) context.stdout.write(`${tenant}\n`)
+      return 0
+    }
     case "list": {
       const { failure, result } = await call("list", requestBody(parsed))
       if (failure) return writeFailure(parsed, context, failure)
@@ -1181,6 +1146,20 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       if (failure) return writeFailure(parsed, context, failure)
       if (parsed.json) print(result)
       else writeRevisions(result, context)
+      return 0
+    }
+    case "trash": {
+      const { failure, result } = await call("trash", requestBody(parsed))
+      if (failure) return writeFailure(parsed, context, failure)
+      if (parsed.json) print(result)
+      else writeTrash(result, context)
+      return 0
+    }
+    case "purge": {
+      const { failure, result } = await call("purge", { ...requestBody(parsed), ...(parsed.olderThan === undefined ? {} : { olderThan: parsed.olderThan }) })
+      if (failure) return writeFailure(parsed, context, failure)
+      if (parsed.json) print(result)
+      else writePurged(result, context)
       return 0
     }
     case "scheduled": {

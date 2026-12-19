@@ -206,8 +206,11 @@ export interface ViteHubConsoleDocumentSettingsView {
   kind: "document-settings"
 }
 
+/** The deleted documents of a document editor section, each with Restore and Delete forever through the `trash`, `restore`, and `purge` actions. */
+export interface ViteHubConsoleDocumentTrashView { kind: "document-trash" }
+
 /** A view that the Console UI in `vite-hub` renders for a section page. */
-export type ViteHubConsoleSectionPageView = ViteHubConsoleDocumentDashboardView | ViteHubConsoleDocumentSettingsView | ViteHubConsoleMediaLibraryView
+export type ViteHubConsoleSectionPageView = ViteHubConsoleDocumentDashboardView | ViteHubConsoleDocumentSettingsView | ViteHubConsoleDocumentTrashView | ViteHubConsoleMediaLibraryView
 
 /**
  * A page of a section next to its main view, such as the Content dashboard or media library. The section sidebar lists
@@ -493,6 +496,18 @@ export interface ViteHubConsoleDocumentSchedule {
   status: ViteHubConsoleDocumentScheduleStatus
   /** Why the run published nothing, when `status` is `failed`. It names no documents: the schedule can hold some that the user may not read. */
   failure?: string
+}
+
+/** A document that was deleted from the draft and not restored, for the Trash view. */
+export interface ViteHubConsoleDocumentTrashEntry {
+  collection: string
+  id: string
+  locale?: string
+  /** When it was deleted, as an ISO timestamp. */
+  removedAt: string
+  /** Whether the site still shows it, until the deletion is published. */
+  published: boolean
+  author?: string
 }
 
 /** A schedule that `schedule` created, with the documents of the collection it publishes. */
@@ -967,7 +982,12 @@ export interface ViteHubConsoleDocumentActions {
   /** Cancels a pending schedule, or dismisses a failed one. */
   unschedule(input: { collection: string, schedule: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<void>
   revisions(input: { collection: string, id: string, cursor?: string, locale?: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<{ revisions: ViteHubConsoleDocumentRevision[], cursor?: string }>
-  restore(input: { collection: string, id: string, revision: string, ifDigest: string | null, session?: string, live?: boolean, locale?: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocument>
+  /** Without `revision`, restores the last version of a deleted document from the trash, and `ifDigest` is ignored. */
+  restore(input: { collection: string, id: string, revision?: string, ifDigest: string | null, session?: string, live?: boolean, locale?: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocument>
+  /** Lists the deleted documents of every collection the user may read drafts of, or of one `collection`, sorted by path. */
+  trash(input: { collection?: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<{ entries: ViteHubConsoleDocumentTrashEntry[] }>
+  /** Drops the trash record of one deleted document, in every locale. The revisions keep the text. Needs permission to publish. */
+  purge(input: { collection: string, id: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<void>
   /** Report, take, or release this tab's session on one document, and read who else has it open. */
   session(input: ViteHubConsoleDocumentSessionInput, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocumentPresence>
   /** Every open tab on a document the user may read, in every collection or in one `collection`. `session` marks this tab as `self`. */
@@ -990,7 +1010,7 @@ export interface ViteHubConsoleDocumentActions {
 
 export type ViteHubConsoleDocumentActionName = Exclude<keyof ViteHubConsoleDocumentActions, "collections" | "mediaAccess" | "setup">
 
-export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentActionName[] = ["get", "list", "overview", "preview", "publish", "raw", "references", "remove", "rename", "resolve", "restore", "revisions", "save", "schedule", "search", "session", "sessions", "unschedule"]
+export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentActionName[] = ["get", "list", "overview", "preview", "publish", "purge", "raw", "references", "remove", "rename", "resolve", "restore", "revisions", "save", "schedule", "search", "session", "sessions", "trash", "unschedule"]
 
 /** Creates the document actions from the namespace of the application module that `entry` found. */
 export type ViteHubConsoleDocumentActionsFactory = (module: Record<string, unknown>) => ViteHubConsoleDocumentActions
@@ -1125,7 +1145,7 @@ export function describeViteHubConsoleSection<TOptions>(section: ViteHubConsoleS
   return descriptor
 }
 
-const sectionPageViewKinds: ReadonlySet<string> = new Set<ViteHubConsoleSectionPageView["kind"]>(["document-dashboard", "document-settings", "media-library"])
+const sectionPageViewKinds: ReadonlySet<string> = new Set<ViteHubConsoleSectionPageView["kind"]>(["document-dashboard", "document-settings", "document-trash", "media-library"])
 
 function describePages(section: ViteHubConsoleSectionDescriptor): ViteHubConsoleSectionPage[] {
   const name = JSON.stringify(section.id)

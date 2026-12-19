@@ -542,6 +542,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Use the Blob + Database store, which keeps each tenant in its own Workspace partition. Or remove `tenants` from `defineContent()`.",
       why: () => "[vitehub] defineContent({ tenants }) needs a store with Workspace partitions. The GitHub store keeps all content in one repository.",
     },
+    CONTENT_TENANTS_UNDEFINED: {
+      fix: "Add `tenants` to `defineContent()` to keep content per tenant. Or call it without a tenant, on the base content.",
+      why: () => "[vitehub] A Content call asked for a tenant, but defineContent() has no `tenants`.",
+    },
     CONTENT_TENANT_ID_INVALID: {
       fix: "Pass a tenant id of 1 to 63 lower-case letters, digits, dots, and dashes that starts and ends with a letter or digit, such as `acme` or `acme.example-1`.",
       why: ({ id }: { id: unknown }) => `[vitehub] Content tenant id ${typeof id === "string" ? JSON.stringify(id) : `of type ${typeof id}`} is not valid.`,

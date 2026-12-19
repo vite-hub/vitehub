@@ -1,12 +1,12 @@
 type ContentCliOption =
   | "at" | "collection" | "cursor" | "dir" | "dry-run" | "file" | "id" | "if-digest" | "ignore" | "limit" | "max-age" | "media"
-  | "message" | "override-lease" | "page-url" | "post" | "pr" | "publish" | "ref" | "revision" | "schema" | "search" | "sha" | "site"
+  | "message" | "older-than" | "override-lease" | "page-url" | "post" | "pr" | "publish" | "ref" | "revision" | "schema" | "search" | "sha" | "site"
   | "status" | "title-template" | "xml" | "yes"
 
 type ContentCliCommandName =
   | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "rename" | "restore"
   | "revert" | "rebase" | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
-  | "check" | "infer" | "import" | "export" | "load"
+  | "trash" | "purge" | "check" | "infer" | "import" | "export" | "load" | "tenants"
 
 export interface ContentCliCommand {
   description: string
@@ -18,6 +18,7 @@ export interface ContentCliCommand {
 export const contentCommands: readonly ContentCliCommand[] = [
   { description: "List collections and singletons with their fields and document counts.", name: "collections", options: [], positionals: [] },
   { description: "Show a collection's fields, paths, format, URL pattern, and Comark components with their props. --json also prints the JSON Schema.", name: "schema", options: [], positionals: ["collection"] },
+  { description: "List the tenants that have content, and that you may read the drafts of. Pass one to the other commands with --tenant.", name: "tenants", options: [], positionals: [] },
   { description: "List the documents of a collection with their state, title, and field issues. Reads the draft unless --ref published.", name: "list", options: ["ref", "search", "limit", "cursor"], positionals: ["collection"] },
   { description: "Print the stored file of one document, frontmatter included, and its field issues. Omit the id for a singleton.", name: "get", options: ["ref"], positionals: ["collection", "id?"] },
   { description: "Show whether each document is draft, published, changed, or deleted, with field issues and schedules.", name: "status", options: [], positionals: ["collection?", "id?"] },
@@ -27,7 +28,9 @@ export const contentCommands: readonly ContentCliCommand[] = [
   { description: "Edit the draft of one document in $EDITOR, or save it from --file. Fails while someone else holds the edit lease, unless --override-lease.", name: "edit", options: ["file", "if-digest", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Delete one document from the draft. The next publish deletes it from the site. Asks for confirmation unless --yes. Fails while someone else holds the edit lease, unless --override-lease.", name: "delete", options: ["message", "override-lease", "yes"], positionals: ["collection", "id?"] },
   { description: "Move one document and its translations to a new id on the draft, pinned to the draft you read. The site keeps the old URL until the next publish. Fails when the new id exists or a schedule for the old id is pending.", name: "rename", options: ["message", "override-lease"], positionals: ["collection", "id", "to"] },
-  { description: "Save the version of one document from an earlier revision as its draft. Publishes nothing. Fails while someone else holds the edit lease, unless --override-lease.", name: "restore", options: ["revision", "message", "override-lease"], positionals: ["collection", "id?"] },
+  { description: "List the documents deleted from the draft and not restored, sorted by path. A published document stays on the site until its deletion is published.", name: "trash", options: [], positionals: ["collection?"] },
+  { description: "Drop the trash record of one document, or with --older-than of every document deleted longer ago than that, such as 30d. The revisions keep the text. Needs the permission to publish.", name: "purge", options: ["older-than"], positionals: ["collection?", "id?"] },
+  { description: "Save the version of one document from an earlier revision as its draft, or without --revision the last version of a deleted document in the trash. Publishes nothing. Fails while someone else holds the edit lease, unless --override-lease.", name: "restore", options: ["revision", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Inside a tenant, drop the tenant's override or hide of a base document from the draft, so the draft shows the base document. Fails when the base has no such document.", name: "revert", options: ["message", "override-lease"], positionals: ["collection", "id"] },
   { description: "Inside a tenant, merge the base changes since the override started into it, and save the result to the draft. Lists the fields that both changed and saves nothing when they clash. Exits 1 then.", name: "rebase", options: ["message", "override-lease"], positionals: ["collection", "id"] },
   { description: "Publish the listed draft documents in one revision, pinned to the digests shown. Asks for confirmation unless --yes. A draft saved after the list fails the publish.", name: "publish", options: ["collection", "id", "message", "dry-run", "yes"], positionals: [] },
@@ -61,13 +64,14 @@ export const optionUsage: Record<ContentCliOption, string> = {
   "limit": "[--limit <n>]",
   "max-age": "[--max-age <seconds>]",
   "message": "[--message <text>]",
+  "older-than": "--older-than <duration>",
   "override-lease": "[--override-lease]",
   "page-url": "[--page-url <pattern>]",
   "post": "[--post]",
   "pr": "--pr <number>",
   "publish": "[--publish]",
   "ref": "[--ref draft|published]",
-  "revision": "--revision <id>",
+  "revision": "[--revision <id>]",
   "schema": "[--schema <file>]",
   "search": "[--search <text>]",
   "sha": "[--sha <sha>]",
@@ -92,13 +96,14 @@ export const optionHelp: Record<ContentCliOption, string> = {
   "limit": "  --limit <n>          Show at most n entries. Defaults to 20 for revisions and 50 for list. Maximum 100.",
   "max-age": "  --max-age <seconds>  How long signed links work: 3600 (one hour) by default, 86400 at most.",
   "message": "  --message <text>     Revision message.",
+  "older-than": "  --older-than <time>  Purge every record deleted longer ago than this, such as 30d.",
   "override-lease": "  --override-lease     Write even while another session holds the edit lease of the document.",
   "page-url": "  --page-url <pattern> With --dir: the page URL of each document, such as /blog/:id. Defaults to the document path.",
   "post": "  --post               Create or update the comment on GitHub with VITEHUB_GITHUB_TOKEN instead of printing it.",
   "pr": "  --pr <number>        The pull request of the github() Source that previews read.",
   "publish": "  --publish            Publish the imported drafts in one revision after the import.",
   "ref": "  --ref <ref>          `draft` or `published`. Defaults to `draft`, and to `published` for check. For revisions, `draft` lists saves and `published` publishes.",
-  "revision": "  --revision <id>      The revision to restore from, as `vitehub content revisions` lists it.",
+  "revision": "  --revision <id>      The revision to restore from, as `vitehub content revisions` lists it. Without it, restore from the trash.",
   "schema": "  --schema <file>      With --dir: a JSON Schema file that the frontmatter must match.",
   "search": "  --search <text>      Only documents whose search fields contain the text.",
   "sha": "  --sha <sha>          Check this full commit SHA of a github() Source, or of the collections on the GitHub store when the app has no github() Source.",
@@ -110,4 +115,6 @@ export const optionHelp: Record<ContentCliOption, string> = {
 }
 
 export const booleanOptions = Object.entries({ "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "publish": "publish", "xml": "xml", "yes": "yes" } as const)
-export const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "media", "message", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
+export const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "media", "message", "older-than", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
+
+export const takesTenant = (command: ContentCliCommand) => command.name !== "tenants" && command.name !== "infer"
