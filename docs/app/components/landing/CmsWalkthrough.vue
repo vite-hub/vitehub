@@ -210,14 +210,12 @@ const transcript = computed(() => lines.map(line => {
   min-height: 0;
   overflow: clip;
   opacity: 0;
-  translate: 0 0.5rem;
   visibility: hidden;
-  transition: opacity 300ms cubic-bezier(0.32, 0.72, 0, 1), translate 300ms cubic-bezier(0.32, 0.72, 0, 1), visibility 0s 300ms;
+  transition: opacity 300ms cubic-bezier(0.32, 0.72, 0, 1), visibility 0s 300ms;
 }
 
 .layer[data-active="true"] {
   opacity: 1;
-  translate: 0 0;
   visibility: visible;
   transition-delay: 0s;
 }
@@ -234,7 +232,6 @@ const transcript = computed(() => lines.map(line => {
 
 @media (prefers-reduced-motion: reduce) {
   .layer {
-    translate: none;
     transition: none;
   }
 }

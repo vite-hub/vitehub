@@ -6,7 +6,7 @@ import { landingPrimitives } from "../components/landing/content";
 definePageMeta({ header: false });
 
 const title = "ViteHub CMS for Vite and Nuxt";
-const description = "Try ViteHub CMS. Preview a draft and publish it without rebuilds.";
+const description = "Try ViteHub CMS. Edit a page in Markdown, preview the draft and publish it without rebuilds.";
 useSeoMeta({ title, description, ogTitle: title, ogDescription: description, ogImage: "https://vitehub.dev/images/cms/coast.webp" });
 
 const availability = cmsAvailability(import.meta.dev);
