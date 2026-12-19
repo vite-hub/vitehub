@@ -394,7 +394,7 @@ Markdown blocks are components in `components/content/`. The package has `::tuto
 
 A replacement docs layout or sidebar keeps the site header. Render `<DocsSidebars panel head />` to supply the sidebar controls and hide the desktop header. A replacement `DocsSidebars` can opt in with `data-docs-sidebar-head` on its root after it supplies the brand, badge tooltip, search, and `<DocsAsideFooter />`. The header owns one `DocsHeaderActions` instance and moves it into the mounted footer on wide screens.
 
-Components read the site with auto-imported composables: `useDocsConfig()`, `useDocsManifest()`, `useDocsPage()`, `useDocsSection()`, `useDocsIcons()`, and `useDocsAssistant()`.
+Components read the site with auto-imported composables: `useDocsConfig()`, `useDocsManifest()`, `useDocsPage()`, `useDocsSection()`, `useDocsIcons()`, `useDocsAssistant()`, and `useDocsSearchResults()`.
 
 A Vue entry holds the parts that docs pages share with other ViteHub surfaces. Their styles are in `@vite-hub/ui/styles.css`, which the module loads.
 
@@ -502,6 +502,8 @@ Product landing components become plain Markdown, with the hero tagline, hosts, 
 Every page gets its title, description, canonical link, Open Graph and Twitter tags, Schema.org (`WebSite`, `WebPage`, `TechArticle`, and a breadcrumb), and a share image, from its frontmatter and the `site` options. [Nuxt SEO](https://nuxtseo.com) does the work: `nuxt-site-config` takes `site`, `nuxt-schema-org` writes the graph, and `nuxt-og-image` renders each image while the build prerenders, so the server carries no renderer and a Worker stays small. The default image shows the site, the section, the page title, and the description. A page sets `seo.image` to share a file of its own. For another design, add `components/OgImage/Docs.takumi.vue` with the props `title`, `description`, `site`, `section`, `logo`, and `host`, and set `ogImage: { component: "Docs" }`. An app page, such as a playground, calls `useDocsSeo({ title, description })` to get the same tags and image.
 
 Search shows matching pages from the navigation while the full index loads. In development the server checks the Markdown on each request and only parses pages that changed. `⌘K` opens it. Page titles rank first, then headings, then text, and a typo still finds the page. A production page loads the index from `/api/_docs/search.json` when a reader hovers or focuses a search button, or when the dialog first opens. With Save-Data on, and in development, the index loads only when the dialog first opens. `::agent-only` content is not indexed.
+
+An app with its own search, such as a global `⌘K`, queries the same index with `const search = useDocsSearchResults()`. `await search(query, limit = 10)` returns `{ title, path, section, snippet }` for each hit, and an empty list for an empty query or an index that did not load. `path` is a router path, with `#heading` when the hit is a heading, so `navigateTo(path)` opens it.
 
 ## Comments
 
