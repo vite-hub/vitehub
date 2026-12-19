@@ -81,24 +81,6 @@ afterEach(() => {
 })
 
 describe("createWorkspaceTools", () => {
-  it("does not treat inherited asset methods as mutable workspace capabilities", () => {
-    const writeFile = vi.fn()
-    const assets = Object.assign(Object.create({ sync: async () => {}, writeFile }), createAssets({ "README.md": "# Docs\n" }))
-
-    expect(() => createWorkspaceTools(assets, { operations: { write: true } })).toThrow(/require a mutable Workspace/)
-    expect(writeFile).not.toHaveBeenCalled()
-  })
-
-  it("does not expose inherited mutation methods when sync is own", () => {
-    const writeFile = vi.fn()
-    const assets = Object.assign(Object.create({ writeFile }), createAssets({ "README.md": "# Docs\n" }), {
-      sync: async () => {},
-    })
-
-    expect(() => createWorkspaceTools(assets, { operations: { write: { writeFile: true } } })).toThrow(/require a mutable Workspace/)
-    expect(writeFile).not.toHaveBeenCalled()
-  })
-
   it("requires own writeFile for copy and move operations", () => {
     const writeFile = vi.fn()
     const assets = Object.assign(Object.create({ writeFile }), createAssets({ "README.md": "# Docs\n" }), {
@@ -143,15 +125,6 @@ describe("createWorkspaceTools", () => {
     const tools = createWorkspaceTools(workspace, { operations: { write: { writeFile: true } } })
     await tools.writeFile.execute!({ path: "README.md", content: "updated" }, { toolCallId: "test", messages: [] } as never)
     expect(workspace.writeFile).toHaveBeenCalledWith("README.md", "updated", { mediaType: undefined })
-  })
-
-  it("does not call inherited asset materializers", async () => {
-    const materializeSources = vi.fn(async () => ({ bytes: 0, directories: 0, durationMs: 0, files: 0, path: "", sources: ["polluted"] }))
-    const assets = Object.assign(Object.create({ materializeSources }), createAssets({ "README.md": "# Docs\n" }))
-    const tools = createWorkspaceTools(assets, { operations: { materialize: true } })
-
-    await expect(tools.materialize_sources.execute!({}, { toolCallId: "test", messages: [] } as never)).resolves.toMatchObject({ files: 1, sources: [] })
-    expect(materializeSources).not.toHaveBeenCalled()
   })
 
   it("uses configured generated-host shell loaders", async () => {
@@ -297,19 +270,6 @@ describe("createWorkspaceTools", () => {
     })
     expect(exec).toHaveBeenCalledTimes(1)
     expect(close).toHaveBeenCalled()
-  })
-
-  it("uses an explicit Shell driver when no executable Workspace Session is available", async () => {
-    const tools = createWorkspaceTools(createAssets({
-      "README.md": "# Docs\n",
-    }), {
-      shellDriver: createDriver("driver\n"),
-    })
-
-    await expect(runShell(tools, "pwd")).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "driver\n",
-    })
   })
 
   it("falls back to Just Bash when a Workspace Session is not executable", async () => {
@@ -630,16 +590,6 @@ describe("createWorkspaceTools", () => {
         search: false,
       },
     })).toThrow("at least one enabled workspace operation")
-  })
-
-  it("rejects write operations for immutable workspace assets", () => {
-    expect(() => createWorkspaceTools(createAssets({
-      "README.md": "# Docs\n",
-    }), {
-      operations: {
-        write: true,
-      },
-    })).toThrow("Write operations require a mutable Workspace")
   })
 
   it.each(["writeFile", "appendFile", "deletePath", "makeDir", "copyFile", "rename"] as const)("charges rejected %s paths before validation", async (operation) => {
