@@ -3,7 +3,9 @@
  * content, and the tenant's own document wherever it has one at the same path. The base runtime reads its published
  * ref through `ContentBaseReader`; a tenant runtime merges that into each revision it reads. `key` names the merged
  * revision, so caches and Comark Sources reload when either side moves. A save of a base document in a tenant writes
- * the whole document, with the base digest it started from in the file metadata `base`.
+ * the whole document, with the base digest it started from in the file metadata `base`. A tenant hides a base document
+ * with an empty file at its path whose metadata is `{ hidden: true, base }`: the hide is a draft commit that publishes
+ * and rolls back like any edit, and reverting it deletes the file. `openRevision()` keeps hide files out of `files`.
  */
 import type { WorkspaceRevision, WorkspaceRevisionView } from "@vite-hub/workspace/internal/files"
 import type { ContentRevision } from "./collections-runtime.ts"
@@ -14,6 +16,10 @@ export interface OpenedRevision {
   key: string
   view: Pick<WorkspaceRevisionView, "readFile" | "preload" | "lastChanged">
   files: ReadonlyMap<string, string>
+  /** The digest of each hide file. */
+  hidden?: ReadonlyMap<string, string>
+  /** The metadata of each file that has some. */
+  metadata?: ReadonlyMap<string, Record<string, unknown>>
   overlay?: { own: OpenedRevision | undefined, base: ContentBaseRevision }
 }
 
@@ -34,11 +40,23 @@ export interface ContentBaseRevision {
 /** Reads the base content for tenant runtimes. Undefined before the base publishes. */
 export interface ContentBaseReader {
   published(): Promise<ContentBaseRevision | undefined>
+  /** The text that a base document had when its digest was `digest`, from the published history of the base. */
+  text(path: string, digest: string): Promise<string | undefined>
+}
+
+/** The documents and the hide files of a revision, as `publish()` compares them. */
+export function storedFiles(opened: OpenedRevision): ReadonlyMap<string, string> {
+  return opened.hidden ? new Map([...opened.files, ...opened.hidden]) : opened.files
+}
+
+/** The file that hides the base document at its path for one tenant. */
+export function hideFile(base: string): { content: string, metadata: { hidden: true, base: string } } {
+  return { content: "", metadata: { hidden: true, base } }
 }
 
 /** The tenant's revision with each base document at a path that the tenant does not have. */
 export function overlayRevision(own: OpenedRevision | undefined, base: ContentBaseRevision): OpenedRevision {
-  const files = new Map(base.files)
+  const files = new Map([...base.files].filter(([path]) => !own?.hidden?.has(path)))
   for (const [path, digest] of own?.files ?? []) files.set(path, digest)
   const side = (path: string) => own?.files.has(path) ? own.view : base.view
   return {

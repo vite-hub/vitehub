@@ -161,14 +161,16 @@ export default defineEventHandler(async (event) => {
 | `posts.get(id, options?)` | One document, or `null`. Reads `published` unless `ref: 'draft'` or a preview request, or one history revision with `revision`. A Markdown document has the parsed `nodes` for `renderContentHtml()`. |
 | `posts.raw(id, options?)` | The stored file as `{ collection, id, path, text, digest, revision }`, or `null`, not parsed or validated. Takes `ref` or `revision` like `get()`. |
 | `posts.save(id, { data, body }, options?)` | Commits the file to `draft` and returns the document. Invalid fields are stored and returned as `issues`. See [Drafts in progress](/docs/content/configure#drafts-in-progress). |
-| `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. |
+| `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. In a tenant, it hides a [base document](/docs/cms/configure#base-documents-in-every-tenant) for that tenant instead. |
+| `posts.revert(id, options?)` | In a tenant, drops the override or hide of a [base document](/docs/cms/configure#base-documents-in-every-tenant) from `draft` and returns the base document. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
+| `posts.rebase(id, options?)` | In a tenant, merges the base changes since an override started into it on `draft` and returns `{ document }`, or `{ conflicts }` without saving. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
 | `posts.rename(id, to, options?)` | Moves the document and its translations to `to` in one `draft` revision. The old id stays published until the next `publish()`. See [Rename](#rename). |
 | `posts.restore(id, revision, options?)` | Saves the document from an earlier revision as the new draft. |
 | `posts.trash()`, `content.trash()` | Documents removed from `draft` and not back on it, as `{ collection, id, locale?, path, revision, removedAt, published, metadata? }`, sorted by path, also after the deletion is published. `content.trash()` lists every collection. The list has no pages, so call `purgeTrash()` regularly. Throws `CONTENT_TRASH_UNSUPPORTED` on the GitHub store. |
 | `posts.restore(id, options?)` | Saves a document from `trash()` as the new draft, from its last draft revision, and drops its record. Throws `CONTENT_NOT_IN_TRASH` when the id is not listed, such as when it was saved again. |
 | `posts.purge(id)` | Drops the trash records of a document in every locale. Revisions keep the text, so `restore(id, revision)` still works. |
 | `content.purgeTrash({ olderThan })` | Drops the records of documents removed longer ago than `olderThan`, such as `'30d'`, and returns them. Run it from a Schedule. |
-| `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. |
+| `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. In a tenant, each document of a collection with `tenants: 'override'` also has `origin` and `hidden`, and a base document has `base: { digest, changed }`. |
 | `posts.name`, `posts.path`, `posts.fields` | The collection name, its glob, and its field names in definition order. |
 | `posts.kind`, `posts.format` | `documents` for a collection, and `markdown`, `json`, or `yaml` from the [file extension](/docs/content/configure#data-files). |
 | `posts.routable`, `posts.seo` | Whether documents have a [`url`](/docs/content/seo#document-urls), and the name of the `seo()` field, if any. |
