@@ -108,6 +108,22 @@ describe("Console Schedule runs", () => {
     expect(await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")).toContain(`installConsoleSchedules(${JSON.stringify(root)}, { ["daily-report"]: () => import(${JSON.stringify(handler)}) })`)
   })
 
+  it("discovers Static Schedule Definitions without manual: false for the Console", async () => {
+    const root = await temporaryRoot("vitehub-console-schedule-catalog-")
+    await mkdir(join(root, "server/schedules"), { recursive: true })
+    await writeFile(join(root, "server/schedules/sync.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '*/5 * * * *', manual: true, run() {} })\n")
+    await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 8 * * *', run() {} })\n")
+    await writeFile(join(root, "server/schedules/nightly.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 3 * * *', manual: false, run() {} })\n")
+    await writeFile(join(root, "server/schedules/reminder.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ run() {} })\n")
+
+    const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, projectRoot: root, sections: ["schedules"] })
+
+    expect(catalog.manualSchedules).toEqual([
+      { handler: join(root, "server/schedules/daily.ts"), name: "daily" },
+      { handler: join(root, "server/schedules/sync.ts"), name: "sync" },
+    ])
+  })
+
   it("runs runtime-resolved Static Schedules from the generated Console registry", async () => {
     const root = await temporaryRoot("vitehub-console-schedule-runtime-")
     const directory = join(root, "server/schedules")

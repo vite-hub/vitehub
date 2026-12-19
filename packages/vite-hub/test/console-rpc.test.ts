@@ -96,8 +96,10 @@ describe("Console RPC", () => {
 
   it.each([
     {},
+    { [consoleRpcHeader]: "0" },
     { origin: "https://untrusted.example", [consoleRpcHeader]: "1" },
     { origin: "null", "sec-fetch-site": "same-origin" },
+    { origin: "http://vitehub.local:8080" },
     { "sec-fetch-site": "cross-site", [consoleRpcHeader]: "1" },
     { "sec-fetch-site": "same-site", [consoleRpcHeader]: "1" },
     { "sec-fetch-site": "none" },

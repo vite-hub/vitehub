@@ -63,6 +63,7 @@ describe("defineSkill", () => {
 
   it.each([
     `description: ${"x".repeat(1025)}`,
+    "description: [x]",
     "compatibility: 1",
     "compatibility: ''",
     `compatibility: ${"x".repeat(501)}`,
@@ -71,6 +72,7 @@ describe("defineSkill", () => {
     "metadata: text",
     "metadata: { version: 1 }",
     "allowed-tools: [Read]",
+    "license: [MIT]",
   ])("rejects invalid frontmatter field %s", (field) => {
     const description = field.startsWith("description:") ? "" : "description: Release.\n"
     expect(() => defineSkill({ "SKILL.md": `---\nname: release\n${description}${field}\n---\n` })).toThrow(expect.objectContaining({ code: "SKILL_INVALID_FRONTMATTER" }))
@@ -97,6 +99,7 @@ describe("defineSkill", () => {
     [{ "SKILL.md": releaseMd, "../secret.md": "x" }, "SKILL_INVALID_PATH"],
     [{ "SKILL.md": releaseMd, "/etc/passwd": "x" }, "SKILL_INVALID_PATH"],
     [{ "SKILL.md": releaseMd, "references\\a.md": "x" }, "SKILL_INVALID_PATH"],
+    [{ "SKILL.md": releaseMd, "references//a.md": "x" }, "SKILL_INVALID_PATH"],
     [{ "SKILL.md": releaseMd, [`${"a".repeat(101)}.md`]: "x" }, "SKILL_INVALID_PATH"],
     [{ "SKILL.md": releaseMd, [`${"a".repeat(156)}/b.md`]: "x" }, "SKILL_INVALID_PATH"],
     [{ "SKILL.md": releaseMd, [`a/${"é".repeat(50)}.md`]: "x" }, "SKILL_INVALID_PATH"],

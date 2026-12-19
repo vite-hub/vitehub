@@ -332,6 +332,7 @@ describe("vitehub/destructure-result-tuples", () => {
     'async function hoisted() { const value = await kv.get("x"); if (true) { var kv = local } }',
     'async function declared() { const value = await kv.get("x"); function kv() {} }',
     'async function classBinding() { class kv {}; const value = await kv.get("x") }',
+    'async function later() { const value = await kv.get("x"); const kv = local }',
     'async function loop() { for (const kv of locals) { const value = await kv.get("x") } }',
   ])("limits Nuxt auto-import shadowing to the binding's scope: %s", async (source) => {
     expect(await nuxtAutoImportCodes(destructureResultTuples, {

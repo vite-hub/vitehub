@@ -172,6 +172,7 @@ describe("signed Console requests", () => {
   it.each([
     ["a bearer token and a cookie", "CONSOLE_SIGNATURE_MISSING", async () => new Request(`${app}/_vitehub/rpc/sections.list`, { body: JSON.stringify({}), headers: { authorization: "Bearer test-console-token-0123456789abcdef", "content-type": "application/json", cookie: "better-auth.session_token=abc", [consoleRpcHeader]: "1" }, method: "POST" })],
     ["a signature from 6 minutes ago", "CONSOLE_SIGNATURE_STALE", () => signedRpcRequest({ key: ci.key, now: now - 6 * 60_000 })],
+    ["a signature 6 minutes in the future", "CONSOLE_SIGNATURE_STALE", () => signedRpcRequest({ key: ci.key, now: now + 6 * 60_000 })],
     ["a signature for another origin", "CONSOLE_SIGNATURE_ORIGIN", async () => {
       const signed = await signedRpcRequest({ key: ci.key, url: "https://other.example.com/_vitehub/rpc" })
       return new Request(`${app}/_vitehub/rpc/sections.list`, { body: await signed.text(), headers: signed.headers, method: "POST" })
@@ -182,6 +183,16 @@ describe("signed Console requests", () => {
     }],
     ["a key name that the app does not know", "CONSOLE_KEY_UNKNOWN", () => signedRpcRequest({ key: { ...ci.key, name: "OTHER" } })],
     ["a signature from another key", "CONSOLE_SIGNATURE_INVALID", () => signedRpcRequest({ key: { ...link.key, name: "CI" } })],
+    ["a changed person", "CONSOLE_SIGNATURE_INVALID", async () => {
+      const signed = await signedRpcRequest({ caller: person, key: link.key })
+      const headers = new Headers(signed.headers)
+      headers.set(consoleCallerHeader, Buffer.from(JSON.stringify({ ...person, user: { id: "admin" } })).toString("base64url"))
+      return new Request(signed.url, { body: await signed.text(), headers, method: "POST" })
+    }],
+    ["a signature for another path", "CONSOLE_SIGNATURE_INVALID", async () => {
+      const signed = await signedRpcRequest({ key: ci.key, url: `${app}/portal/_vitehub/rpc` })
+      return new Request(`${app}/_vitehub/rpc/sections.list`, { body: await signed.text(), headers: signed.headers, method: "POST" })
+    }],
     ["a malformed signature header", "CONSOLE_SIGNATURE_INVALID", async () => {
       const signed = await signedRpcRequest({ key: ci.key })
       const headers = new Headers(signed.headers)
@@ -203,6 +214,8 @@ describe("signed Console requests", () => {
   it.each([
     ["a key is blank", { VITEHUB_CONSOLE_KEY_CI: "   " }, "CONSOLE_KEY_NOT_CONFIGURED", "none is set"],
     ["a key is hex", { VITEHUB_CONSOLE_KEY_CI: "ab".repeat(32) }, "CONSOLE_KEY_MALFORMED", "`VITEHUB_CONSOLE_KEY_CI` is not an Ed25519 public key"],
+    ["a key has padding", { VITEHUB_CONSOLE_KEY_CI: `${ci.publicKey}=` }, "CONSOLE_KEY_MALFORMED", "`VITEHUB_CONSOLE_KEY_CI`"],
+    ["a key is 31 bytes", { VITEHUB_CONSOLE_KEY_CI: Buffer.alloc(31, 1).toString("base64url") }, "CONSOLE_KEY_MALFORMED", "`VITEHUB_CONSOLE_KEY_CI`"],
     ["a name has lowercase letters", { ...ci.env, VITEHUB_CONSOLE_KEY_lower: ci.publicKey }, "CONSOLE_KEY_MALFORMED", "`VITEHUB_CONSOLE_KEY_lower`"],
   ] satisfies Array<[string, Record<string, string>, string, string]>)("refuses every request with a 500 diagnostic when %s", async (_name, env, code, message) => {
     stubKeys(env)

@@ -1047,6 +1047,8 @@ describe("remote project links", () => {
     ["", false],
     ["https://app.example.com", false],
     ["https://other.example.com", true],
+    ["http://app.example.com", true],
+    ["https://app.example.com:8443", true],
   ])("classifies project origin %j against the page origin", (origin, remote) => {
     vi.stubGlobal("location", new URL("https://app.example.com/console/"))
     setConsoleProject({ origin, base: "/portal" })
