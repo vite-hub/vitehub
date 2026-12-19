@@ -185,5 +185,5 @@ See the docs for Sandbox Task setup, drivers, transfer limits, timeouts, and sec
 - [Sandbox Tasks](https://vitehub.dev/docs/sandbox/tasks) (`useSandboxTask()`, `defineSandboxTask()`, `check()`, `onOutput`, reuse, and warm snapshots)
 - [Sandbox configuration](https://vitehub.dev/docs/sandbox/configure#sandbox-task-packages) (package projects, free-form Definitions, and [transfer limits](https://vitehub.dev/docs/sandbox/configure#transfer-limits))
 - [Sandbox hosts](https://vitehub.dev/docs/sandbox/hosts#drivers) (Docker in dev and on Node, Vercel, Cloudflare, size, and network policy)
-- [Sandbox limits and errors](https://vitehub.dev/docs/sandbox/limits-and-errors#sandbox-task-errors-and-limits) (timeouts, cleanup failures, error responses, Cloudflare retries, and production checks)
+- [Sandbox limits and errors](https://vitehub.dev/docs/sandbox/limits-and-errors) (timeouts, cleanup failures, error responses, Cloudflare retries, and production checks)
 - [Sandbox execution and security model](https://vitehub.dev/docs/agents/sandboxes), [Runtime and host support](https://vitehub.dev/docs/hosts/support-matrix), and [ViteHub security policy](https://github.com/vite-hub/vitehub/blob/main/SECURITY.md)
