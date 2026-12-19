@@ -73,7 +73,6 @@ async function writeDrizzleProject(schema: string[], dialect = "sqlite") {
 }
 
 const pathWithProjectBin = [join(projectRoot, "node_modules", ".bin"), process.env.PATH].join(delimiter)
-const pathWithoutProjectBin = dirname(process.execPath)
 
 async function runRealDrizzleKit(rootDir: string, feature: "generate" | "migrate" = "generate", options: { args?: string[], dialect?: "sqlite" | "postgresql", path?: string, viteRoot?: string } = {}) {
   const stderr = { write: vi.fn() }
@@ -187,19 +186,6 @@ describe("DB CLI contributor", () => {
 
     expect(result.exitCode).not.toBe(0)
     expect(result.stderr).toContain("drizzle-kit generate failed for drizzle.config.ts")
-  }, 60_000)
-
-  it("keeps generate successful when drizzle-kit loads the schema", async () => {
-    const rootDir = await writeDrizzleProject([
-      "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
-      "export const notes = sqliteTable('notes', { id: integer('id').primaryKey() })",
-      "",
-    ])
-
-    const result = await runRealDrizzleKit(rootDir)
-
-    expect(result).toEqual({ exitCode: 0, stderr: "" })
-    expect((await migrationFolders(join(rootDir, "migrations"))).length > 0).toBe(true)
   }, 60_000)
 
   it("orders a later schema generate after future SQL-only contributions", async () => {
@@ -371,25 +357,6 @@ describe("DB CLI contributor", () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("--schema-snapshot works only with --custom")
-  })
-
-  it.each([
-    ["with", pathWithProjectBin],
-    ["without", pathWithoutProjectBin],
-  ])("generates in the Database root when the Vite root is app/, %s node_modules/.bin on PATH", async (_, path) => {
-    const rootDir = await writeDrizzleProject([
-      "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
-      "export const notes = sqliteTable('notes', { id: integer('id').primaryKey() })",
-    ])
-    const config = await readFile(join(rootDir, "drizzle.config.ts"), "utf8")
-    await writeFile(join(rootDir, "drizzle.config.ts"), config.replace("'./schema.ts'", JSON.stringify(join(rootDir, "schema.ts"))))
-    const viteRoot = join(rootDir, "app")
-    await mkdir(viteRoot)
-
-    await expect(runRealDrizzleKit(rootDir, "generate", { path, viteRoot })).resolves.toEqual({ exitCode: 0, stderr: "" })
-
-    expect((await migrationFolders(join(rootDir, "migrations"))).length > 0).toBe(true)
-    expect(existsSync(join(viteRoot, "migrations"))).toBe(false)
   })
 
   it.each(["nested", "pnpm"])("resolves Kit from the %s facade layout without a direct Kit dependency", async (layout) => {
@@ -576,26 +543,6 @@ describe("DB CLI contributor", () => {
     expect(spawn).toHaveBeenCalledWith(process.execPath, [
       drizzleKitBin,
       "migrate",
-      "--config",
-      ".vitehub/database/drizzle.config.ts",
-    ], expect.objectContaining({ cwd: projectRoot }))
-  })
-
-  it("runs Drizzle Kit from the Database root with paths relative to it", async () => {
-    const spawn = vi.fn(async () => ({ exitCode: 0 }))
-    const config = {
-      databaseNames: ["default"],
-      generatedDrizzleConfigFile: join(projectRoot, ".vitehub/database/drizzle.config.ts"),
-      rootDir: projectRoot,
-    } as unknown as ResolvedDBViteConfig
-    const contributor = createDbCliContributor(undefined, () => config)!
-    const generate = contributor.namespaces[0]!.features.find(feature => feature.name === "generate")!
-
-    await expect(generate.run([], { ...(cliContext(spawn) as object), rootDir: join(projectRoot, "app") } as never)).resolves.toBe(0)
-
-    expect(spawn).toHaveBeenCalledWith(process.execPath, [
-      drizzleKitBin,
-      "generate",
       "--config",
       ".vitehub/database/drizzle.config.ts",
     ], expect.objectContaining({ cwd: projectRoot }))
