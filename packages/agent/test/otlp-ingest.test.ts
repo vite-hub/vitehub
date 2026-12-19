@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import { ingestOtlpTraces } from "../src/index.ts"
 import { createMemoryAgentInvocationStore } from "../src/server.ts"
 
-const capturePath = "/home/maxi/vitehub-tracing-gap/claude-code-otlp/otlp.jsonl"
+const capture = readFileSync(new URL("./fixtures/otlp/claude-code.jsonl", import.meta.url), "utf8").split("\n").filter(Boolean)
 const traceId = "0af7651916cd43dd8448eb211c80319c"
 
 type Attribute = Record<string, boolean | number | string>
@@ -38,13 +38,6 @@ function payload(spans: ReturnType<typeof span>[], resource: Attribute = { "serv
   }
 }
 
-function capturedBodies(): string[] {
-  return readFileSync(capturePath, "utf8").split("\n").filter(Boolean)
-    .map(line => JSON.parse(line) as { body: string, url: string })
-    .filter(entry => entry.url === "/v1/traces")
-    .map(entry => entry.body)
-}
-
 const readRun = async (store: ReturnType<typeof createMemoryAgentInvocationStore>, id: string) => {
   const record = await store.get(id)
   if (!record) throw new Error(`missing run ${id}`)
@@ -54,7 +47,7 @@ const readRun = async (store: ReturnType<typeof createMemoryAgentInvocationStore
 describe("ingestOtlpTraces", () => {
   it("replays a Claude Code capture into one run per trace without duplicates or identity", async () => {
     const store = createMemoryAgentInvocationStore()
-    const bodies = capturedBodies()
+    const bodies = capture
     const results = []
     for (const body of bodies) results.push(await ingestOtlpTraces(store, body))
     expect(results.every(result => result.ok)).toBe(true)
