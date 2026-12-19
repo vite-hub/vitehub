@@ -181,6 +181,14 @@ describe("signed Blob requests", () => {
     expect(url.searchParams.get("X-Amz-Signature")).toBeTruthy()
   })
 
+  it("signs on the default R2 host without a jurisdiction", async () => {
+    const [error] = await createR2Storage().sign("source.mp3", { expiresIn: 60, method: "GET" })
+
+    expect(error).toBeUndefined()
+    const client = awsMock.getSignedUrl.mock.calls.at(-1)?.[0] as { config: Record<string, unknown> }
+    expect(client.config.endpoint).toBe("https://account.r2.cloudflarestorage.com")
+  })
+
   it("signs on the jurisdiction R2 host", async () => {
     const storage = createBlobStorage(createCloudflareDriver({
       accountId: "account",
