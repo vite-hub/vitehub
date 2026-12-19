@@ -48,63 +48,13 @@ Startup and limit values are vendor claims, not our measurements. Sources: [Verc
 | [Agent Sandboxes](/docs/agents/sandboxes) for Codex and Claude Code | `container`, `trusted-host`, Crabbox, or a custom runtime that forwards process input. |
 | `useSandbox()` from `vite-hub/sandbox` | All five, or a custom runtime. |
 
-An Agent Sandbox starts the Codex or Claude Code process and sends it input while it runs. `container`, `trusted-host`, and Crabbox forward process input, so a provider Driver can use them through the Agent `sandbox` option. Vercel Sandbox and Cloudflare Sandbox do not forward process input.
-
-## What useSandbox() can do on each runtime
-
-`useSandbox().capabilities` tells what the driver can do. [Sandbox hosts](/docs/sandbox/hosts#capabilities) has the table for all five runtimes, and a test checks it against the drivers.
+An Agent Sandbox starts the Codex or Claude Code process and sends it input while it runs. `container`, `trusted-host`, and Crabbox forward process input, so a provider Driver can use them through the Agent `sandbox` option. Vercel Sandbox and Cloudflare Sandbox do not forward process input. See [Sandbox hosts](/docs/sandbox/hosts#capabilities) for what `useSandbox().capabilities` supports on each driver.
 
 ## Vercel Sandbox for AI agents
 
 [Vercel Sandbox](https://vercel.com/docs/sandbox) runs each sandbox in a Firecracker microVM, through the `@vercel/sandbox` SDK. On Vercel, it uses the project environment. Elsewhere, such as Netlify or the Vite dev server, set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID`. A session ends after 5 minutes unless you set `timeout`; a Sandbox Task uses its Definition timeout.
 
-Select it for Sandbox Tasks with the `vercel` host:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'vercel', sandbox: { tasks: true } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ host: 'vercel', sandbox: { tasks: true } }),
-  ],
-})
-```
-:::
-::
-
-When your server code owns the commands, install `@vercel/sandbox` and open a Sandbox directly. `networkPolicy: 'deny-all'` blocks network access:
-
-```ts [server/utils/node-version.ts]
-import { useSandbox } from 'vite-hub/sandbox'
-
-export async function nodeVersion() {
-  const sandbox = useSandbox('node-version', {
-    driver: 'vercel',
-    networkPolicy: 'deny-all',
-  })
-  try {
-    const [error, result] = await sandbox.exec('node', ['-v'])
-    if (error) throw error
-    if (result.exitCode !== 0) throw new Error(result.stderr)
-    return result.stdout
-  }
-  finally {
-    await sandbox.close()
-  }
-}
-```
+Select it for Sandbox Tasks with `host: 'vercel'` and `sandbox: { tasks: true }` ([Drivers](/docs/sandbox/hosts#drivers)). When your server code owns the commands, install `@vercel/sandbox` and open a Sandbox with `useSandbox(id, { driver: 'vercel', networkPolicy: 'deny-all' })` ([Get started](/docs/sandbox/get-started), [Network policy](/docs/sandbox/configure#network-policy)).
 
 Vercel offers persistent sandboxes, snapshots, custom images, and drives. ViteHub creates each Vercel Sandbox with `persistent: false` and has no options for these. It also starts with the `node24` runtime by default, while Vercel now recommends images over runtimes. For these features, use `@vercel/sandbox` directly.
 
@@ -112,46 +62,9 @@ Vercel offers persistent sandboxes, snapshots, custom images, and drives. ViteHu
 
 [Cloudflare Sandbox](https://developers.cloudflare.com/sandbox/) runs a container on Cloudflare Containers, which your Worker reaches through a Durable Object. ViteHub generates that Durable Object. It starts the Container through the Workers Container API and uses the `Files` class of `@cloudflare/sandbox` 1.x for files. It needs Workers Paid.
 
-Select it for Sandbox Tasks with the `cloudflare` host:
+Select it for Sandbox Tasks with `host: 'cloudflare'` and `sandbox: { tasks: true }` ([Drivers](/docs/sandbox/hosts#drivers)). The host writes the Container, Durable Object binding, migration, Worker exports, and default Dockerfile; see [Cloudflare options](/docs/sandbox/hosts#cloudflare-options) and [Size](/docs/sandbox/hosts#size) for `cpu`, `memory`, `maxInstances`, `sleepAfter`, `keepAlive`, and `sandboxId`. A custom image must include bash and GNU coreutils (`timeout` on `PATH`), copy `/usr/local/bin/sandbox-shim` from `docker.io/cloudflare/sandbox`, and keep running, such as with `CMD ["sleep", "infinity"]`.
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'cloudflare', sandbox: { tasks: true } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ host: 'cloudflare', sandbox: { tasks: true } }),
-  ],
-})
-```
-:::
-::
-
-The host writes the Container, the Durable Object binding, the migration, and the Worker exports. If the container has no image, it generates a Dockerfile:
-
-- It builds on `node:24-bookworm-slim` with git, curl, jq, and zip.
-- It copies the `sandbox-shim` helper from the `docker.io/cloudflare/sandbox` image whose tag matches your `@cloudflare/sandbox` version.
-
-A custom image must include bash and GNU coreutils (`timeout` on `PATH`), copy `/usr/local/bin/sandbox-shim` from that image, and keep running, such as with `CMD ["sleep", "infinity"]`. The generated container uses the `standard-1` instance type (1/2 vCPU, 4096 MiB) and allows 12 instances. Set `cpu`, `memory`, and `maxInstances` to change them, as [Size](/docs/sandbox/hosts#size) shows. Your own container entry with the same class name keeps its instance type.
-
-Each Sandbox Task run gets a new Sandbox, closed at the end, unless you set `sandboxId` to share one. Cloudflare stops an idle container after 10 minutes by default, which stops billing. The next request gets a fresh container with no earlier state. Change this with `sleepAfter` or `keepAlive` in the [Cloudflare options](/docs/sandbox/hosts#cloudflare-options).
-
-Limits:
-
-- The Vite dev server cannot host the Container. With Nitro's `node-worker` dev runner, `vite dev` runs Sandbox Tasks in local Docker containers with the `container` runtime ([Development](/docs/sandbox/hosts#development)). To test the Cloudflare Container, build, then run `npx wrangler dev --config .output/server/wrangler.json`, which needs Docker.
-- `networkPolicy` limits outbound traffic, as [Network policy](/docs/sandbox/hosts#network-policy) shows.
-- The generated Durable Object has no preview URLs, so `session.ports` is unavailable. Spawned process output lives in the Durable Object's memory and ends with the Container.
+See [Development](/docs/sandbox/hosts#development) for running the Container with Wrangler, [Network policy](/docs/sandbox/hosts#network-policy) for outbound limits, and [Capabilities](/docs/sandbox/hosts#capabilities) for `session.ports`. Spawned process output lives in the Durable Object's memory and ends with the Container.
 
 ## Caged containers with the container runtime
 
@@ -159,26 +72,7 @@ The `container` runtime runs each session in a new Docker container on the Docke
 
 When you set `networkPolicy` to a value other than `"deny-all"`, or set `credentials`, ViteHub also starts a broker container. With `"allow-all"` and no credentials, the container gets direct network access and no broker. It is a [mitmproxy](https://mitmproxy.org) process and the only network exit of the Sandbox. The broker allows only the hosts that you list. It also holds the real values of `credentials`. The Sandbox sees a random placeholder in each credential variable. The broker replaces the placeholder with the real value only in HTTPS request headers to the hosts of that credential. Any other use of a placeholder gets a `403`.
 
-```ts [server/agents/review/agent.ts]
-import { claudeCodeDriver, defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  sandbox: {
-    runtime: {
-      kind: 'container',
-      image: 'ghcr.io/acme/agent-image:2026-11',
-      networkPolicy: { allow: ['registry.npmjs.org', 'api.anthropic.com'] },
-      credentials: {
-        GH_TOKEN: {
-          hosts: ['api.github.com', 'github.com', 'codeload.github.com'],
-          value: () => process.env.GITHUB_BOT_TOKEN!,
-        },
-      },
-    },
-  },
-  driver: claudeCodeDriver(),
-})
-```
+See [Cage the provider in a container](/docs/agents/sandboxes#cage-the-provider-in-a-container) for an Agent example.
 
 The runtime reports `isolation: 'container'`. It reports `network: 'none'` without a network, `'restricted'` with an allowlist, and `'unrestricted'` for `'allow-all'` or an allowlist with `'*'`. It reports `credentials: 'provisioned'` when it brokers credentials. The Sandbox trusts the broker certificate through `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE`, and `REQUESTS_CA_BUNDLE`, and finds the broker through `HTTPS_PROXY` and `NODE_USE_ENV_PROXY`. Nothing is installed into the image.
 
@@ -198,49 +92,14 @@ Plan for these limits:
 
 [Crabbox](https://crabbox.sh/) is an MIT-licensed tool that runs commands on remote machines. ViteHub uses its Static SSH provider to run the same Sandbox declaration on a Linux host. Crabbox needs `cwd` or `checkout`, and keeps the private Home on the target host.
 
-Use these two runtimes for Codex and Claude Code Agents that may control the host:
-
-```ts [server/agents/review/agent.ts]
-import { codexDriver, defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  sandbox: {
-    runtime: 'trusted-host',
-    requires: ['git'],
-    toolchain: 'project',
-  },
-  driver: codexDriver(),
-})
-```
+Use these two runtimes for Codex and Claude Code Agents that may control the host; see [Start on a trusted host](/docs/agents/sandboxes#start-on-a-trusted-host) for an Agent example and [Sandboxes](/docs/agents/sandboxes) for credentials, checkouts, and boot checks.
 
 ::warning
 Neither runtime protects the host from the Agent. Run the Agent only on a host that it may fully control.
 ::
 
-[Sandboxes](/docs/agents/sandboxes) explains credentials, checkouts, and boot checks.
-
-## Choose a sandbox for AI agents
-
-- Untrusted code: Vercel Sandbox or Cloudflare Sandbox. Never `trusted-host`.
-- An app on Cloudflare Workers: Cloudflare Sandbox. The host generates the bindings, and an idle container stops billing.
-- Long jobs or more CPU: Vercel Sandbox. A Pro session runs up to 24 hours with up to 8 vCPUs. The largest Cloudflare instance has 4.
-- Limited network access: Vercel Sandbox or the `container` runtime. ViteHub passes `networkPolicy` and reports the result.
-- Codex or Claude Code with restricted credentials and network access on native Linux: the `container` runtime.
-- Codex or Claude Code with the host user's full authority: `trusted-host` or Crabbox.
-
 ## Other AI sandbox platforms
 
 ViteHub has no built-in runtime for E2B, Daytona, Modal, or other platforms. A custom runtime is an object with `name`, `prepare(input)`, and `open(input, options)`, so it can wrap another provider's SDK. See [Bring a custom runtime](https://github.com/vite-hub/vitehub/tree/main/packages/sandbox#bring-a-custom-runtime) in the package README.
 
-## Inspect what a sandbox can reach
-
-Each runtime declares what its commands can reach (`'unknown'` when it cannot prove it). Read it before a Sandbox Task runs:
-
-```ts [server/sandbox-authority.ts]
-import { useSandboxTask } from 'vite-hub/sandbox/task'
-
-const [error, checked] = await useSandboxTask('release-notes').check()
-console.log(error ?? checked.executionAuthority)
-```
-
-Read [Sandbox limits and errors](/docs/sandbox/limits-and-errors) before you accept untrusted input, and [Sandbox hosts](/docs/sandbox/hosts) for all provider options.
+Read [Production checks](/docs/sandbox/limits-and-errors#production-checks) to inspect `executionAuthority` before a run, [Sandbox limits and errors](/docs/sandbox/limits-and-errors) before you accept untrusted input, and [Sandbox hosts](/docs/sandbox/hosts) for all provider options.
