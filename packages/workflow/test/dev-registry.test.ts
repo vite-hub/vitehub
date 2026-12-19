@@ -59,6 +59,12 @@ async function waitFor(check: () => Promise<boolean>): Promise<void> {
 }
 
 describe("Workflow dev registry", () => {
+  it("turns on the run history only in `vite dev`", () => {
+    const code = createWorkflowDevPluginModule({ driver: "vercel" }, true)
+    expect(code).toContain(`import { enableWorkflowDevRuns } from ${JSON.stringify(workflowRuntimeModule("dev-runs"))}`)
+    expect(code).toContain("  enableWorkflowDevRuns()\n")
+  })
+
   it.each<ResolvedWorkflowOptions>([
     { driver: "vercel" },
     { driver: "cloudflare" },
