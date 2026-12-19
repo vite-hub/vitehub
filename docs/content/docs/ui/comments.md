@@ -328,9 +328,10 @@ A composer takes files from paste, drop, and the file button. It sends them as `
 - `attachments: false` turns the file button off. An edit never has files.
 - `accept` limits the file types, such as `image/*`.
 - A new comment needs text unless you set `allowEmpty`. A reply can send files without text.
-- `preview-image` receives the thumbnail element and file name to open a picture in your own viewer.
+- `preview-image` receives the thumbnail element and file name to open a picture in your own viewer. It turns the editor below off.
+- With `edit-images`, a click on a picture opens an overlay of about 90% of the screen: the picture with a floating pill to draw on it (marker, pen, arrow, text, colours, undo), and the same comment text with a Send button. On a phone the text sits under the picture. Escape, the close button, or a click outside keeps the text and the drawing, which is saved onto the picture as a new file in `files`. Cancel drops the drawing of that visit. Remove picture is inside the overlay. Without `edit-images`, a picture opens full size and keeps its round Remove button.
 - `v-model:files` lets the parent clear the files after a send.
-- In the box, the pictures sit in one stack beside the text, with their count. Hover, focus, or a tap fans them out above the box, where each one opens full size and has a round Remove button. A new picture comes out of the text for a paste, the box for a drop, and the attach button for a pick. Other files show their name.
+- In the box, the pictures sit in one stack beside the text, with their count. Hover, focus, or a tap fans them out above the box, where each one opens full size and has a round Remove button, or opens the picture editor with `edit-images`. A new picture comes out of the text for a paste, the box for a drop, and the attach button for a pick. Other files show their name.
 
 `CommentThread` passes the files to `onReply` as the third argument. `CommentLayer` and `CommentPanel` accept an `upload` function that stores the files and returns their keys, such as Blob keys. They send the keys as the message `attachments`, even when the client has an outbox, so a comment with files waits for `upload` before its draft closes.
 
@@ -754,6 +755,7 @@ It forwards the slots of `CommentComposer`. By default the parent handles outsid
 | `context` | `PlaceholderContext` | | Select the prompt with `pin`, `quote` or `area`. Without a context, use the pin prompt. A file count or `suggesting: true` makes the note optional. |
 | `modelValue` | `string` | | The text. Use `v-model`. |
 | `files` | `File[]` | | The attached files. Use `v-model:files`. |
+| `editImages` | `boolean` | `false` | Open a picture in the drawing overlay, with Remove inside it. |
 | `mentions` | `string[]` | | The selected user IDs. Use `v-model:mentions`. |
 | `user` | `CommentUser` | | Who writes. They are not in the mention menu. |
 | `people` | `CommentUser[]` | | People the draft may mention. |
@@ -803,6 +805,7 @@ Renders a `div` with `data-slot="comment-composer"`, `data-layout`, `data-size`,
 | `submitLabel` | `string` | | Accessible name of the send button. |
 | `submitTitle` | `string` | | Tooltip for the send button. |
 | `previewImage` | `(image: HTMLImageElement, name: string) => void` | | Opens the picture in the parent's viewer. |
+| `editImages` | `boolean` | `false` | Open a picture in the drawing overlay, with Remove inside it. Ignored when `previewImage` is set. |
 | `bubbleEscape` | `boolean` | `false` | Leave Escape to the parent when the mention menu is closed. |
 | `busy` | `boolean` | `false` | A send is running. The box keeps its text and cannot send again. |
 | `error` | `string` | | Why the last send failed. |

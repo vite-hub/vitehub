@@ -26,4 +26,5 @@ export const overlayAliases = [
   { find: /^@vite-hub\/ui\/motion$/, replacement: resolve(ui, "src/motion.ts") },
   { find: /^@vite-hub\/ui\/motion\/core$/, replacement: motionCore },
   { find: /^@vite-hub\/comments\/client$/, replacement: resolve(root, "src/client.ts") },
+  { find: /^@vite-hub\/comments\/anchor$/, replacement: resolve(root, "src/anchor.ts") },
 ]
