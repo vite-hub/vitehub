@@ -1,9 +1,10 @@
 import { RealtimeDocumentConflict } from "@vite-hub/realtime"
 import { isWorkspaceConflict } from "@vite-hub/workspace/internal/files"
+import { HTTPError } from "h3"
 
 import { contentEditorRealtime, loadComarkEditor } from "./editor-codec.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
-import { contentLiveSession } from "./live.ts"
+import { contentLiveSession, contentRoomTenant, contentTenantRoom } from "./live.ts"
 
 import type {
   RealtimeAuthorizeContext,
@@ -14,12 +15,14 @@ import type {
   RealtimeEditor,
   RealtimeFieldValue,
   RealtimeIssue,
+  RealtimeRequestContext,
   RealtimeUser,
 } from "@vite-hub/realtime"
 import type { AnyContentCollection } from "./collections-types.ts"
 import type { ContentFieldIssue } from "./documents.ts"
 import type { ContentCanContext, ContentUser } from "./index.ts"
 import type { ContentSessions } from "./sessions.ts"
+import type { ContentTenants } from "./tenants.ts"
 
 export { contentLive, contentLiveRoom, contentLiveSession, installContentLive } from "./live.ts"
 export type { ContentLiveInstall } from "./live.ts"
@@ -129,12 +132,19 @@ export function contentDocument(collection: AnyContentCollection, options: Conte
   }
 }
 
-/** The parts of a Content runtime that live editing uses. `defineContent()` returns one. */
-export interface ContentLiveRuntime {
+/** The documents of the base content or of one tenant that live rooms edit. */
+export interface ContentLiveDocuments {
   collection(name: string): AnyContentCollection
   can(context: ContentCanContext): Promise<boolean>
-  readonly live: "auto" | false
   readonly sessions: ContentSessions
+}
+
+/** The parts of a Content runtime that live editing uses. `defineContent()` returns one. */
+export interface ContentLiveRuntime {
+  readonly base: ContentLiveDocuments
+  tenant(id: string): ContentLiveDocuments
+  readonly tenants: Pick<ContentTenants, "run" | "current">
+  readonly live: "auto" | false
 }
 
 export interface ContentRealtimeOptions {
@@ -147,7 +157,7 @@ export interface ContentRealtimeOptions {
 }
 
 /** The collection and id of a room `<collection>/<id>`, or undefined when it is not a Markdown document. */
-export function contentLiveTarget(content: Pick<ContentLiveRuntime, "collection">, room: string): { collection: AnyContentCollection, id: string } | undefined {
+export function contentLiveTarget(content: Pick<ContentLiveDocuments, "collection">, room: string): { collection: AnyContentCollection, id: string } | undefined {
   const slash = room.indexOf("/")
   const name = slash === -1 ? room : room.slice(0, slash)
   const rest = slash === -1 ? undefined : room.slice(slash + 1)
@@ -163,30 +173,43 @@ export function contentLiveTarget(content: Pick<ContentLiveRuntime, "collection"
   return rest ? { collection, id: rest } : undefined
 }
 
+function tenantMismatch(room: string | null, request: string | null): HTTPError {
+  const error = contentErrorDiagnostics.CONTENT_TENANT_MISMATCH({ grant: room, request })
+  return new HTTPError({ status: 403, message: error.message, data: { code: error.code, fix: error.fix }, cause: error })
+}
+
 /**
  * One Realtime Definition for every Markdown document of a Content runtime. Rooms are `<collection>/<id>`, or the
- * collection name of a singleton. Each collection gets its own codec from `contentRealtimeEditor()`, and the room holds
- * the edit lease as `kind: 'live'`. `authorize` maps to `content.can()`: reading a room needs `read-draft`, editing needs
- * `write`. ViteHub contributes it as the `content` definition when Content and Realtime are enabled on a host with a
- * room authority.
+ * collection name of a singleton. With `tenants.resolve`, `room()` puts the request's tenant before it, as
+ * `@<tenant>/<collection>/<id>`, and refuses a room of another tenant with `CONTENT_TENANT_MISMATCH`. Each collection
+ * gets its own codec from `contentRealtimeEditor()`, and the room holds the edit lease of its tenant as `kind: 'live'`.
+ * `authorize` maps to `can()` of the room's tenant: reading a room needs `read-draft`, editing needs `write`. ViteHub
+ * contributes it as the `content` definition when Content and Realtime are enabled on a host with a room authority.
  */
 export function contentRealtime(
   content: ContentLiveRuntime,
   options: ContentRealtimeOptions = {},
-): RealtimeDocumentDefinition & { authorize(context: RealtimeAuthorizeContext): Promise<boolean> } {
+): RealtimeDocumentDefinition & {
+  authorize(context: RealtimeAuthorizeContext): Promise<boolean>
+  room(context: RealtimeRequestContext & { documentId: string }): Promise<string>
+} {
   let sharedEditor: Promise<RealtimeEditor> | undefined
-  const adapters = new Map<string, RealtimeDocumentAdapter>()
-  function target(context: RealtimeDocumentContext) {
-    const found = contentLiveTarget(content, context.documentId)
-    if (!found) throw contentErrorDiagnostics.CONTENT_LIVE_ROOM_UNKNOWN({ documentId: context.documentId })
-    return found
+  const adapters = new WeakMap<AnyContentCollection, RealtimeDocumentAdapter>()
+  const requestTenant = async (request: Request) => await content.tenants.run(request, () => content.tenants.current() ?? null)
+  const documentsOf = (tenant: string | null) => tenant === null ? content.base : content.tenant(tenant)
+  function target(documentId: string) {
+    const { tenant, room } = contentRoomTenant(documentId)
+    const documents = documentsOf(tenant)
+    const found = contentLiveTarget(documents, room)
+    if (!found) throw contentErrorDiagnostics.CONTENT_LIVE_ROOM_UNKNOWN({ documentId })
+    return { ...found, documents }
   }
   function adapter(context: RealtimeDocumentContext): { adapter: RealtimeDocumentAdapter, context: RealtimeDocumentContext } {
-    const { collection, id } = target(context)
-    let found = adapters.get(collection.name)
+    const { collection, documents, id } = target(context.documentId)
+    let found = adapters.get(collection)
     if (!found) {
-      found = contentDocument(collection, { sessions: content.sessions })
-      adapters.set(collection.name, found)
+      found = contentDocument(collection, { sessions: documents.sessions })
+      adapters.set(collection, found)
     }
     return { adapter: found, context: { ...context, documentId: id } }
   }
@@ -212,21 +235,31 @@ export function contentRealtime(
   const definition = {
     document,
     editor: async (context: RealtimeDocumentContext) => {
-      target(context)
+      target(context.documentId)
       sharedEditor ??= loadComarkEditor().then(comarkEditor => contentEditorRealtime(comarkEditor)).catch((error: unknown) => {
         sharedEditor = undefined
         throw error
       })
       return await sharedEditor
     },
+    async room({ documentId, request }: RealtimeRequestContext & { documentId: string }) {
+      const tenant = await requestTenant(request)
+      const asked = contentRoomTenant(documentId)
+      if (asked.tenant !== null && asked.tenant !== tenant) throw tenantMismatch(asked.tenant, tenant)
+      return contentTenantRoom(tenant, asked.room)
+    },
     async authorize(context: RealtimeAuthorizeContext) {
       if (content.live === false || !context.user) return false
       if (options.authorize && (await options.authorize(context)) !== true) return false
       if (context.documentId === null) return context.mode === "read"
-      const found = contentLiveTarget(content, context.documentId)
+      const { tenant, room } = contentRoomTenant(context.documentId)
+      const requested = await requestTenant(context.request)
+      if (tenant !== requested) throw tenantMismatch(tenant, requested)
+      const documents = documentsOf(tenant)
+      const found = contentLiveTarget(documents, room)
       if (!found) return false
       const user = options.user ? await options.user(context) : context.user && { ...context.user }
-      return await content.can({ user: user ?? null, collection: found.collection.name, action: context.mode === "write" ? "write" : "read-draft", id: found.id })
+      return await documents.can({ user: user ?? null, collection: found.collection.name, action: context.mode === "write" ? "write" : "read-draft", id: found.id })
     },
   }
   return options.identify ? { ...definition, identify: options.identify } : definition

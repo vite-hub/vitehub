@@ -484,7 +484,7 @@ export async function tenantPosts(site: string) {
 
 `content.tenants.list()` returns the ids of the tenants that have a save, sorted. `content.tenants.remove(id)` deletes a tenant and its history. A removed id cannot be used again: a later save in it throws `WORKSPACE_NOT_FOUND`. A bad id throws `CONTENT_TENANT_ID_INVALID`. See [Tenants](/docs/cms/configure#tenants) for the setup.
 
-`content.tenants.run(request, callback)` runs `callback` in the tenant that `tenants.resolve` gives `request`, for code that ViteHub does not serve, such as a test or a custom server. ViteHub already runs each request of the app this way. Without `resolve`, it only runs `callback`.
+`content.tenants.run(request, callback)` runs `callback` in the tenant that `tenants.resolve` gives `request`, for code that ViteHub does not serve, such as a test or a custom server. ViteHub already runs each request of the app this way. Without `resolve`, it only runs `callback`. `content.tenants.current()` returns the tenant of the current request, `null` for the base content, or `undefined` outside a request.
 
 `content.publishDue()` of an app with `tenants` publishes the due schedules of the base content and of every tenant that has one, so it also works outside a request. See [Scheduled publishing](/docs/content/scheduling).
 
