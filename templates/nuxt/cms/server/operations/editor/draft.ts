@@ -9,7 +9,7 @@ export default defineOperation({
   cli: { namespace: "editor", positional: ["id", "title"], format: result => `${result}\n` },
   report: result => result,
   exclude: { mcp: "The headline Agent runs only from the local CLI on a development server." },
-  async run({ id, title }, { development, surface, access }) {
+  async run({ id, title }, { app: { development, surface, access } }) {
     if (!development || surface !== "cli" || (access.mode !== "open" && access.mode !== "local")) {
       throw new Error("Run the headline Agent from the local CLI on your development server.")
     }
