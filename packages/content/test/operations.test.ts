@@ -237,7 +237,7 @@ async function tenantSetup(authorize: ContentAuthorize = () => true) {
     workspace: await historyWorkspace(cleanup),
     tenants: { resolve: ({ request }) => request.headers.get("x-site") },
     authorize,
-    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+    collections: { posts: documents({ path: "posts/*.md", url: "/blog/:id", fields: { title: z.string() } }) },
     logger: false,
   })
   cleanup.push(() => content.dispose())
@@ -307,4 +307,14 @@ it("lists the tenants that the caller may read, with content.tenants", async () 
   for (const tenant of ["a", "b", "c"]) await content.tenant(tenant).collection("posts").save("hello", { data: { title: tenant } })
   expect(await run("tenants", {})).toMatchObject({ ok: true, output: { tenants: ["a", "c"] } })
   expect(await run("tenants", { tenant: "a" })).toMatchObject({ ok: false })
+})
+
+it("uses the explicit tenant for sitemap pages even inside another tenant's request", async () => {
+  const { content, run } = await tenantSetup()
+  const tenant = content.tenant("a")
+  await tenant.collection("posts").save("hello", { data: { title: "Hello" } })
+  await tenant.publish()
+  const request = new Request("https://example.com", { headers: { "x-site": "b" } })
+  const result = await content.tenants.run(request, () => run("sitemap", { tenant: "a", site: "https://example.com" }, request))
+  expect(result).toMatchObject({ ok: true, output: { entries: [{ id: "hello" }] } })
 })

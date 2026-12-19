@@ -4,8 +4,7 @@
  * Content reads no host, header, or path itself: `resolve` maps a request to a tenant id, or to null for the base
  * content. `run()` resolves it once per request object and holds it in an async request scope, as preview does. Inside
  * that scope the top-level document operations of `content` forward to the runtime of the request's tenant; outside it
- * they throw `CONTENT_TENANT_REQUIRED` and never fall back to the base content. Without `resolve`, `run()` only calls
- * its callback and the top-level operations stay the base content, with no forwarding layer.
+ * they throw `CONTENT_TENANT_REQUIRED` and never fall back to the base content. An explicit operation tenant overrides the request, even without a resolver.
  */
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { createRequestScope } from "./preview.ts"
@@ -22,7 +21,10 @@ export interface ContentTenantsOptions {
   resolve?: (context: { request: Request }) => string | null | Promise<string | null>
 }
 
+export const operationTenant = Symbol.for("vitehub.content.operationTenant")
+
 export interface ContentTenantRequests {
+  runTenant<T>(tenant: string, callback: () => Promise<T>): Promise<T>
   /** Whether `tenants.resolve` is set. */
   readonly resolves: boolean
   /** Run `callback` with the tenant of `request`. A run inside another run keeps the outer tenant. */
@@ -35,23 +37,25 @@ export interface ContentTenantRequests {
 
 export function createContentTenantRequests(tenants: true | ContentTenantsOptions | undefined): ContentTenantRequests {
   const resolve = tenants === true ? undefined : tenants?.resolve
-  if (!resolve) return { resolves: false, run: async (_request, callback) => await callback(), current: () => null, require: () => null }
-  const scope = createRequestScope<{ tenant: string | null }>(true)
+  let scope: ReturnType<typeof createRequestScope<{ tenant: string | null }>> | undefined
+  const context = () => scope ??= createRequestScope<{ tenant: string | null }>(true)
   const resolved = new WeakMap<Request, Promise<string | null>>()
   return {
-    resolves: true,
+    resolves: !!resolve,
+    runTenant: async (tenant, callback) => await context().run({ tenant }, callback),
     async run(request, callback) {
-      if (scope.getStore()) return await callback()
+      if (!resolve || scope?.getStore()) return await callback()
       let pending = resolved.get(request)
       if (!pending) {
         pending = Promise.resolve(resolve({ request })).then(id => id === null ? null : parseContentTenantId(id))
         resolved.set(request, pending)
       }
-      return await scope.run({ tenant: await pending }, callback)
+      return await context().run({ tenant: await pending }, callback)
     },
-    current: () => scope.getStore()?.tenant,
+    current: () => resolve ? scope?.getStore()?.tenant : scope?.getStore()?.tenant ?? null,
     require() {
-      const state = scope.getStore()
+      const state = scope?.getStore()
+      if (!state && !resolve) return null
       if (!state) throw contentErrorDiagnostics.CONTENT_TENANT_REQUIRED()
       return state.tenant
     },
