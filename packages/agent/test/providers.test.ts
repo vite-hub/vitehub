@@ -33,7 +33,7 @@ import { installStubPackages } from "./support/stub-packages.ts"
 import { createWebhookRequest } from "@vite-hub/channels/server/internal"
 import { agentRuntimeModule, channelsRuntimeModule, hubAgent } from "../src/vite.ts"
 
-import type { AgentMessageDeliveryKind, AgentRunContext, AgentRunInput } from "../src/index.ts"
+import type { AgentMessageDeliveryKind, AgentRunContext, AgentRunHandler, AgentRunInput } from "../src/index.ts"
 import type { AgentChannelChatRouteStandardSchemaV1 } from "../src/server.ts"
 import type { Adapter, ChatInstance, StreamChunk, WebhookOptions } from "chat"
 
@@ -148,7 +148,7 @@ async function tempRoot(prefix: string) {
   return root
 }
 
-function githubWebhookAgent(run: (...args: never[]) => unknown, prompt = "preserve execution") {
+function githubWebhookAgent(run: AgentRunHandler, prompt = "preserve execution") {
   return defineAgent({
     channels: {
       github: github({
