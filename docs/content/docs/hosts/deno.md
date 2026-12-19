@@ -26,12 +26,7 @@ server is outside the deployed Nitro entry.
 
 ## Configure the host
 
-Select the `deno` host. This example also turns on Schedule, so install the
-Schedule package first.
-
-```bash [Terminal]
-pnpm add @vite-hub/schedule
-```
+Select the `deno` host. This example also turns on Schedule, so install it first with `pnpm add @vite-hub/schedule`.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -83,22 +78,7 @@ await import(new URL('./server/index.mjs', import.meta.url).href)
 
 ## Generated output
 
-A production build puts the Deno server, the `main.ts` entrypoint, and Schedule output under `.output`. Without Schedules, the entrypoint is `.output/server/index.mjs`.
-
-```bash [Terminal]
-pnpm build
-test -f .output/server/index.mjs
-test -f .output/main.ts
-find .output -maxdepth 4 -type f | sort
-```
-
-Pin the server to port `8000` so shell variables cannot change the address.
-
-```bash [Terminal]
-HOST=0.0.0.0 PORT=8000 NITRO_HOST=0.0.0.0 NITRO_PORT=8000 deno run --unstable-cron --allow-env --allow-read=.output --allow-net .output/main.ts
-```
-
-A route that uses `driver: 'deno-kv'` also needs Deno KV support:
+`pnpm build` writes the Deno server, `.output/main.ts` (when Schedules exist, otherwise `.output/server/index.mjs`), and Schedule output under `.output`. Pin port `8000` so shell variables cannot change the address, and add `--unstable-kv` when a route uses `driver: 'deno-kv'`:
 
 ```bash [Terminal]
 HOST=0.0.0.0 PORT=8000 NITRO_HOST=0.0.0.0 NITRO_PORT=8000 deno run --unstable-cron --unstable-kv --allow-env --allow-read=.output --allow-net .output/main.ts
@@ -121,9 +101,4 @@ Import generated files only in this entrypoint. Agent Definitions and other app 
 - With Deno KV, check that the deployed runtime can call `Deno.openKv()`. Set an explicit KV Store when local development must not share production state.
 - On Deno Deploy, create a KV database and assign it to the app before the first deploy that uses it. ViteHub Provision does not create it; see [Resources without provisioning](/docs/development/provisioning#resources-without-provisioning).
 
-## Next steps
-
-- See [Runtime and host support](/docs/hosts/support-matrix) for host limits.
-- See [Provider output](/docs/reference/provider-output) for generated files.
-- See [Generated files](/docs/development/generated-files) to inspect `.vitehub/**`.
-- See [Config options](/docs/reference/config-options) for Agent `runtime` and KV `driver`.
+See [Runtime and host support](/docs/hosts/support-matrix), [Provider output](/docs/reference/provider-output), [Generated files](/docs/development/generated-files), and [Config options](/docs/reference/config-options).
