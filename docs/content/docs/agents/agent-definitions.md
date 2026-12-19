@@ -31,17 +31,7 @@ Set up [model credentials](/docs/agents/agent-drivers#use-a-model-backed-driver)
 
 ### Choose a Driver
 
-Every Agent Definition sets one `driver`. Pick the form that fits the task.
-
-| Driver | Config in `driver` | Best for |
-| --- | --- | --- |
-| [Model-backed](/docs/agents/agent-drivers#use-a-model-backed-driver) | `{ model, instructions }` | Support replies, extraction, structured output, and Capability tools |
-| [Custom run](/docs/agents/agent-drivers#use-a-custom-run-driver) | `{ run }` | Plain TypeScript logic with no model loop |
-| [Ask](/docs/agents/agent-drivers#use-an-ask-driver) | `{ ask }` | Fast typed questions answered by TypeSafe Jev |
-| [External](/docs/agents/agent-drivers#use-an-external-driver) | `'external'` | Runs created outside the app and imported into the journal |
-| [Provider-backed](/docs/agents/agent-drivers#use-a-provider-backed-driver) | `codexDriver()` or `claudeCodeDriver()` | Coding agent CLIs with their own loop, tools, and approvals |
-
-Provider Drivers default to `permissions: 'ask'`, so provider actions wait for approval until you change it. [Agent Drivers](/docs/agents/agent-drivers) covers every Driver and options such as `codexDriver({ model: 'gpt-5.5' })`.
+Every Agent Definition sets one `driver`: a [model-backed](/docs/agents/agent-drivers#use-a-model-backed-driver), [custom run](/docs/agents/agent-drivers#use-a-custom-run-driver), [ask](/docs/agents/agent-drivers#use-an-ask-driver), [external](/docs/agents/agent-drivers#use-an-external-driver), or [provider-backed](/docs/agents/agent-drivers#use-a-provider-backed-driver) Driver. Provider Drivers default to `permissions: 'ask'`, so provider actions wait for approval until you change it. [Agent Drivers](/docs/agents/agent-drivers) covers every Driver and options such as `codexDriver({ model: 'gpt-5.5' })`.
 
 Read [Run an Agent](/docs/agents/invocations#run-an-agent) to call this file from a route, or [Build a chat app](/docs/agents/build-a-chat-app) to connect it to a browser UI.
 
@@ -90,22 +80,7 @@ When a model calls a known tool with arguments that fail its schema, an AI SDK m
 
 ## Bound an Invocation budget
 
-The top-level `budget` option limits tokens and cost for one Invocation (one run of the Agent). It adds the same `budget` Capability that you can place in `capabilities` and inspects the same way.
-
-```ts [server/agents/review.ts]
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: { model: 'openai/gpt-5.1-mini' },
-  budget: {
-    tokens: { total: 80_000, output: 12_000 },
-    usd: '0.10',
-    mode: 'observe',
-  },
-})
-```
-
-The default `observe` mode records limits and any overrun in the `budget` finish extension. `mode: 'enforce'` fails an Invocation that exceeds a limit once normalized usage is available. See [Budget](/docs/agents/capabilities/budget) for provider support and how this differs from Driver capacity and host admission.
+The top-level `budget` option limits tokens and cost for one Invocation (one run of the Agent) and adds the same `budget` Capability that you can place in `capabilities`. The default `observe` mode records limits and any overrun in the `budget` finish extension, while `mode: 'enforce'` fails an Invocation that exceeds a limit once normalized usage is available. See [Budget](/docs/agents/capabilities/budget) for examples, provider support, and how this differs from Driver capacity and host admission.
 
 ## Return structured output
 
@@ -208,13 +183,7 @@ A child Agent's `data` or `intercept` replaces the parent's. Schemas and interce
 
 ## Extend an Agent
 
-`extends` reuses an existing Agent Definition while giving the child its own runtime. Channels merge by key (the child entry wins), hooks merge by name (the child hook runs after the parent's), and static Capabilities merge by ID with an optional extension hook. Persistent stores stay shared when both select the same store. See [Agent presets and inheritance](/docs/presets/inheritance#extend-an-agent) for examples, merge rules, shared Skills, and Workspace discovery.
-
-### Named presets
-
-Pass an imported Agent Definition to `extends`. Configure its typed options through `options` or its named configuration block.
-
-Pick a [ready-made preset](/docs/presets), or [publish your own](/docs/presets/inheritance#presets-from-a-package) with typed options and a `configure` callback.
+`extends` reuses an imported Agent Definition while giving the child its own runtime, configured through `options` or its named configuration block. Channels merge by key (the child entry wins), hooks merge by name (the child hook runs after the parent's), and static Capabilities merge by ID with an optional extension hook. Persistent stores stay shared when both select the same store. See [Agent presets and inheritance](/docs/presets/inheritance#extend-an-agent) for examples, merge rules, shared Skills, and Workspace discovery, pick a [ready-made preset](/docs/presets), or [publish your own](/docs/presets/inheritance#presets-from-a-package) with typed options and a `configure` callback.
 
 ## Definition options
 

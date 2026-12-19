@@ -11,7 +11,7 @@ icon: i-lucide-send
 
 ## Configure HTTP requests
 
-Define at least one named tool. Write the endpoint and method in full so you can see what the Agent reaches. The `tools` key is the tool name the Agent sees.
+Define at least one named tool, each with a `url` or a `request` function that returns one (methods: `GET`, `HEAD`, `POST`; response types: `json`, `text`). Write the endpoint and method in full so you can see what the Agent reaches. The `tools` key is the tool name the Agent sees.
 
 ```ts [server/agents/status.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
@@ -47,12 +47,6 @@ When the Agent calls a tool during a run, the tool:
 - Responses are limited to 5 MiB by default, counted as decoded bytes stream in, so a wrong `Content-Length` cannot bypass it.
 - `GET` and `HEAD` retry once after a timeout, network error, `408`, `429`, or `5xx`. `POST` never retries.
 - Non-`2xx` responses fail the call.
-
-## Requirements
-
-- At least one tool.
-- Each tool sets a URL or returns one from `request`.
-- Methods: `GET`, `HEAD`, `POST`. Response types: `json`, `text`.
 
 ## Security and approval
 
@@ -100,9 +94,4 @@ Use `inputSchema` for endpoint arguments and `schema` when model behavior depend
 | `tools.*.responseType` | `"json" \| "text"` | `"json"` | Response parser. |
 | `tools.*.transform` | `(data, input) => output` | none | Maps validated data for the model. |
 
-## Related pages
-
-- [webSearch()](/docs/agents/capabilities/web-search)
-- [openapi()](/docs/agents/capabilities/openapi)
-- [Custom capabilities](/docs/agents/capabilities/custom)
-- [Official capabilities](/docs/agents/capabilities/official)
+See [`webSearch()`](/docs/agents/capabilities/web-search), [`openapi()`](/docs/agents/capabilities/openapi), and [Official capabilities](/docs/agents/capabilities/official).
