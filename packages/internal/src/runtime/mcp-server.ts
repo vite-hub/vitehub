@@ -2,6 +2,7 @@ import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { isStatelessMcpRequest, mcpStatelessVersion, startQuestionRun, statelessCapabilities, statelessError, statelessRequestProblem, statelessResultFields, statelessServerMeta } from "./mcp-stateless.ts"
 import { applicationRequestOrigin } from "./request-origin.ts"
 
+import type { McpCacheHint } from "./mcp-stateless.ts"
 import type { ViteHubMcpToolResult } from "./mcp-tools.ts"
 
 /**
@@ -267,6 +268,8 @@ export interface McpServer {
    * is observed when its last message is produced. An error that it throws is logged and does not change the answer.
    */
   observe?: (request: McpObservedRequest) => void | Promise<void>
+  /** The cache hints of `server/discover`, the lists, and `resources/read` on `2026-07-28`. Defaults to no caching. */
+  cache?: McpCacheHint
 }
 
 type McpJsonRpcResult = McpToolResult | McpPromptResult | Record<string, unknown>
@@ -459,7 +462,7 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
 
 type McpOutcome = { result: object } | { error: { code: number, message: string } }
 
-function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, params: Readonly<Record<string, unknown>>, observe: McpServer["observe"], stateless: boolean, serverInfo: McpServerInfo) {
+function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, params: Readonly<Record<string, unknown>>, observe: McpServer["observe"], stateless: boolean, serverInfo: McpServerInfo, cache?: McpCacheHint) {
   const started = performance.now()
   async function seen(outcome: McpOutcome): Promise<void> {
     if (!observe) return
@@ -473,7 +476,7 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
     }
   }
   async function result(answer: McpJsonRpcResult): Promise<Response> {
-    const value = stateless ? { ...statelessResultFields(method), ...answer, _meta: { ...statelessServerMeta(serverInfo), ...record(Reflect.get(answer, "_meta")) } } : answer
+    const value = stateless ? { ...statelessResultFields(method, cache), ...answer, _meta: { ...statelessServerMeta(serverInfo), ...record(Reflect.get(answer, "_meta")) } } : answer
     let response: Response
     try {
       response = await reply(id, value, acceptEncoding)
@@ -752,7 +755,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   if (typeof method !== "string" || !method) return rpcError(id, -32600, "A request needs a method, such as tools/list.", 400)
   const params = record(message.params) ?? {}
   const stateless = isStatelessMcpRequest(request, method, params, mcpProtocolVersions)
-  const out = answerer(id, request.headers.get("accept-encoding"), method, params, id === null ? undefined : server.observe, stateless, server.serverInfo)
+  const out = answerer(id, request.headers.get("accept-encoding"), method, params, id === null ? undefined : server.observe, stateless, server.serverInfo, server.cache)
   const version = request.headers.get("mcp-protocol-version")
   if (stateless && id === null) return new Response(null, { headers, status: 202 })
   if (stateless) {
