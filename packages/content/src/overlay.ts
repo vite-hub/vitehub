@@ -8,6 +8,7 @@
  * and rolls back like any edit, and reverting it deletes the file. `openRevision()` keeps hide files out of `files`.
  */
 import type { WorkspaceRevision, WorkspaceRevisionView } from "@vite-hub/workspace/internal/files"
+import type { ContentRevision } from "./collections-runtime.ts"
 
 /** A revision of a ref with the digest of each document path. `overlay` holds the two sides of a tenant's merged revision. */
 export interface OpenedRevision {
@@ -22,10 +23,16 @@ export interface OpenedRevision {
   overlay?: { own: OpenedRevision | undefined, base: ContentBaseRevision }
 }
 
-/** The `published` documents of the base content in collections with `tenants: "override"`. */
+/**
+ * The `published` documents of the base content in collections with `tenants: "override"`. `view` has the shape of
+ * `WorkspaceRevisionView`, declared here so the public types do not require the optional Workspace peer.
+ */
 export interface ContentBaseRevision {
-  revision: WorkspaceRevision
-  view: Pick<WorkspaceRevisionView, "readFile" | "preload">
+  revision: ContentRevision
+  view: {
+    readFile<TOptions extends { encoding?: "utf8" | "binary" } | undefined = undefined>(path: string, options?: TOptions): Promise<TOptions extends { encoding: "binary" } ? Uint8Array : string>
+    preload?(paths: readonly string[]): Promise<void>
+  }
   files: ReadonlyMap<string, string>
   updatedAt(paths: readonly string[]): Promise<ReadonlyMap<string, string | null>>
 }
