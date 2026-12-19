@@ -90,6 +90,7 @@ const sessionQuery = {
   capability: querySelection({ history: "replace" }),
   details: queryChoice(["closed", "open", "max"], "closed", { history: "push" }),
   file: querySelection(),
+  origin: querySelection({ history: "replace" }),
   q: queryText(),
   tab: queryChoice(inspectorViewNames, "details", { history: "push" }),
   triggeredBy: querySelection({ history: "replace" }),
@@ -98,6 +99,7 @@ const {
   capability: selectedCapabilityId,
   details: detailsView,
   file: inspectorSelectedPath,
+  origin: selectedOrigin,
   q: sessionSearch,
   tab: inspectorTab,
   triggeredBy: selectedTriggeredBy,
@@ -114,6 +116,7 @@ function currentSessionQuery() {
     capability: selectedCapabilityId.value,
     details: detailsView.value,
     file: inspectorSelectedPath.value,
+    origin: selectedOrigin.value,
     q: sessionSearch.value,
     tab: inspectorTab.value,
     triggeredBy: selectedTriggeredBy.value,
@@ -122,6 +125,7 @@ function currentSessionQuery() {
 function keptSessionQuery(options: { closeDetails?: boolean } = {}) {
   return writeConsoleQuery(sessionQuery, {
     capability: selectedCapabilityId.value,
+    origin: selectedOrigin.value,
     q: sessionSearch.value,
     triggeredBy: selectedTriggeredBy.value,
     ...(options.closeDetails ? {} : { details: detailsView.value, tab: inspectorTab.value }),
@@ -296,7 +300,9 @@ const invocationItems = computed<AgentInvocationListItem[]>(() =>
       [invocationCostDisplay(invocation), invocationListContext(invocation)]
         .filter((value): value is string => Boolean(value))
         .join(" · ") || undefined,
+    harness: invocation.origin === "otlp" ? stringValue(invocation.annotations?.["otlp.harness"]) || "otlp" : undefined,
     id: invocation.id,
+    origin: invocation.origin === "otlp" ? "otlp" : "native",
     project: agentInvocationProject(invocation) === invocation.agentName ? undefined : agentInvocationProject(invocation),
     provider:
       stringValue(invocation.annotations?.["agent.model.provider"]) ||
@@ -308,7 +314,7 @@ const invocationItems = computed<AgentInvocationListItem[]>(() =>
     status: invocation.status,
     title: agentInvocationTitle(invocation),
     updatedAt: invocation.updatedAt || invocation.startedAt || invocation.createdAt,
-  })).filter(item => matchesSessionSearch(item)),
+  })).filter(item => matchesSessionSearch(item) && (!selectedOrigin.value || item.origin === selectedOrigin.value)),
 );
 function matchesSessionSearch(item: Pick<AgentInvocationListItem, "id" | "title">): boolean {
   const query = sessionSearch.value.trim().toLowerCase();
@@ -339,10 +345,11 @@ const searchActions = computed<ConsoleCommand[]>(() =>
       }]
     : [],
 );
-const activeFilterCount = computed(() => Number(Boolean(selectedCapabilityId.value)) + Number(Boolean(selectedTriggeredBy.value)));
+const activeFilterCount = computed(() => Number(Boolean(selectedCapabilityId.value)) + Number(Boolean(selectedTriggeredBy.value)) + Number(Boolean(selectedOrigin.value)));
+const hasIngestedInvocations = computed(() => list.invocations.value.some((invocation) => invocation.origin === "otlp"));
 interface SessionFilterItem {
   id: string;
-  kind: "capability" | "triggeredBy";
+  kind: "capability" | "origin" | "triggeredBy";
   label: string;
   value: string;
 }
@@ -358,12 +365,27 @@ const sessionFilterGroups = computed(() =>
       label: "Triggered by",
       items: triggeredByValues.value.map((name): SessionFilterItem => ({ id: `triggeredBy:${name}`, kind: "triggeredBy", label: name, value: name })),
     },
+    {
+      id: "origin",
+      label: "Origin",
+      items: selectedOrigin.value || hasIngestedInvocations.value
+        ? [
+            { id: "origin:native", kind: "origin", label: "Native", value: "native" },
+            { id: "origin:otlp", kind: "origin", label: "Ingested", value: "otlp" },
+          ] satisfies SessionFilterItem[]
+        : [],
+    },
   ].filter((group) => group.items.length),
 );
+const selectedFilterValues = computed(() => ({
+  capability: selectedCapabilityId.value,
+  origin: selectedOrigin.value,
+  triggeredBy: selectedTriggeredBy.value,
+}));
 const selectedSessionFilters = computed(() =>
   sessionFilterGroups.value
     .flatMap((group) => group.items)
-    .filter((item) => item.value === (item.kind === "capability" ? selectedCapabilityId.value : selectedTriggeredBy.value)),
+    .filter((item) => item.value === selectedFilterValues.value[item.kind]),
 );
 const selectedSessionFilterIds = computed(() => selectedSessionFilters.value.map((item) => item.id));
 const routeInvocation = computed(() => {
@@ -665,6 +687,7 @@ async function selectAgent(name: string): Promise<void> {
   selectedInvocationId.value = undefined;
   selectedCapabilityId.value = undefined;
   selectedTriggeredBy.value = undefined;
+  selectedOrigin.value = undefined;
   await router.push({
     name: resolveConsoleRouteName(route.name, "vitehub-console-agent"),
     params: { agent: encodeAgentRouteParam(name) },
@@ -700,14 +723,22 @@ function selectTriggeredBy(triggeredBy?: string): void {
   void applySessionFilters();
 }
 
+function selectOrigin(origin?: string): void {
+  if (selectedOrigin.value === origin) return;
+  selectedOrigin.value = origin;
+  void applySessionFilters();
+}
+
 function updateSessionFilters(ids: string[]): void {
   const items = sessionFilterGroups.value.flatMap((group) => group.items).filter((item) => ids.includes(item.id));
   const previous = new Set(selectedSessionFilters.value.map((item) => item.id));
   const added = items.find((item) => !previous.has(item.id));
   if (added?.kind === "capability") return selectCapability(added.value);
   if (added?.kind === "triggeredBy") return selectTriggeredBy(added.value);
+  if (added?.kind === "origin") return selectOrigin(added.value);
   if (selectedCapabilityId.value && !items.some((item) => item.kind === "capability")) selectCapability(undefined);
   if (selectedTriggeredBy.value && !items.some((item) => item.kind === "triggeredBy")) selectTriggeredBy(undefined);
+  if (selectedOrigin.value && !items.some((item) => item.kind === "origin")) selectOrigin(undefined);
 }
 
 function toggleAgentList(): void {
@@ -724,6 +755,7 @@ function resetSessionFilters(): void {
   if (!activeFilterCount.value) return;
   selectedCapabilityId.value = undefined;
   selectedTriggeredBy.value = undefined;
+  selectedOrigin.value = undefined;
   void applySessionFilters();
 }
 

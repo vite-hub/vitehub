@@ -31,6 +31,7 @@ const error = ref<string>();
 const confirmOpen = ref(false);
 
 const rerunUnavailable: Record<string, string> = {
+  "invocation-ingested": "Rerun is unavailable: this session was ingested, not started here",
   "invocation-not-terminal": "Rerun is available after the session finishes",
   "replay-metadata-unavailable": "Rerun is unavailable: the session has no complete replay metadata",
   "input-has-context": "Rerun is unavailable: this session received trusted invocation context",

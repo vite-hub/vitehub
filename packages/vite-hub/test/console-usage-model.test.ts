@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  consoleUsageAgentOverview,
   consoleUsageCacheHitRate,
   consoleUsageChartState,
   consoleUsageChartTicks,
@@ -260,5 +261,22 @@ describe("Console usage timestamps", () => {
   it("shows minutes in the row and the full date and time in the title", () => {
     expect(formatConsoleUsageTimestamp("2026-10-13T14:05:09.000Z", "UTC")).toBe("Oct 13, 2:05 PM");
     expect(formatConsoleUsageDateTime("2026-10-13T14:05:09.000Z", "UTC")).toBe("Tuesday, October 13, 2026 at 2:05:09 PM UTC");
+  });
+});
+
+describe("consoleUsageAgentOverview", () => {
+  it("joins the totals of an Agent with the models and failures of its sessions, busiest Agent first", () => {
+    const rows = consoleUsageAgentOverview(
+      [{ ...evidence({ invocations: 1 }), agent: "bot" }, { ...evidence({ invocations: 3 }), agent: "claude-code" }],
+      [
+        { agent: "claude-code", models: ["b", "a"], status: "failed" },
+        { agent: "claude-code", models: ["a"], status: "completed" },
+        { agent: "bot", models: [], status: "completed" },
+      ],
+    );
+    expect(rows.map(({ agent, errors, models }) => ({ agent, errors, models }))).toEqual([
+      { agent: "claude-code", errors: 1, models: ["a", "b"] },
+      { agent: "bot", errors: 0, models: [] },
+    ]);
   });
 });

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   formatTraceTokens,
   slowestTraceSpan,
-  traceHarness,
   traceTotals,
   traceTree,
 } from "../src/console/runtime/components/console-session-trace-model";
@@ -75,15 +74,6 @@ describe("Console session trace tree", () => {
   it("picks the slowest step, never an agent run", () => {
     expect(slowestTraceSpan([root, lead, helper, helperChat, nestedTool])).toBe(nestedTool);
     expect(slowestTraceSpan([root, helper])).toBeUndefined();
-  });
-
-  it("names the harness of an ingested run from its span names", () => {
-    const named = (name: string) => [{ attributes: { "otlp.span.name": name } }];
-    expect(traceHarness({ origin: "otlp" }, named("claude_code.llm_request"))).toBe("claude-code");
-    expect(traceHarness({ origin: "otlp" }, named("ai.streamText"))).toBe("ai-sdk");
-    expect(traceHarness({ agentName: "pi", origin: "otlp" }, named("chat gpt"))).toBe("pi");
-    expect(traceHarness({ origin: "otlp" }, named("invoke_agent"))).toBe("otlp");
-    expect(traceHarness({ origin: "console" }, named("claude_code.tool"))).toBeUndefined();
   });
 
   it("writes short token counts", () => {

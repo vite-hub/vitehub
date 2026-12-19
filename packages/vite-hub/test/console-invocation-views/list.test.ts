@@ -93,6 +93,12 @@ describe("Agent Invocation list", () => {
       expect(wrapper.get(".vh-invocation-list__harness [data-slot-item]").attributes("data-slot-item")).toBe(custom.id);
     });
 
+    it("badges an ingested run with its harness", () => {
+      const wrapper = mount(AgentInvocationList, { props: { items: [item("ingested", "completed", { harness: "claude-code", origin: "otlp" }), item("native", "completed")] } });
+      expect(wrapper.get('[data-invocation-id="ingested"] .vh-invocation-list__badge').text()).toBe("claude-code");
+      expect(wrapper.find('[data-invocation-id="native"] .vh-invocation-list__badge').exists()).toBe(false);
+    });
+
     it("puts the state on the title line when a row has no project", () => {
       const wrapper = mount(AgentInvocationList, { props: { items: [item("plain", "pending", { title: "Plain" }), item("project", "pending", { project: "vitehub" })] } });
       expect(wrapper.find('[data-invocation-id="plain"] .vh-invocation-list__context').exists()).toBe(false);

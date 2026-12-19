@@ -17,7 +17,7 @@ import { viteHubErrorDiagnostics } from "../../error-diagnostics.ts"
 
 type ConsoleInvocationRerun =
   | { available: true, invokerProfileId?: string, prompt: string }
-  | { available: false, reason: AgentInvocationRerunUnavailableReason | "invoker-profile-unavailable" | "invocation-not-terminal" }
+  | { available: false, reason: AgentInvocationRerunUnavailableReason | "invocation-ingested" | "invoker-profile-unavailable" | "invocation-not-terminal" }
 
 interface ConsoleInvocationActions {
   cancel: { available: boolean }
@@ -79,7 +79,18 @@ function actionError(statusCode: number, statusMessage: string): Error {
   return consoleHttpError(statusCode, viteHubErrorDiagnostics.VITE_HUB_R0046({ message: statusMessage }))
 }
 
+function ingestedActions(invocation: AgentInvocationRecord): ConsoleInvocationActions {
+  return {
+    cancel: { available: false },
+    delete: getConsoleInvocations().supportsDelete
+      ? { available: terminalStatuses.has(invocation.status) }
+      : { available: false, reason: "store-delete-unavailable" },
+    rerun: { available: false, reason: "invocation-ingested" },
+  }
+}
+
 function invocationActions(invocation: AgentInvocationRecord): ConsoleInvocationActions | undefined {
+  if (invocation.origin === "otlp") return ingestedActions(invocation)
   const agent = invocation.agentName ? getConsoleAgentDefinition(invocation.agentName) : undefined
   if (!agent) return
   const input = terminalStatuses.has(invocation.status)
@@ -118,7 +129,7 @@ async function deleteConsoleInvocationAction(event: ConsoleRequestEvent, body: u
   const invocations = getConsoleInvocations()
   const summary = await invocations.getSummary(id)
   if (!summary) throw notFound()
-  if (!summary.agentName || !getConsoleAgentDefinition(summary.agentName)) throw actionError(403, "Deleting this invocation requires Console invoke access for its Agent.")
+  if (summary.origin !== "otlp" && (!summary.agentName || !getConsoleAgentDefinition(summary.agentName))) throw actionError(403, "Deleting this invocation requires Console invoke access for its Agent.")
   if (!invocations.supportsDelete) throw actionError(409, "This invocation store does not support deletion.")
   const outcome = await invocations.delete(id)
   if (outcome === "not-found") throw notFound()
@@ -133,6 +144,7 @@ async function cancelConsoleInvocationAction(event: ConsoleRequestEvent, body: u
   const invocations = getConsoleInvocations()
   const summary = await invocations.getSummary(id)
   if (!summary) throw notFound()
+  if (summary.origin === "otlp") throw actionError(409, "An ingested invocation cannot be cancelled.")
   if (!summary.agentName || !getConsoleAgentDefinition(summary.agentName)) throw actionError(403, "Cancelling this invocation requires Console invoke access for its Agent.")
   const result = await invocations.cancel(id)
   if (result.outcome === "not-found") throw notFound()

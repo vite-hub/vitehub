@@ -19,6 +19,7 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import {
+  consoleUsageAgentOverview,
   consoleUsageCacheHitRate,
   consoleUsageMetricValue,
   consoleUsageModelShare,
@@ -359,6 +360,7 @@ const modelSegments = computed(() => breakdownModels.value
   .map((model, index) => ({ color: shareColors[Math.min(index, shareColors.length - 1)]!, key: model.model, label: model.model, value: consoleUsageMetricValue(model, metric.value) }))
   .filter(segment => segment.value > 0));
 const updatedAt = computed(() => summary.value ? formatTimestamp(summary.value.generatedAt) : undefined);
+const agentOverview = computed(() => consoleUsageAgentOverview(summary.value?.agents ?? [], summary.value?.sessions ?? []));
 const agentRows = computed(() => (summary.value?.agents ?? []).map(row => ({ agent: row.agent, count: row.invocations })));
 const breakdownOptions = computed<Array<{ label: string; value: UsageBreakdown }>>(() => [
   { label: "Model", value: "model" },
@@ -612,6 +614,35 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                     <span>{{ costSupported ? formatCostEvidence(bucket.costUsd, bucket.costEstimated, bucket.costAvailable) : "" }}</span>
                   </li>
                 </ol>
+              </section>
+
+              <section v-if="agentOverview.length" class="shrink-0 overflow-x-auto" aria-labelledby="usage-agents-heading">
+                <h2 id="usage-agents-heading" class="mb-3 text-sm font-semibold">Agents</h2>
+                <table class="w-full min-w-2xl table-fixed text-xs" data-slot="agents-overview">
+                  <thead class="text-left text-dimmed">
+                    <tr>
+                      <th class="h-9 w-1/5 px-3 font-medium" scope="col">Agent</th>
+                      <th class="h-9 w-1/4 px-3 font-medium" scope="col">Models</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Sessions</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Input</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Output</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Cached</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Errors</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in agentOverview" :key="row.agent" class="border-t border-default hover:bg-elevated/40">
+                      <td class="px-3 py-2.5 align-top font-medium text-highlighted"><span class="block truncate" :title="row.agent">{{ row.agent }}</span></td>
+                      <td class="px-3 py-2.5 align-top text-muted"><span class="block truncate" :title="row.models.join(', ')">{{ row.models.length ? row.models.join(', ') : 'Unavailable' }}</span></td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.invocations, row.invocationsAvailable) }}</td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.inputTokens, row.inputTokensAvailable) }}</td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.outputTokens, row.outputTokensAvailable) }}</td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.cachedInputTokens, row.cachedInputTokensAvailable) }}</td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums" :class="row.errors ? 'text-error' : 'text-muted'">{{ row.errors }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p v-if="summary.cursor" class="mt-2 text-xs text-muted">Models and errors cover the newest sessions only.</p>
               </section>
 
               <section v-if="tokenSegments?.segments.length && summary.totals.totalTokens > 0" aria-label="Tokens by type">

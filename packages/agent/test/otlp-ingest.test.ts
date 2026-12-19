@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 
 import { ingestOtlpTraces } from "../src/index.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
+import { invocationUsage } from "../src/usage.ts"
 
 const capture = readFileSync(new URL("./fixtures/otlp/claude-code.jsonl", import.meta.url), "utf8").split("\n").filter(Boolean)
 const traceId = "0af7651916cd43dd8448eb211c80319c"
@@ -117,6 +118,20 @@ describe("ingestOtlpTraces", () => {
       "gen_ai.usage.output_tokens": 4,
     })
     expect(record.observations.find(item => item.name === "agent.tool.finish")?.attributes).toMatchObject({ "gen_ai.tool.call.id": "call-1", "gen_ai.tool.name": "lookup" })
+    expect(record.annotations).toEqual({ "otlp.harness": "otlp" })
+    expect(invocationUsage(record)).toMatchObject({ cachedInputTokens: 3, calls: [{ model: "gpt-x" }], inputTokens: 10, outputTokens: 4, totalTokens: 14 })
+  })
+
+  it("names the harness from span names and the Agent name", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const harness = async (id: string, name: string, attributes: Record<string, string> = {}) => {
+      await ingestOtlpTraces(store, JSON.stringify(payload([span({ attributes, name, spanId: "00000000000000b1", traceId: id })], { "service.name": attributes["gen_ai.agent.name"] ?? "demo" })))
+      return (await readRun(store, `otlp_${id}`)).annotations?.["otlp.harness"]
+    }
+    expect(await harness("1".repeat(32), "claude_code.interaction")).toBe("claude-code")
+    expect(await harness("2".repeat(32), "ai.streamText")).toBe("ai-sdk")
+    expect(await harness("3".repeat(32), "invoke_agent pi", { "gen_ai.agent.name": "pi", "gen_ai.operation.name": "invoke_agent" })).toBe("pi")
+    expect(await harness("4".repeat(32), "invoke_agent", { "gen_ai.operation.name": "invoke_agent" })).toBe("otlp")
   })
 
   it("normalizes AI SDK spans and keeps unknown spans as other steps", async () => {

@@ -119,6 +119,31 @@ describe("Console Usage page", () => {
     expect(root.querySelector('[aria-label="Share by model"]')).toBeNull()
   })
 
+  it("lists each Agent with its models, tokens and failed sessions", async () => {
+    responses.push(summary({
+      agents: [
+        { ...totals({ cachedInputTokens: 640, inputTokens: 1_900, invocations: 2, outputTokens: 210 }), agent: "claude-code" },
+        { ...totals({ invocations: 1, inputTokens: 50, outputTokens: 5 }), agent: "bot" },
+      ],
+      sessions: [
+        { ...session("a"), agent: "claude-code", models: ["claude-sonnet-5-5"], status: "failed" },
+        { ...session("b"), agent: "claude-code", models: ["claude-haiku-5-5", "claude-sonnet-5-5"] },
+        { ...session("c"), models: ["gpt-5.6"] },
+      ],
+    }))
+    const { app, root } = await mount()
+    try {
+      const rows = [...root.querySelectorAll('[data-slot="agents-overview"] tbody tr')].map(row => [...row.querySelectorAll("td")].map(cell => cell.textContent?.trim()))
+      expect(rows).toEqual([
+        ["claude-code", "claude-haiku-5-5, claude-sonnet-5-5", "2", "1,900", "210", "640", "1"],
+        ["bot", "gpt-5.6", "1", "50", "5", "0", "0"],
+      ])
+    }
+    finally {
+      app.unmount()
+    }
+  })
+
   it("names the chart, keeps plotted periods out of the tab order, and lists values in a data table", async () => {
     responses.push(summary({ totals: totals({ costUsd: "0.5", invocations: 1, pricedInvocations: 1, totalTokens: 10 }), buckets: [
       { ...totals(), models: [], start: "2026-10-11T00:00:00.000Z" },

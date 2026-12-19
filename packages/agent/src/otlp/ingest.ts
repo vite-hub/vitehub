@@ -6,7 +6,7 @@ import { isAgentInvocations } from "../invocations.ts"
 import type { AgentInvocationRecord, AgentInvocations, AgentInvocationStore } from "../invocations.ts"
 import { agentTelemetryContentPolicy } from "../invocation/telemetry.ts"
 import type { AgentTelemetryContentOptions } from "../types.ts"
-import { normalizeOtlpSpan, otlpAgentName, otlpConversationId, otlpSpanKind, type OtlpSpanKind } from "./dialects.ts"
+import { normalizeOtlpSpan, otlpAgentName, otlpConversationId, otlpHarness, otlpSpanKind, type OtlpSpanKind } from "./dialects.ts"
 import { parseOtlpTraces, type OtlpParseFailure, type OtlpSpan } from "./parse.ts"
 
 export interface OtlpIngestOptions {
@@ -38,7 +38,22 @@ const rootEvents: SpanEvents = {
   start: { name: "agent.invocation.start", type: "run" },
 }
 
-function spanObservations(span: OtlpSpan, runId: string, options: AgentTelemetryContentOptions | boolean | undefined) {
+function usageRecord(spans: readonly OtlpSpan[], options: AgentTelemetryContentOptions | boolean | undefined) {
+  const calls = spans.flatMap((span) => {
+    const { attributes, kind } = normalizeOtlpSpan(span, agentTelemetryContentPolicy(options))
+    const inputTokens = attributes["gen_ai.usage.input_tokens"]
+    const outputTokens = attributes["gen_ai.usage.output_tokens"]
+    const cacheReadTokens = attributes["gen_ai.usage.cache_read.input_tokens"]
+    if (kind !== "chat" || typeof inputTokens !== "number" || typeof outputTokens !== "number") return []
+    return [{
+      model: attributes["gen_ai.request.model"],
+      usage: { inputTokenDetails: { cacheReadTokens }, inputTokens, outputTokens },
+    }]
+  })
+  return calls.length ? { calls } : undefined
+}
+
+function spanObservations(span: OtlpSpan, runId: string, options: AgentTelemetryContentOptions | boolean | undefined, usage?: ReturnType<typeof usageRecord>) {
   const { attributes, kind } = normalizeOtlpSpan(span, agentTelemetryContentPolicy(options))
   const root = kind === "agent" && !span.parentSpanId
   const events = root ? rootEvents : eventsByKind[kind]
@@ -61,7 +76,7 @@ function spanObservations(span: OtlpSpan, runId: string, options: AgentTelemetry
     : events.finish
   return [
     observation(events.start, span.startTime, "start"),
-    observation(finishName, span.endTime, "finish"),
+    observation(finishName, span.endTime, "finish", usage ? { "usage.record": usage } : {}),
   ]
 }
 
@@ -92,6 +107,7 @@ export async function ingestOtlpTraces(
     const threadId = spans.map(otlpConversationId).find(id => id !== undefined)
     const record: Omit<AgentInvocationRecord, "cursor"> = {
       ...(agentName ? { agentName: agentName.slice(0, 512) } : {}),
+      annotations: { "otlp.harness": otlpHarness(spans, agentName) },
       completedAt: updatedAt,
       createdAt,
       id: runId,
@@ -103,9 +119,10 @@ export async function ingestOtlpTraces(
       traceId,
       updatedAt,
     }
+    const usage = usageRecord(spans, options.content)
     await store.create(record)
     const observations = spans
-      .flatMap(span => spanObservations(span, runId, options.content))
+      .flatMap(span => spanObservations(span, runId, options.content, span === root ? usage : undefined))
       .sort((left, right) => left.timestamp < right.timestamp ? -1 : left.timestamp > right.timestamp ? 1 : 0)
     for (const appendObservation of observations) {
       await store.update(runId, { appendObservation, timestamp: appendObservation.timestamp })

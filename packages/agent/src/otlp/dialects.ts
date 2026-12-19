@@ -88,6 +88,15 @@ export function otlpSpanKind(span: OtlpSpan): OtlpSpanKind {
   return kindBySpanName.get(span.name) ?? (typeof operation === "string" ? kindByOperation.get(operation) : undefined) ?? "other"
 }
 
+export type OtlpHarness = "ai-sdk" | "claude-code" | "otlp" | "pi"
+
+/** Names the tool that sent a trace from its span names. Any other sender is plain `otlp`. */
+export function otlpHarness(spans: readonly OtlpSpan[], agentName: string | undefined): OtlpHarness {
+  if (spans.some(span => span.name.startsWith("claude_code."))) return "claude-code"
+  if (spans.some(span => span.name.startsWith("ai."))) return "ai-sdk"
+  return agentName === "pi" ? "pi" : "otlp"
+}
+
 export function otlpConversationId(span: OtlpSpan): string | undefined {
   const value = firstOf(span.attributes, aliases.conversationId)
   return typeof value === "string" && value ? value : undefined

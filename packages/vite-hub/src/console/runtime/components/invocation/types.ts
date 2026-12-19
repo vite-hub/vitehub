@@ -9,7 +9,11 @@ export interface AgentInvocationListItem {
   agent?: string;
   context?: string;
   description?: string;
+  /** The tool that sent an ingested run, such as `claude-code`. */
+  harness?: string;
   id: string;
+  /** `otlp` for a run that was ingested, `native` for a run that this app started. */
+  origin?: "native" | "otlp";
   project?: string;
   provider?: string;
   startedAt?: string;
