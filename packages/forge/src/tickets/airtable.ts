@@ -231,7 +231,6 @@ export function airtableTickets(options: AirtableTicketsOptions): TicketProvider
   return provider
 }
 
-/** A string literal of a formula. A quote or a backslash in the value cannot end the literal. */
 function quote(value: string): string {
   return `"${value.replace(/[\\"]/g, "\\$&").replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"`
 }
