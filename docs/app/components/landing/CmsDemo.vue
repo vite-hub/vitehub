@@ -512,9 +512,9 @@ function applySuggestion() {
       </template>
     </div>
     <div class="min-w-0">
-      <LandingCmsTerminal :released="availability === 'released'" />
+      <LandingCmsWalkthrough :released="availability === 'released'" />
       <details class="mt-2" @toggle="walkthrough?.pause()">
-        <summary class="cursor-pointer py-3 text-sm font-medium">Watch the walkthrough (48s)</summary>
+        <summary class="cursor-pointer py-3 text-sm font-medium">Watch the real recording (48s)</summary>
         <video ref="walkthrough" class="site aspect-video w-full" controls playsinline preload="none"
           aria-label="Create a site, start the dev server and publish an Agent draft in Console"
           poster="/images/cms/walkthrough.webp" src="/images/cms/walkthrough.mp4">

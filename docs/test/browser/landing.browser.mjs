@@ -241,30 +241,39 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   assert.ok(await demo.getByText(/stay in this tab/).isVisible());
 });
 
-test("the CMS terminal shows a complete transcript with reduced motion and can replay on demand", async (t) => {
+test("the CMS walkthrough steps through each chapter with reduced motion and can replay on demand", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 320, height: 720 } });
   await page.goto(new URL("/cms#local", base).href);
   await page.locator("#editor:not([inert])").waitFor();
   const local = page.locator("#local");
-  const terminal = local.locator("figure");
-  assert.equal(await terminal.getByRole("button").count(), 0);
-  assert.match(await terminal.innerText(), /--template cms --yes/);
-  assert.match(await terminal.innerText(), /cd site && pnpm dev/);
-  assert.match(await terminal.innerText(), /Headline Agent saved “Pricing for small teams” as a draft/);
-  assert.ok(await terminal.getByText("Draft", { exact: true }).isVisible());
-  assert.ok(await terminal.evaluate(element => element.scrollWidth <= element.clientWidth));
+  const walkthrough = local.locator("figure");
+  const chapter = (name) => walkthrough.getByRole("button", { name, exact: true });
+  assert.equal(await walkthrough.getByRole("button", { name: /walkthrough animation/ }).count(), 0);
+  assert.equal(await walkthrough.getByRole("heading", { level: 3 }).innerText(), "Pricing for small teams");
+  assert.equal(await chapter("Publish").getAttribute("aria-current"), "step");
+
+  await chapter("Create").click();
+  await walkthrough.getByText("Local: http://localhost:3000/").waitFor();
+  assert.match(await walkthrough.innerText(), /--template cms --yes/);
+  await chapter("Draft").click();
+  await walkthrough.getByText(/Headline Agent saved “Pricing for small teams” as a draft/).waitFor();
+  await chapter("Review").click();
+  await walkthrough.getByText("Changed by the Headline Agent").waitFor();
+  assert.ok(await walkthrough.evaluate(element => element.scrollWidth <= element.clientWidth));
 
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await terminal.evaluate(element => element.scrollIntoView({ block: "center" }));
-  const control = (action) => terminal.getByRole("button", { name: `${action} terminal animation` });
+  await walkthrough.evaluate(element => element.scrollIntoView({ block: "center" }));
+  const control = (action) => walkthrough.getByRole("button", { name: `${action} walkthrough animation` });
+  await chapter("Create").click();
   await control("Pause").click();
-  assert.ok(await terminal.getByText("Published", { exact: true }).isVisible());
+  await walkthrough.getByText(/^Terminal( preview)?$/).waitFor();
   await control("Resume").click();
-  await control("Replay").click();
+  await chapter("Publish").click();
+  await control("Replay").click({ timeout: 10_000 });
   await control("Pause").click();
-  assert.ok(await terminal.getByText("Published", { exact: true }).isVisible());
+  assert.equal(await chapter("Create").getAttribute("aria-current"), "step");
 
   const video = local.locator("video");
   assert.ok(await video.isHidden());
