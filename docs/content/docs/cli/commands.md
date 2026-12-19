@@ -136,6 +136,8 @@ Available namespaces:
 | `vitehub content delete` | Available | Content Package | Delete one draft after confirmation, pinned to its digest. The next publish deletes it from the site. |
 | `vitehub content rename` | Available | Content Package | Move one document and its translations to a new id on the draft, pinned to the draft digest that it read. The site keeps the old URL until the next publish. |
 | `vitehub content restore` | Available | Content Package | Save the version of a document from `--revision` as its draft, pinned to the draft digest that it read. Publishes nothing. |
+| `vitehub content trash` | Available | Content Package | List the documents deleted from the draft and not restored. |
+| `vitehub content purge` | Available | Content Package | Drop the trash record of one document, or of every document deleted longer ago than `--older-than`. |
 | `vitehub content publish` | Available | Content Package | Publish the listed draft documents in one revision after confirmation, pinned to their digests. |
 | `vitehub content export` | Available | Content Package | Save published documents and the Blob files selected with `--media` to an archive. |
 | `vitehub content load` | Available | Content Package | Check a [Content archive](/docs/content/cli#move-published-content) against the destination. Add `--yes` to copy missing files and publish documents. |
