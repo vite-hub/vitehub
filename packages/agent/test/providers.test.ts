@@ -22,10 +22,10 @@ import type { VercelFunctionRuntimePackagesRequest } from "@vite-hub/internal/bu
 import type { Alias, ConfigEnv, UserConfig } from "vite"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { blob, inputCommands, mcp, title, transcribe } from "../src/capabilities.ts"
+import { blob, inputCommands, mcp, title, transcribe, access } from "../src/capabilities.ts"
 import { channelAdapter, webChat } from "../src/channels.ts"
 import { discord, github, telegram, type TelegramChannelOptions } from "@vite-hub/channels/adapters"
-import { agentWorkflow, defineAgent, defineCapability, loadAgent } from "../src/index.ts"
+import { agentWorkflow, defineAgent, defineCapability, loadAgent, agentInvocationId } from "../src/index.ts"
 import { agentChatApprovedTools } from "../src/internal/chat-approvals.ts"
 import { createChannelChatRouteHandler, createChannelWebhookRouteHandler, drainInlineChatInvocations, isViteHubBearerSecretEqual, setAgentWorkflowCapabilityLoaders } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
@@ -77,6 +77,7 @@ import { defineWorkspace, file, useWorkspace } from "@vite-hub/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/runtime"
 import { createNitro } from "nitro/builder"
 import { nitro } from "nitro/vite"
+import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
 
 const hostedConsoleLink = (project: string, path: string): string => `https://console.vitehub.dev/open?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}`
 
@@ -3620,7 +3621,6 @@ describe("server helpers", () => {
   })
 
   it("serves AI SDK UI message chat requests through the chat trigger", async () => {
-    const { agentInvocationId } = await import("../src/index.ts")
     const resolveInvoker = vi.fn(({ defaultInvoker, request }) => ({
       id: `customer:${request.headers.get("x-customer")}`,
       kind: "customer",
@@ -5036,7 +5036,6 @@ describe("server helpers", () => {
   })
 
   it("handles Chat SDK webhooks through the chat capability", async () => {
-    const { access } = await import("../src/capabilities.ts")
     const adapter = createTestChatAdapter()
     const admitChat = vi.fn(({ invoker }) => invoker?.id === "customer:acme")
     const invokerResolve = vi.fn(({ defaultInvoker }) => {
@@ -7617,7 +7616,6 @@ describe("server helpers", () => {
   })
 
   it("keeps Discord URL-only text files as references without fetching them", async () => {
-    const { access } = await import("../src/capabilities.ts")
     const fetch = vi.spyOn(globalThis, "fetch")
     let document: { file_name: string; file_size?: number; mime_type: string; url: string } = {
       file_name: "message.txt",
@@ -9252,7 +9250,6 @@ describe("server helpers", () => {
   })
 
   it.each(["foreign abort", "foreign canceled", "dom abort", "plain abort", "tagged abort", "hostile tag", "unrelated", "unrequested foreign abort", "remote abort", "remote canceled", "remote dom abort"] as const)("settles queued webhook cancellation from its journal for %s", async failureKind => {
-    const { agentInvocationId, createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/invocations.ts")
     const state = await createChannelState()
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     const retry = vi.spyOn(state, "retryWebhookDelivery")
@@ -9334,7 +9331,6 @@ describe("server helpers", () => {
   })
 
   it.each(["own", "child", "wrapped child", "aggregate own", "aggregate child", "foreign wrapped own", "foreign wrapped child", "foreign aggregate own", "foreign aggregate child"] as const)("scopes queued webhook cancellation to its %s invocation", async cancellationScope => {
-    const { agentInvocationId } = await import("../src/invocations.ts")
     const state = await createChannelState()
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     const retry = vi.spyOn(state, "retryWebhookDelivery")
@@ -9633,8 +9629,6 @@ describe("server helpers", () => {
   }, 15_000)
 
   it("retries an unrelated webhook failure after a historical cancellation request", async () => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
-    const { agentInvocationId } = await import("../src/invocations.ts")
     const store = createMemoryAgentInvocationStore()
     const invocations = defineAgentInvocations({ store })
     const state = await createChannelState()
@@ -10320,7 +10314,6 @@ describe("server helpers", () => {
   it.each(["last attempt", "execution leases"] as const)("calls the trigger failed callback once after the %s", async (terminal) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { review: "https://agents.example.test" } })
-    const { agentInvocationId } = await import("../src/invocations.ts")
     const failed = vi.fn()
     const run = vi.fn(async () => {
       throw new Error("persistent failure")
@@ -10884,7 +10877,6 @@ describe("server helpers", () => {
   })
 
   it.each(["adapter", "shared resolver"])("fails interrupted invocations before it resumes queued deliveries with a %s", async (stateKind) => {
-    const { agentInvocationId, createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
     const state = await createChannelState()
     const store = createMemoryAgentInvocationStore()
     const invocations = defineAgentInvocations({ store })
@@ -11646,7 +11638,6 @@ describe("server helpers", () => {
   })
 
   it.each([false, true])("delivers state-backed Chat SDK titles once per thread across handler recreation, journal: %s", async (journaled) => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/invocations.ts")
     const invocations = defineAgentInvocations({ metadataContent: ["vitehub.session.title"], store: createMemoryAgentInvocationStore() })
     const state = createLibsqlAgentState({ url: "file::memory:" })
     const setThreadTitle = vi.fn(async () => undefined)
@@ -13107,7 +13098,6 @@ describe("server helpers", () => {
 
   it.each(["none", "filter", "access"] as const)("keeps queue concurrency coalesced with rejected earlier message=%s", async (rejection) => {
     const rejectEarlier = rejection !== "none"
-    const { access } = await import("../src/capabilities/access.ts")
     const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const filter = vi.fn(({ message }: { message: import("../src/messages.ts").Message }) => rejection !== "filter" || !message.parts.some(part => part.type === "text" && part.text === "B"))
@@ -13337,7 +13327,6 @@ describe("server helpers", () => {
   })
 
   it("records one primary reply receipt after successful automatic delivery", async () => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/invocations.ts")
     const adapter = createTestChatAdapter()
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
     const agent = defineAgent({
@@ -13408,7 +13397,6 @@ describe("server helpers", () => {
   })
 
   it("traces failed and skipped queued finish replies", async () => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/invocations.ts")
     const adapter = createTestChatAdapter()
     adapter.editMessage.mockRejectedValueOnce(new Error("stream edit failed"))
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
@@ -13451,7 +13439,6 @@ describe("server helpers", () => {
   })
 
   it("traces queued finish replies skipped when the primary response fails", async () => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/invocations.ts")
     const adapter = createTestChatAdapter()
     adapter.postMessage.mockRejectedValueOnce(new Error("primary post failed"))
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
@@ -13495,7 +13482,6 @@ describe("server helpers", () => {
   })
 
   it("defers static queued finish reply traces until delivery", async () => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/invocations.ts")
     const adapter = createTestChatAdapter()
     adapter.postMessage.mockRejectedValueOnce(new Error("static post failed"))
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
@@ -15496,7 +15482,6 @@ describe("server helpers", () => {
   it.each([true, false])("passes the failed Invocation to Chat error replies (consoleLink: %s)", async (consoleLink) => {
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { support: "https://agents.example.test" } })
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const { agentInvocationId } = await import("../src/invocations.ts")
     const adapter = createTestChatAdapter({ deferMessageProcessing: true })
     const messageId = consoleLink ? 7731 : 7732
     const waitUntilTasks: Promise<unknown>[] = []
@@ -16877,7 +16862,6 @@ describe("server helpers", () => {
     { outcome: "failed", reason: "invalid-state", result: "invalid-state" },
     { outcome: "failed", reason: "Driver rejected input", result: "throw" },
   ] as const)("records a $outcome steer attempt on the running Invocation", async ({ outcome, reason, result }) => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
     const state = createLibsqlAgentState({ url: ":memory:" })
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     const released = deferred<void>()
@@ -16976,7 +16960,6 @@ describe("server helpers", () => {
   })
 
   it("confirms an accepted steer without waiting for the Invocation journal", async () => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
     const state = createLibsqlAgentState({ url: ":memory:" })
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     const journalHeld = deferred<void>()
@@ -17242,7 +17225,6 @@ describe("server helpers", () => {
   })
 
   it.each(["agent", "channel"] as const)("isolates repeated message IDs on one backend with %s lock scope", async (lockScope) => {
-    const { agentInvocationId } = await import("../src/invocations.ts")
     const state = await createChannelState()
     const adapter = createTestChatAdapter()
     vi.mocked(adapter.channelIdFromThreadId).mockReturnValue("shared-channel")
@@ -17273,7 +17255,6 @@ describe("server helpers", () => {
   })
 
   it("preserves inline invocation identity when a failed delivery is reconstructed", async () => {
-    const { agentInvocationId } = await import("../src/invocations.ts")
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-inline-retry-"))
     const url = `file:${join(stateDir, "state.sqlite")}`
     const runIds: string[] = []
@@ -17811,7 +17792,6 @@ describe("server helpers", () => {
   })
 
   it("streams manual progress summaries from invocation-resolved Capabilities", async () => {
-    const { access } = await import("../src/capabilities.ts")
     const adapter = createTestChatAdapter()
     const schema = {
       "~standard": {
@@ -18035,7 +18015,6 @@ describe("server helpers", () => {
   ])("links the running Invocation from the loading message (consoleLink: $consoleLink, base: $base)", async ({ base, consoleLink, messageId }) => {
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { support: "https://agents.example.test" } })
     vi.stubGlobal("__VITEHUB_APP_BASE_URL__", base)
-    const { agentInvocationId } = await import("../src/invocations.ts")
     const adapter = createTestChatAdapter()
     let runId: string | undefined
     const agent = defineAgent({
@@ -18696,7 +18675,6 @@ describe("server helpers", () => {
   })
 
   it("appends the MCP unavailable notice to the final chat reply", async () => {
-    const { access } = await import("../src/capabilities.ts")
     const unavailable = () => { throw Object.assign(new Error("fetch failed"), { statusCode: 503 }) }
     const loadingAdapter = createTestChatAdapter()
     const streamingAdapter = createTestChatAdapter()
@@ -20897,7 +20875,6 @@ describe("server helpers", () => {
   })
 
   it("exposes chat sendMessage to agent finish hooks for chat webhooks", async () => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/invocations.ts")
     const adapter = createTestChatAdapter()
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
     const finish = vi.fn(async (event) => {
@@ -21426,7 +21403,6 @@ describe("server helpers", () => {
   })
 
   it("lets agent finish hooks compose usage and chat follow-up messages", async () => {
-    const { access } = await import("../src/capabilities.ts")
     const adapter = createTestChatAdapter()
     const finish = vi.fn(async (event) => {
       const chat = event.extensions.get("chat") as { provider?: string; sendMessage?: (message: { markdown: string }) => Promise<void> } | undefined
@@ -21503,7 +21479,6 @@ describe("server helpers", () => {
   })
 
   it("lets access() reject app-specific chat invokers", async () => {
-    const { access } = await import("../src/capabilities.ts")
     const state = await createChannelState()
     let eventAppends = 0
     const failingRejectionState = new Proxy(state, {
