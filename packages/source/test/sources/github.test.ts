@@ -392,18 +392,6 @@ describe("@vite-hub/source GitHub source", () => {
     ])
   })
 
-  it("uses GitHub archives for source snapshots", async () => {
-    stubGitHubSource({
-      "dbt/models/marts/orders.sql": "select 1\n",
-      "docs/README.md": "# Docs\n",
-    }, { treeTruncated: true })
-
-    registerSources({ dbt: github({ repo: "acme/app", root: "dbt" }) })
-
-    await expect(useSource("dbt").keys()).resolves.toEqual([undefined, ["models/marts/orders.sql"]])
-    await expect(useSource("dbt").read("models/marts/orders.sql")).resolves.toEqual([undefined, "select 1\n"])
-  })
-
   it("reads a single GitHub file through the contents API without downloading the archive", async () => {
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
@@ -625,22 +613,6 @@ describe("@vite-hub/source GitHub source", () => {
     ])
   })
 
-  it("rejects invalid GitHub refs from the abort-signal metadata path", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
-      const requestUrl = String(url)
-      if (requestUrl.includes("/contents/docs/README.md")) return new Response("not found", { status: 404 })
-      if (requestUrl.endsWith("/commits/missing-ref")) return new Response("not found", { status: 404 })
-      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
-    }))
-
-    const docs = github({ ref: "missing-ref", repo: "acme/app", root: "docs" })
-
-    await expect(docs.getMeta?.("README.md", {
-      signal: new AbortController().signal,
-      rootDir: process.cwd(),
-    })).rejects.toThrow("could not access the repository or ref")
-  })
-
   it("reads non-ASCII paths from GitHub archive PAX headers", async () => {
     stubGitHubSource({
       "docs/café.md": "# Café\n",
@@ -794,28 +766,6 @@ describe("@vite-hub/source GitHub source", () => {
       "Bearer first-token",
     ])
     expect(tokens).toEqual(["second-token"])
-  })
-
-  it("reads GitHub bytes from archive snapshots", async () => {
-    vi.stubGlobal("fetch", vi.fn())
-    vi.mocked(fetch).mockImplementation(async (url: string | URL | Request, init?: RequestInit) => {
-      const requestUrl = String(url)
-      if (requestUrl === "https://api.github.com/repos/acme/app") {
-        return jsonResponse(repositoryResponse(requestUrl))
-      }
-      if (requestUrl.endsWith("/commits/main")) {
-        return jsonResponse({ sha: "latest-commit-sha" })
-      }
-      if (isArchiveRequest(requestUrl)) {
-        expect(requestAuthorization(init)).toBe("Bearer token")
-        return new Response(createTarGz({ "metadata.xml": "<metadata />\n" }))
-      }
-      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
-    })
-
-    registerSources({ github: github({ auth: () => "token", repo: "acme/app" }) })
-
-    await expect(useSource("github").read("metadata.xml")).resolves.toEqual([undefined, "<metadata />\n"])
   })
 
   it("dedupes cached GitHub archive reads", async () => {

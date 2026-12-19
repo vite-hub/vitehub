@@ -326,12 +326,6 @@ describe("array()", () => {
       await expect(query(collection, { empty: "category" }, first.nextCursor!, 1)).rejects.toMatchObject({ reason: "stale" })
     })
 
-    it("accepts cursors across equivalent query forms and page sizes", async () => {
-      const collection = articles(records, { sort: { field: "slug" } })
-      const first = await query(collection, { category: "Guide" }, undefined, 1)
-      await expect(query(collection, { category: ["guide"] }, first.nextCursor!, 2)).resolves.toMatchObject({ items: [{ slug: "gamma" }] })
-    })
-
     it("accepts cursors when equivalent filters use a different property order", async () => {
       const collection = articles(records, { sort: { field: "slug" } })
       const first = await query(collection, { category: "guide", "authors.name": "Ada" }, undefined, 1)

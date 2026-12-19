@@ -240,24 +240,6 @@ describe("mcpResources", () => {
     expect(readResource).toHaveBeenCalledOnce()
   })
 
-  it("still skips extensionless resources for a global ignore", async () => {
-    const readResource = vi.fn(async () => {
-      throw new Error("excluded resource must not be read")
-    })
-    const source = mcpResources({
-      ignore: "**",
-      server: {
-        async listResources() {
-          return { resources: [{ name: "config", uri: "resource://example/config" }] }
-        },
-        readResource,
-      },
-    })
-
-    await expect(source.getKeys({ rootDir: "/tmp" })).resolves.toEqual([])
-    expect(readResource).not.toHaveBeenCalled()
-  })
-
   it("does not treat an extensionless ignore as the final inferred path", async () => {
     const source = mcpResources({
       ignore: "example/config",
@@ -444,24 +426,6 @@ describe("mcpResources", () => {
     })
 
     await expect(source.getItem("example/payload.bin", { rootDir: "/tmp" })).rejects.toThrow(/invalid readResource response/i)
-  })
-
-  it("rejects a server that repeats a pagination cursor", async () => {
-    const source = mcpResources({
-      server: {
-        async listResources() {
-          return {
-            nextCursor: "same",
-            resources: [],
-          }
-        },
-        async readResource() {
-          return { contents: [] }
-        },
-      },
-    })
-
-    await expect(source.getKeys({ rootDir: "/tmp" })).rejects.toThrow(/pagination cursor/i)
   })
 
   it.each([

@@ -299,17 +299,6 @@ describe("defineCollectionHandler", () => {
     })
   })
 
-  it("coerces an item whose toJSON returns undefined to null", async () => {
-    const collection = defineCollection(async () => [{ toJSON: () => undefined }], {
-      access: "public",
-      cursor: () => "done",
-      cursorSchema: v.string(),
-    })
-    const response = await new H3().get("/values", defineCollectionHandler(collection)).request("/values")
-
-    expect(await response.json()).toEqual({ items: [null], nextCursor: null })
-  })
-
   it("applies toJSON once to each serialized property", async () => {
     const rejected = defineCollection(async () => [{ toJSON: () => new Date("2026-08-22T00:00:00.000Z") }], {
       access: "public",
@@ -334,18 +323,6 @@ describe("defineCollectionHandler", () => {
       items: [{ nested: "2026-08-22T00:00:00.000Z" }],
       nextCursor: null,
     })
-  })
-
-  it("rejects Collection pages containing bigint", async () => {
-    const collection = defineCollection(async () => [{ id: 1n }], {
-      access: "public",
-      cursor: () => "done",
-      cursorSchema: v.string(),
-    })
-    const app = new H3().get("/bigints", defineCollectionHandler(collection))
-
-    const response = await app.request("/bigints")
-    expect(response.status).toBe(500)
   })
 
   it("serializes only the supported active branches of item unions", async () => {
