@@ -818,6 +818,24 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
     expect(api.requests.every(request => request.url === api.endpoint && request.authorization === "Bearer cloudflare-token")).toBe(true)
   })
 
+  it("adopts the ledger of Drop's own D1 migrator, and numbers a new folder that d1-migrations.json does not list", { timeout: 60_000 }, async () => {
+    const root = await createD1Project()
+    const migrationsDir = await writeMigrations(root, [init, seed])
+    await writeFile(join(migrationsDir, "d1-migrations.json"), `${JSON.stringify({ [init.tag]: "0004_init.sql" })}\n`)
+    const d1 = await startD1Proxy(root)
+    for (const statement of init.sql.split("--> statement-breakpoint")) await d1.rows(statement)
+    await d1.rows("CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)")
+    await d1.rows("INSERT INTO d1_migrations (name) VALUES ('0004_init.sql')")
+
+    const server = await buildNodeServer(root, { migrateOnStart: true })
+    expect(JSON.parse(readFileSync(join(migrationsDir, "d1-migrations.json"), "utf8"))).toEqual({ [init.tag]: "0004_init.sql", [seed.tag]: "0005_seed.sql" })
+    expect((await server.start({ D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url })).stdout.trim().split("\n")).toEqual([
+      '[vitehub] Database "default": applied 20231114221321_seed.',
+      JSON.stringify([{ id: 7, name: "Ada" }]),
+    ])
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0004_init.sql"], ["0005_seed.sql"]])
+  })
+
   it("ships the Wrangler names of the migrations in a Vite Node build, and adds the start plugin", async () => {
     const root = await createD1Project()
     await writeMigrations(root, [init, seed])
