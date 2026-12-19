@@ -157,6 +157,23 @@ describe("MCP 2026-07-28 requests", () => {
     expect((await post(server(), "tools/list", {}, { origin: "https://docs.example.com" })).response.status).toBe(403)
   })
 
+  it("marks the lists public for cacheTtlMs on a route without sign-in, and private on a route that checks tokens", async () => {
+    const verify = async () => [undefined, { user: { id: "sam" }, clientId: "app", scopes: [] }]
+    const hints = async (options: Partial<McpHandlerOptions>, method: string, params: Record<string, unknown> = {}) => {
+      const { result } = (await post(server(options), method, params, typeof params.uri === "string" ? { "mcp-name": params.uri } : {})).body
+      return { cacheScope: result?.cacheScope, ttlMs: result?.ttlMs }
+    }
+    for (const method of ["server/discover", "tools/list", "prompts/list", "resources/list"]) {
+      expect(await hints({ cacheTtlMs: 300_000 }, method)).toEqual({ cacheScope: "public", ttlMs: 300_000 })
+    }
+    expect(await hints({ cacheTtlMs: 300_000 }, "resources/read", { uri: "notes://mine" })).toEqual({ cacheScope: "public", ttlMs: 300_000 })
+    expect(await hints({ cacheTtlMs: 300_000, verify: verify as unknown as NonNullable<McpHandlerOptions["verify"]> }, "tools/list")).toEqual({ cacheScope: "private", ttlMs: 300_000 })
+    expect(await hints({ cacheTtlMs: 300_000, hooks: { resolveTools: ({ tools }) => tools } }, "tools/list")).toEqual({ cacheScope: "private", ttlMs: 300_000 })
+    expect(await hints({ cacheTtlMs: 300_000, hooks: { resolveCaller: () => undefined } }, "tools/list")).toEqual({ cacheScope: "private", ttlMs: 300_000 })
+    expect(await hints({}, "tools/list")).toEqual({ cacheScope: "private", ttlMs: 0 })
+    expect(await hints({ cacheTtlMs: 300_000 }, "prompts/get", { name: "héllo" })).toEqual({ cacheScope: undefined, ttlMs: undefined })
+  })
+
   it("names its revisions for an unknown one", async () => {
     const { body, response } = await post(server(), "tools/list", { _meta: { ...meta, "io.modelcontextprotocol/protocolVersion": "2027-01-01" } }, { "mcp-protocol-version": "2027-01-01" })
     expect(response.status).toBe(400)
