@@ -47,96 +47,18 @@ node compress.mjs
 
 The response has `Content-Encoding: br`, `Vary: Accept-Encoding`, and a weak `ETag`. Send that ETag back in `If-None-Match` to get a 304 with no body.
 
-Use `respond(request, upstream)` if you only need the `Response`. To inspect it, call `respondWithDecision(request, upstream)` once. The result also includes the [decision](https://vitehub.dev/docs/compress/server-api#inspect-a-decision) and `durationMs`, the time to prepare the response in milliseconds, excluding stream delivery. Both methods can consume the input body.
+## User reference
 
-For example, `identity:threshold` means the body was too small to compress. If the client refuses uncompressed data, the compressor can encode even small bodies. If no acceptable encoding works for an eligible 2xx response, the result is [406](https://vitehub.dev/docs/compress/limits-and-errors#http-406) with the decision `not-acceptable`.
+- [Compress configuration](https://vitehub.dev/docs/compress/configure) for `mode`, `etag`, `encodings`, `threshold`, `exclude`, `static`, and `COMPRESS_OPTION_INVALID`.
+- [Compress server API](https://vitehub.dev/docs/compress/server-api) for `createCompressor()`, `respond()`, `respondWithDecision()`, `notModified()`, media types, streams, and ETag/304 rules.
+- [Compress hosts](https://vitehub.dev/docs/compress/hosts) for per-host `auto`/`always`/`off` behavior, `COMPRESS_ENCODINGS_UNSUPPORTED`, and `Server-Timing` in dev.
+- [Compressed URL state](https://vitehub.dev/docs/compress/url-state) for `useUrlState()`, `encodeUrlState()`, and `decodeUrlState()`.
+- [Compress limits and errors](https://vitehub.dev/docs/compress/limits-and-errors) for HTTP 406 and `COMPRESS_*` diagnostics.
 
-## Let Vite manage compression
+## Contributor exports
 
-Turn it on in `vitehub()`. Nitro is the only host output:
+- `@vite-hub/compress`: `createCompressor()`, `notModified()`, and types `Compressor`, `CompressorOptions`, `CompressResult`, `CompressDecision`, `CompressPolicy`, `CompressOption`, `CompressOptions`, `CompressMode`, and `Encoding`.
+- `@vite-hub/compress/vite`: `hubCompress()`, `resolveCompressPlan()`, `normalizeCompressOptions()`, and `compressErrors` (for `vitehub()` and library authors).
+- `@vite-hub/compress/url` and `@vite-hub/compress/vue`: `encodeUrlState()`, `decodeUrlState()`, `useUrlState()`, and `UseUrlStateOptions`. Apps using `vite-hub` import `vite-hub/compress`, `vite-hub/compress/url`, and `vite-hub/compress/vue`.
 
-```ts
-import { vitehub } from "vite-hub";
-import { defineConfig } from "vite";
-
-export default defineConfig({
-  plugins: [vitehub({ compress: true })],
-});
-```
-
-Pass an options object to change the defaults:
-
-```ts
-import { vitehub } from "vite-hub";
-
-vitehub({
-  compress: {
-    mode: "always",
-    encodings: ["br", "gzip"],
-    exclude: ["/api/stream"],
-  },
-});
-```
-
-| Option | Default | Meaning |
-| --- | --- | --- |
-| `mode` | `"auto"` | `"auto"` lets the host compress where it can. `"always"` compresses in your server on every host. `"off"` never compresses. |
-| `etag` | `true` | Add a weak ETag to settled bodies up to 1 MiB, and answer a matching request with `304`. |
-| `encodings` | `["zstd", "br", "gzip"]` | The codings that ViteHub may pick, in order of preference. |
-| `threshold` | `1024` bytes | Skip smaller buffered bodies when the client accepts uncompressed data. |
-| `exclude` | `[]` | Path prefixes that start with `/`. A request under one of them is not compressed. |
-| `static` | `false` | On Node, opt in to precompress static files at build time. |
-
-An unknown key or a value of the wrong type fails the build with `COMPRESS_OPTION_INVALID`.
-
-## Know who compresses on each host
-
-| Host | `auto` | `always` | `off` |
-| --- | --- | --- | --- |
-| `node` | Server: zstd, brotli, gzip | Server: zstd, brotli, gzip | None |
-| `cloudflare` | Host | Server: gzip | None |
-| `vercel` | Host | Server: brotli, gzip | None |
-| `netlify` | Host | Server: brotli, gzip | None |
-| `deno` | Host | Server: gzip | None |
-
-In `auto` mode on a host other than Node, the platform compresses at its edge. ViteHub still adds the weak ETag and `304` wrapper while `etag` is `true`. In `always` mode, ViteHub removes the codings that the host cannot run. If none is left, the build fails with `COMPRESS_ENCODINGS_UNSUPPORTED`. In dev, `auto` does not compress. The Nitro wrapper adds the `vitehub-compress` metric to `Server-Timing` in dev. Direct calls add no timing header. See [Compress hosts](https://vitehub.dev/docs/compress/hosts).
-
-## Store state in a URL
-
-`useUrlState()` binds a Vue `ref` to a compressed query or hash parameter:
-
-```ts
-import { useUrlState } from "@vite-hub/compress/vue";
-
-const filters = useUrlState("f", { page: 1, query: "" }, { debounce: 300 });
-```
-
-`encodeUrlState()` and `decodeUrlState()` do the same outside Vue, and import no Vue runtime and no Node module:
-
-```ts
-import { decodeUrlState, encodeUrlState } from "@vite-hub/compress/url";
-
-const token = encodeUrlState({ page: 2 });
-const value = decodeUrlState(token);
-```
-
-Encoded state is compressed, not encrypted. Do not store secrets in a URL.
-
-## Public imports
-
-| Import | Purpose |
-| --- | --- |
-| `@vite-hub/compress` | `createCompressor()`, `notModified()` and the types `Compressor`, `CompressorOptions`, `CompressResult`, `CompressDecision`, `CompressPolicy`, `CompressOption`, `CompressOptions`, `CompressMode`, and `Encoding` |
-| `@vite-hub/compress/vite` | `hubCompress()`, the plugin that `vitehub({ compress })` adds, with `resolveCompressPlan()`, `normalizeCompressOptions()`, and `compressErrors`. It is for `vitehub()` and library authors. |
-| `@vite-hub/compress/url` | `encodeUrlState()` and `decodeUrlState()` |
-| `@vite-hub/compress/vue` | `useUrlState()`, `UseUrlStateOptions`, and the URL state helpers |
-
-An app that uses `vite-hub` imports `vite-hub/compress`, `vite-hub/compress/url`, and `vite-hub/compress/vue` instead.
-
-## Go deeper
-
-- [Compress guide](https://vitehub.dev/docs/compress)
-- [Compress hosts](https://vitehub.dev/docs/compress/hosts)
-- [Compress server API](https://vitehub.dev/docs/compress/server-api)
-- [Compressed URL state](https://vitehub.dev/docs/compress/url-state)
-- [Public import paths](https://vitehub.dev/docs/reference/import-paths)
+Read [Public import paths](https://vitehub.dev/docs/reference/import-paths).
