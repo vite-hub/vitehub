@@ -1376,6 +1376,7 @@ describe("workspace changes", () => {
     expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "nested/.VITEHUB/config" })))
       .toEqual({ operation: "create", path: "nested/.VITEHUB/config" })
     for (const path of [
+      "../secret",
       ".VITEHUB/config",
       ".ViteHub/config",
       ".vitehub./config",
