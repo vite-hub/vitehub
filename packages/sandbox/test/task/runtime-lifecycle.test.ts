@@ -429,6 +429,18 @@ describe("Sandbox runtime lifecycle", () => {
     expect(runtimeMocks.close).toHaveBeenCalledOnce()
   })
 
+  it("does not retry a Cloudflare command that reached its exec deadline before the handler started", async () => {
+    setSandboxTaskRuntimeConfig({ driver: "cloudflare" })
+    setSandboxTaskRuntimeRegistry({ example: definition })
+    runtimeMocks.executeSandboxTaskDefinition.mockImplementation(startCommandThenThrow(cloudflareDeadlineError("exec", 180000)))
+
+    const result = await useSandboxTask("example").run()
+
+    expect(result[0]).toMatchObject({ details: { message: expect.stringContaining("exec timed out after 180000ms") } })
+    expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
+    expect(runtimeMocks.sleep).not.toHaveBeenCalled()
+  })
+
   it("does not rerun the Task when the connection is lost after a command started", async () => {
     setSandboxTaskRuntimeConfig({ driver: "cloudflare" })
     setSandboxTaskRuntimeRegistry({ example: definition })
@@ -440,6 +452,22 @@ describe("Sandbox runtime lifecycle", () => {
 
     expect(result[0]).toMatchObject({ details: { message: expect.stringContaining("Network connection lost.") } })
     expect(runtimeMocks.open).toHaveBeenCalledOnce()
+    expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
+    expect(runtimeMocks.sleep).not.toHaveBeenCalled()
+  })
+
+  it("does not rerun the Task after command cold-start retries are exhausted", async () => {
+    setSandboxTaskRuntimeConfig({ driver: "cloudflare" })
+    setSandboxTaskRuntimeRegistry({ example: definition })
+    runtimeMocks.executeSandboxTaskDefinition
+      .mockImplementationOnce(startCommandThenThrow(
+        cloudflareRequestError("exec", new Error("The container is starting. Please retry in a moment.")),
+      ))
+      .mockResolvedValueOnce({ ok: true })
+
+    const result = await useSandboxTask("example").run()
+
+    expect(result[0]?.code).toBe("SANDBOX_TASK_RUNTIME_ERROR")
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
     expect(runtimeMocks.sleep).not.toHaveBeenCalled()
   })
