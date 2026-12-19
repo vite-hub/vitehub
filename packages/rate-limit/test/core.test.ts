@@ -411,6 +411,16 @@ describe("Rate Limit core", () => {
     expect(() => createRateLimiter(options as never)).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0029" }))
   })
 
+  it("isolates named limiters that share a memory driver", async () => {
+    const driver = memoryRateLimitDriver({ now: () => 1 })
+    const first = createRateLimiter({ driver, limit: 1, name: "first", window: "1m" })
+    const second = createRateLimiter({ driver, limit: 1, name: "second", window: "1m" })
+
+    await expect(first.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
+    await expect(first.consume({ key: "user" })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED" }, undefined])
+    await expect(second.consume({ key: "user" })).resolves.toMatchObject([undefined, {}])
+  })
+
   it("isolates consumption when names and keys contain null characters", async () => {
     const driver = memoryRateLimitDriver({ now: () => 1 })
     const first = createRateLimiter({ driver, limit: 1, name: "tenant", window: "1m" })
