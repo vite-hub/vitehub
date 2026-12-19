@@ -27,10 +27,7 @@ const sha256 = createHash("sha256").update(Buffer.concat(parts)).digest("hex")
 parts.forEach((part, index) => writeFileSync(`public/app-modules.${sha256.slice(0, 12)}.${index}.bin`, part))
 ```
 
-- `dir` is a folder with the `package.json` (and `.npmrc`) of the app. The install writes `node_modules` there.
-- Keep the returned `lockfile` and pass it back. The next install then runs `npm ci`, and the same lockfile gives the same snapshot bytes.
-- `packSnapshot()` compresses the snapshot with gzip and splits it into parts of at most 20 MiB, for hosts that limit the size of a static file. Pass `{ partBytes }` to change the size.
-- Pass `dev: true` to keep `devDependencies`.
+The install writes `node_modules` in `dir`, and the same `lockfile` produces the same snapshot bytes. Pass `dev: true` to keep `devDependencies`, and `{ partBytes }` to `packSnapshot()` to change the 20 MiB split size ([API reference](/docs/web-container/reference#vite-hubweb-containersnapshot)).
 
 ## Mount the snapshot
 
@@ -46,12 +43,7 @@ const container = await bootWebContainer({
 await container.run("dev")
 ```
 
-- `fetchSnapshot()` downloads the parts in parallel, joins them in order, and inflates them.
-- With `sha256`, it rejects parts whose hash is different.
-- With `cache`, it keeps the parts in Cache Storage, so a later boot downloads nothing. A part goes into the cache only after the whole snapshot inflates and matches its hash. A damaged snapshot removes its parts from the cache, so the next boot downloads them again.
-- `bootWebContainer()` boots while the snapshot loads. It mounts `files` after the snapshot, so `files` can replace files from it.
-
-Give each snapshot version its own URLs, such as names with a content hash, and each app its own cache name. The cache deletes the parts of other URLs.
+[`fetchSnapshot()`](/docs/web-container/reference#fetchsnapshoturls-options) downloads the parts in parallel, joins them in order, and inflates them. With `cache`, a part goes into Cache Storage only after the whole snapshot inflates and matches `sha256`; a damaged snapshot removes its parts from the cache so the next boot downloads them again. Give each snapshot version its own URLs (such as names with a content hash) and each app its own cache name. `bootWebContainer()` boots while the snapshot loads and mounts `files` afterward, so `files` can replace files from it.
 
 ## What the install does
 

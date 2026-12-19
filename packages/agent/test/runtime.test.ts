@@ -8,14 +8,48 @@ import type { UIMessage, UIMessageStreamOnEndCallback } from "ai"
 import { createMessage, getMessageText } from "@vite-hub/agent"
 import { createExecutionContext, createTraceEventLog, deriveTraceRuns, ViteHubError } from "@vite-hub/runtime"
 import { emitTraceEvent, traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
-import { chat, progressSummary, title } from "../src/capabilities.ts"
+import { chat, progressSummary, title, access, inputCommands, openapi, usage, sandbox, workspaceShell, kv } from "../src/capabilities.ts"
 import { toAgentFetchResponse } from "../src/http-response.ts"
-import { toJsonCompatibleValue } from "../src/tool-runtime.ts"
+import { toJsonCompatibleValue, withJsonCompatibleToolOutputs } from "../src/tool-runtime.ts"
 import { isAsyncIterable } from "../src/internal/stream-result.ts"
 import { adapterDefinition } from "./adapter-definition.ts"
 
+import { MockLanguageModelV3 } from "ai/test"
+import { agentChannelDeliveryWorkflowContextKey, withAgentChannelDelivery, withAgentChannelDeliveryOwnershipVerifier } from "../src/internal/channel-delivery.ts"
+import { agentDiagnostics } from "../src/agent-diagnostics.ts"
+import { agentInvocationRecoveryTasks, registerAgentInvocationRecovery } from "../src/internal/invocation-recovery.ts"
+import { agentWorkflow, defineAgent, defineCapability, resolveAgentTriggerInvocation, runAgentTrigger, startAgentInvocation, streamAgentTrigger } from "../src/index.ts"
+import { agentWorkflowExecutionContextKey as workflowExecutionContextKey } from "../src/internal/workflow-execution.ts"
+import { aiSdkTelemetryIntegration } from "../src/trace.ts"
+import { bindAgentInvocations } from "../src/invocations.ts"
+import { capabilityInvocationStartSymbol } from "../src/capability-runtime.ts"
+import { channelAdapter, defineChannelTrigger, messageChannelTitleSupportContextKey, publishWorkspaceArtifacts, webChat } from "../src/channels.ts"
+import { cloneWorkflowJsonValue } from "../src/internal/workflow-portability.ts"
+import { createAgentChatData } from "../src/messages.ts"
+import { createAgentInspectionMetadata, workspaceNameFromOptions } from "../src/workspace-agent.ts"
+import { createAgentUIMessageStreamResponse, uiMessageStreamFromResponse, withReadableStreamCleanup } from "../src/stream-output.ts"
+import { createAiSdkAdapter, toAiSdkModelMessages } from "../src/ai-sdk.ts"
+import { createBoundedTextAccumulator } from "../src/internal/bounded-text.ts"
+import { createChannelChatRouteHandler, hasChannelChatRoute, setAgentWorkflowCapabilityLoaders } from "../src/server/internal.ts"
+import { createMemoryAgentInvocationStore, defineAgentInvocations, defineAgentRunEvents } from "../src/server.ts"
+import { defineChatCapability, resolveDurableChatErrorFallbackIntents, resolveDurableChatErrorFallbackText } from "../src/chat-trigger.ts"
+import { defineFinishEffect } from "../src/delivery-effects.ts"
+import { defineWorkspace, useWorkspace } from "@vite-hub/workspace"
+import { github, teams, telegram } from "@vite-hub/channels/adapters"
+import { hasOnlyPortableAgentWorkflowCapabilities, requireAgentWorkflowContextKey } from "../src/internal/final-channel-output.ts"
+import { messageChannelStateContextKey } from "../src/internal/channels.ts"
+import { registerWorkspace } from "@vite-hub/workspace/test"
+import { registerWorkspaceAgent } from "../src/server/workspace.ts"
+import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "@vite-hub/workflow/runtime/state"
+import { resolveAgentTriggers } from "../src/trigger-runtime.ts"
+import { resolveRegisteredWorkspaceDefinition } from "@vite-hub/workspace/runtime"
+import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
+import { uiMessagesToAgentMessages } from "../src/chat-message-input.ts"
+import { useWorkflow } from "@vite-hub/workflow"
 import "../src/index.ts"
-import { runAgentWithContext } from "../src/internal/agent-run.ts"
+import { runAgentWithContext, streamAgentInline, runAgentInline } from "../src/internal/agent-run.ts"
 import type { AgentInput, AgentRunInput, AgentRuntimeContext, ResolvedAgentRuntimeContext } from "../src/types.ts"
 import type { RunAgentOptions } from "../src/index.ts"
 import type { AgentChannelDeliveryFinishEffectCallback, AgentChannelDeliveryFinishEffectResult, AgentFinishEvent } from "../src/index.ts"
@@ -36,6 +70,8 @@ function runScheduled<CALL_OPTIONS = unknown>(
     waitUntil: runtimeContext.waitUntil ?? schedule.waitUntil ?? (() => {}),
   }, input, { schedule, output: "drained" })
 }
+
+const agentWorkflowExecutionContextKey: symbol = workflowExecutionContextKey
 
 const loadAiSdk = vi.hoisted(() => vi.fn())
 
@@ -67,8 +103,6 @@ async function failedTitleInvocation(options: {
   trigger?: string
   when?: () => boolean
 }) {
-  const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-  const { channelAdapter } = await import("../src/channels.ts")
   const failure = new Error("driver failed")
   const delivered: string[] = []
   const titleEffect = vi.fn(async (context: { effect: { payload?: unknown } }) => {
@@ -115,8 +149,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs custom Agent Drivers through the invocation lifecycle", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const run = vi.fn(context => `received ${context.prompt}`)
     const agent = defineAgent({
       driver: { run },
@@ -129,8 +161,6 @@ describe("agent message protocol", () => {
   })
 
   it("resolves Agent Capabilities from invocation context before composition", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const close = vi.fn()
     const prepare = vi.fn()
     const selected = defineCapability({
@@ -184,11 +214,6 @@ describe("agent message protocol", () => {
   })
 
   it("allows invocation-selected Workspace Access and rejects dynamic Chat Access", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { access } = await import("../src/capabilities.ts")
-    const { defineWorkspace } = await import("@vite-hub/workspace")
-    const { registerWorkspace } = await import("@vite-hub/workspace/test")
     const workspaceName = `dynamic-access-${Math.random().toString(36).slice(2)}`
     registerWorkspace(workspaceName, defineWorkspace({ store: { driver: "memory" } }))
     const workspaceAgent = defineAgent({
@@ -226,8 +251,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects definition-time contributions from invocation-resolved Capabilities", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: () => [
         defineCapability({
@@ -252,8 +275,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs agent input hooks once before driver execution and can abort", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const run = vi.fn(() => "ok")
     const inputHook = vi.fn((context) => {
       if (!context.input.context?.pullRequest) {
@@ -282,8 +303,6 @@ describe("agent message protocol", () => {
   })
 
   it("adds normalized usage to invocation finish metadata", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       hooks: {
@@ -316,8 +335,6 @@ describe("agent message protocol", () => {
   })
 
   it("normalizes usage added by output renderers", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -359,8 +376,6 @@ describe("agent message protocol", () => {
   })
 
   it("skips agent input hooks after a capability handles the input", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const handled = new Response("handled")
     const run = vi.fn(() => "ok")
     const inputHook = vi.fn(() => {
@@ -389,9 +404,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs command input and finish hooks around agent execution", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { inputCommands } = await import("../src/capabilities.ts")
     const events: string[] = []
     const agent = defineAgent({
       capabilities: [inputCommands({
@@ -447,10 +459,6 @@ describe("agent message protocol", () => {
   })
 
   it("lets command finish hooks reply after agent errors", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { inputCommands } = await import("../src/capabilities.ts")
     const effects: unknown[] = []
     const agent = defineAgent({
       capabilities: [inputCommands({
@@ -492,8 +500,6 @@ describe("agent message protocol", () => {
   })
 
   it("emits invocation Trace Events without persisting prompt content", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: () => "ok" },
@@ -524,8 +530,6 @@ describe("agent message protocol", () => {
   })
 
   it("captures metadata-only invocation data by default", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finishEvents: AgentFinishEvent[] = []
     const agent = defineAgent({
       hooks: {
@@ -583,8 +587,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not mutate non-extensible results while capturing trace usage", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     let traceLog: ReturnType<typeof createTraceEventLog> | undefined
     const result = Object.freeze({
       text: "ok",
@@ -610,8 +612,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves driver usage for traces before rendering output", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     let traceLog: ReturnType<typeof createTraceEventLog> | undefined
     const agent = defineAgent({
       capabilities: [{
@@ -647,8 +647,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves caller-supplied Trace Event logs, trace context, and entry sinks", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const onEntry = vi.fn()
     const trace = { id: "request-trace", parentId: "request-parent" }
     const traceLog = createTraceEventLog({ onEntry })
@@ -674,8 +672,6 @@ describe("agent message protocol", () => {
   })
 
   it("records driver and finish-hook failures in default invocation traces", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     let driverTraceLog: ReturnType<typeof createTraceEventLog> | undefined
     const driverFailure = defineAgent({
       driver: { run(context) {
@@ -715,8 +711,6 @@ describe("agent message protocol", () => {
   })
 
   it("records a failed invocation when Agent Finish Hooks fail", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: () => "ok" },
@@ -744,8 +738,6 @@ describe("agent message protocol", () => {
   })
 
   it("routes failed invocations through Agent Error Hooks", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const throwingGetterError = Object.defineProperty({}, "message", {
       get() {
         throw new Error("getter failed")
@@ -796,9 +788,6 @@ describe("agent message protocol", () => {
   })
 
   it("observes disjoint outcome hooks and delivers Agent Error Hook effects", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const failure = new Error("boom")
     const finish = vi.fn()
     const agentError = vi.fn(event => event.reply(`failed:${event.errorMessage}`))
@@ -846,7 +835,6 @@ describe("agent message protocol", () => {
   })
 
   it("treats stream cancellation without reason as successful cleanup", async () => {
-    const { withReadableStreamCleanup } = await import("../src/stream-output.ts")
     const outcomes: unknown[] = []
     const stream = withReadableStreamCleanup(new ReadableStream({
       start(controller) {
@@ -860,7 +848,6 @@ describe("agent message protocol", () => {
   })
 
   it("awaits source cancellation before abort cleanup", async () => {
-    const { withReadableStreamCleanup } = await import("../src/stream-output.ts")
     let resolveCancellation!: () => void
     const cancellation = new Promise<void>((resolve) => { resolveCancellation = resolve })
     const events: string[] = []
@@ -880,8 +867,6 @@ describe("agent message protocol", () => {
   })
 
   it("records execution and error hook failures", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: () => {
@@ -922,8 +907,6 @@ describe("agent message protocol", () => {
   })
 
   it("classifies Capability cleanup failures as ViteHub teardown", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const cleanupFailure = new Error("cleanup failed")
     const agent = defineAgent({
@@ -949,8 +932,6 @@ describe("agent message protocol", () => {
   })
 
   it("classifies finish delivery failures as Agent delivery", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const deliveryFailure = new Error("delivery failed")
     const agent = defineAgent({
@@ -979,8 +960,6 @@ describe("agent message protocol", () => {
   })
 
   it("traces execution and delivery stages when they throw the same value", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     for (const sharedFailure of [new Error("shared failure"), "shared failure"]) {
       const traceLog = createTraceEventLog()
       const agent = defineAgent({
@@ -1017,8 +996,6 @@ describe("agent message protocol", () => {
   })
 
   it("traces execution and later Capability cleanup failures once each", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const executionFailure = new Error("run failed")
     const cleanupFailure = new Error("cleanup failed")
@@ -1050,8 +1027,6 @@ describe("agent message protocol", () => {
   })
 
   it("traces execution and cleanup stages when they throw the same value", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     for (const sharedFailure of [new Error("shared failure"), "shared failure"]) {
       const traceLog = createTraceEventLog()
       const agent = defineAgent({
@@ -1086,8 +1061,6 @@ describe("agent message protocol", () => {
   })
 
   it("traces input hook and Capability cleanup failures with separate ownership", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const inputFailure = new Error("input failed")
     const cleanupFailure = new Error("cleanup failed")
@@ -1120,8 +1093,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps custom Trace Events in the synthesized invocation trace", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: async context => {
@@ -1146,8 +1117,6 @@ describe("agent message protocol", () => {
   })
 
   it("records setup failures before invocation start", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: () => "ok" },
@@ -1178,8 +1147,6 @@ describe("agent message protocol", () => {
   })
 
   it("classifies pre-start delivery failures as Agent delivery", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const deliveryFailure = new Error("initial delivery failed")
     const traceLog = createTraceEventLog()
     const run = vi.fn(() => "unreachable")
@@ -1217,9 +1184,6 @@ describe("agent message protocol", () => {
   })
 
   it("classifies Capability invocation-start failures as ViteHub setup", async () => {
-    const { capabilityInvocationStartSymbol } = await import("../src/capability-runtime.ts")
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const capability = defineCapability({ id: "failed-invocation-start" })
     Object.defineProperty(capability, capabilityInvocationStartSymbol, {
@@ -1244,8 +1208,6 @@ describe("agent message protocol", () => {
   })
 
   it("attributes input-hook failures to Agent execution", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: () => "must not run" },
@@ -1271,8 +1233,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves resolved invokers in setup failure Trace Events", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       capabilities: [
@@ -1309,8 +1269,6 @@ describe("agent message protocol", () => {
   })
 
   it("exposes the resolved invoker to capabilities, Drivers, and finish hooks", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const prepare = vi.fn()
     const finish = vi.fn()
     const agent = defineAgent({
@@ -1359,8 +1317,6 @@ describe("agent message protocol", () => {
   })
 
   it("emits content-free stream milestone Trace Events by default", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: () => (async function* () {
@@ -1419,9 +1375,6 @@ describe("agent message protocol", () => {
   })
 
   it("batches reasoning, records title data, and retains complete content when opted in", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { title } = await import("../src/capabilities.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     const agent = defineAgent({
       capabilities: [title({ execute: () => "Readable session" })],
@@ -1461,8 +1414,6 @@ describe("agent message protocol", () => {
   })
 
   it.each([64 * 1024 - 1, 64 * 1024, 64 * 1024 + 1])("marks steered input trace truncation only above the content limit (%i characters)", async (length) => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     const message = "x".repeat(length)
     const agent = defineAgent({
@@ -1489,8 +1440,6 @@ describe("agent message protocol", () => {
   })
 
   it.each(["async", "readable"])("preserves provider tool titles in %s streams and traces", async (kind) => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     const chunks = [
       { id: "search-1", name: "search", title: "Search breakfast", type: "tool-call" },
@@ -1518,8 +1467,6 @@ describe("agent message protocol", () => {
   })
 
   it("exports product actions as execute_tool spans with ViteHub rendering semantics", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       capabilities: [defineCapability({
@@ -1558,8 +1505,6 @@ describe("agent message protocol", () => {
   })
 
   it("records Capability progress summaries from preserved mixed run results with distinct action identities", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     const agent = defineAgent({
       capabilities: [
@@ -1605,8 +1550,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves and traces a Capability UI message stream reused as a primary stream", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const sharedStream = new ReadableStream({
       async start(controller) {
         controller.enqueue({ id: "tool-1", toolName: "airtable", type: "tool-input-start" })
@@ -1650,8 +1593,6 @@ describe("agent message protocol", () => {
   })
 
   it("reuses a Capability UI message stream when its lazy primary alias resolves afterward", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const sharedStream = new ReadableStream({
       start(controller) {
@@ -1711,7 +1652,6 @@ describe("agent message protocol", () => {
   })
 
   it.each(["missing", "throwing"])("fails closed for a %s model budget wrapper", async (kind) => {
-    const { createAiSdkAdapter } = await import("../src/ai-sdk.ts")
     const generate = vi.fn()
     const failure = new Error('No "wrapLanguageModel" export is defined on the production mock compatibility proxy')
     loadAiSdk.mockResolvedValue({
@@ -1734,7 +1674,6 @@ describe("agent message protocol", () => {
   })
 
   it.each(["static", "resolved"])("includes %s adapter-local tool titles in AI SDK telemetry", async (kind) => {
-    const { createAiSdkAdapter } = await import("../src/ai-sdk.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     loadAiSdk.mockResolvedValue({
       isStepCount: () => () => false,
@@ -1766,7 +1705,6 @@ describe("agent message protocol", () => {
   })
 
   it("exports product actions from AI SDK telemetry integrations", async () => {
-    const { aiSdkTelemetryIntegration } = await import("../src/trace.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     const invocationContext = new Map<string, unknown>()
     const telemetry = aiSdkTelemetryIntegration({
@@ -1801,8 +1739,6 @@ describe("agent message protocol", () => {
   })
 
   it("captures yielded usage in runAgent invocation data after final rendering", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -1842,8 +1778,6 @@ describe("agent message protocol", () => {
   })
 
   it("captures yielded usage in streamAgent invocation data after final rendering", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -1891,8 +1825,6 @@ describe("agent message protocol", () => {
   })
 
   it("derives yielded stream error Trace Events as failed runs", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: () => (async function* () {
@@ -1926,8 +1858,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not delay async iterable errors for deferred titles", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const generated = deferred<string>()
     const agent = defineAgent({
       capabilities: [title({ execute: () => generated.promise })],
@@ -2024,8 +1954,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs agents with an initial message and structured context", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const run = vi.fn(({ input, messages, run }) => ({
       raw: {
         context: input.context,
@@ -2058,9 +1986,6 @@ describe("agent message protocol", () => {
   })
 
   it("shares named workspace references across nested runAgent calls", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { registerWorkspaceAgent } = await import("../src/server/workspace.ts")
     const workspaceName = `shared-agent-workspace-${Math.random().toString(36).slice(2)}`
     const summaryAgent = defineAgent({
       runtime: false,
@@ -2121,8 +2046,6 @@ describe("agent message protocol", () => {
         version: 1 as const,
       },
     }
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentInline, runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       driver: { model: {} as never, output: { schema } },
       runtime: false,
@@ -2199,7 +2122,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs scheduled agents with schedule-owned input metadata and no synthetic messages", async () => {
-    const { defineAgent } = await import("../src/index.ts")
     const seen: unknown[] = []
     const waitUntil = vi.fn()
     const agent = defineAgent({
@@ -2240,7 +2162,6 @@ describe("agent message protocol", () => {
   })
 
   it("passes invocation input through scheduled Agent runs", async () => {
-    const { defineAgent } = await import("../src/index.ts")
     const abortController = new AbortController()
     const seen: unknown[] = []
     const agent = defineAgent<any, { worktreePath: string }>({
@@ -2287,7 +2208,6 @@ describe("agent message protocol", () => {
   })
 
   it("uses the schedule id as run id when scheduled context omits provider run id", async () => {
-    const { defineAgent } = await import("../src/index.ts")
     const seen: unknown[] = []
     const agent = defineAgent({
       driver: { run: context => {
@@ -2313,7 +2233,6 @@ describe("agent message protocol", () => {
   })
 
   it("memoizes scheduled agent runtime values by key", async () => {
-    const { defineAgent } = await import("../src/index.ts")
     const create = vi.fn(() => ({ ok: true }))
     const agent = defineAgent({
       driver: { run: context => [
@@ -2337,7 +2256,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs scheduled agents with host runtime context", async () => {
-    const { defineAgent } = await import("../src/index.ts")
     const waitUntil = vi.fn()
     const seen: unknown[] = []
     const agent = defineAgent({
@@ -2373,7 +2291,6 @@ describe("agent message protocol", () => {
   })
 
   it("converts ViteHub messages to model messages internally", async () => {
-    const { toAiSdkModelMessages } = await import("../src/ai-sdk.ts")
 
     expect(toAiSdkModelMessages([
       createMessage({ id: "m1", role: "user", text: "hello" }),
@@ -2383,7 +2300,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves remote attachment parts without invoking provider callbacks", async () => {
-    const { toAiSdkModelMessages } = await import("../src/ai-sdk.ts")
     const fetchData = vi.fn(async () => new Uint8Array([1, 2, 3]))
 
     expect(toAiSdkModelMessages([
@@ -2423,7 +2339,6 @@ describe("agent message protocol", () => {
   })
 
   it("maps Web Chat file parts to typed attachment references", async () => {
-    const { uiMessagesToAgentMessages } = await import("../src/chat-message-input.ts")
 
     expect(uiMessagesToAgentMessages([{
       id: "web-1",
@@ -2484,8 +2399,6 @@ describe("agent message protocol", () => {
         }
       },
     })
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -2562,8 +2475,6 @@ describe("agent message protocol", () => {
         }
       },
     })
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const fetchData = vi.fn(async () => new Uint8Array([1, 2, 3]))
     const staleFetchData = vi.fn(async () => new Uint8Array([7, 8, 9]))
     const ignoredAssistantFetchData = vi.fn(async () => new Uint8Array([4, 5, 6]))
@@ -2743,7 +2654,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves prefixed data parts during model conversion", async () => {
-    const { toAiSdkModelMessages } = await import("../src/ai-sdk.ts")
 
     expect(toAiSdkModelMessages([
       createMessage({
@@ -2775,7 +2685,6 @@ describe("agent message protocol", () => {
   })
 
   it("drops empty ViteHub messages before model conversion", async () => {
-    const { toAiSdkModelMessages } = await import("../src/ai-sdk.ts")
 
     expect(toAiSdkModelMessages([
       createMessage({ id: "m1", role: "user", text: "" }),
@@ -2788,7 +2697,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves structured tool history for model messages", async () => {
-    const { toAiSdkModelMessages } = await import("../src/ai-sdk.ts")
 
     expect(toAiSdkModelMessages([
       createMessage({
@@ -2808,7 +2716,6 @@ describe("agent message protocol", () => {
   })
 
   it("converts structured tool history to JSON-compatible model messages", async () => {
-    const { toAiSdkModelMessages } = await import("../src/ai-sdk.ts")
 
     const messages = asUnknownBoundary([
       {
@@ -2829,7 +2736,6 @@ describe("agent message protocol", () => {
   })
 
   it("converts live tool execution results to JSON-compatible values", async () => {
-    const { withJsonCompatibleToolOutputs } = await import("../src/tool-runtime.ts")
 
     const tools = withJsonCompatibleToolOutputs({
       lookup: {
@@ -2844,7 +2750,6 @@ describe("agent message protocol", () => {
   })
 
   it("splits assistant tool result history into valid model messages", async () => {
-    const { toAiSdkModelMessages } = await import("../src/ai-sdk.ts")
 
     expect(toAiSdkModelMessages([
       createMessage({
@@ -2873,8 +2778,6 @@ describe("agent message protocol", () => {
   })
 
   it("normalizes resolved adapter output into an agent run result", async () => {
-    await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = {
       generate: vi.fn(async () => ({ finishReason: "stop", text: "ok", usage: { inputTokens: 1 } })),
       stream: vi.fn(),
@@ -2895,8 +2798,6 @@ describe("agent message protocol", () => {
   })
 
   it("resolves capability-owned triggers and runs them through the agent lifecycle", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [{
@@ -2936,9 +2837,6 @@ describe("agent message protocol", () => {
   })
 
   it("creates custom trigger channels with channelAdapter()", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const agent = defineAgent({
       channels: {
         portal: channelAdapter("portal", {
@@ -2975,8 +2873,6 @@ describe("agent message protocol", () => {
   })
 
   it.each([false, true])("validates and transforms Standard Schema trigger input before invoke (callable: %s)", async (callable) => {
-    const { defineAgent, resolveAgentTriggerInvocation, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
     const validation = vi.fn((value: string) => value.length > 0)
     const schema = v.object({ payload: v.object({ text: v.pipe(v.string(), v.trim(), v.check(validation, "private validation detail")) }) })
     const inputSchema = callable ? Object.assign(() => {}, { "~standard": schema["~standard"] }) : schema
@@ -3019,8 +2915,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not invoke an inherited webhook secret resolver", async () => {
-    const { defineAgent, resolveAgentTriggerInvocation } = await import("../src/index.ts")
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
     const resolve = vi.fn(() => "secret")
     const secretToken = Object.create({ resolve })
     const agent = defineAgent({
@@ -3048,8 +2942,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects class-based webhook secret resolvers", async () => {
-    const { defineAgent, resolveAgentTriggerInvocation } = await import("../src/index.ts")
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
     class SecretResolver {
       resolve() {
         return "secret"
@@ -3079,8 +2971,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not treat an inherited Standard Schema marker as trigger validation", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
     const validate = vi.fn(() => ({ value: { payload: "forged" } }))
     const inheritedSchema = Object.create({ "~standard": { validate } })
     const received: unknown[] = []
@@ -3108,8 +2998,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects an inherited Standard Schema marker getter", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
     const validate = vi.fn(() => ({ value: { payload: "validated" } }))
     const schema = Object.create({ get "~standard"() { return { validate } } })
     const received: unknown[] = []
@@ -3137,8 +3025,6 @@ describe("agent message protocol", () => {
   })
 
   it.each([false, true])("propagates webhook validator exceptions (async: %s)", async (asyncValidation) => {
-    const { defineAgent, resolveAgentTriggerInvocation } = await import("../src/index.ts")
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
     const failure = new Error("broken validator")
     const invoke = vi.fn(() => ({ input: { prompt: "unused" } }))
     const agent = defineAgent({
@@ -3175,10 +3061,6 @@ describe("agent message protocol", () => {
   })
 
   it("adds only the active Channel Capabilities", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const triggerCapabilities: string[][] = []
     const resolvedTools: string[][] = []
     const shared = defineCapability({
@@ -3247,8 +3129,6 @@ describe("agent message protocol", () => {
   })
 
   it("lets Channels execute Capability-contributed delivery effect intents", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const order: string[] = []
     const effect = vi.fn((context) => {
       order.push(`effect:${context.effect.kind}:${context.effect.intent}`)
@@ -3291,9 +3171,6 @@ describe("agent message protocol", () => {
   })
 
   it("lets Channel triggers expose finish delivery effects", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { defineFinishEffect } = await import("../src/delivery-effects.ts")
     const order: string[] = []
     const effect = vi.fn((context) => {
       order.push(`effect:${context.effect.payload}`)
@@ -3346,9 +3223,6 @@ describe("agent message protocol", () => {
   })
 
   it("lets agent finish hooks return delivery effects after capability finish effects", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const order: string[] = []
     const agent = defineAgent({
       capabilities: [
@@ -3403,8 +3277,6 @@ describe("agent message protocol", () => {
   })
 
   it("carries result artifacts through custom finish replies", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const effect = vi.fn()
     const artifact = {
       path: "artifacts/preview.png",
@@ -3440,8 +3312,6 @@ describe("agent message protocol", () => {
   })
 
   it("lets finish delivery effects publish Workspace artifacts", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter, publishWorkspaceArtifacts } = await import("../src/channels.ts")
     const content = new Uint8Array([1, 2, 3])
     const publish = vi.fn(async () => ({ url: "https://assets.example/review/screenshots/result.png" }))
     const effect = vi.fn((context) => {
@@ -3500,8 +3370,6 @@ describe("agent message protocol", () => {
   })
 
   it("lets Capabilities expose finish delivery effects", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const effect = vi.fn((context) => {
       expect(context.effect).toMatchObject({ kind: "reply", payload: "done:ok" })
       expect(context.finish?.result).toBe("ok")
@@ -3537,9 +3405,6 @@ describe("agent message protocol", () => {
   })
 
   it("evaluates result-dependent finish delivery effects with the finished result", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const delivered = vi.fn()
     const finishEffect: AgentChannelDeliveryFinishEffectCallback = context => context.reply(context.result!.text!)
     finishEffect.active = context => context.result?.text === "deliver me"
@@ -3576,8 +3441,6 @@ describe("agent message protocol", () => {
   })
 
   it("delivers titles through message Channels", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const setAssistantTitle = vi.fn()
     const agent = defineAgent({
       capabilities: [title({ execute: () => "Prepared title", id: "thread-title" })],
@@ -3606,8 +3469,6 @@ describe("agent message protocol", () => {
   })
 
   it("starts and replaces provisional titles while the main driver is pending", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     let releaseDriver: () => void = () => {}
     let driverStarted = false
     let invocationSettled = false
@@ -3757,8 +3618,6 @@ describe("agent message protocol", () => {
   })
 
   it("retries title delivery at finish when any early delivery handler fails", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     let releaseDriver: () => void = () => {}
     const driverPending = new Promise<void>((resolve) => {
       releaseDriver = resolve
@@ -3820,8 +3679,6 @@ describe("agent message protocol", () => {
   })
 
   it("delivers titles through Slack Assistant message Channels", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const setAssistantTitle = vi.fn()
     const agent = defineAgent({
       capabilities: [title({ execute: () => "Prepared title", id: "thread-title" })],
@@ -3850,8 +3707,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not resolve message Channel title adapters without title finish effects", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const adapter = vi.fn(() => {
       throw new Error("adapter should not resolve")
     })
@@ -3877,8 +3732,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not resolve message Channel title adapters when input transforms remove user messages", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const adapter = vi.fn(() => {
       throw new Error("adapter should not resolve")
     })
@@ -3915,8 +3768,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not resolve message Channel title adapters for inactive title finish effects", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const adapter = vi.fn(() => {
       throw new Error("adapter should not resolve")
     })
@@ -3953,8 +3804,6 @@ describe("agent message protocol", () => {
   })
 
   it("ignores title delivery when message Channel adapters cannot set titles", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const execute = vi.fn(() => "Prepared title")
     const agent = defineAgent({
       capabilities: [title({ execute })],
@@ -3982,8 +3831,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves title finish extensions when message Channel title delivery is unsupported", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const execute = vi.fn(() => "Prepared title")
     const finish = vi.fn()
     const agent = defineAgent({
@@ -4016,8 +3863,6 @@ describe("agent message protocol", () => {
   })
 
   it("resolves title extensions only when an error-only hook runs", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const execute = vi.fn(() => "Prepared title")
     const failure = new Error("failed")
     const run = vi.fn()
@@ -4060,8 +3905,6 @@ describe("agent message protocol", () => {
   })
 
   it("delivers titles through custom message Channel title effects", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const execute = vi.fn(() => "Prepared title")
     const titleEffect = vi.fn()
     const agent = defineAgent({
@@ -4096,7 +3939,6 @@ describe("agent message protocol", () => {
   })
 
   it("delivers titles through raw custom Channel title effects", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
     const execute = vi.fn(() => "Prepared title")
     const titleEffect = vi.fn()
     const agent = defineAgent({
@@ -4129,8 +3971,6 @@ describe("agent message protocol", () => {
   })
 
   it("evaluates known-kind finish delivery active predicates after finish extensions resolve", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const delivered = vi.fn()
     const finishEffect = ((finish) => finish.reply("Extension enabled")) as AgentChannelDeliveryFinishEffectCallback
     finishEffect.active = finish => finish.extensions.get("extension-gated-delivery", "enabled") === true
@@ -4168,8 +4008,6 @@ describe("agent message protocol", () => {
   })
 
   it("ignores unsupported delivery effect intents with observer metadata", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const observe = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -4213,9 +4051,6 @@ describe("agent message protocol", () => {
   })
 
   it("marks bounded unsupported reply content as truncated", async () => {
-    const { createTraceEventLog } = await import("@vite-hub/runtime")
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     const agent = defineAgent({
       channels: {
@@ -4254,9 +4089,6 @@ describe("agent message protocol", () => {
   })
 
   it("records metadata-only unsupported reply content", async () => {
-    const { createTraceEventLog } = await import("@vite-hub/runtime")
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     const agent = defineAgent({
       capabilities: [defineCapability({
@@ -4297,9 +4129,6 @@ describe("agent message protocol", () => {
   })
 
   it("records bounded reply content when trace content is enabled", async () => {
-    const { createTraceEventLog } = await import("@vite-hub/runtime")
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     const agent = defineAgent({
       channels: {
@@ -4342,8 +4171,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not fail invocations when delivery effects or hook observers fail", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const channelId = `portal-${"c".repeat(300)}`
     const effect = `reaction-${"e".repeat(300)}`
     const intent = `started-${"i".repeat(300)}`
@@ -4406,9 +4233,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not run delivery effects after durable Channel ownership is lost", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { withAgentChannelDeliveryOwnershipVerifier } = await import("../src/internal/channel-delivery.ts")
     const delivered = vi.fn()
     const verifyOwnership = vi.fn().mockRejectedValue(new Error("Channel ownership was reclaimed"))
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
@@ -4453,10 +4277,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not reserve or generate a title after durable Channel ownership is lost", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { withAgentChannelDeliveryOwnershipVerifier } = await import("../src/internal/channel-delivery.ts")
-    const { messageChannelStateContextKey } = await import("../src/internal/channels.ts")
     const acquireLock = vi.fn()
     const execute = vi.fn(() => "Stale title")
     const delivered = vi.fn()
@@ -4501,9 +4321,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs delivery effects when outbound custody evidence cannot be written", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { withAgentChannelDelivery } = await import("../src/internal/channel-delivery.ts")
     const delivered = vi.fn()
     const event = vi.fn(async (input: { type: string }) => {
       if (input.type === "outbound.started") throw new Error("journal unavailable")
@@ -4547,8 +4364,6 @@ describe("agent message protocol", () => {
   })
 
   it("exposes Agent Trigger metadata", async () => {
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = {
       channels: {
         github: channelAdapter("github", {
@@ -4575,7 +4390,6 @@ describe("agent message protocol", () => {
   })
 
   it("exposes Capability Trigger metadata", async () => {
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = {
       capabilities: [{
         id: "custom",
@@ -4600,8 +4414,6 @@ describe("agent message protocol", () => {
   })
 
   it("exposes chat webhook registration metadata through agent triggers", async () => {
-    const { defineChatCapability } = await import("../src/chat-trigger.ts")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = {
       capabilities: [
         defineChatCapability({
@@ -4642,9 +4454,6 @@ describe("agent message protocol", () => {
   })
 
   it("creates chat triggers from message-shaped channels", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { teams } = await import("@vite-hub/channels/adapters")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const adapter = () => ({}) as never
     const agent = defineAgent({
       channels: {
@@ -4690,9 +4499,6 @@ describe("agent message protocol", () => {
   })
 
   it("creates Telegram message channels with Telegram webhook defaults", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { telegram } = await import("@vite-hub/channels/adapters")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const adapter = () => ({}) as never
     const agent = defineAgent({
       channels: {
@@ -4723,9 +4529,6 @@ describe("agent message protocol", () => {
   })
 
   it("adds GitHub webhook defaults to delivery triggers", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { github } = await import("@vite-hub/channels/adapters")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
         github: github({
@@ -4760,9 +4563,6 @@ describe("agent message protocol", () => {
   })
 
   it("attaches GitHub webhook defaults to pull request comment events", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { github } = await import("@vite-hub/channels/adapters")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
         github: github({
@@ -4793,9 +4593,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps GitHub events on the channel trigger", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { github } = await import("@vite-hub/channels/adapters")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
         github: github({
@@ -4814,9 +4611,6 @@ describe("agent message protocol", () => {
   })
 
   it("feeds GitHub PR comment commands through input commands and write-back effects", async () => {
-    const { defineAgent, defineCapability, runAgentTrigger } = await import("../src/index.ts")
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("@vite-hub/channels/adapters")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -5021,9 +4815,6 @@ describe("agent message protocol", () => {
   })
 
   it("bounds GitHub PR metadata before input commands", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("@vite-hub/channels/adapters")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     let pullRequestContext: unknown
@@ -5112,9 +4903,6 @@ describe("agent message protocol", () => {
   })
 
   it("pages GitHub PR metadata until it can mark omitted context", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("@vite-hub/channels/adapters")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     let pullRequestContext: unknown
@@ -5201,9 +4989,6 @@ describe("agent message protocol", () => {
   })
 
   it("marks unavailable GitHub PR metadata", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("@vite-hub/channels/adapters")
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
     const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs1" }).toString()
     let pullRequestContext: unknown
@@ -5269,9 +5054,6 @@ describe("agent message protocol", () => {
   })
 
   it("handles unauthorized GitHub PR comment commands without running the agent", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("@vite-hub/channels/adapters")
     const commandRun = vi.fn(({ input }) => {
       const pullRequest = input.context?.pullRequest as { trigger?: { actor?: { association?: string } } } | undefined
       return pullRequest?.trigger?.actor?.association === "MEMBER"
@@ -5330,9 +5112,6 @@ describe("agent message protocol", () => {
   })
 
   it("ignores unsupported GitHub PR comment commands without running the agent", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("@vite-hub/channels/adapters")
     const summaryRun = vi.fn(() => "unexpected")
     const run = vi.fn(() => "unexpected")
     const agent = defineAgent({
@@ -5383,9 +5162,6 @@ describe("agent message protocol", () => {
   })
 
   it("filters GitHub PR comment input commands by configured channel id", async () => {
-    const { defineAgent, runAgentTrigger } = await import("../src/index.ts")
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { github } = await import("@vite-hub/channels/adapters")
     const calls: string[] = []
     const fetchMetadata = vi.fn(async () => new Response(null, { status: 404 }))
     const agent = defineAgent({
@@ -5454,9 +5230,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps channel chat triggers discoverable for workspace agents", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { webChat } = await import("../src/channels.ts")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       capabilities: [{ id: "custom" }],
       channels: { web: webChat() },
@@ -5473,9 +5246,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps generated webhook ids unique for channel webhook arrays", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
         support: channelAdapter("http", {
@@ -5505,9 +5275,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not infer webhooks for channels with webhooks disabled", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { teams } = await import("@vite-hub/channels/adapters")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
         support: teams({
@@ -5526,8 +5293,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects channel webhooks without an adapter", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
 
     expect(() => defineAgent({
       channels: {
@@ -5540,8 +5305,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects streaming and commentary with manual message delivery", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { telegram } = await import("@vite-hub/channels/adapters")
     const error = "messages.delivery \"manual\" and messages.loading cannot be combined with messages.stream or messages.commentary"
 
     expect(() => defineAgent({
@@ -5570,8 +5333,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects overlap-policy concurrency with durable message delivery", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { telegram } = await import("@vite-hub/channels/adapters")
     for (const concurrency of ["drop", "queue", "reject", "serial", "tenant-policy"] as const) {
       expect(() => defineAgent({
         channels: { telegram: telegram({ adapter: () => ({}) as never }) },
@@ -5596,8 +5357,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects invalid message timeouts", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { telegram } = await import("@vite-hub/channels/adapters")
     const error = "messages.timeout must be a positive finite number"
 
     for (const timeout of [0, -1, Number.POSITIVE_INFINITY, Number.NaN]) {
@@ -5612,9 +5371,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves channel ids for same-kind webhook registrations", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { teams } = await import("@vite-hub/channels/adapters")
-    const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
     const agent = defineAgent({
       channels: {
         sales: teams({ adapter: () => ({}) as never }),
@@ -5634,8 +5390,6 @@ describe("agent message protocol", () => {
   })
 
   it("resolves zero-argument Channel factories once per Agent definition", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { channelAdapter, webChat } = await import("../src/channels.ts")
     const factory = vi.fn(() => webChat())
     const existing = channelAdapter("custom")
     const workspace = { sources: {} }
@@ -5658,7 +5412,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects built-in Channel settings without their factory", async () => {
-    const { defineAgent } = await import("../src/index.ts")
 
     expect(() => defineAgent({
       channels: {
@@ -5689,9 +5442,6 @@ describe("agent message protocol", () => {
       },
       isStepCount: () => () => false,
     })
-    const { usage } = await import("../src/capabilities.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [usage()],
@@ -5725,7 +5475,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects raw Channel settings under unknown names", async () => {
-    const { defineAgent } = await import("../src/index.ts")
     expect(() => defineAgent({
       channels: { support: { messages: false } as never },
       driver: { run: () => "ok" },
@@ -5733,7 +5482,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects invalid Channel factory results with the Channel id", async () => {
-    const { defineAgent } = await import("../src/index.ts")
 
     expect(() => defineAgent({
       channels: { broken: (() => undefined) as never },
@@ -5745,9 +5493,6 @@ describe("agent message protocol", () => {
   })
 
   it("projects invocation status, harness plans, approvals, and final text through the active Channel", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const updates: AgentActivityUpdate[] = []
     const waitUntil = vi.fn()
     const agent = defineAgent({
@@ -5812,10 +5557,6 @@ describe("agent message protocol", () => {
   })
 
   it("bounds text retained from Response streams for Channel activity", async () => {
-    const { createBoundedTextAccumulator } = await import("../src/internal/bounded-text.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const updates: AgentActivityUpdate[] = []
     const retained = createBoundedTextAccumulator(12_000)
     retained.append("a".repeat(8_000))
@@ -5851,9 +5592,6 @@ describe("agent message protocol", () => {
   })
 
   it("projects setup failures without replacing the Agent error", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const failure = new Error("driver failed")
     const statuses: string[] = []
     const agent = defineAgent({
@@ -5880,9 +5618,6 @@ describe("agent message protocol", () => {
   })
 
   it("enables equivalent generated routes for shorthand and explicit Web Chat Channels", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { webChat } = await import("../src/channels.ts")
-    const { createChannelChatRouteHandler, hasChannelChatRoute } = await import("../src/server/internal.ts")
     const shorthandRun = vi.fn(({ run }) => `${run.channelId}:${run.origin}`)
     const explicitRun = vi.fn(({ run }) => `${run.channelId}:${run.origin}`)
     const request = () => new Request("https://example.com/_vitehub/agents/support/chat", {
@@ -5912,8 +5647,6 @@ describe("agent message protocol", () => {
   })
 
   it("accepts channel-local stream delivery across multiple message-shaped channels", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { teams, telegram } = await import("@vite-hub/channels/adapters")
 
     expect(() => defineAgent({
       channels: {
@@ -5925,8 +5658,6 @@ describe("agent message protocol", () => {
   })
 
   it("accepts channel-local commentary delivery across multiple message-shaped channels", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { teams, telegram } = await import("@vite-hub/channels/adapters")
 
     expect(() => defineAgent({
       channels: {
@@ -5938,9 +5669,6 @@ describe("agent message protocol", () => {
   })
 
   it("accepts channel-local message filters across multiple message-shaped channels", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { webChat } = await import("../src/channels.ts")
-    const { telegram } = await import("@vite-hub/channels/adapters")
 
     expect(() => defineAgent({
       channels: {
@@ -5955,8 +5683,6 @@ describe("agent message protocol", () => {
   })
 
   it("applies channel-local message settings for one message-shaped channel", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { webChat } = await import("../src/channels.ts")
 
     const agent = defineAgent({
       channels: {
@@ -5977,9 +5703,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects channel-local message settings across multiple message-shaped channels", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { webChat } = await import("../src/channels.ts")
-    const { teams } = await import("@vite-hub/channels/adapters")
 
     expect(() => defineAgent({
       channels: {
@@ -5991,9 +5714,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects channel-local identity across multiple message-shaped channels", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { webChat } = await import("../src/channels.ts")
-    const { teams } = await import("@vite-hub/channels/adapters")
 
     expect(() => defineAgent({
       channels: {
@@ -6008,9 +5728,6 @@ describe("agent message protocol", () => {
   })
 
   it("rejects mixing Channels with the Chat Capability", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { chat } = await import("../src/capabilities.ts")
-    const { webChat } = await import("../src/channels.ts")
 
     expect(() => defineAgent({
       capabilities: [chat()],
@@ -6020,8 +5737,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs agent finish hooks for custom object results after extensions are resolved", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -6067,8 +5782,6 @@ describe("agent message protocol", () => {
   })
 
   it("skips finish extension providers when no finish hook is registered", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const extension = vi.fn(() => {
       throw new Error("extension should not run")
     })
@@ -6091,8 +5804,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not generate titles for plain agent runs without title delivery", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => {
       throw new Error("title should not run")
     })
@@ -6112,9 +5823,6 @@ describe("agent message protocol", () => {
   })
 
   it("records configured titles when an invocation journal observes the run", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
     const agent = defineAgent({
       capabilities: [title({ execute: () => "Readable session" })],
@@ -6138,9 +5846,6 @@ describe("agent message protocol", () => {
   })
 
   it("generates titles for metadata-only invocation journals without retaining title content", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
     const execute = vi.fn(() => "Private title")
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     const agent = defineAgent({
@@ -6164,10 +5869,6 @@ describe("agent message protocol", () => {
   })
 
   it("auto-commits workspace writes when finish delivery effects are inactive", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { defineWorkspace, useWorkspace } = await import("@vite-hub/workspace")
-    const { registerWorkspace } = await import("@vite-hub/workspace/test")
     const workspaceName = `inactive-finish-auto-commit-${Math.random().toString(36).slice(2)}`
     const inactiveFinishEffect: AgentChannelDeliveryFinishEffectCallback = context => context.reply("unused")
     inactiveFinishEffect.active = () => false
@@ -6207,9 +5908,6 @@ describe("agent message protocol", () => {
     { commit: false, diffs: 0, snapshots: 0 },
     { commit: true, diffs: 1, snapshots: 1 },
   ])("diffs the Workspace for auto-commit only when commit can apply, commit: $commit", async ({ commit, diffs, snapshots }) => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { registerWorkspaceAgent } = await import("../src/server/workspace.ts")
     const workspaceName = `agent-auto-commit-${String(commit)}-${Math.random().toString(36).slice(2)}`
     let diff: ReturnType<typeof vi.spyOn> | undefined
     let snapshot: ReturnType<typeof vi.spyOn> | undefined
@@ -6241,10 +5939,6 @@ describe("agent message protocol", () => {
   })
 
   it("classifies Workspace auto-commit failures as ViteHub teardown", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { defineWorkspace } = await import("@vite-hub/workspace")
-    const { registerWorkspace } = await import("@vite-hub/workspace/test")
     const commitFailure = new Error("commit failed")
     const traceLog = createTraceEventLog()
     const workspaceName = `failed-auto-commit-${Math.random().toString(36).slice(2)}`
@@ -6279,8 +5973,6 @@ describe("agent message protocol", () => {
   })
 
   it("classifies Capability finish extension failures as ViteHub teardown", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const extensionFailure = new Error("finish extension failed")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
@@ -6310,10 +6002,6 @@ describe("agent message protocol", () => {
   it("classifies durable finish extension timeouts as ViteHub teardown", async () => {
     vi.useFakeTimers()
     try {
-      const { defineAgent, defineCapability } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("@vite-hub/channels/adapters")
-      const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
       const executionFailure = new Error("provider failed")
       const postMessage = vi.fn(async () => undefined)
       const traceLog = createTraceEventLog()
@@ -6367,8 +6055,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not rerun finish lifecycle when a finish hook fails", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finishError = new Error("finish failed")
     const extension = vi.fn(() => "extension-value")
     const finish = vi.fn(() => {
@@ -6453,8 +6139,6 @@ describe("agent message protocol", () => {
   })
 
   it("exposes capability output extensions to later renderers by capability id", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -6484,8 +6168,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps normal output extensions visible to final renderers", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -6513,8 +6195,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps one-argument output render callbacks working", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -6699,8 +6379,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not resolve unused usage for invocations without finish work", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const usage = {
       // eslint-disable-next-line unicorn/no-thenable -- verifies invocations without finish work do not await usage
       then() {
@@ -6719,8 +6397,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not make error-only hooks consume successful usage", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agentError = vi.fn()
     const usage = {
       // eslint-disable-next-line unicorn/no-thenable -- verifies successful invocations do not await unused usage
@@ -6742,9 +6418,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs final output renderers before finish delivery effects", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const delivered = vi.fn()
 
     const agent = defineAgent({
@@ -6819,9 +6492,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs final output renderers for bare event streams before finish delivery effects", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const delivered = vi.fn()
 
     const agent = defineAgent({
@@ -6878,9 +6548,6 @@ describe("agent message protocol", () => {
   })
 
   it("carries bare stream usage events into final output renderers", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const delivered = vi.fn()
 
     const agent = defineAgent({
@@ -6942,8 +6609,6 @@ describe("agent message protocol", () => {
   })
 
   it("defers runAgent final renderers for bare streams until consumption", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -6979,8 +6644,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not re-await pending raw usage before final output renderers", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const usage = new Promise<never>(() => {})
     const raw = Object.assign((async function* () {
@@ -7008,8 +6671,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves settled raw usage when an output renderer replaces the stream", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     let resolveUsage!: (usage: { totalTokens: number }) => void
     const usage = new Promise<{ totalTokens: number }>((resolve) => {
@@ -7049,8 +6710,6 @@ describe("agent message protocol", () => {
   })
 
   it.each(["runAgent", "streamAgent"] as const)("preserves raw usage settled while a lazy replacement stream is consumed by %s", async (method) => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext, streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     let resolveUsage!: (usage: { totalTokens: number }) => void
     const usage = new Promise<{ totalTokens: number }>((resolve) => {
@@ -7094,8 +6753,6 @@ describe("agent message protocol", () => {
     ["streamAgent", "fullStream"],
     ["streamAgent", "stream"],
   ] as const)("preserves raw usage settled while %s consumes a nested lazy renderer %s", async (method, streamProperty) => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext, streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     let resolveUsage!: (usage: { totalTokens: number }) => void
     const usage = new Promise<{ totalTokens: number }>((resolve) => {
@@ -7149,8 +6806,6 @@ describe("agent message protocol", () => {
   })
 
   it.each(["runAgent", "streamAgent"] as const)("preserves raw usage settled while %s consumes a lazy UI renderer", async (method) => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext, streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     let resolveUsage!: (usage: { totalTokens: number }) => void
     const usage = new Promise<{ totalTokens: number }>((resolve) => {
@@ -7211,8 +6866,6 @@ describe("agent message protocol", () => {
   })
 
   it.each(["runAgent", "streamAgent"] as const)("does not await pending raw usage when %s cancels a lazy UI renderer", async (method) => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext, streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const pendingUsage = new Promise<never>(() => {})
     let releaseReturn!: () => void
@@ -7288,8 +6941,6 @@ describe("agent message protocol", () => {
   })
 
   it("finishes direct UI cancellation after source cleanup without blocking the caller", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     let releaseCancel!: () => void
     const cancelGate = new Promise<void>((resolve) => {
@@ -7330,8 +6981,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not re-await pending raw usage after UI message stream consumption", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const usage = new Promise<never>(() => {})
     const raw = Object.assign((async function* () {
@@ -7357,8 +7006,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves raw usage after early UI message stream termination", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     let resolveUsage!: (usage: { inputTokens: number, outputTokens: number, totalTokens: number }) => void
     const usage = new Promise<{ inputTokens: number, outputTokens: number, totalTokens: number }>((resolve) => {
@@ -7391,9 +7038,6 @@ describe("agent message protocol", () => {
   })
 
   it("exposes explicit stream usage events to final output renderers", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const delivered = vi.fn()
 
     const agent = defineAgent({
@@ -7475,8 +7119,6 @@ describe("agent message protocol", () => {
   })
 
   it("routes stream final output renderer failures through Agent Error Hooks", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finalError = new Error("final failed")
     const agentError = vi.fn()
     const agent = defineAgent({
@@ -7512,9 +7154,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs final output renderers before ui-message-stream finish delivery effects", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const delivered = vi.fn()
 
     const agent = defineAgent({
@@ -7581,9 +7220,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves streamed usage for ui-message-stream finish work", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const delivered = vi.fn()
     const finish = vi.fn()
 
@@ -7662,9 +7298,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves ViteHub event usage for generated ui-message-stream finish work", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
     const delivered = vi.fn()
     const finish = vi.fn()
 
@@ -7740,8 +7373,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs agent finish hooks after generated streams are consumed", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const order: string[] = []
     const agent = defineAgent({
       hooks: {
@@ -7761,8 +7392,6 @@ describe("agent message protocol", () => {
   })
 
   it("streams custom run fullStream results", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       driver: { run: () => ({
           fullStream: (async function* () {
@@ -7785,8 +7414,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs Agent Error Hooks when async stream output renderer setup fails", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agentError = vi.fn()
     const renderError = new Error("render failed")
     const agent = defineAgent({
@@ -7813,8 +7440,6 @@ describe("agent message protocol", () => {
   })
 
   it("emits title data for the latest user message in streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(({ text }) => `Title: ${text}`)
     const agent = defineAgent({
       capabilities: [title({ execute })],
@@ -7849,8 +7474,6 @@ describe("agent message protocol", () => {
   })
 
   it("generates a title from the final reply when user input has no text", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(({ source, text }) => `${source}: ${text}`)
     const finish = vi.fn()
     const agent = defineAgent({
@@ -7875,8 +7498,6 @@ describe("agent message protocol", () => {
   })
 
   it("generates a title from a Response when user input has no text", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(({ source, text }) => `${source}: ${text}`)
     const finish = vi.fn()
     const agent = defineAgent({
@@ -7902,8 +7523,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not generate a fallback title from a binary Response", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Unused title")
     const finish = vi.fn()
     const binary = new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
@@ -7928,8 +7547,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not generate a fallback title from an event-stream Response", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Unused title")
     const agent = defineAgent({
       capabilities: [title({ execute })],
@@ -7952,8 +7569,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not defer unmatched trigger streams for response fallback", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class StreamResult {
       stream = (async function* () {
@@ -7978,8 +7593,6 @@ describe("agent message protocol", () => {
   })
 
   it("leaves the title unset when both user input and the final reply have no text", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Unused title")
     const finish = vi.fn()
     const agent = defineAgent({
@@ -8000,8 +7613,6 @@ describe("agent message protocol", () => {
   })
 
   it("streams the reply before generating its fallback title", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(({ source, text }) => `${source}: ${text}`)
     const finish = vi.fn()
     const agent = defineAgent({
@@ -8045,8 +7656,6 @@ describe("agent message protocol", () => {
   })
 
   it("generates fallback titles after an event stream uses its text stream fallback", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(({ source, text }) => `${source}: ${text}`)
     const agent = defineAgent({
       capabilities: [title({ execute })],
@@ -8079,8 +7688,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not access a derived text stream when the primary reply has text", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const textStream = vi.fn()
     class StreamResult {
       stream = new ReadableStream<unknown>({
@@ -8116,8 +7723,6 @@ describe("agent message protocol", () => {
   })
 
   it("releases a finish-only stream before accessing its derived text stream", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     class StreamResult {
       stream = new ReadableStream<unknown>({
         start(controller) {
@@ -8150,8 +7755,6 @@ describe("agent message protocol", () => {
   })
 
   it("defers runAgent response titles for stream results until consumption", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [title({ execute: ({ source, text }) => `${source}: ${text}` })],
@@ -8179,8 +7782,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps plain stream titles per invocation with once-per-thread Channel delivery", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(({ text }) => `Title: ${text}`)
     const finish = vi.fn()
     const agent = defineAgent({
@@ -8216,8 +7817,6 @@ describe("agent message protocol", () => {
   })
 
   it("streams agent output while title generation is pending", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     let resolveTitle: (title: string) => void = () => {}
     const delayedTitle = new Promise<string>((resolve) => {
       resolveTitle = resolve
@@ -8254,8 +7853,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps streaming when title generation fails", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [title({ execute: () => { throw new Error("title failed") } })],
       driver: { run: () => (async function* () {
@@ -8279,8 +7876,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not render title templates for heuristic fallback titles", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const template = vi.fn(() => "Rendered template")
     const variable = vi.fn(() => "Rendered variable")
     const finish = vi.fn()
@@ -8309,8 +7904,6 @@ describe("agent message protocol", () => {
   })
 
   it("builds the heuristic title from the start of a long message", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [title()],
@@ -8414,8 +8007,6 @@ describe("agent message protocol", () => {
   })
 
   it("falls back when a title driver exceeds its timeout", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const aborted = vi.fn()
     const agent = defineAgent({
@@ -8442,8 +8033,6 @@ describe("agent message protocol", () => {
   })
 
   it("cancels title model resolution when generation exceeds its timeout", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const aborted = vi.fn()
     const agent = defineAgent({
@@ -8466,8 +8055,6 @@ describe("agent message protocol", () => {
   })
 
   it("falls back when a title condition exceeds its timeout", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const aborted = vi.fn()
     const agent = defineAgent({
@@ -8491,8 +8078,6 @@ describe("agent message protocol", () => {
   })
 
   it("cancels title template work when generation exceeds its timeout", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const aborted = vi.fn()
     const agent = defineAgent({
@@ -8516,8 +8101,6 @@ describe("agent message protocol", () => {
   })
 
   it("generates titles from stream-result title drivers", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -8653,8 +8236,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves stream result methods when adding title data to full streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class StreamResult {
       metadata = { id: "stream-result-1" }
@@ -8692,8 +8273,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves stream result methods while deriving attachment-only titles", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class StreamResult {
       stream = new ReadableStream<unknown>({
@@ -8743,8 +8322,6 @@ describe("agent message protocol", () => {
   })
 
   it("finishes attachment-only stream results through textStream consumption", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [title({ execute: ({ text }) => `Title: ${text}` })],
@@ -8773,8 +8350,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps attachment-only derived text streams lazy until consumption", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const textStream = vi.fn()
     class StreamResult {
       stream = new ReadableStream<unknown>({
@@ -8811,8 +8386,6 @@ describe("agent message protocol", () => {
   })
 
   it("titles attachment-only full streams from the text fallback", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [title({ execute: ({ text }) => `Title: ${text}` })],
       driver: { run: () => ({
@@ -8841,8 +8414,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps hidden phased text out of attachment-only response titles", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(({ text }) => `Title: ${text}`)
     const agent = defineAgent({
       capabilities: [title({ execute })],
@@ -8872,8 +8443,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps commentary out of attachment-only response titles", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(({ text }) => `Title: ${text}`)
     const agent = defineAgent({
       capabilities: [title({ execute })],
@@ -8899,8 +8468,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves readable stream results when adding title data", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     class StreamResult {
       stream = new ReadableStream<unknown>({
         start(controller) {
@@ -8935,8 +8502,6 @@ describe("agent message protocol", () => {
   })
 
   it("leaves readable stream results unlocked and unread until consumption", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const pull = vi.fn()
     const source = new ReadableStream<unknown>({ pull }, { highWaterMark: 0 })
     const agent = defineAgent({
@@ -8954,8 +8519,6 @@ describe("agent message protocol", () => {
   })
 
   it("keeps native UI message stream conversion available after title decoration", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     class StreamResult {
       stream = new ReadableStream<unknown>({
         start(controller) {
@@ -8990,8 +8553,6 @@ describe("agent message protocol", () => {
   })
 
   it("streams provisional and generated titles with one stable data-part id", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const generated = deferred<string>()
     const agent = defineAgent({
       capabilities: [title({ execute: () => generated.promise, maxLength: 48 })],
@@ -9040,8 +8601,6 @@ describe("agent message protocol", () => {
   })
 
   it("clears a provisional UI title when generation fails", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const generated = deferred<string>()
     const agent = defineAgent({
       capabilities: [title({ execute: () => generated.promise })],
@@ -9071,12 +8630,7 @@ describe("agent message protocol", () => {
   })
 
   it.each([[false, false], [false, true], [true, false], [true, true]])("preserves an established UI title when once-per-thread delivery was already claimed, journal: %s, history: %s", async (journaled, withHistory) => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/invocations.ts")
     const invocations = defineAgentInvocations({ metadataContent: ["vitehub.session.title"], store: createMemoryAgentInvocationStore() })
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { messageChannelStateContextKey } = await import("../src/internal/channels.ts")
-    const { messageChannelTitleSupportContextKey } = await import("../src/channels.ts")
     const execute = vi.fn(() => "Replacement title")
     const agent = defineAgent({
       invocations: journaled ? invocations : undefined,
@@ -9122,7 +8676,6 @@ describe("agent message protocol", () => {
     for await (const event of stream) events.push(event as typeof events[number])
 
     expect(events).not.toContainEqual(expect.objectContaining({ type: "data-title" }))
-    const { createAgentChatData } = await import("../src/messages.ts")
     expect(createAgentChatData([
       ...establishedMessage.parts,
       ...messages.flatMap(message => message.parts),
@@ -9133,12 +8686,7 @@ describe("agent message protocol", () => {
   })
 
   it.each([false, true])("streams UI answers while a title delivery claim is pending, journal: %s", async (journaled) => {
-    const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/invocations.ts")
     const invocations = defineAgentInvocations({ metadataContent: ["vitehub.session.title"], store: createMemoryAgentInvocationStore() })
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { messageChannelStateContextKey } = await import("../src/internal/channels.ts")
-    const { messageChannelTitleSupportContextKey } = await import("../src/channels.ts")
     const claim = deferred<boolean>()
     const get = vi.fn(() => claim.promise)
     const execute = vi.fn(() => "Invocation title")
@@ -9198,9 +8746,6 @@ describe("agent message protocol", () => {
   })
 
   it("starts a UI error with the code of a diagnostic that has a fix", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-    const { agentDiagnostics } = await import("../src/agent-diagnostics.ts")
     const failing = (error: Error) => defineAgent({
       driver: { run: () => (async function* () {
         yield { error, type: "error" }
@@ -9225,8 +8770,6 @@ describe("agent message protocol", () => {
   })
 
   it("emits a provisional title before a terminal UI error", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const generated = deferred<string>()
     const agent = defineAgent({
       capabilities: [title({ execute: () => generated.promise })],
@@ -9256,8 +8799,6 @@ describe("agent message protocol", () => {
 
   it("generates a UI title after a recoverable error", async () => {
     const { readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [title({ execute: () => "Recovered title" })],
       driver: { run: () => ({
@@ -9294,8 +8835,6 @@ describe("agent message protocol", () => {
   })
 
   it("prefers decorated UI message streams for hybrid async iterable results", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const iterated = vi.fn()
     class HybridResult {
       async *[Symbol.asyncIterator]() {
@@ -9350,8 +8889,6 @@ describe("agent message protocol", () => {
   })
 
   it("generates attachment-only titles from native UI message stream replies", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(({ source, text }) => `${source}: ${text}`)
     class StreamResult {
       stream = new ReadableStream<unknown>({
@@ -9395,8 +8932,6 @@ describe("agent message protocol", () => {
   })
 
   it("defers attachment-only finish work for UI-only stream results", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class StreamResult {
       metadata = "preserved"
@@ -9440,8 +8975,6 @@ describe("agent message protocol", () => {
   })
 
   it("cancels readable stream results while a source read is pending", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     let sourcePullStarted!: () => void
     const sourcePull = new Promise<void>((resolve) => {
       sourcePullStarted = resolve
@@ -9476,8 +9009,6 @@ describe("agent message protocol", () => {
   })
 
   it("cancels response-title streams while title generation is pending", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     let titleStarted!: () => void
     const started = new Promise<void>((resolve) => {
       titleStarted = resolve
@@ -9522,8 +9053,6 @@ describe("agent message protocol", () => {
   })
 
   it("cancels response-title fallback streams when the client disconnects", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     let fallbackPullStarted!: () => void
     const fallbackStarted = new Promise<void>((resolve) => {
       fallbackPullStarted = resolve
@@ -9571,8 +9100,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves text stream result metadata when adding title data", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class TextStreamResult {
       metadata = { usage: "kept" }
@@ -9611,8 +9138,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not wrap stream results when input transforms remove user messages", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Unused title")
     class TextStreamResult {
       metadata = { usage: "kept" }
@@ -9645,8 +9170,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves null results when progress summaries are enabled", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Preparing your request.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 0 })],
@@ -9660,8 +9183,6 @@ describe("agent message protocol", () => {
   })
 
   it("ignores nullish progress summary callback results", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => null)
     const agent = defineAgent({
       capabilities: [progressSummary({ execute: execute as never, intervalMs: 0 })],
@@ -9681,8 +9202,6 @@ describe("agent message protocol", () => {
 
   it("emits title data for UI message streams", async () => {
     const { createUIMessageStream, readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [title({ execute: () => "Sidebar title" })],
       driver: { run: () => ({
@@ -9715,8 +9234,6 @@ describe("agent message protocol", () => {
   })
 
   it("emits progress summaries from reasoning and tool activity without delaying the stream", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Checking the current product costs.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 0 })],
@@ -9776,8 +9293,6 @@ describe("agent message protocol", () => {
   })
 
   it("builds status evidence from the request, elapsed time, and presence-only activity", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const prompts: string[] = []
     let observeDriverInvocation: (() => void) | undefined
     const driverInvoked = new Promise<void>((resolve) => {
@@ -9841,8 +9356,6 @@ describe("agent message protocol", () => {
   })
 
   it("removes trusted context containing delimiter text from progress evidence", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const prompts: string[] = []
     const agent = defineAgent({
       capabilities: [progressSummary({
@@ -9869,8 +9382,6 @@ describe("agent message protocol", () => {
   })
 
   it("passes reasoning presence as a boolean to string templates", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const prompts: string[] = []
     const agent = defineAgent({
       capabilities: [progressSummary({
@@ -9895,8 +9406,6 @@ describe("agent message protocol", () => {
   })
 
   it("bounds user request evidence before rendering progress prompts", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const prompts: string[] = []
     const agent = defineAgent({
       capabilities: [progressSummary({
@@ -9923,8 +9432,6 @@ describe("agent message protocol", () => {
   })
 
   it("includes Capability instructions and guidance for custom run Drivers", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const prompts: string[] = []
     const agent = defineAgent({
       capabilities: [progressSummary({
@@ -9954,8 +9461,6 @@ describe("agent message protocol", () => {
     [0, undefined],
     [1, "…"],
   ])("handles a progress maxLength of %i", async (maxLength, expected) => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute: () => "Long status", intervalMs: 0, maxLength })],
       driver: { run: () => (async function* () {
@@ -9974,8 +9479,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not start interval progress for a terminal-only stream", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Unused progress")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 60_000 })],
@@ -9998,8 +9501,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not start interval progress for a terminal UI error", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Unused progress")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 0 })],
@@ -10026,8 +9527,6 @@ describe("agent message protocol", () => {
   it("does not overlap slow interval progress generations", async () => {
     vi.useFakeTimers()
     try {
-      const { defineAgent } = await import("../src/index.ts")
-      const { streamAgentInline } = await import("../src/internal/agent-run.ts")
       const generations = [deferred<string>(), deferred<string>()]
       let sourceController!: ReadableStreamDefaultController<unknown>
       const execute = vi.fn(() => generations[execute.mock.calls.length - 1]!.promise)
@@ -10073,8 +9572,6 @@ describe("agent message protocol", () => {
     vi.useFakeTimers()
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {})
     try {
-      const { defineAgent } = await import("../src/index.ts")
-      const { streamAgentInline } = await import("../src/internal/agent-run.ts")
       const primaryAbort = new AbortController()
       let sourceController!: ReadableStreamDefaultController<unknown>
       const aborted: number[] = []
@@ -10130,8 +9627,6 @@ describe("agent message protocol", () => {
   })
 
   it("fails lifecycle cleanup for nonrecoverable UI errors before finish", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agentError = vi.fn()
     const finish = vi.fn()
     const agent = defineAgent({
@@ -10167,8 +9662,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not generate progress summaries for non-streaming invocations", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Checking inventory.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 1 })],
@@ -10185,8 +9678,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not generate progress summaries when a streaming invocation returns a plain value", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Checking inventory.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute })],
@@ -10200,8 +9691,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not start progress before later Capability input handling finishes", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Checking inventory.")
     const agent = defineAgent({
       capabilities: [
@@ -10224,8 +9713,6 @@ describe("agent message protocol", () => {
   })
 
   it("emits an initial progress summary before revising it for later activity", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     let sourceController!: ReadableStreamDefaultController<unknown>
     const execute = vi.fn((input: { activeTools: string[] }) =>
       input.activeTools.length ? "Checking inventory." : "Preparing your request.")
@@ -10292,8 +9779,6 @@ describe("agent message protocol", () => {
   })
 
   it("includes first-chunk tool activity in the initial progress summary", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn((_input: { activeTools: string[] }) => "Checking inventory.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 60_000 })],
@@ -10318,8 +9803,6 @@ describe("agent message protocol", () => {
   })
 
   it("ignores provisional titles before observing first-chunk tool activity", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const generatedTitle = deferred<string>()
     const execute = vi.fn((_input: { activeTools: string[] }) => "Checking inventory.")
     const agent = defineAgent({
@@ -10348,8 +9831,6 @@ describe("agent message protocol", () => {
   })
 
   it("continues progress generation after a recoverable error", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn((_input: { activeTools: string[] }) => "Checking inventory.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 0 })],
@@ -10374,8 +9855,6 @@ describe("agent message protocol", () => {
   })
 
   it("generates the initial progress summary after streaming starts without waiting for the revision interval", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Preparing your request.")
     let sourceController!: ReadableStreamDefaultController<unknown>
     const agent = defineAgent({
@@ -10421,8 +9900,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not lock alternate progress stream representations before one is consumed", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Checking inventory.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 0 })],
@@ -10472,8 +9949,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves progress summaries in UI message response helpers", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute: () => "Checking inventory.", intervalMs: 0 })],
       driver: { run: () => ({
@@ -10503,8 +9978,6 @@ describe("agent message protocol", () => {
   })
 
   it("aborts in-flight progress generation when the primary stream finishes", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const aborted = vi.fn()
     const agent = defineAgent({
       capabilities: [progressSummary({
@@ -10544,8 +10017,6 @@ describe("agent message protocol", () => {
   })
 
   it("cleans up scheduled progress generation when the client cancels", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Checking inventory.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 20 })],
@@ -10572,8 +10043,6 @@ describe("agent message protocol", () => {
   })
 
   it("cleans up scheduled progress generation when the source errors", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Checking inventory.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 20 })],
@@ -10601,8 +10070,6 @@ describe("agent message protocol", () => {
   })
 
   it("reports progress driver error events without exposing their messages", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {})
     try {
@@ -10645,8 +10112,6 @@ describe("agent message protocol", () => {
   })
 
   it("observes phased reasoning text without exposing its contents", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn(() => "Working through the request.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 0 })],
@@ -10680,8 +10145,6 @@ describe("agent message protocol", () => {
   })
 
   it("clears reasoning presence before later tool activity", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const execute = vi.fn((_input: unknown) => "Working through the request.")
     const agent = defineAgent({
       capabilities: [progressSummary({ execute, intervalMs: 0 })],
@@ -10719,8 +10182,6 @@ describe("agent message protocol", () => {
 
   it("does not read text getters when streaming native UI message results", async () => {
     const { createUIMessageStream, readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       driver: { run: () => ({
           get text() {
@@ -10754,8 +10215,6 @@ describe("agent message protocol", () => {
   })
 
   it("projects reasoning and tool details per UI message stream invocation", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const chunks = [
       { messageId: "assistant-1", type: "start" },
       { id: "reasoning-1", type: "reasoning-start" },
@@ -10837,8 +10296,6 @@ describe("agent message protocol", () => {
   })
 
   it("tracks phased reasoning IDs before converting async iterable UI output", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       driver: {
         run: async function* () {
@@ -10875,9 +10332,6 @@ describe("agent message protocol", () => {
   })
 
   it("projects an already-framed UI message stream Response", async () => {
-    const { createAgentUIMessageStreamResponse } = await import("../src/stream-output.ts")
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     const finish = vi.fn()
     const finalRenderer = vi.fn((result: unknown) => {
@@ -10981,8 +10435,6 @@ describe("agent message protocol", () => {
     [{ outputTokenDetails: { reasoningTokens: 2 }, totalTokens: 3 }, 2],
     [{ details: { reasoningOutputTokens: 2 }, totalTokens: 3 }, 2],
   ])("records reasoning token usage for invocation activity", async (usage, expected) => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: () => (async function* () {
@@ -10997,8 +10449,6 @@ describe("agent message protocol", () => {
   })
 
   it("persists canonical usage partitions and cost through invocation finish", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const usageRecord = {
       cost: { display: "~$0.01", estimated: true, source: "models.dev" as const, usd: "0.01" },
@@ -11034,8 +10484,6 @@ describe("agent message protocol", () => {
 
   it("normalizes valid capability CLI input errors in native UI message streams", async () => {
     const { createUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: () => ({
@@ -11115,8 +10563,6 @@ describe("agent message protocol", () => {
 
   it("traces fullStream results when UI message streams are requested", async () => {
     const { createUIMessageStream, readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog({ content: "content" })
     const agent = defineAgent({
       driver: { run: () => ({
@@ -11191,9 +10637,6 @@ describe("agent message protocol", () => {
 
   it("preserves native UI message result metadata for traced finish renderers", async () => {
     const { createUIMessageStream, readUIMessageStream } = await import("ai")
-    const { defineCapability } = await import("../src/capability-runtime.ts")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const finish = vi.fn()
 
@@ -11264,8 +10707,6 @@ describe("agent message protocol", () => {
 
   it("traces native UI results with non-configurable own UI stream methods", async () => {
     const { createUIMessageStream, readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const nativeResult = { metadata: { id: "native-result" } }
     Object.defineProperty(nativeResult, "toUIMessageStream", {
@@ -11311,8 +10752,6 @@ describe("agent message protocol", () => {
 
   it("traces direct async iterable results when UI message streams are requested", async () => {
     const { readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const traceLog = createTraceEventLog()
     const agent = defineAgent({
       driver: { run: () => (async function* () {
@@ -11341,8 +10780,6 @@ describe("agent message protocol", () => {
   })
 
   it("does not drain traced UI message streams ahead of the caller", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     let pulls = 0
     let cancelReason: unknown
     let releaseBlockedPull: (() => void) | undefined
@@ -11409,8 +10846,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves Capability cleanup failures after UI stream cancellation", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const cleanupFailure = new Error("cleanup failed after cancellation")
     let releaseBlockedPull: (() => void) | undefined
     let traceLog: ReturnType<typeof createTraceEventLog> | undefined
@@ -11466,8 +10901,6 @@ describe("agent message protocol", () => {
 
   it("emits one title data part when async event streams become UI message streams", async () => {
     const { readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       capabilities: [title({ execute: () => "Async title" })],
       driver: { run: () => (async function* () {
@@ -11492,8 +10925,6 @@ describe("agent message protocol", () => {
 
   it("preserves data part ids when async event streams become UI message streams", async () => {
     const { readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       driver: { run: () => (async function* () {
           yield { data: { city: "Seattle" }, id: "weather-1", type: "data-weather" }
@@ -11517,8 +10948,6 @@ describe("agent message protocol", () => {
 
   it("keeps transient async data events out of UI message history", async () => {
     const { readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       driver: { run: () => (async function* () {
           yield { data: { progress: 50 }, transient: true, type: "data-progress" }
@@ -11540,8 +10969,6 @@ describe("agent message protocol", () => {
   })
 
   it("renders custom async event streams returned from runAgent", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     let traceLog: ReturnType<typeof createTraceEventLog> | undefined
     const finish = vi.fn()
     const agent = defineAgent({
@@ -11571,8 +10998,6 @@ describe("agent message protocol", () => {
   })
 
   it("exposes title finish extension without registering command metadata", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       capabilities: [title({ execute: ({ text }) => ({ title: `Title: ${text}` }) })],
@@ -11592,8 +11017,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs agent finish hooks after Response bodies are read", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       hooks: {
@@ -11609,8 +11032,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs Agent Error Hooks with Response body read errors", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agentError = vi.fn()
     const error = new Error("upstream failed")
     const agent = defineAgent({
@@ -11634,8 +11055,6 @@ describe("agent message protocol", () => {
   })
 
   it("finalizes canceled Response bodies as cancelled", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const agent = defineAgent({
       hooks: {
@@ -11655,8 +11074,6 @@ describe("agent message protocol", () => {
   })
 
   it("runs Agent Error Hooks when Response wrapping fails", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const agentError = vi.fn()
     const body = new ReadableStream()
     body.getReader()
@@ -11675,8 +11092,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves generated Response payload and metadata while tracing completion", async () => {
-    await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const response = Response.json({ ok: true }, {
       headers: { "x-agent": "generated" },
       status: 202,
@@ -11700,8 +11115,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves streamed Response payload and metadata while tracing completion", async () => {
-    await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const response = new Response("ok", {
       headers: { "x-agent": "streamed" },
       status: 206,
@@ -11726,8 +11139,6 @@ describe("agent message protocol", () => {
   })
 
   it("converts text streams into ViteHub stream events", async () => {
-    await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = {
       generate: vi.fn(),
       stream: vi.fn(async () => ({
@@ -11756,8 +11167,6 @@ describe("agent message protocol", () => {
   })
 
   it("converts generate-only text results into ViteHub stream events", async () => {
-    await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = {
       generate: vi.fn(async () => ({ finishReason: "stop", text: "generated text" })),
       name: "generate-only-agent",
@@ -11778,8 +11187,6 @@ describe("agent message protocol", () => {
   })
 
   it("converts generate-only string results into ViteHub stream events", async () => {
-    await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = {
       generate: vi.fn(async () => "generated string"),
       name: "generate-only-agent",
@@ -11800,7 +11207,6 @@ describe("agent message protocol", () => {
   })
 
   it("selects chat history from the current idle-timeout session", async () => {
-    const { defineAgent, resolveAgentTriggerInvocation } = await import("../src/index.ts")
     const agent = defineAgent({
       capabilities: [chat({
         sessions: { idleTimeoutMs: 30 * 60 * 1000, strategy: "idle-timeout" },
@@ -11829,7 +11235,6 @@ describe("agent message protocol", () => {
   })
 
   it("defaults zero-argument chat options and preserves completed UI tool calls", async () => {
-    const { defineAgent, resolveAgentTriggerInvocation } = await import("../src/index.ts")
     const agent = defineAgent({
       capabilities: [chat()],
       driver: { run: () => "ok" },
@@ -11861,7 +11266,6 @@ describe("agent message protocol", () => {
   })
 
   it("omits chat thinking fallback metadata when the placeholder is unset", async () => {
-    const { defineAgent, resolveAgentTriggerInvocation } = await import("../src/index.ts")
     const agent = defineAgent({
       capabilities: [chat()],
       driver: { run: () => "ok" },
@@ -11880,7 +11284,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves disabled chat thinking fallback metadata", async () => {
-    const { defineAgent, resolveAgentTriggerInvocation } = await import("../src/index.ts")
     const agent = defineAgent({
       capabilities: [chat({ fallbackStreamingPlaceholderText: null })],
       driver: { run: () => "ok" },
@@ -11899,7 +11302,6 @@ describe("agent message protocol", () => {
   })
 
   it("disables chat thinking fallback metadata for empty placeholder arrays", async () => {
-    const { defineAgent, resolveAgentTriggerInvocation } = await import("../src/index.ts")
     const agent = defineAgent({
       capabilities: [chat({ fallbackStreamingPlaceholderText: [] })],
       driver: { run: () => "ok" },
@@ -11919,8 +11321,6 @@ describe("agent message protocol", () => {
 
   it("converts async stream events to AI SDK UI message streams", async () => {
     const { readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       driver: { run: () => (async function* () {
           yield { data: { title: "Async title" }, type: "data-title" }
@@ -11947,7 +11347,6 @@ describe("agent message protocol", () => {
   })
 
   it("selects chat history from the requested manual session", async () => {
-    const { defineAgent, resolveAgentTriggerInvocation } = await import("../src/index.ts")
     const agent = defineAgent({
       capabilities: [chat({
         sessions: true,
@@ -11981,8 +11380,6 @@ describe("agent message protocol", () => {
   })
 
   it("preserves falsy streamed tool inputs and outputs", async () => {
-    await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = {
       generate: vi.fn(),
       stream: vi.fn(async () => ({
@@ -12011,8 +11408,6 @@ describe("agent message protocol", () => {
   })
 
   it("maps streamed AI SDK tool output errors to tool result errors", async () => {
-    await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = {
       generate: vi.fn(),
       stream: vi.fn(async () => ({
@@ -12041,9 +11436,6 @@ describe("agent message protocol", () => {
   })
 
   it("maps approval-required stream errors to approval request events", async () => {
-    const { ViteHubError } = await import("@vite-hub/runtime")
-    await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = {
       generate: vi.fn(),
       stream: vi.fn(async () => ({
@@ -12088,7 +11480,6 @@ describe("agent message protocol", () => {
   })
 
   it("resolves tools with runtime capability handles", async () => {
-    const { defineAgent } = await import("../src/index.ts")
 
     const agent = defineAgent({
       driver: { model: {} as never },
@@ -12114,7 +11505,6 @@ describe("agent message protocol", () => {
   })
 
   it("converts static capability tool execution results to JSON-compatible values", async () => {
-    const { defineAgent } = await import("../src/index.ts")
 
     const agent = defineAgent({
       driver: { model: {} as never },
@@ -12136,7 +11526,6 @@ describe("agent message protocol", () => {
   })
 
   it("skips Capability CLI tools on static model resolves", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
 
     const agent = defineAgent({
       driver: { model: {} as never, },
@@ -12168,7 +11557,6 @@ describe("agent message protocol", () => {
   })
 
   it("prevents denied tools from executing", async () => {
-    const { defineAgent } = await import("../src/index.ts")
     const execute = vi.fn()
 
     const agent = defineAgent({
@@ -12191,7 +11579,6 @@ describe("agent message protocol", () => {
   })
 
   it("allows tools when policy is omitted", async () => {
-    const { defineAgent } = await import("../src/index.ts")
     const execute = vi.fn(() => "refunded")
 
     const agent = defineAgent({
@@ -12213,7 +11600,6 @@ describe("agent message protocol", () => {
   })
 
   it("turns approval-required tool policy into an approval error", async () => {
-    const { defineAgent } = await import("../src/index.ts")
     const execute = vi.fn()
 
     const agent = defineAgent({
@@ -12245,8 +11631,6 @@ describe("agent message protocol", () => {
   })
 
   it("validates capability ids and sandbox commands", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { sandbox, workspaceShell } = await import("../src/capabilities.ts")
 
     expect(sandbox({ commands: ["node"] }).tools).toEqual(expect.any(Function))
 
@@ -12279,8 +11663,6 @@ describe("agent message protocol", () => {
   })
 
   it("fails when a primitive capability has no backing primitive", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { kv } = await import("../src/capabilities.ts")
     const agent = defineAgent({
       capabilities: [kv()],
       driver: { model: {} as never },
@@ -12291,13 +11673,11 @@ describe("agent message protocol", () => {
 
   describe("workflow-backed agents", () => {
     afterEach(async () => {
-      const { resetWorkflowRuntime } = await import("@vite-hub/workflow/runtime/state")
       resetWorkflowRuntime()
     })
 
     it("streams workflow-backed chat triggers inline", async () => {
       const { createUIMessageStream, readUIMessageStream } = await import("ai")
-      const { defineAgent, streamAgentTrigger, agentWorkflow } = await import("../src/index.ts")
 
       const agent = defineAgent({
         capabilities: [chat()],
@@ -12317,7 +11697,6 @@ describe("agent message protocol", () => {
           }) },
       })
 
-      const { uiMessageStreamFromResponse } = await import("../src/stream-output.ts")
       const userMessage: UIMessage = { id: "user-1", role: "user", parts: [{ type: "text", text: "Say pong only." }] }
       const onFinish = vi.fn<UIMessageStreamOnEndCallback<UIMessage>>()
       const response = await streamAgentTrigger(agent, {
@@ -12344,11 +11723,6 @@ describe("agent message protocol", () => {
     })
 
     it("queues discovered agent runs as Workflow Runs by default", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -12383,10 +11757,6 @@ describe("agent message protocol", () => {
     })
 
     it("leaves Vercel pre-worker failures to Workflow inspection", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
-      const { setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       const agent = defineAgent({
@@ -12414,11 +11784,6 @@ describe("agent message protocol", () => {
     })
 
     it("journals Workflow provider start failures", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { channelAdapter } = await import("../src/channels.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       const failure = new Error("provider start failed")
       const statuses: AgentActivityUpdate["status"][] = []
@@ -12470,10 +11835,6 @@ describe("agent message protocol", () => {
     })
 
     it("projects activity when Workflow preparation fails", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { channelAdapter } = await import("../src/channels.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
       const failure = new Error("workflow preparation failed")
       const statuses: AgentActivityUpdate["status"][] = []
       setAgentWorkflowRuntimeLoaders({
@@ -12513,10 +11874,6 @@ describe("agent message protocol", () => {
     })
 
     it("projects activity when the Workflow runtime state fails to load", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { channelAdapter } = await import("../src/channels.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
       const failure = new Error("workflow runtime state failed to load")
       const statuses: AgentActivityUpdate["status"][] = []
       setAgentWorkflowRuntimeLoaders({
@@ -12551,10 +11908,6 @@ describe("agent message protocol", () => {
     })
 
     it("projects failed activity when a direct Workflow has no name", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { channelAdapter } = await import("../src/channels.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
       const statuses: AgentActivityUpdate["status"][] = []
       setAgentWorkflowRuntimeLoaders({
         state: async () => ({
@@ -12593,10 +11946,6 @@ describe("agent message protocol", () => {
     })
 
     it("projects terminal activity from an already-settled Workflow run", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { channelAdapter } = await import("../src/channels.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
       const updates: AgentActivityUpdate[] = []
       setAgentWorkflowRuntimeLoaders({
         state: async () => ({
@@ -12648,10 +11997,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps ambiguous accepted OpenWorkflow starts recoverable", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const store = createMemoryAgentInvocationStore()
       const invocations = defineAgentInvocations({ store })
       let providerRunId = ""
@@ -12702,10 +12047,6 @@ describe("agent message protocol", () => {
     })
 
     it("dispatches recovery for ambiguous Cloudflare starts", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       const startRecovery = vi.fn(async (_payload: unknown, _options?: unknown) => [undefined, { id: "recovery", driver: "cloudflare" as const, status: "queued" as const }])
       const failure = Object.assign(new Error("provider acknowledgement lost"), {
@@ -12785,10 +12126,6 @@ describe("agent message protocol", () => {
     })
 
     it("preserves accepted Workflow starts when recovery setup fails", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const accepted = { id: "accepted-run", driver: "cloudflare" as const, status: "queued" as const }
       setAgentWorkflowRuntimeLoaders({
         state: async () => ({
@@ -12818,10 +12155,6 @@ describe("agent message protocol", () => {
     })
 
     it("terminalizes deterministic wrapped Workflow start failures", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       const failure = Object.assign(new Error("provider rejected start"), {
         code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
@@ -12866,11 +12199,6 @@ describe("agent message protocol", () => {
     })
 
     it("preserves source run identity when Workflow providers require a portable ID", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentInline, runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       let providerRunId = ""
       let workflowPayload: unknown
@@ -12932,10 +12260,6 @@ describe("agent message protocol", () => {
     })
 
     it("does not terminalize a parent journal when a fresh Workflow start fails", async () => {
-      const { defineAgent, startAgentInvocation, agentWorkflow } = await import("../src/index.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { bindAgentInvocations } = await import("../src/invocations.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const failure = new Error("fresh provider start failed")
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       setAgentWorkflowRuntimeLoaders({
@@ -12984,9 +12308,6 @@ describe("agent message protocol", () => {
     })
 
     it("records a successful fresh Workflow under the child run ID", async () => {
-      const { defineAgent, startAgentInvocation, agentWorkflow } = await import("../src/index.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       setAgentWorkflowRuntimeLoaders({
         state: async () => ({
@@ -13029,9 +12350,6 @@ describe("agent message protocol", () => {
     })
 
     it("uses a distinct OpenWorkflow ID for fresh durable Channel recovery", async () => {
-      const { defineAgent, startAgentInvocation, agentWorkflow } = await import("../src/index.ts")
-      const { agentChannelDeliveryWorkflowContextKey } = await import("../src/internal/channel-delivery.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
       let providerRunId: string | undefined
       let payloadRunId: string | undefined
       setAgentWorkflowRuntimeLoaders({
@@ -13092,9 +12410,6 @@ describe("agent message protocol", () => {
     })
 
     it("leaves controlled Vercel pre-worker failures to Workflow inspection", async () => {
-      const { defineAgent, startAgentInvocation } = await import("../src/index.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
-      const { setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       const agent = defineAgent({
@@ -13122,10 +12437,6 @@ describe("agent message protocol", () => {
     })
 
     it("schedules reconciliation for non-queued Workflow runs before the Agent worker starts", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const waitUntilTasks: Array<Promise<unknown>> = []
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       let initialStatus = "running"
@@ -13211,10 +12522,6 @@ describe("agent message protocol", () => {
     })
 
     it("does not serialize abort signals into Agent Workflow payloads", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -13241,10 +12548,6 @@ describe("agent message protocol", () => {
     })
 
     it("delivers durable failure fallbacks with completed write tool results", async () => {
-      const { defineAgent, defineCapability } = await import("../src/index.ts")
-      const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("@vite-hub/channels/adapters")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const postMessage = vi.fn(async () => undefined)
       const failure = Object.assign(new Error("provider unavailable"), {
         name: "AI_APICallError",
@@ -13308,10 +12611,6 @@ describe("agent message protocol", () => {
     })
 
     it("delivers streamed tool results to durable failure fallbacks without duplicates", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("@vite-hub/channels/adapters")
-      const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
       const postMessage = vi.fn(async () => undefined)
       const fallback = vi.fn(({ toolResults }) => {
         expect(toolResults).toEqual([{
@@ -13357,10 +12656,6 @@ describe("agent message protocol", () => {
     })
 
     it("delivers UI-message stream tool results to durable failure fallbacks without duplicates", async () => {
-      const { defineAgent, defineCapability } = await import("../src/index.ts")
-      const { streamAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("@vite-hub/channels/adapters")
-      const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
       const postMessage = vi.fn(async () => undefined)
       let fallbackToolResults: unknown
       const fallback = vi.fn(({ toolResults }) => {
@@ -13423,10 +12718,6 @@ describe("agent message protocol", () => {
     it("bounds durable prepared fallback delivery", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent } = await import("../src/index.ts")
-        const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         const postMessage = vi.fn(() => new Promise(() => undefined))
         const agent = defineAgent({
@@ -13472,10 +12763,6 @@ describe("agent message protocol", () => {
     it("bounds durable Agent error hooks", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent } = await import("../src/index.ts")
-        const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         const postMessage = vi.fn(async () => undefined)
         let releaseErrorHook!: () => void
@@ -13534,11 +12821,6 @@ describe("agent message protocol", () => {
     it("delivers durable fallbacks before a stalled title effect and bounds the complete finish path", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent, defineCapability } = await import("../src/index.ts")
-        const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { defineFinishEffect } = await import("../src/delivery-effects.ts")
-        const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         const postMessage = vi.fn(async () => undefined)
         const setThreadTitle = vi.fn(() => new Promise(() => undefined))
@@ -13596,11 +12878,6 @@ describe("agent message protocol", () => {
     it("starts the durable failure deadline before title-support adapter resolution", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent, defineCapability } = await import("../src/index.ts")
-        const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { defineFinishEffect } = await import("../src/delivery-effects.ts")
-        const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         const adapter = vi.fn(() => new Promise(() => undefined) as never)
         const agent = defineAgent({
@@ -13650,10 +12927,6 @@ describe("agent message protocol", () => {
     it("delivers durable fallbacks before a stalled finish extension and bounds completion", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent, defineCapability } = await import("../src/index.ts")
-        const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         const postMessage = vi.fn(async () => undefined)
         const agent = defineAgent({
@@ -13702,10 +12975,6 @@ describe("agent message protocol", () => {
     it("does not apply chat fallback deadlines to non-channel Workflow invocations", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent, defineCapability } = await import("../src/index.ts")
-        const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         const settled = vi.fn()
         let releaseExtension!: () => void
@@ -13748,10 +13017,6 @@ describe("agent message protocol", () => {
     it("does not apply fallback deadlines when durable error fallbacks are disabled", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent, defineCapability } = await import("../src/index.ts")
-        const { runAgentInline } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         const failure = new Error("provider failed")
         let releaseExtension!: () => void
         const finishExtension = vi.fn(() => new Promise<{ ready: true }>((resolve) => {
@@ -13795,10 +13060,6 @@ describe("agent message protocol", () => {
     })
 
     it("delivers durable failure fallbacks when Capability setup fails", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("@vite-hub/channels/adapters")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const postMessage = vi.fn(async () => undefined)
       const failure = new Error("Capability setup failed")
       const agent = defineAgent({
@@ -13838,9 +13099,6 @@ describe("agent message protocol", () => {
     })
 
     it("does not resolve chat fallbacks for non-chat Workflow invocations", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
       const failure = new Error("Scheduled Capability setup failed")
       const fallback = vi.fn(() => "Please try again.")
       const agent = defineAgent({
@@ -13863,10 +13121,6 @@ describe("agent message protocol", () => {
     it("bounds durable setup fallback delivery", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent } = await import("../src/index.ts")
-        const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
         const failure = new Error("Capability setup failed")
         const agent = defineAgent({
           capabilities: async () => { throw failure },
@@ -13908,10 +13162,6 @@ describe("agent message protocol", () => {
     it("shares the durable setup fallback deadline across resolution and delivery", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent } = await import("../src/index.ts")
-        const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
         const failure = new Error("Capability setup failed")
         const postMessage = vi.fn(() => new Promise(() => undefined))
         const agent = defineAgent({
@@ -13962,10 +13212,6 @@ describe("agent message protocol", () => {
     it("does not deliver setup fallbacks that resolve after the durable deadline", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent } = await import("../src/index.ts")
-        const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { agentWorkflowExecutionContextKey } = await import("../src/internal/workflow-execution.ts")
         const failure = new Error("Capability setup failed")
         const postMessage = vi.fn(async () => undefined)
         const agent = defineAgent({
@@ -14011,10 +13257,6 @@ describe("agent message protocol", () => {
     })
 
     it("delivers durable setup fallbacks for capacity-limited Agents", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("@vite-hub/channels/adapters")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const postMessage = vi.fn(async () => undefined)
       const failure = new Error("Capacity-limited Capability setup failed")
       const agent = defineAgent({
@@ -14054,10 +13296,6 @@ describe("agent message protocol", () => {
     it("awaits durable failure finalization when Workflow capacity acquisition fails", async () => {
       vi.useFakeTimers()
       try {
-        const { defineAgent } = await import("../src/index.ts")
-        const { runAgentInline, runAgentWithContext } = await import("../src/internal/agent-run.ts")
-        const { telegram } = await import("@vite-hub/channels/adapters")
-        const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
         let releaseDriver!: () => void
         const driverGate = new Promise<void>((resolve) => { releaseDriver = resolve })
         const postMessage = vi.fn(() => new Promise(() => undefined))
@@ -14119,10 +13357,6 @@ describe("agent message protocol", () => {
     })
 
     it("delivers durable failure fallbacks when Capability cleanup also fails", async () => {
-      const { defineAgent, defineCapability } = await import("../src/index.ts")
-      const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("@vite-hub/channels/adapters")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const postMessage = vi.fn(async () => undefined)
       const providerFailure = new Error("provider failed")
       const cleanupFailure = new Error("Capability cleanup failed")
@@ -14161,10 +13395,6 @@ describe("agent message protocol", () => {
     })
 
     it("delivers durable failure fallbacks when Capability cleanup is the only failure", async () => {
-      const { defineAgent, defineCapability } = await import("../src/index.ts")
-      const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("@vite-hub/channels/adapters")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const postMessage = vi.fn(async () => undefined)
       const errorHook = vi.fn(async () => undefined)
       const cleanupFailure = new Error("Capability cleanup failed")
@@ -14205,10 +13435,6 @@ describe("agent message protocol", () => {
     })
 
     it("preserves cleanup failures when later Agent error handling also fails", async () => {
-      const { defineAgent, defineCapability } = await import("../src/index.ts")
-      const { runAgentInline } = await import("../src/internal/agent-run.ts")
-      const { telegram } = await import("@vite-hub/channels/adapters")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const providerFailure = new Error("provider failed")
       const cleanupFailure = new Error("Capability cleanup failed")
       const hookFailure = new Error("Agent error hook failed")
@@ -14251,7 +13477,6 @@ describe("agent message protocol", () => {
 
     it("bounds durable error fallback callbacks", async () => {
       vi.useFakeTimers()
-      const { resolveDurableChatErrorFallbackText } = await import("../src/chat-trigger.ts")
       const resolution = resolveDurableChatErrorFallbackText({
         errorFallbackText: () => new Promise(() => undefined),
         timeout: 10,
@@ -14272,7 +13497,6 @@ describe("agent message protocol", () => {
     it("ignores fallback posts after durable callback resolution times out", async () => {
       vi.useFakeTimers()
       try {
-        const { resolveDurableChatErrorFallbackIntents } = await import("../src/chat-trigger.ts")
         const resolution = resolveDurableChatErrorFallbackIntents({
           errorFallbackText: async ({ thread }) => {
             await new Promise(resolve => setTimeout(resolve, 20))
@@ -14302,7 +13526,6 @@ describe("agent message protocol", () => {
       Object.assign(new Error("invalid provider request"), { name: "AI_APICallError", statusCode: 400 }),
       new ViteHubError("AGENT_OUTPUT_SCHEMA_INVALID", "output failed schema validation"),
     ])("marks permanent Agent Workflow failures as non-retryable", async (failure) => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
 
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "terminal-agent-failure",
@@ -14313,7 +13536,6 @@ describe("agent message protocol", () => {
     })
 
     it("preserves permanent failure classification through finish failures", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const providerFailure = Object.assign(new Error("invalid provider request"), { name: "AI_APICallError", statusCode: 400 })
       const failure = new AggregateError([providerFailure, new Error("fallback delivery failed")])
 
@@ -14326,7 +13548,6 @@ describe("agent message protocol", () => {
     })
 
     it("leaves transient provider failures retryable at safe inner seams", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const failure = Object.assign(new Error("provider unavailable"), {
         name: "AI_APICallError",
         statusCode: 503,
@@ -14342,7 +13563,6 @@ describe("agent message protocol", () => {
     })
 
     it("marks exhausted transient provider retries as non-retryable at the Workflow boundary", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const failure = Object.assign(new Error("provider retries exhausted"), {
         lastError: Object.assign(new Error("provider unavailable"), {
           name: "AI_APICallError",
@@ -14360,10 +13580,6 @@ describe("agent message protocol", () => {
     })
 
     it("normalizes noncloneable Agent results before Workflow completion", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -14401,8 +13617,6 @@ describe("agent message protocol", () => {
 
     it("normalizes real AI SDK text results before Workflow completion", async () => {
       const { generateText } = await import("ai")
-      const { MockLanguageModelV3 } = await import("ai/test")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const result = await generateText({
         model: new MockLanguageModelV3({
           doGenerate: {
@@ -14443,8 +13657,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps bounded journal recovery inside Workflow completion", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
-      const { registerAgentInvocationRecovery } = await import("../src/internal/invocation-recovery.ts")
       const recovery = deferred<void>()
       let completed = false
       const result = runAgentWorkflowDefinition({} as never, {
@@ -14468,10 +13680,6 @@ describe("agent message protocol", () => {
     })
 
     it("reconciles pre-worker failures from a durable Workflow run", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       const getRun = vi.fn(async () => [undefined, {
         id: "target-run",
@@ -14523,10 +13731,6 @@ describe("agent message protocol", () => {
 
     it("keeps terminal journal retries inside the recovery Workflow", async () => {
       vi.useFakeTimers()
-      const { defineAgent } = await import("../src/index.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const memory = createMemoryAgentInvocationStore()
       let rejectTerminalUpdate = true
       const invocations = defineAgentInvocations({
@@ -14592,10 +13796,6 @@ describe("agent message protocol", () => {
         if (timeout === 1_000) retryTimerScheduled.resolve()
         return timer
       })
-      const { defineAgent } = await import("../src/index.ts")
-      const { setAgentWorkflowRuntimeLoaders } = await import("../src/internal/workflow-runtime-loaders.ts")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
-      const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
       const memory = createMemoryAgentInvocationStore()
       let storeAvailable = false
       let terminalAttempts = 0
@@ -14658,8 +13858,6 @@ describe("agent message protocol", () => {
     }, 15_000)
 
     it("keeps bounded journal recovery inside Workflow failure propagation", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
-      const { registerAgentInvocationRecovery } = await import("../src/internal/invocation-recovery.ts")
       const recovery = deferred<void>()
       const failure = new Error("driver failed")
       let completed = false
@@ -14680,7 +13878,6 @@ describe("agent message protocol", () => {
     })
 
     it("retains public waitUntil work through Workflow completion", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const background = deferred<void>()
       let completed = false
 
@@ -14701,9 +13898,6 @@ describe("agent message protocol", () => {
     })
 
     it("retains telemetry work through Workflow completion", async () => {
-      const { defineAgent, defineCapability } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const telemetry = deferred<void>()
       const telemetryStarted = deferred<void>()
       let completed = false
@@ -14735,8 +13929,6 @@ describe("agent message protocol", () => {
     })
 
     it("retains invocation journal recovery through Workflow completion", async () => {
-      const { registerAgentInvocationRecovery } = await import("../src/internal/invocation-recovery.ts")
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const recovery = deferred<void>()
       let completed = false
 
@@ -14757,7 +13949,6 @@ describe("agent message protocol", () => {
     })
 
     it("releases settled Workflow recovery tasks", async () => {
-      const { agentInvocationRecoveryTasks, registerAgentInvocationRecovery } = await import("../src/internal/invocation-recovery.ts")
       const recovery = deferred<void>()
       const context = {
         memo: vi.fn(),
@@ -14772,7 +13963,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps recovery best effort when waitUntil registration fails", async () => {
-      const { agentInvocationRecoveryTasks, registerAgentInvocationRecovery } = await import("../src/internal/invocation-recovery.ts")
       const recovery = deferred<void>()
       const context = {
         memo: vi.fn(),
@@ -14786,10 +13976,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects structured-cloneable results outside the Workflow JSON contract", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -14815,10 +14001,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects outputs whose JSON representation would change their declared type", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -14835,7 +14017,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects Agent result envelopes with no portable fields", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "unsupported-result",
         name: "unsupported-result",
@@ -14848,7 +14029,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects lossy custom outputs that share Agent result keys", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "custom-result",
         name: "custom-result",
@@ -14860,7 +14040,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects custom outputs that collide with AI SDK implementation keys", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "custom-ai-sdk-key",
         name: "custom-ai-sdk-key",
@@ -14878,7 +14057,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects lossy custom outputs containing only Agent result keys", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "custom-result-keys",
         name: "custom-result-keys",
@@ -14890,7 +14068,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects lossy custom result instances that share Agent result keys", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       class CustomResult {
         samples = new Uint8Array([1, 2])
         text = "portable text"
@@ -14904,7 +14081,6 @@ describe("agent message protocol", () => {
     })
 
     it("marks result property access failures as non-retryable", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const result = Object.defineProperty({}, "value", { enumerable: true, get: () => { throw new Error("getter failed") } })
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "throwing-result",
@@ -14915,7 +14091,6 @@ describe("agent message protocol", () => {
     })
 
     it("preserves repeated references in JSON-compatible outputs", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const shared = { score: 1 }
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "repeated-result",
@@ -14929,7 +14104,6 @@ describe("agent message protocol", () => {
     })
 
     it("does not execute custom toJSON hooks in Workflow results", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const result = Object.defineProperty({ score: 1 }, "toJSON", {
         value: () => ({ score: 2 }),
       })
@@ -14942,7 +14116,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects undefined array entries that JSON would change", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "undefined-result",
         name: "undefined-result",
@@ -14952,7 +14125,6 @@ describe("agent message protocol", () => {
     })
 
     it("observes Workflow background failures while the invocation is pending", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       let rejectTask!: (error: Error) => void
       let releaseRun!: () => void
       let markRegistered!: () => void
@@ -14987,7 +14159,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects sparse arrays whose custom properties mask missing indices", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const result = Array(1) as unknown[] & { note?: string }
       result.note = "not an array entry"
       await expect(runAgentWorkflowDefinition({} as never, {
@@ -14999,7 +14170,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects negative zero that JSON would change", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "negative-zero-result",
         name: "negative-zero-result",
@@ -15009,7 +14179,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects custom output instances with non-JSON prototypes", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "prototype-result",
         name: "prototype-result",
@@ -15019,7 +14188,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects provider result markers inherited from a custom prototype", async () => {
-      const { runAgentWorkflowDefinition } = await import("../src/runtime/workflow.ts")
       const result = Object.assign(Object.create({ output: "inherited provider output" }), { text: "visible text" })
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "inherited-marker-result",
@@ -15030,10 +14198,6 @@ describe("agent message protocol", () => {
     })
 
     it("serializes Response results before Workflow completion", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -15079,10 +14243,6 @@ describe("agent message protocol", () => {
     })
 
     it("preserves binary Response bodies before Workflow completion", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -15116,10 +14276,6 @@ describe("agent message protocol", () => {
     })
 
     it("preserves only the request URL across Agent Workflows", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -15153,10 +14309,6 @@ describe("agent message protocol", () => {
     })
 
     it("serializes binary and sanitizes reference-only message attachments before Workflows", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -15217,9 +14369,6 @@ describe("agent message protocol", () => {
   })
 
     it("rejects unavailable message attachments before Workflow handoff", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       setWorkflowRuntimeConfig({ driver: "vercel" })
       const agent = defineAgent({ driver: { run: () => "unused" } })
 
@@ -15238,9 +14387,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects non-JSON data in non-attachment message parts", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       setWorkflowRuntimeConfig({ driver: "vercel" })
       const agent = defineAgent({ driver: { run: () => "unused" } })
       await expect(runAgentWithContext(agent, {
@@ -15254,7 +14400,6 @@ describe("agent message protocol", () => {
     })
 
     it("preserves __proto__ as an own Workflow input property", async () => {
-      const { cloneWorkflowJsonValue } = await import("../src/internal/workflow-portability.ts")
       const cloned = cloneWorkflowJsonValue(JSON.parse('{"__proto__":{"privileged":true}}')) as Record<string, unknown>
       expect(Object.hasOwn(cloned, "__proto__")).toBe(true)
       expect(Object.getPrototypeOf(cloned)).toBe(Object.prototype)
@@ -15316,8 +14461,6 @@ describe("agent message protocol", () => {
     })
 
     it("only treats generated Blob, Console, and Database handles as Workflow-portable", async () => {
-      const { hasOnlyPortableAgentWorkflowCapabilities } = await import("../src/internal/final-channel-output.ts")
-      const { setAgentWorkflowCapabilityLoaders } = await import("../src/server/internal.ts")
       const consolePrimitive = { resolve: vi.fn() }
 
       try {
@@ -15332,13 +14475,6 @@ describe("agent message protocol", () => {
     })
 
     it("reconstructs generated Console context inside required Workflows", async () => {
-      const { inputCommands } = await import("../src/capabilities/input-commands.ts")
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { requireAgentWorkflowContextKey } = await import("../src/internal/final-channel-output.ts")
-      const { setAgentWorkflowCapabilityLoaders } = await import("../src/server/internal.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { resetWorkflowRuntime, setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       const resolve = vi.fn((context: { request?: Request }) => ({
         invocationUrl: () => new URL("/linked-invocation", context.request?.url).href,
@@ -15393,11 +14529,6 @@ describe("agent message protocol", () => {
     })
 
     it("does not add registered portable Capabilities that were absent at Workflow handoff", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setAgentWorkflowCapabilityLoaders } = await import("../src/server/internal.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { resetWorkflowRuntime, setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const loadConsole = vi.fn(() => ({ resolve: vi.fn() }))
       const waitUntilTasks: Array<Promise<unknown>> = []
       setAgentWorkflowCapabilityLoaders({ console: loadConsole })
@@ -15428,9 +14559,6 @@ describe("agent message protocol", () => {
     })
 
     it("rejects required Workflow delivery instead of falling back inline", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { requireAgentWorkflowContextKey } = await import("../src/internal/final-channel-output.ts")
       const run = vi.fn(() => "inline")
       const agent = defineAgent({ driver: { run } })
 
@@ -15446,11 +14574,6 @@ describe("agent message protocol", () => {
     })
 
     it("reconstructs Agent Run Events inside workflow execution", async () => {
-      const { defineAgent, defineCapability, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { defineAgentRunEvents } = await import("../src/server.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       const published: Array<{ runId: string, event: { type: string } }> = []
       let innerRunId: string | undefined
@@ -15503,8 +14626,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps programmatic agent runs inline without a discovered identity", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
       const agent = defineAgent({
         driver: { run: context => `received ${context.prompt}` },
       })
@@ -15517,8 +14638,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps discovered Agent runs inline without an active Workflow runtime", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
       const agent = defineAgent({ driver: { run: () => "inline" } })
 
       await expect(runAgentWithContext(agent, {
@@ -15530,9 +14649,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps discovered Agent runs inline when Workflows are disabled", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       setWorkflowRuntimeConfig(false)
 
       await expect(runAgentWithContext(defineAgent({ driver: { run: () => "inline" } }), {
@@ -15544,10 +14660,6 @@ describe("agent message protocol", () => {
     })
 
     it("reuses a discovered Workflow registry entry for default Agent runs", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
       setWorkflowRuntimeRegistry({
@@ -15568,9 +14680,6 @@ describe("agent message protocol", () => {
     })
 
     it("does not reuse discovered registry entries for explicit Agent workflows", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
       setWorkflowRuntimeRegistry({
@@ -15588,10 +14697,6 @@ describe("agent message protocol", () => {
     })
 
     it("reuses a discovered Workflow registry entry for named discovered Agent runs", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
       setWorkflowRuntimeRegistry({
@@ -15621,10 +14726,6 @@ describe("agent message protocol", () => {
     })
 
     it("does not reuse cached discovered handles for direct Agent runs", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       const agent = defineAgent({ runtime: agentWorkflow("cache-boundary"), driver: { run: () => "inline" } })
       setWorkflowRuntimeConfig({ driver: "vercel" })
@@ -15654,8 +14755,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps manually composed child Agents inline with inherited parent identity", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
       const child = defineAgent({ driver: { run: () => "child" } })
       const parent = defineAgent({
         runtime: false,
@@ -15671,8 +14770,6 @@ describe("agent message protocol", () => {
     })
 
     it("does not persist discovered identity ownership on caller contexts", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
       const context = {
         agentIdentity: { name: "reusable" },
         memo: vi.fn(),
@@ -15685,9 +14782,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps child Agents inline when copied contexts recreate the parent identity", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       setWorkflowRuntimeConfig({ driver: "vercel" })
       const child = defineAgent({ driver: { run: () => "child" } })
       const parent = defineAgent({
@@ -15704,8 +14798,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps discovered Agents inline for custom host capabilities", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
       const agent = defineAgent({ driver: { run: () => "custom" } })
 
       await expect(runAgentWithContext(agent, {
@@ -15718,9 +14810,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps discovered Agents with host capabilities inline", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -15737,10 +14826,6 @@ describe("agent message protocol", () => {
     })
 
     it("uses discovered identity ahead of the Agent Definition name for the default binding", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -15759,8 +14844,6 @@ describe("agent message protocol", () => {
     })
 
     it("runs direct agent calls inline when runtime is false", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
       const agent = defineAgent({
         driver: { run: context => `received ${context.prompt}` },
         runtime: false,
@@ -15774,10 +14857,6 @@ describe("agent message protocol", () => {
     })
 
     it("uses discovered Agent identity for unnamed workflow runtime bindings", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -15803,11 +14882,6 @@ describe("agent message protocol", () => {
     })
 
     it("keeps one discovered Agent Definition isolated across host identities", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { resolveRegisteredWorkspaceDefinition } = await import("@vite-hub/workspace/runtime")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -15851,10 +14925,6 @@ describe("agent message protocol", () => {
     })
 
     it("resolves workflow names from explicit binding, definition, then host identity", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
       const hostIdentity = { name: "identity-host-fallback" }
@@ -15904,8 +14974,6 @@ describe("agent message protocol", () => {
     })
 
     it("resolves workspace names from explicit configuration before host identity", async () => {
-      const { defineAgent } = await import("../src/index.ts")
-      const { workspaceNameFromOptions } = await import("../src/workspace-agent.ts")
       const hostIdentity = { name: "identity-host-agent", workspace: "identity-host-workspace" }
       const inferred = defineAgent({ driver: { run: () => "ok" }, workspace: {} })
       const named = defineAgent({ driver: { run: () => "ok" }, name: "identity-explicit-name", workspace: {} })
@@ -15919,8 +14987,6 @@ describe("agent message protocol", () => {
     })
 
     it("preserves Agent Definition metadata for explicitly named definitions", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-    const { createAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
       const agent = defineAgent({
         driver: { model: { id: "test-model" } as never },
         name: "browser",
@@ -15938,10 +15004,6 @@ describe("agent message protocol", () => {
     })
 
     it("uses explicit Agent Definition names for unnamed workflow runtime bindings", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -15967,9 +15029,6 @@ describe("agent message protocol", () => {
     })
 
     it("requires direct unnamed workflow runtime bindings to provide a name", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
       const agent = defineAgent({
@@ -15985,10 +15044,6 @@ describe("agent message protocol", () => {
     })
 
     it("passes runtimeConfig through Workflow Runs", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       let runtimeConfig: unknown
       setWorkflowRuntimeConfig({ driver: "vercel" })
@@ -16023,10 +15078,6 @@ describe("agent message protocol", () => {
     })
 
     it.each([false, 0, ""])("preserves falsey runtimeConfig %j through Workflow Runs", async configuredRuntime => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       let runtimeConfig: unknown
       setWorkflowRuntimeConfig({ driver: "vercel" })
@@ -16061,10 +15112,6 @@ describe("agent message protocol", () => {
     })
 
     it("reuses generated workflow definitions across equivalent agent instances", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -16109,9 +15156,6 @@ describe("agent message protocol", () => {
     })
 
     it("uses trigger run ids as workflow run ids", async () => {
-      const { defineAgent, runAgentTrigger, agentWorkflow } = await import("../src/index.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -16151,9 +15195,6 @@ describe("agent message protocol", () => {
     })
 
     it("maps invalid trigger run ids to deterministic Workflow ids", async () => {
-      const { defineAgent, runAgentTrigger, agentWorkflow } = await import("../src/index.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       const workflowRunId = "vitehub-run-3f69a017b830c1f1fff0bccb6bee512d714787164444d45f1a92c14b11a3ff37"
       let consumerRunId = "telegram:42:103"
@@ -16200,10 +15241,6 @@ describe("agent message protocol", () => {
     })
 
     it("passes explicit Cloudflare env through workflow inline fallback", async () => {
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -16228,11 +15265,6 @@ describe("agent message protocol", () => {
     })
 
     it("passes the active Cloudflare env through workflow inline fallback", async () => {
-      const { runWithActiveCloudflareEnv } = await import("@vite-hub/internal/runtime/cloudflare-env")
-      const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-      const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-      const { useWorkflow } = await import("@vite-hub/workflow")
-      const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
       setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
