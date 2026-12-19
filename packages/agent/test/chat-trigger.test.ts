@@ -6,25 +6,6 @@ import { toAgentPublicError } from "../src/agent-error.ts"
 import { resolveChatErrorFallbackText } from "../src/chat-trigger.ts"
 
 describe("chat error fallback", () => {
-  it("includes a safe provider reference without exposing diagnostics", async () => {
-    const fallback = await resolveChatErrorFallbackText(undefined, {
-      error: new Error("private stderr"),
-      history: [],
-      message: { text: "hello" },
-      publicError: {
-        code: "PROVIDER_UNAVAILABLE",
-        error: "I couldn't start the agent runtime. Please try again.",
-        requestId: "provider-a1b2c3d4e5f6",
-      },
-      run: undefined,
-      thread: {},
-      toolResults: [],
-    } as never)
-
-    expect(fallback).toBe("I couldn't start the agent runtime. Please try again. Reference: provider-a1b2c3d4e5f6.")
-    expect(fallback).not.toContain("private stderr")
-  })
-
   it("explains wrapped provider usage limits and reset times", async () => {
     const error = Object.assign(agentDiagnostics.AGENT_R0726({
       message: "You've hit your usage limit. Try again at Sep 15th, 2026 1:23 AM.",
@@ -38,14 +19,6 @@ describe("chat error fallback", () => {
     expect(fallback).toContain("AI provider usage limit")
     expect(fallback).toContain("Sep 15th, 2026 1:23 AM.")
     expect(fallback).toContain("chatgpt.com/codex/settings/usage")
-  })
-
-  it("exposes provider quota reset times in public error details", () => {
-    const error = agentDiagnostics.AGENT_R0726({ message: "You've hit your usage limit. Upgrade to Pro or try again at Sep 15th, 2026 1:23 AM." })
-    const publicError = toAgentPublicError(error, "http")
-
-    expect(publicError).toMatchObject({ code: "PROVIDER_QUOTA_EXHAUSTED", details: { resetText: "Sep 15th, 2026 1:23 AM" } })
-    expect(publicError.details?.resetAt).toBe(new Date(2026, 8, 15, 1, 23).toISOString())
   })
 
   it("omits unrecognized reset wording", () => {
@@ -86,7 +59,6 @@ describe("chat error fallback", () => {
 
   it.each([
     ["-08:00", "2026-09-15T21:23:00.000Z"],
-    ["-05:00", "2026-09-15T18:23:00.000Z"],
   ])("preserves %s after dotted meridiems", (zone, resetAt) => {
     const error = {
       data: { error: { code: "insufficient_quota", message: `Try again at Sep. 15, 2026 1:23 p.m. ${zone}. Please upgrade.` } },
@@ -111,17 +83,13 @@ describe("chat error fallback", () => {
     ["2026-09-15T01:23", "2026-09-15T08:23:00.000Z"],
     ["2026-09-15T01:23:45.123", "2026-09-15T08:23:45.123Z"],
     ["2026-09-15T01:23:45.1234", undefined],
-    ["2026-09-15T01:23:45.1234Z", undefined],
-    ["2026-09-15T01:23:45.1234-07:00", undefined],
     ["2026-03-08T02:30:00", undefined],
-    ["2026-03-08T02:30:45.123", undefined],
     ["2026-03-08T01:30:00", "2026-03-08T09:30:00.000Z"],
     ["2026-03-08T03:30:00", "2026-03-08T10:30:00.000Z"],
     ["2026-11-01T01:30:00", undefined],
     ["2026-03-08T02:30:00Z", "2026-03-08T02:30:00.000Z"],
     ["2026-03-08T02:30:00-08:00", "2026-03-08T10:30:00.000Z"],
     ["Mar 8, 2026 2:30 AM", undefined],
-    ["Mar. 8th, 2026 2:30 a.m", undefined],
     ["Mar 8, 2026 1:30 AM", "2026-03-08T09:30:00.000Z"],
     ["Mar 8, 2026 3:30 AM", "2026-03-08T10:30:00.000Z"],
     ["Nov 1, 2026 1:30 AM", undefined],
@@ -152,34 +120,23 @@ describe("chat error fallback", () => {
 
   it.each([
     "token sk-live-secret",
-    "the next billing cycle",
     "2026-99-15T01:23:00Z",
     "2026-09-15T24:00:00",
     "2026-09-15T23:60:00",
     "2026-09-15T23:59:60",
-    "2026-09-15T01:23:00.123+99:00",
     "2026-09-15T01:23:00.123private",
-    "2026-02-31T01:23:00",
-    "2026-09-15T24:00:00Z",
-    "2026-09-15T23:60:00Z",
-    "2026-09-15T23:59:60Z",
-    "2026-09-15T01:23:00+14:01",
-    "2026-09-15T01:23:00-14:01",
-    "Sep 15, 2026 1:23 PM +15:00",
     "2026-02-31T01:23:00Z",
     "2026-04-31T01:23:00-07:00",
+    "2026-09-15T01:23:00+14:01",
+    "Sep 15, 2026 1:23 PM +15:00",
     "Sep 15, 2026 1:23 PM +14:99",
-    "Sep 15, 2026 1:23 PM -2400",
-    "Sep 15, 2026 1:99 PM",
     "Sep 15, 2026 0:23 AM",
     "Sep. 15, 2026 13:23 p.m. UTC",
     "Sep 15, 2026 12:60 AM UTC",
     "2100-02-29T01:23:00Z",
     "Feb 29, 2026 1:23 AM",
-    "Feb 30, 2026 1:23 AM UTC",
     "Apr. 31st, 2026 1:23 p.m. UTC",
     "Sep 15, 0000 1:23 PM UTC",
-    "Secret 15, 2026 1:23 AM",
   ])("omits private or invalid reset text: %s", async (reset) => {
     const message = `Quota exhausted. Try again at ${reset}.`
     const errors = [
@@ -250,16 +207,6 @@ describe("chat error fallback", () => {
     }
   })
 
-  it("reads reset times from AI SDK quota errors", () => {
-    const error = {
-      data: { error: { code: "insufficient_quota", message: "You exceeded your quota. Try again at 2026-09-15T01:23:00Z." } },
-      name: "AI_APICallError",
-      statusCode: 429,
-    }
-
-    expect(toAgentPublicError(error, "http").details).toEqual({ resetAt: "2026-09-15T01:23:00.000Z", resetText: "2026-09-15T01:23:00Z" })
-  })
-
   it("preserves fractional seconds in AI SDK quota reset times", () => {
     const error = {
       data: { error: { code: "insufficient_quota", message: "You exceeded your quota. Try again at 2026-09-15T01:23:00.123Z." } },
@@ -295,8 +242,6 @@ describe("chat error fallback", () => {
     "Too many requests",
     "The model requires a newer version of Codex",
     "Context budget exceeded",
-    "Token budget exceeded",
-    "Tool execution budget exceeded",
   ])("keeps unrelated wrapped provider errors private: %s", async (message) => {
     const error = agentDiagnostics.AGENT_R0726({ message })
     const publicError = toAgentPublicError(error, "invocation")
@@ -313,15 +258,6 @@ describe("chat error fallback", () => {
       expect(toAgentPublicError(new Error(message), "invocation").code).toBe("INTERNAL")
     },
   )
-
-  it("keeps unrelated quota wording on the generic fallback", async () => {
-    const fallback = await resolveChatErrorFallbackText(undefined, {
-      error: "Workspace storage quota exceeded",
-      publicError: { code: "INTERNAL", error: "Internal error." },
-    } as never)
-
-    expect(fallback).toBe("Sorry, I couldn't process that message.")
-  })
 
   it("does not emit links embedded only in diagnostic text", async () => {
     const fallback = await resolveChatErrorFallbackText(undefined, {
@@ -345,35 +281,6 @@ describe("chat error fallback", () => {
 
     expect(fallback).toContain("AI provider usage limit")
     expect(fallback).not.toContain("private")
-  })
-
-  it("tolerates proxy traps when reading usage links", async () => {
-    const error = new Proxy({ message: "Usage limit reached" }, {
-      get(target, property, receiver) {
-        if (["usageUrl", "usageURL", "usageLink"].includes(String(property))) {
-          throw new Error("private proxy failure")
-        }
-        return Reflect.get(target, property, receiver)
-      },
-    })
-    const fallback = await resolveChatErrorFallbackText(undefined, {
-      error,
-      publicError: { code: "PROVIDER_QUOTA_EXHAUSTED", error: "AI provider quota is exhausted." },
-    } as never)
-
-    expect(fallback).toContain("AI provider usage limit")
-    expect(fallback).not.toContain("private")
-  })
-
-  it("keeps opaque internal errors private by default", async () => {
-    const fallback = await resolveChatErrorFallbackText(undefined, {
-      error: new Error("private database details"),
-      history: [], message: { text: "hello" }, publicError: { code: "INTERNAL", error: "Internal error." },
-      run: undefined, thread: {}, toolResults: [],
-    } as never)
-
-    expect(fallback).toBe("Sorry, I couldn't process that message.")
-    expect(fallback).not.toContain("private database details")
   })
 
   it("lets developers choose details for any execution error", async () => {

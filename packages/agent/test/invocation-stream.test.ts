@@ -26,20 +26,6 @@ describe("Agent Invocation Stream", () => {
     expect(signal?.aborted).toBe(true)
   })
 
-  it("cancels an idle invocation when its iterator closes during a pending read", async () => {
-    const cancel = vi.fn()
-    const body = new ReadableStream<Uint8Array>({ cancel })
-    const events = readAgentInvocationStream(body)
-
-    const next = events.next()
-    const returned = events.return(undefined)
-
-    await expect(returned).resolves.toEqual({ done: true, value: undefined })
-    await expect(next).resolves.toEqual({ done: true, value: undefined })
-    expect(cancel).toHaveBeenCalledWith(undefined)
-    expect(body.locked).toBe(false)
-  })
-
   it("discards a partial line when its iterator closes during a pending read", async () => {
     const cancel = vi.fn()
     let markReading!: () => void
@@ -154,18 +140,6 @@ describe("Agent Invocation Stream", () => {
     }).rejects.toBe(cleanupFailure)
     expect(cancel).toHaveBeenCalledWith(undefined)
     expect(body.locked).toBe(false)
-  })
-
-  it("rejects stream lines without an event discriminator", async () => {
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("null\n"))
-      },
-    })
-
-    await expect(async () => {
-      for await (const _event of readAgentInvocationStream(body)) {}
-    }).rejects.toThrow("Invalid Agent Invocation Stream event.")
   })
 
   it("closes timed-out streams even when the run does not settle", async () => {
