@@ -183,4 +183,16 @@ describe("tenant cache tags", () => {
     expect(invalidate).toHaveBeenCalledTimes(2)
     expect(invalidate).toHaveBeenLastCalledWith(["content:posts", "content:posts:hello"])
   })
+  it("adds the base tags in a collection that each tenant overrides, so a base publish drops the tenant's pages", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(cleanup),
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { posts: documents({ path: "posts/**/*.md", fields }), pages: documents({ path: "pages/*.md", fields, tenants: "override" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    expect(content.tenant("a").tags("pages", "about")).toEqual(["content@a:pages", "content@a:pages:about", "content:pages", "content:pages:about"])
+    expect(content.tenant("a").tags("posts", "hello")).toEqual(["content@a:posts", "content@a:posts:hello"])
+    expect(content.base.tags("pages", "about")).toEqual(["content:pages", "content:pages:about"])
+  })
 })
