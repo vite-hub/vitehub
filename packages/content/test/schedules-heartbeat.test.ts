@@ -46,8 +46,8 @@ describe("schedule claim heartbeat", () => {
     const host = {
       history: async () => memory.history,
       open: memory.open,
-      metadata: (_metadata, content) => content,
-      publish: async (_schedule, beforeCommit) => {
+      metadata: (_metadata: unknown, content: string) => content,
+      publish: async (_schedule: unknown, beforeCommit: () => Promise<boolean>) => {
         await publishGate
         if (!await beforeCommit()) throw contentScheduleCancelled()
         return { revision: { id: "r1" }, documents: [] }
