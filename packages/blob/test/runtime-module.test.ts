@@ -9,7 +9,7 @@ import { promisify } from "node:util"
 import { BlobNotFoundError, BlobStoreNotFoundError } from "@vercel/blob"
 import { build as bundle } from "esbuild"
 import { S3Client } from "@aws-sdk/client-s3"
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { normalizeBlobOptions } from "../src/config.ts"
 import { createBundledVercelBlobDriver, createDriver as createInternalVercelBlobDriver } from "../src/drivers/vercel-bundled.ts"
@@ -188,31 +188,29 @@ describe("Blob Nitro runtime module", () => {
     vi.stubGlobal("REMOTE_BLOB", { list, put })
     const send = vi.spyOn(S3Client.prototype, "send").mockImplementation(async () => ({ Contents: [], ETag: '"etag"', IsTruncated: false }))
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    try {
-      const file = join(rootDir, "runtime.mjs")
-      await writeFile(file, `${renderBlobRuntimeModule(file, resolved, "cloudflare")}\nexport { createGeneratedBlobStorage }\n`, "utf8")
-      const runtime = await import(pathToFileURL(file).href) as { blob: BlobStorage, createGeneratedBlobStorage: () => BlobStorage }
-      const storage = kind === "lazy" ? runtime.blob : runtime.createGeneratedBlobStorage()
-
-      expect(storage.capabilities.signPut).toBe(false)
-      expect(await storage.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
-      expect(storage.capabilities.signPut).toBe(false)
-      expect(await storage.put("local.txt", "hello")).toMatchObject([undefined, { pathname: "local.txt", size: 5 }])
-      expect(localList).toHaveBeenCalledOnce()
-      expect(localPut).toHaveBeenCalledWith("local.txt", "hello", expect.any(Object))
-      expect(send).not.toHaveBeenCalled()
-
-      const remote = storage.store("remote")
-      expect(await remote.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
-      expect((await remote.put("remote.txt", "hello"))[0]).toBeUndefined()
-      expect(send).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ Bucket: "assets", Key: "remote.txt" }) }), undefined)
-      expect(list).not.toHaveBeenCalled()
-      expect(put).not.toHaveBeenCalled()
-    }
-    finally {
+    onTestFinished(() => {
       send.mockRestore()
       warn.mockRestore()
-    }
+    })
+    const file = join(rootDir, "runtime.mjs")
+    await writeFile(file, `${renderBlobRuntimeModule(file, resolved, "cloudflare")}\nexport { createGeneratedBlobStorage }\n`, "utf8")
+    const runtime = await import(pathToFileURL(file).href) as { blob: BlobStorage, createGeneratedBlobStorage: () => BlobStorage }
+    const storage = kind === "lazy" ? runtime.blob : runtime.createGeneratedBlobStorage()
+
+    expect(storage.capabilities.signPut).toBe(false)
+    expect(await storage.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
+    expect(storage.capabilities.signPut).toBe(false)
+    expect(await storage.put("local.txt", "hello")).toMatchObject([undefined, { pathname: "local.txt", size: 5 }])
+    expect(localList).toHaveBeenCalledOnce()
+    expect(localPut).toHaveBeenCalledWith("local.txt", "hello", expect.any(Object))
+    expect(send).not.toHaveBeenCalled()
+
+    const remote = storage.store("remote")
+    expect(await remote.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
+    expect((await remote.put("remote.txt", "hello"))[0]).toBeUndefined()
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ Bucket: "assets", Key: "remote.txt" }) }), undefined)
+    expect(list).not.toHaveBeenCalled()
+    expect(put).not.toHaveBeenCalled()
   })
 
   it("uses the R2 binding in generated output without the HTTP credential env variables that the config names", async () => {
