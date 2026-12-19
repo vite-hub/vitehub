@@ -34,6 +34,8 @@ export interface McpHandlerOptions {
   serverInfo?: McpServerInfoOptions
   /** The default export of `server/mcp.ts`. */
   hooks?: McpHooks<unknown>
+  /** Origins besides the origin of the request whose browser requests the server answers. `mcp.allowedOrigins` sets it. */
+  allowedOrigins?: readonly string[]
   /** Checks the access token of a request. Present when `mcpOAuth()` protects the server. */
   verify?: (request: Request) => Promise<McpVerifyResult>
   /**
@@ -488,6 +490,7 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
     const onRequest = hooks?.onRequest?.bind(hooks)
     return serveMcp(request, {
       instructions,
+      ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
       ...(onRequest ? { observe: (observed: McpObservedRequest) => onRequest({ ...observed, event, caller: hooks?.resolveCaller ? resolved?.caller : caller }) } : {}),
       serverInfo: resolveServerInfo(serverInfo, request),
       tools: requestTools,

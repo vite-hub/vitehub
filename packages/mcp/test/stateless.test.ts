@@ -141,6 +141,16 @@ describe("MCP 2026-07-28 requests", () => {
     expect(response.status).toBe(status)
   })
 
+  it("answers browser requests from its own origin and allowedOrigins, and 403 for any other origin", async () => {
+    const allowed = server({ allowedOrigins: ["https://docs.example.com"] })
+    expect((await post(server(), "tools/list", {}, { origin })).response.status).toBe(200)
+    expect((await post(allowed, "tools/list", {}, { origin: "https://docs.example.com" })).response.status).toBe(200)
+    const denied = await post(allowed, "tools/list", {}, { origin: "https://evil.example.com" })
+    expect(denied.response.status).toBe(403)
+    expect(denied.body.error?.code).toBe(-32600)
+    expect((await post(server(), "tools/list", {}, { origin: "https://docs.example.com" })).response.status).toBe(403)
+  })
+
   it("names its revisions for an unknown one", async () => {
     const { body, response } = await post(server(), "tools/list", { _meta: { ...meta, "io.modelcontextprotocol/protocolVersion": "2027-01-01" } }, { "mcp-protocol-version": "2027-01-01" })
     expect(response.status).toBe(400)
