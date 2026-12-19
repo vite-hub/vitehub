@@ -496,7 +496,7 @@ const outputForms: Readonly<Record<PluginHookEvent, readonly (readonly string[])
 }
 
 function pick(record: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
-  return Object.fromEntries(fields.filter(field => Object.hasOwn(record, field)).map(field => [field, record[field]]))
+  return Object.fromEntries(fields.flatMap(field => Object.hasOwn(record, field) ? [[field, record[field]]] : []))
 }
 
 function hookProblem(status: 400 | 404 | 500, message: string): Response {
