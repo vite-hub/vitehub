@@ -270,8 +270,9 @@ function toState(choice: string | { name: string, type?: TicketStateType }): Tic
 
 function stateType(state: string): TicketStateType {
   if (/cancel|won'?t|not planned|duplicate|rejected/i.test(state)) return "canceled"
-  if (/done|complete|closed|shipped|merged|resolved/i.test(state)) return "completed"
-  if (/progress|doing|started|review|testing/i.test(state)) return "started"
+  if (/\bnot[ -]+(?:yet[ -]+)?(?:started|done|completed?|closed|shipped|merged|resolved)\b/i.test(state)) return "unstarted"
+  if (/\b(?:done|completed?|closed|shipped|merged|resolved)\b/i.test(state)) return "completed"
+  if (/\b(?:progress|doing|started|review|testing)\b/i.test(state)) return "started"
   if (/backlog|icebox|triage|someday/i.test(state)) return "backlog"
   return "unstarted"
 }

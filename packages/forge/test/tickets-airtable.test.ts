@@ -80,6 +80,11 @@ describe("airtableTickets()", () => {
     expect(calls[0]!.headers.get("authorization")).toBe(`Bearer ${token}`)
   })
 
+  it.each(["Not started", "Incomplete", "Unresolved", "Not done"])("keeps %s in the unstarted category", async (Status) => {
+    const { tickets } = tracker(undefined, {}, [{ ...record, fields: { ...record.fields, Status } }])
+    expect((await tickets.get(ref))?.state.type).toBe("unstarted")
+  })
+
   it("reads a record by its id", async () => {
     const { tickets, calls } = tracker()
     expect((await tickets.get({ source: "airtable", key: "recAAAAAAAAAAAAAA" }))!.ref).toEqual(ref)
