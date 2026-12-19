@@ -161,7 +161,7 @@ function elicitationUnsupportedHost({ dev, preset }: { dev: boolean, preset: str
   return oneProcessPresets.has(normalized) ? undefined : normalized
 }
 
-interface RenderOptions extends Pick<McpOptions, "instructions" | "serverInfo"> {
+interface RenderOptions extends Pick<McpOptions, "allowedOrigins" | "instructions" | "serverInfo"> {
   rootDir: string
   auth: boolean | "optional"
   authMcp: string
@@ -196,6 +196,7 @@ function renderHandler(files: McpDefinitionFiles, options: RenderOptions): strin
     ...options.publicRoute ? [`  publicRoute: ${JSON.stringify(options.publicRoute)},`] : [],
     ...options.instructions === undefined ? [] : [`  instructions: ${JSON.stringify(options.instructions)},`],
     ...options.serverInfo === undefined ? [] : [`  serverInfo: ${JSON.stringify(options.serverInfo)},`],
+    ...options.allowedOrigins?.length ? [`  allowedOrigins: ${JSON.stringify(options.allowedOrigins.map(origin => new URL(origin).origin))},`] : [],
     ...options.elicitationUnsupportedHost ? [`  elicitationUnsupportedHost: ${JSON.stringify(options.elicitationUnsupportedHost)},`] : [],
     field("tools", "tool"),
     ...files.prompts.length ? [field("prompts", "prompt")] : [],
@@ -257,7 +258,7 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
   const publicHandlerFile = () => resolve(projectRoot, generatedDir, "public.ts")
   const typesFile = () => resolve(projectRoot, ".vitehub/types/mcp.d.ts")
   const name = () => options.name ?? packageName(projectRoot) ?? "app"
-  const server = () => ({ instructions: options.instructions, serverInfo: options.serverInfo, elicitationUnsupportedHost: unsupportedHost })
+  const server = () => ({ allowedOrigins: options.allowedOrigins, instructions: options.instructions, serverInfo: options.serverInfo, elicitationUnsupportedHost: unsupportedHost })
   const write = (writer: (file: string, contents: string) => unknown) => {
     const files = discoverAll({ rootDir: projectRoot, serverDirs })
     const publicPath = publicRoute ? `${base}${publicRoute}` : undefined
