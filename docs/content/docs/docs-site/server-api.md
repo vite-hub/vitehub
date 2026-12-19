@@ -157,8 +157,6 @@ for (const section of manifest.sections) {
 }
 ```
 
-A running site serves the parsed page at `/api/_docs/page/<page>.json` and the agent copy at `/raw/<page>.md`.
-
 ## Assistant exports
 
 | Export | Use |
