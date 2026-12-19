@@ -2,6 +2,8 @@ import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { invariantError } from "./invariant.ts"
 import { checkConsoleViewSpec, type ConsoleViewSpec } from "./console-view-spec.ts"
 
+export { createViteHubConsoleActionError, readViteHubConsoleActionFailure, type ViteHubConsoleActionFailure } from "./console-action-failure.ts"
+
 import type { ViteHubDefinitionField, ViteHubDefinitionSummary } from "./inspect.ts"
 
 const consoleContentAccess = Symbol.for("vitehub.console.content-access")
@@ -1001,35 +1003,6 @@ export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentA
 
 /** Creates the document actions from the namespace of the application module that `entry` found. */
 export type ViteHubConsoleDocumentActionsFactory = (module: Record<string, unknown>) => ViteHubConsoleDocumentActions
-
-/** A failure that the Console returns to the editor with its status, code, and details. */
-export interface ViteHubConsoleActionFailure {
-  status: 400 | 403 | 404 | 409 | 413 | 422
-  code: string
-  message: string
-  /** JSON-safe details, such as `{ issues }` for invalid fields or `{ actual }` for a conflict. */
-  details?: Record<string, unknown>
-}
-
-const consoleActionFailureKey: unique symbol = Symbol.for("vitehub.console.action-failure")
-
-/**
- * Creates an error that the Console returns as-is. Every other error thrown by an owner action becomes a `500` with a
- * fixed message, so runtime details stay on the server.
- */
-export function createViteHubConsoleActionError(failure: ViteHubConsoleActionFailure): Error {
-  const error = new Error(failure.message)
-  Object.defineProperty(error, consoleActionFailureKey, { value: Object.freeze({ ...failure }) })
-  return error
-}
-
-/** Returns the failure of an error created by {@link createViteHubConsoleActionError}. */
-export function readViteHubConsoleActionFailure(error: unknown): ViteHubConsoleActionFailure | undefined {
-  if (error === null || Object(error) !== error) return
-  const failure: unknown = Reflect.get(Object(error), consoleActionFailureKey)
-  // SAFETY: Only createViteHubConsoleActionError() defines this non-enumerable symbol property.
-  return failure === undefined ? undefined : failure as ViteHubConsoleActionFailure
-}
 
 const sectionIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const runtimeModulePattern = /^@vite-hub\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/
