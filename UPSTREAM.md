@@ -176,12 +176,6 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/console/runtime/components/console-rail.vue` | `goToPending`, `endGoTo`, `cancelGoTo` | [ui#2259](https://github.com/vercel-labs/ui/pull/2259) adds key sequences such as `g then i`. | The lowest supported `@ui-sdk/vue` runs key sequences. Then register each "Go to" chord as one shortcut. |
 
-### words-with-agents/vite-doctor
-
-| File | Symbol | Upstream | Remove when |
-| --- | --- | --- | --- |
-| `patches/vite-doctor@0.3.3.patch` | `patchedDependencies` entry for `vite-doctor@0.3.3` in `pnpm-workspace.yaml` | [vite-doctor#999](https://github.com/words-with-agents/vite-doctor/pull/999) | ViteHub moves to a `vite-doctor` release that includes #999. Then remove the patch file and the `patchedDependencies` entry. |
-
 ## Upstream closed, remove after the fix is in the lowest supported version
 
 The upstream work is finished or replaced. Check the lowest supported version of the dependency, as the rules above say.
