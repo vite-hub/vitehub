@@ -75,7 +75,7 @@ export function contentDocumentOperations<TCollection extends string>(documents:
     schedules: (options?: ContentSchedulesOptions) => documents().schedules(options),
     unschedule: (id: string, options?: ContentUnscheduleOptions) => documents().unschedule(id, options),
     publishDue: (options?: ContentPublishDueOptions) => documents().publishDue(options),
-    tags: (collection: string, id?: string) => contentTags(tenant, collection, id),
+    tags: (collection: string, id?: string) => tenant !== null && documents().overrides(collection) ? [...contentTags(tenant, collection, id), ...contentTags(null, collection, id)] : contentTags(tenant, collection, id),
     trash: () => documents().trash(),
     purgeTrash: (options: ContentPurgeTrashOptions) => documents().purgeTrash(options),
     revisions: (collectionOrOptions?: string | ContentRevisionsOptions, id?: string | ContentRevisionsOptions, options?: ContentRevisionsOptions) => {

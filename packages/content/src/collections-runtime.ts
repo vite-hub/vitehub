@@ -712,6 +712,8 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
   sourceHead(ref: ContentRef): Promise<string | null>
   /** The published documents of collections with `tenants: "override"`, for tenant runtimes. */
   readonly base: ContentBaseReader
+  /** Whether the collection is defined with `tenants: "override"`, so a tenant reads base documents in it. */
+  overrides(name: string): boolean
   /** Every document of one collection on a revision, with its text and its field issues, for `content.check()`. */
   checkDocuments(name: string, revision: string, canRead?: (id: string) => Promise<boolean>): Promise<Array<{ id: string, path: string, locale?: string, text: string, issues?: ContentFieldIssue[] }>>
   /** Presence and edit leases of documents, in the Database of the Workspace history. */
@@ -2647,6 +2649,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     head: headId,
     sourceHead: async ref => options.base ? (await refState(ref)).opened?.key ?? null : await headId(ref),
     base,
+    overrides: name => collections.get(name)?.overridable === true,
     async checkDocuments(name, revision, canRead) {
       const collection = requireCollection(name)
       const opened = await openRevision(revision)
