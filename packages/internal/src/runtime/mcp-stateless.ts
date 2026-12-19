@@ -81,7 +81,7 @@ export function statelessError(code: number, status: number): { code: number, st
   return { code: code === -32002 ? -32602 : code, status: errorStatuses[code] ?? status }
 }
 
-/** The `_meta` of `server/discover`, which names the server. */
+/** The `_meta` of every result on `2026-07-28`, which names the server. */
 export function statelessServerMeta(serverInfo: McpServerInfo): Record<string, unknown> {
   return { [metaKeys.serverInfo]: serverInfo }
 }

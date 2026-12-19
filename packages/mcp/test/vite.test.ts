@@ -223,7 +223,7 @@ describe("hubMcp", () => {
       "server/mcp/tools/add.ts": tool,
     })
     const serverInfo = { icons: [{ src: "/favicon.svg" }], title: "Drop" }
-    const { plugin } = configure(root, { instructions: "Read the skill first.", publicRoute: "/mcp/public", serverInfo })
+    const { plugin } = configure(root, { allowedOrigins: ["https://app.example.com/"], instructions: "Read the skill first.", publicRoute: "/mcp/public", serverInfo })
     const entry = readFileSync(join(root, ".vitehub/nitro/mcp/handler.ts"), "utf8")
     expect(entry).toContain(`import prompt0 from ${JSON.stringify(join(root, "server/mcp/prompts/review.ts"))}`)
     expect(entry).toContain(`import resource0 from ${JSON.stringify(join(root, "server/mcp/resources/changelog.ts"))}`)
@@ -231,6 +231,7 @@ describe("hubMcp", () => {
     expect(entry).toContain("  resources: { \"changelog\": resource0 },")
     expect(entry).toContain("  instructions: \"Read the skill first.\",")
     expect(entry).toContain(`  serverInfo: ${JSON.stringify(serverInfo)},`)
+    expect(entry).toContain("  allowedOrigins: [\"https://app.example.com\"],")
     expect(readFileSync(join(root, ".vitehub/nitro/mcp/public.ts"), "utf8")).toContain("filter(([, prompt]) => prompt.access === \"public\")")
 
     const inspect = plugin.vitehub.inspect as () => ViteHubInspectionContributor
