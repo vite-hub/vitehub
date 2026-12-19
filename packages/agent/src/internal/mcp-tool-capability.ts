@@ -475,7 +475,7 @@ export function defineMcpToolCapability<
         }
         servers[index]!.connection = safeAgentTelemetryMetadata(metadata) ?? {}
         servers[index]!.skills = mcpSkillsInspectionValue(skills ?? (serverDefinition.skills === false ? "off" : "no-workspace"))
-        return { binding: serverDefinition.connectionBinding, metadata, server, serverTools, skills: Array.isArray(skills) ? skills : [] }
+        return { binding: serverDefinition.connectionBinding, instructions: client.instructions, metadata, server, serverTools, skills: Array.isArray(skills) ? skills : [] }
       }))
       for (const [index, result] of results.entries()) {
         if (result.status === "rejected") {
@@ -572,6 +572,10 @@ export function defineMcpToolCapability<
       skillsByInvocation.set(context.context, results.flatMap(result => result.status === "fulfilled" && result.value?.skills.length
         ? [{ server: result.value.server.name, skills: result.value.skills }]
         : []))
+      for (const result of results) {
+        if (result.status !== "fulfilled" || !result.value?.instructions?.trim()) continue
+        context.instructions.add(`## MCP server "${result.value.server.name}" instructions\n\n${result.value.instructions.trim()}`)
+      }
       context.tools.add(tools)
     },
     async workspace(context) {

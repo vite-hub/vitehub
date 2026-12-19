@@ -130,6 +130,27 @@ describe("mcp capability", () => {
     })
   })
 
+  it("adds the instructions of each server to the Agent instructions", async () => {
+    const withInstructions = (instructions?: string) => Object.assign(createClient({}), { instructions })
+    const resolved = await resolveAgentCapabilities({
+      capabilities: [mcp({ servers: {
+        qual: withInstructions("  Use search first.\n\nThen read.  "),
+        silent: withInstructions(),
+        blank: withInstructions("  "),
+        docs: withInstructions("Docs rules."),
+      } })],
+    }, runtime(), {})
+    try {
+      expect(resolved.registries.instructions).toEqual([
+        "## MCP server \"qual\" instructions\n\nUse search first.\n\nThen read.",
+        "## MCP server \"docs\" instructions\n\nDocs rules.",
+      ])
+    }
+    finally {
+      await resolved.close()
+    }
+  })
+
   it("resolves independent servers concurrently while preserving configured tool order", async () => {
     const delay = (duration: number) => new Promise(resolve => setTimeout(resolve, duration))
     let activeResolvers = 0

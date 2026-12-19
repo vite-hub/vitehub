@@ -162,6 +162,7 @@ export interface AgentCapabilityRegistries {
   finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
   finishExtensionProviders: ResolvedAgentFinishExtensionProvider[]
   finalOutputRenderers: ResolvedAgentOutputRenderer[]
+  instructions: string[]
   modelExecutionInstrumentation: AgentModelExecutionInstrumentation[]
   outputExtensionProviders: ResolvedAgentOutputExtensionProvider[]
   outputRenderers: ResolvedAgentOutputRenderer[]
@@ -1153,6 +1154,7 @@ export async function resolveAgentCapabilities<
       return reminder ? [reminder] : []
     }),
     finalOutputRenderers: [],
+    instructions: [],
     modelExecutionInstrumentation: [],
     outputExtensionProviders: [],
     outputRenderers: [],
@@ -1378,6 +1380,11 @@ export async function resolveAgentCapabilities<
               })) as ResolvedAgentOutputRenderer
               resolved.providerCount = registries.outputExtensionProviders.length
               registries.outputRenderers.push(resolved)
+            },
+          },
+          instructions: {
+            add(text) {
+              if (text.trim()) registries.instructions.push(text)
             },
           },
           providerTools: {

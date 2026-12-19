@@ -2308,7 +2308,7 @@ async function createAgentInvocationContext<
       ? await resolveWorkspaceAgentDefaultInstructions(workspaceOptions, activeWorkspace as ReadonlyWorkspaceFacade)
       : undefined
     const channelInstructions = resolveChatMessageContextInstructions(invocationContext, invoker, capabilities.messages)
-    const instructions = [workspaceInstructions, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
+    const instructions = [workspaceInstructions, ...capabilities.registries.instructions, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
     const workspaceInstructionBindings = activeWorkspaceDefinition
       // SAFETY: activeWorkspace conforms to ReadonlyWorkspaceFacade when present for instruction bindings.
       ? await resolveWorkspaceInstructionBindings(activeWorkspaceDefinition, activeWorkspace as ReadonlyWorkspaceFacade | undefined)
