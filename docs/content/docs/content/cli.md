@@ -187,7 +187,9 @@ pnpm vitehub content purge posts hello
 pnpm vitehub content purge --older-than 30d
 ```
 
-`purge` drops the record, so `restore` without `--revision` then answers `CONTENT_NOT_IN_TRASH`. The revisions keep the text. It needs the permission to publish the document. With the GitHub store, which keeps no trash, `trash` and `purge` fail with `CONTENT_TRASH_UNSUPPORTED`.
+Use `restore posts hello --locale es` to restore only the Spanish version from the trash.
+
+`purge` drops the record for all locales, so `restore` without `--revision` then answers `CONTENT_NOT_IN_TRASH`. The revisions keep the text. It needs the permission to publish the document. With the GitHub store, which keeps no trash, `trash` and `purge` fail with `CONTENT_TRASH_UNSUPPORTED`.
 
 ## Rename
 

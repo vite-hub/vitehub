@@ -318,7 +318,7 @@ export interface ConsoleDocumentsClient {
   /** Lists the deleted documents of every readable collection, or of one. */
   trash(collection?: string): Promise<ConsoleDocumentTrashEntry[]>
   /** Restores the last version of a deleted document from the trash as its draft. */
-  restoreFromTrash(collection: string, id: string): Promise<ConsoleDocument>
+  restoreFromTrash(collection: string, id: string, locale?: string): Promise<ConsoleDocument>
   /** Drops the trash record of a deleted document for good. The revisions keep the text. */
   purge(collection: string, id: string): Promise<null>
   revisions(collection: string, id: string, cursor?: string): Promise<{ cursor?: string, revisions: ConsoleDocumentRevision[] }>
@@ -346,7 +346,7 @@ const localizedActions: ReadonlySet<keyof ConsoleDocumentActionResults> = new Se
  */
 export function createConsoleDocumentsClient(base: string, section: string, locale?: string): ConsoleDocumentsClient {
   async function call<TAction extends keyof ConsoleDocumentActionResults>(action: TAction, input: Record<string, unknown>, signal?: AbortSignal, keepalive?: boolean): Promise<ConsoleDocumentActionResults[TAction]> {
-    const body = locale && localizedActions.has(action) ? { ...input, locale } : input
+    const body = locale && localizedActions.has(action) ? { locale, ...input } : input
     const options: Parameters<typeof requestConsole>[1] = { body, method: "POST", query: { action, section } }
     if (signal) options.signal = signal
     if (keepalive) options.keepalive = true
@@ -374,7 +374,7 @@ export function createConsoleDocumentsClient(base: string, section: string, loca
     restore: (collection: string, id: string, revision: string, ifDigest: string | null, session?: string, live?: boolean) =>
       call("restore", { collection, id, ifDigest, revision, ...(session ? { session } : {}), ...(live ? { live } : {}) }),
     trash: async (collection?: string) => (await call("trash", collection ? { collection } : {})).entries,
-    restoreFromTrash: (collection: string, id: string) => call("restore", { collection, id, ifDigest: null }),
+    restoreFromTrash: (collection: string, id: string, entryLocale?: string) => call("restore", { collection, id, ifDigest: null, ...(entryLocale ? { locale: entryLocale } : {}) }),
     purge: (collection: string, id: string) => call("purge", { collection, id }),
     schedule: (collection: string, at: string, expect: readonly ConsoleDocumentPublishExpectation[]) =>
       call("schedule", { at, collection, expect: expect.map(({ digest, id }) => ({ digest, id })) }),

@@ -70,6 +70,7 @@ describe("Console documents client with a locale", () => {
     await client.save("docs", "guide", { body: "Hola.", data: { title: "Guía" }, ifDigest: null, session: "tab", sourceDigest: "sha256-a" })
     await client.remove("docs", "guide", "digest")
     await client.restore("docs", "guide", "revision", "digest")
+    await client.restoreFromTrash("docs", "guide", "fr")
     await client.revisions("docs", "guide")
     await client.session("docs", "guide", { action: "report", session: "tab" })
     await client.publish("docs", [{ digest: "digest", id: "guide" }])
@@ -82,6 +83,7 @@ describe("Console documents client with a locale", () => {
       ["save", { collection: "docs", id: "guide", body: "Hola.", data: { title: "Guía" }, ifDigest: null, session: "tab", sourceDigest: "sha256-a", locale: "es" }],
       ["remove", { collection: "docs", id: "guide", ifDigest: "digest", locale: "es" }],
       ["restore", { collection: "docs", id: "guide", ifDigest: "digest", revision: "revision", locale: "es" }],
+      ["restore", { collection: "docs", id: "guide", ifDigest: null, locale: "fr" }],
       ["revisions", { collection: "docs", id: "guide", locale: "es" }],
       ["session", { collection: "docs", id: "guide", action: "report", session: "tab", locale: "es" }],
       ["publish", { collection: "docs", expect: [{ digest: "digest", id: "guide", locale: "es" }] }],
