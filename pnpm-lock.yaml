@@ -386,17 +386,17 @@ catalogs:
       specifier: ^0.10.1
       version: 0.10.1
     comark-blocks:
-      specifier: ^0.18.0
-      version: 0.18.0
+      specifier: ^0.18.1
+      version: 0.18.1
     comark-content:
       specifier: 0.7.0
       version: 0.7.0
     comark-ui:
-      specifier: ^0.15.4 || ^0.16.0 || ^0.17.1 || ^0.18.0
-      version: 0.18.0
+      specifier: ^0.15.4 || ^0.16.0 || ^0.17.1 || ^0.18.1
+      version: 0.16.1
     comark-zoom:
-      specifier: ^0.18.0
-      version: 0.18.0
+      specifier: ^0.18.1
+      version: 0.18.1
     markshape:
       specifier: ^0.1.0
       version: 0.1.0
@@ -964,7 +964,7 @@ importers:
         version: 0.10.1
       comark-ui:
         specifier: catalog:markdown-ui
-        version: 0.18.0(820926fb682da62441142e9e5a82899e)
+        version: 0.16.1(684c2dd399d17e51347463c3b6230e02)
       drizzle-orm:
         specifier: catalog:database
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7)
@@ -1961,7 +1961,7 @@ importers:
         version: 0.10.1
       comark-ui:
         specifier: catalog:markdown-ui
-        version: 0.18.0(39bf38f19689bf9c6e469282a8b282d5)
+        version: 0.16.1(@comark/html@0.10.1)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/extension-image@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0)))(@tiptap/extension-list@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@tiptap/extension-table@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(@tiptap/starter-kit@3.35.0)(@tiptap/vue-3@3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(shiki@4.6.1)(vue@3.5.47(typescript@6.0.3))
       drizzle-orm:
         specifier: catalog:database
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7)
@@ -2469,10 +2469,10 @@ importers:
         version: 0.10.1
       comark-blocks:
         specifier: catalog:markdown-ui
-        version: 0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3)))
+        version: 0.18.1(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3)))
       comark-ui:
         specifier: catalog:markdown-ui
-        version: 0.18.0(764acf7a7f4abb2ada39f783fca67cb3)
+        version: 0.16.1(aae98d4d53bb295c5d59755d88e9c955)
       drizzle-orm:
         specifier: catalog:database
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7)
@@ -2758,7 +2758,7 @@ importers:
         version: 0.7.0(forges@0.3.1)(unstorage@1.17.6(c131f3fc9735ca4d44903c8263f7fc63))
       comark-zoom:
         specifier: catalog:markdown-ui
-        version: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+        version: 0.18.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
       defu:
         specifier: catalog:unjs
         version: 6.1.7
@@ -2834,7 +2834,7 @@ importers:
         version: 0.10.1
       comark-ui:
         specifier: catalog:markdown-ui
-        version: 0.18.0(bb1dd4ae2ec1cf1b5b966ca276318a7b)
+        version: 0.16.1(b2f5b4f62cceab57fe436d0a2ef6c396)
       h3:
         specifier: catalog:unjs
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
@@ -4631,7 +4631,7 @@ importers:
         version: 7.1.4(zod@4.6.7)
       comark-ui:
         specifier: catalog:markdown-ui
-        version: 0.18.0(c3c9344e95e45fcb14b2142316c36e3c)
+        version: 0.16.1(218fe09022bee622e9b51e096cb21069)
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4
@@ -5571,7 +5571,7 @@ importers:
         version: 0.10.1
       comark-ui:
         specifier: catalog:markdown-ui
-        version: 0.18.0(d88e7dae6bfe3c79ab6b95d2263d8f45)
+        version: 0.16.1(aae98d4d53bb295c5d59755d88e9c955)
       nuxt:
         specifier: npm:nuxt-nightly@5.0.0-2611222336-0ed8910
         version: nuxt-nightly@5.0.0-2611222336-0ed8910(20b34b8eab457840e0995c955350be1d)
@@ -13925,8 +13925,8 @@ packages:
   colortranslator@5.0.0:
     resolution: {integrity: sha512-Z3UPUKasUVDFCDYAjP2fmlVRf1jFHJv1izAmPjiOa0OCIw1W7iC8PZ2GsoDa8uZv+mKyWopxxStT9q05+27h7w==}
 
-  comark-annotate@0.18.0:
-    resolution: {integrity: sha512-l+yJNQ7dF+pa7gwKTOWbcEBWHnMQuhgkw73VXJtz+BDivI5lJwVRelpIthv4oTWdrv0naHHVgS4cNWWo1cw+ZQ==}
+  comark-annotate@0.16.1:
+    resolution: {integrity: sha512-JJRhiBKuW2sN7jHUWoGJIH336N+Khy3MjM93W4YPo35RPsGI0S7KXqgybB3i1I/+uVJeWqzvjTIWQq1dKSLD/Q==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -13937,8 +13937,8 @@ packages:
       '@napi-rs/canvas':
         optional: true
 
-  comark-badge@0.18.0:
-    resolution: {integrity: sha512-4PO5I+sZZwiOXBj7FkCMUmL7adbzyIyT0knjQ6UHTucrheDhLUQ2vNSQbcQ9saoCn6qLmJapI6Phqp1lySmN3Q==}
+  comark-badge@0.16.1:
+    resolution: {integrity: sha512-rBiXviaLBmiM/ceUkzoS/mXHOoaBdf8gQXdz4lczEHN31di0zV1NStnr81ThXscjVClw/aX8DyXFl6aAPdLHFA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -13956,15 +13956,15 @@ packages:
       vue:
         optional: true
 
-  comark-blocks@0.18.0:
-    resolution: {integrity: sha512-QvEXA8x2TAipOWqchnIGtZNG+y/kcTLJinuziWbgqsO6MI7bQBgKE0WfHE24O24jo2Hd/j9Uj8kUT67089g5YA==}
+  comark-blocks@0.18.1:
+    resolution: {integrity: sha512-FjfRSlbdQXq7HdVRIWh8alRPlhTobMZHDyZN3bRY1h47Uze5+7KKVv/PyoKDtFDvBPLMNkUqb+bb5TiEMAPG4A==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
       markshape: ^0.1.0
 
-  comark-bundle@0.18.0:
-    resolution: {integrity: sha512-SxWglA/GB9pXtqh/o7Tvvblrpv/VhDlKvqnWlPlXVspGrzP1MVV3Z7AIBnlQ+QNC5DKTniqLUvhzzVcOzY+9yg==}
+  comark-bundle@0.16.1:
+    resolution: {integrity: sha512-o1ZIr+4u+D9aHmARUPVWN4aTcNCk7Cx8hG/MFxQQA+BQItrDB7dAul1Xd4IeHDDT9OGwyigT1XtOzWhaJCDvEw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -13982,8 +13982,8 @@ packages:
       vue:
         optional: true
 
-  comark-calendar@0.18.0:
-    resolution: {integrity: sha512-143ZqqCc0QnLawsmHwEDgG51JEKa+/kSjBXgAS0psYnvN1CPRmE40RynFK/hF19YVN/9GXxyVWMoR0Jwi0LbHQ==}
+  comark-calendar@0.16.1:
+    resolution: {integrity: sha512-4x1deUH93uCocmN0Idg9tP4BjwcHXILvq2avDyK8bffW5ZAKY/EvabfmkXgaoAG/l/209VioG4RpWweGUeId/A==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -13992,27 +13992,8 @@ packages:
       '@comark/html':
         optional: true
 
-  comark-cards@0.18.0:
-    resolution: {integrity: sha512-0zrq6ndm1Bqzsqh37GYvtJSWHeZf4p7XfFWsfOVXHQfu+RuYmM9KnvNUFpnQWRm12lY1D8YpBODfbLZlJLL+Eg==}
-    engines: {node: '>=22.12.0'}
-    peerDependencies:
-      '@comark/html': ^0.10.0
-      comark: ^0.10.0
-      react: '>=18'
-      svelte: '>=5'
-      vue: 3.5.47
-    peerDependenciesMeta:
-      '@comark/html':
-        optional: true
-      react:
-        optional: true
-      svelte:
-        optional: true
-      vue:
-        optional: true
-
-  comark-carousel@0.18.0:
-    resolution: {integrity: sha512-svnAw1EGYOYNhqTsmjRyKokmY1RTSp8Lox0unLVf6qrCIsbqID4eDHj6F1H4aUM36X1Q0nYeAZBxElikKhHGig==}
+  comark-cards@0.16.1:
+    resolution: {integrity: sha512-m7iA3ZnaM7zxd2FQMc3kIwUQ9qNkdhMHypzmVcunPQvAYSIiyAU26pqTiGDqOlZdaUazfGzYbPyoyqpu914juA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14030,8 +14011,8 @@ packages:
       vue:
         optional: true
 
-  comark-cast@0.18.0:
-    resolution: {integrity: sha512-6WPPemQ5LZLVYjuqIT2jSNtyM3/cArlfc76OT3V6WycfG07YEetfWJWaf7ae0LdyrZHWszanrjWo5xmZz+RqzQ==}
+  comark-carousel@0.16.1:
+    resolution: {integrity: sha512-53JoYH7wEI9ChhfCGGORAPKQMk8Wiv9PIoGY2N7KrBmw6m5o2c4OJDeJ3qul/1tdy+jX/GmoR0k4xcoTV3TTOQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14049,8 +14030,8 @@ packages:
       vue:
         optional: true
 
-  comark-charts@0.18.0:
-    resolution: {integrity: sha512-3xEslewpegKRslDt2EP+aqrcxAeZ5Hs2OfsnJ9rNS66LImkpkQRB5OHD5G/3RzRaIH50RauBa7xxHvCfSD4tvQ==}
+  comark-cast@0.16.1:
+    resolution: {integrity: sha512-kiNSkFsQ7YeQeLjLO6fS7sikmKLE8ARk4IchrYPd52l0hy77efuKBbKPpBhAnqKvI/Gr8KzV2Ap8k+czEcYKPA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14068,8 +14049,27 @@ packages:
       vue:
         optional: true
 
-  comark-chat@0.18.0:
-    resolution: {integrity: sha512-IykT5eQLoNa8UQoTaO3/BgThSMlfThMeBSGWQKQcajvMrBaxTYyCr5QNJnvknVK7pr63OOT9bH4CNy/avybwbg==}
+  comark-charts@0.16.1:
+    resolution: {integrity: sha512-XVbX/IM+N4HlqbXJKupERAjUekI1rJeUax85le2Bae1o4mefFkn649XeuqROQTEy3W6Vk/L51DpWVzxtyc3KJA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-chat@0.16.1:
+    resolution: {integrity: sha512-5esvl7UbDeh5ESSr+qUiScOilLZ6d1g6k4Aemk73o/xPYB/EiAyqXHjIa3OP/OJHZTA8D3owBY/iSom++xW93w==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/react': ^0.10.0
@@ -14093,8 +14093,8 @@ packages:
       vue:
         optional: true
 
-  comark-chips@0.18.0:
-    resolution: {integrity: sha512-Jk5Qskov94tVwq3HyVnERzTpD0bv0RahYnZ5QEa8y3cv9SzNQy+bZhpHvhsfXaQGvS1uFd5iAWrOOCO/cj9Bmg==}
+  comark-chips@0.16.1:
+    resolution: {integrity: sha512-8xwnpRPppJEXzwf3HlnvuRrafPfYxNYF7M5EyWPuh5UW88gDTKDTtd6bmtAEXzVsMMsbfhMIlOL0QzPY6DU60Q==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14112,14 +14112,14 @@ packages:
       vue:
         optional: true
 
-  comark-cjk@0.18.0:
-    resolution: {integrity: sha512-SGQ5QV+xK+5r7MCBRSM5JORJZ3bGjqdBYKb+DBw16eGPD1lWhcvSF2wx48XYRa1xy8ktZ0GHXajKFnfVYyD7qg==}
+  comark-cjk@0.16.1:
+    resolution: {integrity: sha512-JkKiZx53F5ioIfa7YayHC0Agc03ernzxSI5IHtmYylWmddsJ3tWOROCRLl5I4feNr+qvjhDUMw0hwmW4djnyeg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
-  comark-code-notes@0.18.0:
-    resolution: {integrity: sha512-ovBM9ORk6t6v0OXMBNjayK8wyrAPzAQA3xRLysg270nIazxLuU9vRPpfPqoxhx5McYLcKhlLrDMxIBui8EwS2A==}
+  comark-code-notes@0.16.1:
+    resolution: {integrity: sha512-H0w91rVm7u136AoDQbg00Op/Rm1aFQYHiDCGHsw2/74AHJTutgMLBtNjaWju4xJQc1rpdXpuoop8NPk9/VDG9A==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14137,8 +14137,8 @@ packages:
       vue:
         optional: true
 
-  comark-code@0.18.0:
-    resolution: {integrity: sha512-3oX0JKBot6ivqtUlTP0UJkJx9okaCvYGAHcCE49I5uAAzpwBICsglgkjiwmVWpLbAnS5Uj3XaQ1pZpBk26y1Hg==}
+  comark-code@0.16.1:
+    resolution: {integrity: sha512-sOgdIeCAke0obCgwPTTlCpp2xYjPfb7g35pAUojjbePe/QRgszt6sCm1FdPEIU4uVOi6lAAaMDnVhWR+bqyX3w==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14156,8 +14156,8 @@ packages:
       vue:
         optional: true
 
-  comark-colors@0.18.0:
-    resolution: {integrity: sha512-e683WZDyR5oHCsZcRk8j4RqzAp44hn+KJZ51U8xvIneUCFV25x2YZ4sZcX9S67Y+dYact1v5uKSLDIZqfHBWXg==}
+  comark-colors@0.16.1:
+    resolution: {integrity: sha512-YWvO0yQaOtcNKJ3ajT4IUMnc8kqyFlv+vRSptuE7tOHqlJeCjoBBc4zyMQAl1F5K8FGWpJ5IGgYF79XPDY/IZw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14175,8 +14175,8 @@ packages:
       vue:
         optional: true
 
-  comark-comments@0.18.0:
-    resolution: {integrity: sha512-F7IXZn/D2NULxic3XuzlMtlLhmwNPzzXLHGMO8CrGZl/CqKhI1CQgP8k6cM1jaq6K957/Y1hpE1VXBZGOAOGMA==}
+  comark-comments@0.16.1:
+    resolution: {integrity: sha512-YZYKglxtgEz056pNhTgAeC45o7Io14cPUrGHvkrxog8mvipBRgJhV1CYQWbfAtN6rz4mzZyQ0p8oR+0mjbtVXw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14197,39 +14197,20 @@ packages:
       unstorage:
         optional: true
 
-  comark-critic@0.18.0:
-    resolution: {integrity: sha512-WfwnKviNB6vb5xm2ksGcBkO816i2u7V5WnuU0vdBAlChlhpRuhwT+KdqLyqBcITJ2qB/4Ej+mSZ/DctRTtLVkg==}
+  comark-critic@0.16.1:
+    resolution: {integrity: sha512-WhJn2Ub3wx2JpLN4qQAiFXcSFmG3wshXVDQdwslNAwEkG1M6uML3U1D88lOj0YsgWhYs+M2+XH+vXJEl3wa/ew==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
-  comark-deflist@0.18.0:
-    resolution: {integrity: sha512-LPqJuikRX08v7Eeve2paRiZrupKYC5oKNn6GrScugMD3Am6JVhlxYtk2BOksBfSHuK0ACf7L6DXAeLGI8vbFmw==}
+  comark-deflist@0.16.1:
+    resolution: {integrity: sha512-jPWb68lp7QerwnQSBUPc3nlRbhxW0wexQdHb4Y1dhN+AvUto3bZ9+I5qiCZ4NSdDtBo9ckHRQBmroVgOn2tlsA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
-  comark-details@0.18.0:
-    resolution: {integrity: sha512-mUeVLT1AXEDrOHXaOR1ZzIiyExsGNxN9p1kwBt0QJLRb35Mrds4HJZQop1jnsofzfDiodwsVGkYAN1w8bNMcQA==}
-    engines: {node: '>=22.12.0'}
-    peerDependencies:
-      '@comark/html': ^0.10.0
-      comark: ^0.10.0
-      react: '>=18'
-      svelte: '>=5'
-      vue: 3.5.47
-    peerDependenciesMeta:
-      '@comark/html':
-        optional: true
-      react:
-        optional: true
-      svelte:
-        optional: true
-      vue:
-        optional: true
-
-  comark-diagrams@0.18.0:
-    resolution: {integrity: sha512-vbkbP6eFTFEaPgysM8bbemsRkAZQLOFoB2O+IjESKEgNQujQe+hHRNXQJg7o89Eojcd6jp62+uL9jGMmx8gEjQ==}
+  comark-details@0.16.1:
+    resolution: {integrity: sha512-vBYnnBNB8wxv9NptHrMK8FD//y1zWZs46EeJ36iP2s8QKcChxVMswUrMv8l5+xUOOwEzYmJKSWsFIcY5ZQ12Kw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14247,18 +14228,8 @@ packages:
       vue:
         optional: true
 
-  comark-diff@0.18.0:
-    resolution: {integrity: sha512-wWJh8VUx4EL5S3NT4yFXaH8QR19SDpEKhbxOT8IxmZenqpXmeg0CsxtvoF7B48nwOmyohYRQOuAcTWYVk2+Y5A==}
-    engines: {node: '>=22.12.0'}
-    peerDependencies:
-      '@comark/html': ^0.10.0
-      comark: ^0.10.0
-    peerDependenciesMeta:
-      '@comark/html':
-        optional: true
-
-  comark-embed@0.18.0:
-    resolution: {integrity: sha512-iug9Av0CpD+LBr3B8mCqeZ9ceS516qa3V15puRl4+La9Jv5hP6rpMx+piNyHmZ/Xg/b+t+9R3Gmtm7ioYQucAw==}
+  comark-diagrams@0.16.1:
+    resolution: {integrity: sha512-xld4NaH2RtPTqiB1M3kGaFgN6oz+Nw4x24E/CDKGPZni6Wa+txzfYpUADKxYUzhHhtybDlDDc1woSA4r12t9QA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14276,8 +14247,18 @@ packages:
       vue:
         optional: true
 
-  comark-fields@0.18.0:
-    resolution: {integrity: sha512-jvT3l5EJyY8qONhpyhNVx5e8kIEOff3ph3nzXtbhUsgGEAOZhA3KncyiNUsJ1Aj9DwYMzRZqjyLrRAXn+f0AyA==}
+  comark-diff@0.16.1:
+    resolution: {integrity: sha512-Shwugt56sKMq45D9tj/9pyRsXP5GV3coW0x20HLFRcbFNJokCyLq+hDL1PxddEhMYZR6anqP24I2A8j8MJpe+A==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+
+  comark-embed@0.16.1:
+    resolution: {integrity: sha512-pK8KVePyCfaBtsjtkgHomNjOiT34ttggbWHtVFBCpHCkXVQqg/vsRyG7u2QboMWaynJX5Ox3R11VFTFo8S7Z5Q==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14295,14 +14276,8 @@ packages:
       vue:
         optional: true
 
-  comark-figure@0.18.0:
-    resolution: {integrity: sha512-W97+CraM7xO8qJlkVU0w0r/a282p2PHk6/8BdXZBJ4oJmvADKEXzQL7Of9U/ocn4mz1x3/7/40yPHj3tZuXvLg==}
-    engines: {node: '>=22.12.0'}
-    peerDependencies:
-      comark: ^0.10.0
-
-  comark-file-tree@0.18.0:
-    resolution: {integrity: sha512-tqw66YCvzxrFcxcfQeQlJYHg7F0dEis1XroFhj+Zo6bEM5kKt0gUrHBfC0pKvb+2+Ubh2op+pPD212TBHvEaag==}
+  comark-fields@0.16.1:
+    resolution: {integrity: sha512-dPI0+IoYU3F2ANmdOgW3Qm5TISaNI3n1MvYJUcgR66RMW3cPw4rH3MSvT8N9brkZnpQ6KaCaTp/kEm693sblCw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14320,8 +14295,33 @@ packages:
       vue:
         optional: true
 
-  comark-files@0.18.0:
-    resolution: {integrity: sha512-eLNqAb6K8SrqXSgOnlLg2aznyfhuTBPIY6Oj5KLti4afoYXqHDcBpl5UW6255YRUZI6LAjaHZ7EN8Z2zKzrguA==}
+  comark-figure@0.16.1:
+    resolution: {integrity: sha512-3ESFiuFCi7MJYIqUcT2Yhx9xK+kak5ZE3xfCxWwFbpym/XR4ADfmJf5wK4dHrMM0yAtjWzjCV9/ZLI62AP7Lvw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-file-tree@0.16.1:
+    resolution: {integrity: sha512-xM/psAU77YJl58NuRE+evLWP1ZsSa+qN0c/TjwOsb9vM1Oyi1B41VocgX8tLLKHEGnuuttH4A2tohJ/PTpVj7A==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-files@0.16.1:
+    resolution: {integrity: sha512-Ine7SoU4QWwDZDXDlu37VlwPMJD1qIr/TijRnyK5OPAJUMiAuJoOXUf6PzomhMwIeMBi01CNQuNWV08eua4urA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14339,33 +14339,14 @@ packages:
       vue:
         optional: true
 
-  comark-footnotes@0.18.0:
-    resolution: {integrity: sha512-bGMaf93d3+4b+IW6HrAsEp7fViW0LdYPrO9HueEuxoDQVOTYFaRKtnMP0y55bv9PdlXtnXI7Suy4xCSJe6eXwA==}
+  comark-footnotes@0.16.1:
+    resolution: {integrity: sha512-riSuhAZ1GThiHuEQhdXJz9pokr1WSm3xjhb+fwipODNVdVUlxcryiYE1yz2Ep4KMfETp3w7b1u17rx8mTmfoYA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
-  comark-git-graph@0.18.0:
-    resolution: {integrity: sha512-a7YR7aTzPBu/6hp8wJzJSS0ScYnvo9sx6gebW6OTUhKGKD5OPOkN86jjNZZmGvisrvn+k/4Si5skzsxRJ6yu0A==}
-    engines: {node: '>=22.12.0'}
-    peerDependencies:
-      '@comark/html': ^0.10.0
-      comark: ^0.10.0
-      react: '>=18'
-      svelte: '>=5'
-      vue: 3.5.47
-    peerDependenciesMeta:
-      '@comark/html':
-        optional: true
-      react:
-        optional: true
-      svelte:
-        optional: true
-      vue:
-        optional: true
-
-  comark-github@0.18.0:
-    resolution: {integrity: sha512-a9mRrvYqWC+stlTznBoO59VIkYDJVyZMcgRIIz5vtrzeWI9wC8PwebnH2+ir8/9Sc65NMG31HQwBVaXiLLj8IQ==}
+  comark-git-graph@0.16.1:
+    resolution: {integrity: sha512-HdUD/zuvTFxnWb258hc2OpjAO9XSBW8PHdp4W/y0qnhY7bmzMSo0V06dkEHJ2GaPujofZKH/gU9QXVIYgF0+Ww==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14383,8 +14364,8 @@ packages:
       vue:
         optional: true
 
-  comark-icon@0.18.0:
-    resolution: {integrity: sha512-LW5LiL5VKQMBrDjAUscX6ORDErn642NT6CgbhGWQnc6CIAteEmfLENJse/Cyo4u5geh6RxxeKoDyzdRxgqvdfw==}
+  comark-github@0.16.1:
+    resolution: {integrity: sha512-ahy3ClA09CEm34lcT26HgYhz4VkTa0cyvAdym/sPPJhSaaR/gGH2T6s4EWZyQufOrrAdf264S3CE874zEMfNsQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14402,20 +14383,8 @@ packages:
       vue:
         optional: true
 
-  comark-include@0.18.0:
-    resolution: {integrity: sha512-FnK2ymwEZ7l+XsEZQQlYXJxmNwd+ZLG419KDAwWxjR/09MTynPiB6Obr4Wbjz5UKCHPpPuaBM5j5uFTxjJEf7Q==}
-    engines: {node: '>=22.12.0'}
-    peerDependencies:
-      comark: ^0.10.0
-
-  comark-keys@0.18.0:
-    resolution: {integrity: sha512-uZMf7v6gJJt5pdIBwjDuHJMuwIJjgR3gYg7vz93te/XXAMwaRxw2cxA3pLUrAlL5yPWsvhcp6JtoT2BZ4U61jA==}
-    engines: {node: '>=22.12.0'}
-    peerDependencies:
-      comark: ^0.10.0
-
-  comark-links@0.18.0:
-    resolution: {integrity: sha512-j8DLiLBDyHsSyXRmYUV19FpUIaGLkdho9uEQyXM7BWQ5z3H0lQ+wFwulsUGI/Mbx1/405Hk9Shuu10E/s2tyLA==}
+  comark-icon@0.16.1:
+    resolution: {integrity: sha512-viKmVnBuguAI3SiyciSucxzb6RWRlyrs6yoSfINqjSXVC2BXeinGYyVap6BzStvQ7eiT8FSrP76twvwSZXmqVw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14433,8 +14402,20 @@ packages:
       vue:
         optional: true
 
-  comark-magic-move@0.18.0:
-    resolution: {integrity: sha512-EBKaMoXcJ9hAHuvhzpxOX5XvOC8rd/UdlStpmpDIqrvOL3eRDQ4G9PjrAa3tP4STPpxBBiV3/aQvqdz/Lgc2Jg==}
+  comark-include@0.16.1:
+    resolution: {integrity: sha512-wb6FtuRkDXhZWO2oaKhd/o84mwl8H2RLEFnVmTgZ7OUwyVJ0psNcJwx3KsI+rKjq+C8PlI0LlKDsOr0FXWzkVg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-keys@0.16.1:
+    resolution: {integrity: sha512-FUuhvOtq2LwTSno6yyKrBJ5vX3H1Puor/aqTT1KyhkTEusekfuA1VPrprUE3evZ2VYkouM9/vh3dsMNWMRwTYQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-links@0.16.1:
+    resolution: {integrity: sha512-9PEvcw/MiUieRpGBkF5BYoNA5Tj+GWW/baGzPH3QlJr/55D+vZaOo6H9M31VonB1uAJDMKdBOt6IIP572ddkMg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14452,8 +14433,8 @@ packages:
       vue:
         optional: true
 
-  comark-mark@0.18.0:
-    resolution: {integrity: sha512-L3kgdc9XRp1p0sY9CCtZnVmLsDDpV9AOnohavApxE5Sz50+j50tqy55r5aWxeLxKESLp3p7mvHi7lex0mTGtFA==}
+  comark-magic-move@0.16.1:
+    resolution: {integrity: sha512-aMCge4HaObPEeAVpn6TUN1iF95gRcNBUA0kXOgCqW/Pae36KkKDWVPs3ydPFrARJj5JcDPDp/JXBRQlOFxRgkQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14471,8 +14452,27 @@ packages:
       vue:
         optional: true
 
-  comark-mathml@0.18.0:
-    resolution: {integrity: sha512-7zaBJFw3AM5xARWxmc3P4Scpkfr9MHg6EeH0LxeQsKxDxDs6/eIH/GuFAc8fhClL2U7xckoxlS0NHLWQDyY82A==}
+  comark-mark@0.16.1:
+    resolution: {integrity: sha512-eIGFaRNYca1KOzcmd5mqxZl6ysezscunRwszrvunCtJxxZknP3Jk9VRwND0qT2VzKcfx3t1CBvX5TZGIqpTFNQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-mathml@0.16.1:
+    resolution: {integrity: sha512-sqJ+e+JsBL/T6UCfOxhBikKAuosMQwsUkkApsc4gGR1WT15XcXBT0GBoOfgWH3hX32v1iCysK5SB7wnI1DUMUA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14493,8 +14493,8 @@ packages:
       vue:
         optional: true
 
-  comark-media@0.18.0:
-    resolution: {integrity: sha512-MSlo97yVzq7pH7g21N5CT4eC/mBuyt3Q1+pc04kzLHDSEZFeAnQoN/7Txpez+b96UwbG2XH0kmaXJsN4rHH7OQ==}
+  comark-media@0.16.1:
+    resolution: {integrity: sha512-YaOwQItScJqVabMb11JDc7dvYxrFL5sq5+EQBfehP36tiicGD5TqnUZf1typFbOhYXyLkVCJkn1RPDpfta15jA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14512,8 +14512,8 @@ packages:
       vue:
         optional: true
 
-  comark-metrics@0.18.0:
-    resolution: {integrity: sha512-y8cYhVFvmIAzazkLxE66rVBeOO4ZsuViTrXNoliKG+hINpYYdAmv44+Y1uyVgGrt/gz4KsEFeab5CSrY7OJ5tQ==}
+  comark-metrics@0.16.1:
+    resolution: {integrity: sha512-iuJuYbXjSOs0Tfromss9JRjUaaaS11ortlpnGyqvGD8ar3Ki/OGo1ABnlVHK3rRAeiPyVlRwlVM1DDCOTdmd9A==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14531,8 +14531,8 @@ packages:
       vue:
         optional: true
 
-  comark-motion@0.18.0:
-    resolution: {integrity: sha512-2wDfXknuD7wYHgd+/xa7Dkv9vBdIO8SegIGVFsW8Mbbx0L2PyXd8Px5S8fflLBo5tVfLmJyLf+sb9+UgtqrWhA==}
+  comark-motion@0.16.1:
+    resolution: {integrity: sha512-QxRokA3SXol4AiALRsAc7tB3Owo0Nb+cSyWbT8L0i1ebdN758g7If8R+PPmqZzXhnYObdnTiuyQ/rV0dAaHf/A==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14550,8 +14550,8 @@ packages:
       vue:
         optional: true
 
-  comark-outline@0.18.0:
-    resolution: {integrity: sha512-kIOQRA5y9whIbM0/TKJuOv+r8mjBzdd+/VVLS4FC3Wnw31qEwypttKcUhnPFfpfNYgHpg9i39q2k7caPaDT9VQ==}
+  comark-outline@0.16.1:
+    resolution: {integrity: sha512-Crtj6IapD9KsdC6AcgHW+q4o5DuJB2TNAcB5VfqZTrXpFI8u+6Id52ldtMKsgWDV3+lJzXo1kj5gGAQIJUG0+A==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14569,8 +14569,8 @@ packages:
       vue:
         optional: true
 
-  comark-properties@0.18.0:
-    resolution: {integrity: sha512-aRR3JwO+5q1YcXq483r3NiHGYXaev542fU9tWSjIbUi4KN6Eo2JNQzVmEyGKMikROz6eTSS15Mixn9V2j5MV6w==}
+  comark-properties@0.16.1:
+    resolution: {integrity: sha512-NwI+uKdgswHmVjahEbyrBafM9RziEKJt4IlCVOuGEk5dUQR9vNJ5ItgebVKUZS5X2NfJlQEzy2vSGzQPjDuRcg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14588,8 +14588,8 @@ packages:
       vue:
         optional: true
 
-  comark-qr@0.18.0:
-    resolution: {integrity: sha512-nA/enLfzKxVV8ipGFVJR97e1VSwXr9a5vEps2RFiamQLQnacmn9LvLM/SByFQcQI43SSq2W5yESA08ZK2WJSSA==}
+  comark-qr@0.16.1:
+    resolution: {integrity: sha512-d5lsA5zrJ6+TTpNbeSxuNeHF21DyfMn3T7CHuENyhLzsy91Y+W5M77pvlLZjFnUaA3EHDim66Doxe3r7P4l7Zw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14607,8 +14607,8 @@ packages:
       vue:
         optional: true
 
-  comark-quiz@0.18.0:
-    resolution: {integrity: sha512-7fJcrEwyaWLit22jEyhX0q1tqN9Gl3jAHh6g2hBLljFhpPIxg11bQRRt7eDKA8nT/GDbNPJja6EoAaVKQbnCOQ==}
+  comark-quiz@0.16.1:
+    resolution: {integrity: sha512-4UOYDryHgCyE/SHJcLA+TD2/XGRJuc3fUWCy9wjgkVswV+TtoTILb4e4v08bHb96lpIJBiXmA3sN6dtJmA1ksA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14617,33 +14617,14 @@ packages:
       '@comark/html':
         optional: true
 
-  comark-reading-time@0.18.0:
-    resolution: {integrity: sha512-X764xiDoPMpxgu5W38jpj6GG3CzJE6mj4WToN6M8fv825jXdHjMcZh4EGjuJ/C+T3m8yrTXAeKkykCbVnmaGAg==}
+  comark-reading-time@0.16.1:
+    resolution: {integrity: sha512-F6ez1+/e3SLtIJ1q4L+yCnqNvqHhnLcwfZAww7xQFwewoM/EbKi0NCNtamKuyqQ9VhDhk36fJ5HhdYMf7ndEQw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
-  comark-social@0.18.0:
-    resolution: {integrity: sha512-ZBc2TADee+1fOLhmjRUNFafsJDQnmM3k37iQoB8bne5/9QLEB0Nd+bZNN9xKEBoDBKv2eUD8zytmMipZjAqXpQ==}
-    engines: {node: '>=22.12.0'}
-    peerDependencies:
-      '@comark/html': ^0.10.0
-      comark: ^0.10.0
-      react: '>=18'
-      svelte: '>=5'
-      vue: 3.5.47
-    peerDependenciesMeta:
-      '@comark/html':
-        optional: true
-      react:
-        optional: true
-      svelte:
-        optional: true
-      vue:
-        optional: true
-
-  comark-sources@0.18.0:
-    resolution: {integrity: sha512-5SCRTxrLYOcwReNWNqrQV5q97NXWqUjg1zc36RtnHlbiqssLNEJfmXKHNisua3XVkwZWY1urKvNH1RPd54iCcQ==}
+  comark-social@0.16.1:
+    resolution: {integrity: sha512-wBXXB0Tmd49YABrukcq0ohYJ4G8uJEckyogEoUMLTLLKn43W50u40KlnAV1U3ISBASlJmG57w4AmMnw0dUXAfw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14661,8 +14642,8 @@ packages:
       vue:
         optional: true
 
-  comark-steps@0.18.0:
-    resolution: {integrity: sha512-/JsKHgR2l7O+2wQ3XFf9Of1GgXbox8p4T8TSK521RHScOPgXmHgLcjvwQBebZ2ow10/nQKMAcJfaJZ5gWk2LUA==}
+  comark-sources@0.16.1:
+    resolution: {integrity: sha512-le7tMXNA6+781UZmiRo5Lo1IM0Yc/lvTcJpClPzStQLFfjQTmxeKjaMC0Frfpbvh3SMI90kBoIwe8VHXV+mfWg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14680,8 +14661,8 @@ packages:
       vue:
         optional: true
 
-  comark-table@0.18.0:
-    resolution: {integrity: sha512-YVNOsibOqkr0Ww/znKcXE+PTRFN0YiVg8RCrTobkUYg89hbZL3EvUw/mlrZiQu6C0rXnx52tltJ1UR7at0zkWQ==}
+  comark-steps@0.16.1:
+    resolution: {integrity: sha512-YcLB4tRyjQo3gf5Eyp4r5O0ZyUUJ1tLDUKAxP18LLP5QznS5zQ9Mda3rLvMcMdyUWGD378N/02d/s+dC3MciBw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14699,8 +14680,27 @@ packages:
       vue:
         optional: true
 
-  comark-tabs@0.18.0:
-    resolution: {integrity: sha512-a7XMD7DBXtLID4ZrY4PZryuk1UHIrffH+p2SzF4Dvu3OuZZiwb0TPc3x+v2FAW/xAMzZ0bunHRy8WerNUizKwg==}
+  comark-table@0.16.1:
+    resolution: {integrity: sha512-thFCS+/NM9pqBv7y2ogDa4sEjPHQ/0RyVEPC40D2ujOivJQO45PcouU2Hhi47n6PbSzUDeIEz6kO70qwhzQk/g==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-tabs@0.16.1:
+    resolution: {integrity: sha512-XoXQhyrYAFP2+smcpBz0gd+GK8mSwkXPzSsAmBwRflHOdnqwbC5i6+Uk1T5117U8Pc1ug7to2ynsleUIhA6CPw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14718,8 +14718,8 @@ packages:
       vue:
         optional: true
 
-  comark-tests@0.18.0:
-    resolution: {integrity: sha512-73F7Ko7CXDQVuOJZraVW6VMmAJE1OFf+4E36Q+4ZICJNmy3rB1UHq/xAFouhzYv/CZBPAiFUdnzMk0fGEjwwFA==}
+  comark-tests@0.16.1:
+    resolution: {integrity: sha512-LWZ3O3Aj60KVoUDBRB6qxn4qpq8u3yVdoQyQRlBjVyBzWAVCICg1nsRN2dubcyBIVZSCUOce4KwvX6WDdJ/6dQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14737,8 +14737,8 @@ packages:
       vue:
         optional: true
 
-  comark-time@0.18.0:
-    resolution: {integrity: sha512-3vAZ3WEbPMXZ4XixTsXOBPTxRmM1VWyfGjtWMpITZ3aXbM0Tu/IoaieB5V3yVQRBLeV+WZC3eQ2u+EiNzni3VA==}
+  comark-time@0.16.1:
+    resolution: {integrity: sha512-0O2YLg5gSxJlPaUwAeFG3bTuS0/AoI1Jd6fMaK1MSv/IEg+TeZ+eZa+KBZ9G69CQ7T2JZeXpTOM6OUS7xtF2Uw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14756,8 +14756,8 @@ packages:
       vue:
         optional: true
 
-  comark-ui@0.18.0:
-    resolution: {integrity: sha512-QFeCElWtb5PSyel6BmhT8jZeKX0C6a8EvjqKUri9jqA8rOIhhzW19X1FoyoW8lxOEuKlZ2zURaqch1G/7XloOw==}
+  comark-ui@0.16.1:
+    resolution: {integrity: sha512-ykxpXPfqRUT78L1vXaYtrG/3HCs5gpp3wv7RRFcjy0TLalv1FibOTRonNFzgCWBty+dAr6zaTnoGrpT5XkyHlg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14769,7 +14769,6 @@ packages:
       '@tiptap/starter-kit': ^3.31.0
       '@tiptap/vue-3': ^3.31.0
       comark: ^0.10.0
-      markshape: ^0.1.0
       react: '>=18'
       shiki: ^3.0.0 || ^4.0.0
       svelte: '>=5.20'
@@ -14800,14 +14799,33 @@ packages:
       vue:
         optional: true
 
-  comark-xref@0.18.0:
-    resolution: {integrity: sha512-0F00qgK2WslAjuPlm2Wun7Z7KT1DxjIzxhAfkK4xGt7nuTVNmEADbtQRU54YOVyWDb7O+bgLu+WH6FPH8XvD1A==}
+  comark-xref@0.16.1:
+    resolution: {integrity: sha512-Xy5cmfpOs+O9GhvzfOQdPzprEt3E279yPvPE3uD+mWl9J3xub9erMhwWpHZU1AzAYIqAkJc05kNbDrpGmmtmZQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
-  comark-zoom@0.18.0:
-    resolution: {integrity: sha512-J9V/epYIrvcBVxR1l+4r4nz9wvAsxO9hfUzLOG19NiVbFUe7SFpBN3KMsWOaSF60t3n0tiu+bQ9gQMj2GXWtDA==}
+  comark-zoom@0.16.1:
+    resolution: {integrity: sha512-ijJeT8hEsbneaDHb6uzbP54z1xjsBA2di04oN61Hfc1FHKvrnltRMtyTDLlYpgPmI9V+eGrO4bXL099P2/7Vwg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-zoom@0.18.1:
+    resolution: {integrity: sha512-TyOIghhtpKvczATJF4F8eW0zcV/QDrDnlza/1FqyiQqA9xW7PayWYDLuaWebSucIC+yafPE8YZLVpAZVT9z5DA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -36358,29 +36376,29 @@ snapshots:
 
   colortranslator@5.0.0: {}
 
-  comark-annotate@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-annotate@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       '@comark/html': 0.10.1
       comark: 0.10.1
-      comark-carousel: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-zoom: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-carousel: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-zoom: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
     transitivePeerDependencies:
       - react
       - svelte
       - vue
 
-  comark-annotate@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-annotate@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       '@comark/html': 0.10.1
       comark: 0.10.1
-      comark-carousel: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-zoom: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-carousel: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-zoom: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
     transitivePeerDependencies:
       - react
       - svelte
       - vue
 
-  comark-badge@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-badge@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36388,7 +36406,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-badge@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-badge@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36396,37 +36414,12 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-blocks@0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3))):
-    dependencies:
-      comark: 0.10.1
-      markshape: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3))
-
-  comark-blocks@0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))):
-    dependencies:
-      comark: 0.10.1
-      markshape: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
-
-  comark-blocks@0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(8bd6a498e994b977e6dcf3be1576dc6e))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))):
-    dependencies:
-      comark: 0.10.1
-      markshape: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(8bd6a498e994b977e6dcf3be1576dc6e))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
-
-  comark-blocks@0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(94fd547233b77b7821389027f28abb85))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))):
-    dependencies:
-      comark: 0.10.1
-      markshape: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(94fd547233b77b7821389027f28abb85))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
-
-  comark-blocks@0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3))):
+  comark-blocks@0.18.1(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3))):
     dependencies:
       comark: 0.10.1
       markshape: 0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3))
 
-  comark-blocks@0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(20b34b8eab457840e0995c955350be1d))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))):
-    dependencies:
-      comark: 0.10.1
-      markshape: 0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(20b34b8eab457840e0995c955350be1d))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
-
-  comark-bundle@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-bundle@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36434,7 +36427,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-bundle@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-bundle@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36442,49 +36435,49 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-calendar@0.18.0(@comark/html@0.10.1)(comark@0.10.1):
+  comark-calendar@0.16.1(@comark/html@0.10.1)(comark@0.10.1):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
       '@comark/html': 0.10.1
 
-  comark-cards@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-cards@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-cards@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-cards@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-carousel@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-carousel@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-zoom: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-zoom: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-carousel@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-carousel@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-zoom: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-zoom: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-cast@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-cast@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36492,7 +36485,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-cast@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-cast@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36500,10 +36493,10 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-charts@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-charts@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-annotate: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-annotate: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.2.6
@@ -36511,10 +36504,10 @@ snapshots:
     transitivePeerDependencies:
       - '@napi-rs/canvas'
 
-  comark-charts@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-charts@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-annotate: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-annotate: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.3.1
@@ -36522,7 +36515,7 @@ snapshots:
     transitivePeerDependencies:
       - '@napi-rs/canvas'
 
-  comark-chat@0.18.0(@comark/vue@0.10.1(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-chat@0.16.1(@comark/vue@0.10.1(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36530,7 +36523,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-chat@0.18.0(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-chat@0.16.1(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36538,7 +36531,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-chat@0.18.0(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-chat@0.16.1(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36546,7 +36539,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-chat@0.18.0(@comark/vue@0.10.1(@nuxt/kit@4.7.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-chat@0.16.1(@comark/vue@0.10.1(@nuxt/kit@4.7.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36554,7 +36547,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-chips@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-chips@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36562,7 +36555,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-chips@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-chips@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36570,11 +36563,11 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-cjk@0.18.0(comark@0.10.1):
+  comark-cjk@0.16.1(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
-  comark-code-notes@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-code-notes@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36582,7 +36575,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-code-notes@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-code-notes@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36590,25 +36583,25 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-code@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-code@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-code@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-code@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-colors@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-colors@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36616,7 +36609,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-colors@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-colors@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36624,7 +36617,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-comments@0.18.0(@comark/html@0.10.1)(comark@0.10.1):
+  comark-comments@0.16.1(@comark/html@0.10.1)(comark@0.10.1):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36651,55 +36644,33 @@ snapshots:
       forges: 0.3.1
       unstorage: 1.17.6(c131f3fc9735ca4d44903c8263f7fc63)
 
-  comark-critic@0.18.0(comark@0.10.1):
+  comark-critic@0.16.1(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
-  comark-deflist@0.18.0(comark@0.10.1):
+  comark-deflist@0.16.1(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
-  comark-details@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-details@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-details@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-details@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-diagrams@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.2.6
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-diagrams@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.3.1
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-diff@0.18.0(@comark/html@0.10.1)(comark@0.10.1):
-    dependencies:
-      comark: 0.10.1
-    optionalDependencies:
-      '@comark/html': 0.10.1
-
-  comark-embed@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-diagrams@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36707,7 +36678,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-embed@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-diagrams@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36715,7 +36686,13 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-fields@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-diff@0.16.1(@comark/html@0.10.1)(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+
+  comark-embed@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36723,7 +36700,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-fields@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-embed@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36731,51 +36708,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-figure@0.18.0(comark@0.10.1):
-    dependencies:
-      comark: 0.10.1
-
-  comark-file-tree@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.2.6
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-file-tree@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.3.1
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-files@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.2.6
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-files@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.3.1
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-footnotes@0.18.0(comark@0.10.1):
-    dependencies:
-      comark: 0.10.1
-
-  comark-git-graph@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-fields@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36783,7 +36716,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-git-graph@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-fields@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36791,7 +36724,51 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-github@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-figure@0.16.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-file-tree@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.2.6
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-file-tree@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-files@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.2.6
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-files@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-footnotes@0.16.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-git-graph@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36799,7 +36776,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-github@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-git-graph@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36807,7 +36784,23 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-icon@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-github@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.2.6
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-github@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-icon@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       '@iconify/types': 2.0.0
       comark: 0.10.1
@@ -36816,7 +36809,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-icon@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-icon@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       '@iconify/types': 2.0.0
       comark: 0.10.1
@@ -36825,31 +36818,15 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-include@0.18.0(comark@0.10.1):
+  comark-include@0.16.1(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
-  comark-keys@0.18.0(comark@0.10.1):
+  comark-keys@0.16.1(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
-  comark-links@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.2.6
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-links@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.3.1
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-magic-move@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-links@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36857,7 +36834,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-magic-move@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-links@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36865,7 +36842,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-mark@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-magic-move@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36873,7 +36850,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-mark@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-magic-move@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36881,7 +36858,23 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-mathml@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-mark@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.2.6
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-mark@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-mathml@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36890,7 +36883,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-mathml@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-mathml@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36899,7 +36892,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-media@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-media@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36907,7 +36900,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-media@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-media@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36915,7 +36908,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-metrics@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-metrics@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36923,7 +36916,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-metrics@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-metrics@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36931,7 +36924,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-motion@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-motion@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36939,7 +36932,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-motion@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-motion@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36947,7 +36940,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-outline@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-outline@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36955,7 +36948,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-outline@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-outline@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -36963,69 +36956,25 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-properties@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-properties@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-time: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-time: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-properties@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-properties@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-time: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-time: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-qr@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.2.6
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-qr@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.3.1
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-quiz@0.18.0(@comark/html@0.10.1)(comark@0.10.1):
-    dependencies:
-      comark: 0.10.1
-    optionalDependencies:
-      '@comark/html': 0.10.1
-
-  comark-reading-time@0.18.0(comark@0.10.1):
-    dependencies:
-      comark: 0.10.1
-
-  comark-social@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-      comark-time: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.2.6
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-social@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-      comark-time: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.3.1
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-sources@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-qr@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37033,7 +36982,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-sources@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-qr@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37041,7 +36990,35 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-steps@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-quiz@0.16.1(@comark/html@0.10.1)(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+
+  comark-reading-time@0.16.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-social@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-time: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.2.6
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-social@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-time: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-sources@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37049,7 +37026,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-steps@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-sources@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37057,7 +37034,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-table@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-steps@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37065,7 +37042,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-table@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-steps@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37073,25 +37050,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-tabs@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.2.6
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-tabs@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-    optionalDependencies:
-      '@comark/html': 0.10.1
-      react: 19.3.1
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-tests@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-table@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37099,7 +37058,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-tests@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-table@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37107,7 +37066,25 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-time@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-tabs@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.2.6
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-tabs@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-tests@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37115,7 +37092,7 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-time@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-tests@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37123,215 +37100,77 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-ui@0.18.0(39bf38f19689bf9c6e469282a8b282d5):
+  comark-time@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-annotate: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-badge: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-blocks: 0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3)))
-      comark-bundle: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-calendar: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-cards: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-carousel: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-cast: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-charts: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-chat: 0.18.0(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-chips: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-cjk: 0.18.0(comark@0.10.1)
-      comark-code: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-code-notes: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-colors: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-comments: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-critic: 0.18.0(comark@0.10.1)
-      comark-deflist: 0.18.0(comark@0.10.1)
-      comark-details: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-diagrams: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-diff: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-embed: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-fields: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-figure: 0.18.0(comark@0.10.1)
-      comark-file-tree: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-files: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-footnotes: 0.18.0(comark@0.10.1)
-      comark-git-graph: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-github: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-include: 0.18.0(comark@0.10.1)
-      comark-keys: 0.18.0(comark@0.10.1)
-      comark-links: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-magic-move: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-mark: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-mathml: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-media: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-metrics: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-motion: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-outline: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-properties: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-qr: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-quiz: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-reading-time: 0.18.0(comark@0.10.1)
-      comark-social: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-sources: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-steps: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-table: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-tabs: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-tests: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-time: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-xref: 0.18.0(comark@0.10.1)
-      comark-zoom: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      markshape: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
-      '@tiptap/core': 3.35.0(@tiptap/pm@3.35.0)
-      '@tiptap/extension-image': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))
-      '@tiptap/extension-list': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
-      '@tiptap/extension-table': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
-      '@tiptap/pm': 3.35.0
-      '@tiptap/starter-kit': 3.35.0
-      '@tiptap/vue-3': 3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3))
       react: 19.2.6
-      shiki: 4.6.1
       vue: 3.5.47(typescript@6.0.3)
-    transitivePeerDependencies:
-      - '@comark/react'
-      - '@comark/svelte'
-      - '@comark/vue'
-      - '@napi-rs/canvas'
-      - katex
 
-  comark-ui@0.18.0(764acf7a7f4abb2ada39f783fca67cb3):
+  comark-time@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-annotate: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-badge: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-blocks: 0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3)))
-      comark-bundle: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-calendar: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-cards: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-carousel: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-cast: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-charts: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-chat: 0.18.0(@comark/vue@0.10.1(@nuxt/kit@4.7.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-chips: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-cjk: 0.18.0(comark@0.10.1)
-      comark-code: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-code-notes: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-colors: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-comments: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-critic: 0.18.0(comark@0.10.1)
-      comark-deflist: 0.18.0(comark@0.10.1)
-      comark-details: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-diagrams: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-diff: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-embed: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-fields: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-figure: 0.18.0(comark@0.10.1)
-      comark-file-tree: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-files: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-footnotes: 0.18.0(comark@0.10.1)
-      comark-git-graph: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-github: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-include: 0.18.0(comark@0.10.1)
-      comark-keys: 0.18.0(comark@0.10.1)
-      comark-links: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-magic-move: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-mark: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-mathml: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-media: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-metrics: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-motion: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-outline: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-properties: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-qr: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-quiz: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-reading-time: 0.18.0(comark@0.10.1)
-      comark-social: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-sources: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-steps: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-table: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-tabs: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-tests: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-time: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-xref: 0.18.0(comark@0.10.1)
-      comark-zoom: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      markshape: 0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
-      '@tiptap/core': 3.35.0(@tiptap/pm@3.35.0)
-      '@tiptap/extension-image': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))
-      '@tiptap/extension-list': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
-      '@tiptap/extension-table': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
-      '@tiptap/pm': 3.35.0
-      '@tiptap/starter-kit': 3.35.0
-      '@tiptap/vue-3': 3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3))
       react: 19.3.1
-      shiki: 4.6.1
       vue: 3.5.47(typescript@6.0.3)
-    transitivePeerDependencies:
-      - '@comark/react'
-      - '@comark/svelte'
-      - '@comark/vue'
-      - '@napi-rs/canvas'
-      - katex
 
-  comark-ui@0.18.0(820926fb682da62441142e9e5a82899e):
+  comark-ui@0.16.1(218fe09022bee622e9b51e096cb21069):
     dependencies:
       comark: 0.10.1
-      comark-annotate: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-badge: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-blocks: 0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3)))
-      comark-bundle: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-calendar: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-cards: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-carousel: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-cast: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-charts: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-chat: 0.18.0(@comark/vue@0.10.1(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-chips: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-cjk: 0.18.0(comark@0.10.1)
-      comark-code: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-code-notes: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-colors: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-comments: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-critic: 0.18.0(comark@0.10.1)
-      comark-deflist: 0.18.0(comark@0.10.1)
-      comark-details: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-diagrams: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-diff: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-embed: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-fields: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-figure: 0.18.0(comark@0.10.1)
-      comark-file-tree: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-files: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-footnotes: 0.18.0(comark@0.10.1)
-      comark-git-graph: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-github: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-include: 0.18.0(comark@0.10.1)
-      comark-keys: 0.18.0(comark@0.10.1)
-      comark-links: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-magic-move: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-mark: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-mathml: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-media: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-metrics: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-motion: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-outline: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-properties: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-qr: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-quiz: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-reading-time: 0.18.0(comark@0.10.1)
-      comark-social: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-sources: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-steps: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-table: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-tabs: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-tests: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-time: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-xref: 0.18.0(comark@0.10.1)
-      comark-zoom: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      markshape: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
+      comark-annotate: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-badge: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-bundle: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-calendar: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-cards: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-carousel: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-cast: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-charts: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-chat: 0.16.1(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-chips: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-cjk: 0.16.1(comark@0.10.1)
+      comark-code: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-code-notes: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-colors: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-comments: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-critic: 0.16.1(comark@0.10.1)
+      comark-deflist: 0.16.1(comark@0.10.1)
+      comark-details: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-diagrams: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-diff: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-embed: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-fields: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-figure: 0.16.1(comark@0.10.1)
+      comark-file-tree: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-files: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-footnotes: 0.16.1(comark@0.10.1)
+      comark-git-graph: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-github: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-include: 0.16.1(comark@0.10.1)
+      comark-keys: 0.16.1(comark@0.10.1)
+      comark-links: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-magic-move: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-mark: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-mathml: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-media: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-metrics: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-motion: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-outline: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-properties: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-qr: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-quiz: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-reading-time: 0.16.1(comark@0.10.1)
+      comark-social: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-sources: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-steps: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-table: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-tabs: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-tests: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-time: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-xref: 0.16.1(comark@0.10.1)
+      comark-zoom: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       '@tiptap/core': 3.35.0(@tiptap/pm@3.35.0)
@@ -37351,63 +37190,61 @@ snapshots:
       - '@napi-rs/canvas'
       - katex
 
-  comark-ui@0.18.0(bb1dd4ae2ec1cf1b5b966ca276318a7b):
+  comark-ui@0.16.1(684c2dd399d17e51347463c3b6230e02):
     dependencies:
       comark: 0.10.1
-      comark-annotate: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-badge: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-blocks: 0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(8bd6a498e994b977e6dcf3be1576dc6e))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3)))
-      comark-bundle: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-calendar: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-cards: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-carousel: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-cast: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-charts: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-chat: 0.18.0(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-chips: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-cjk: 0.18.0(comark@0.10.1)
-      comark-code: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-code-notes: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-colors: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-comments: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-critic: 0.18.0(comark@0.10.1)
-      comark-deflist: 0.18.0(comark@0.10.1)
-      comark-details: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-diagrams: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-diff: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-embed: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-fields: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-figure: 0.18.0(comark@0.10.1)
-      comark-file-tree: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-files: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-footnotes: 0.18.0(comark@0.10.1)
-      comark-git-graph: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-github: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-include: 0.18.0(comark@0.10.1)
-      comark-keys: 0.18.0(comark@0.10.1)
-      comark-links: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-magic-move: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-mark: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-mathml: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-media: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-metrics: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-motion: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-outline: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-properties: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-qr: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-quiz: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-reading-time: 0.18.0(comark@0.10.1)
-      comark-social: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-sources: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-steps: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-table: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-tabs: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-tests: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-time: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-xref: 0.18.0(comark@0.10.1)
-      comark-zoom: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      markshape: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(8bd6a498e994b977e6dcf3be1576dc6e))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
+      comark-annotate: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-badge: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-bundle: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-calendar: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-cards: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-carousel: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-cast: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-charts: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-chat: 0.16.1(@comark/vue@0.10.1(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-chips: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-cjk: 0.16.1(comark@0.10.1)
+      comark-code: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-code-notes: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-colors: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-comments: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-critic: 0.16.1(comark@0.10.1)
+      comark-deflist: 0.16.1(comark@0.10.1)
+      comark-details: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-diagrams: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-diff: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-embed: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-fields: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-figure: 0.16.1(comark@0.10.1)
+      comark-file-tree: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-files: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-footnotes: 0.16.1(comark@0.10.1)
+      comark-git-graph: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-github: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-include: 0.16.1(comark@0.10.1)
+      comark-keys: 0.16.1(comark@0.10.1)
+      comark-links: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-magic-move: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-mark: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-mathml: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-media: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-metrics: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-motion: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-outline: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-properties: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-qr: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-quiz: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-reading-time: 0.16.1(comark@0.10.1)
+      comark-social: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-sources: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-steps: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-table: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-tabs: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-tests: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-time: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-xref: 0.16.1(comark@0.10.1)
+      comark-zoom: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       '@tiptap/core': 3.35.0(@tiptap/pm@3.35.0)
@@ -37427,63 +37264,61 @@ snapshots:
       - '@napi-rs/canvas'
       - katex
 
-  comark-ui@0.18.0(c3c9344e95e45fcb14b2142316c36e3c):
+  comark-ui@0.16.1(@comark/html@0.10.1)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/extension-image@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0)))(@tiptap/extension-list@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@tiptap/extension-table@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(@tiptap/starter-kit@3.35.0)(@tiptap/vue-3@3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(shiki@4.6.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-annotate: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-badge: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-blocks: 0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(94fd547233b77b7821389027f28abb85))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3)))
-      comark-bundle: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-calendar: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-cards: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-carousel: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-cast: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-charts: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-chat: 0.18.0(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-chips: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-cjk: 0.18.0(comark@0.10.1)
-      comark-code: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-code-notes: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-colors: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-comments: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-critic: 0.18.0(comark@0.10.1)
-      comark-deflist: 0.18.0(comark@0.10.1)
-      comark-details: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-diagrams: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-diff: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-embed: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-fields: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-figure: 0.18.0(comark@0.10.1)
-      comark-file-tree: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-files: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-footnotes: 0.18.0(comark@0.10.1)
-      comark-git-graph: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-github: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-include: 0.18.0(comark@0.10.1)
-      comark-keys: 0.18.0(comark@0.10.1)
-      comark-links: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-magic-move: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-mark: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-mathml: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-media: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-metrics: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-motion: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-outline: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-properties: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-qr: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-quiz: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-reading-time: 0.18.0(comark@0.10.1)
-      comark-social: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-sources: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-steps: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-table: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-tabs: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-tests: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-time: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      comark-xref: 0.18.0(comark@0.10.1)
-      comark-zoom: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
-      markshape: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(94fd547233b77b7821389027f28abb85))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
+      comark-annotate: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-badge: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-bundle: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-calendar: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-cards: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-carousel: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-cast: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-charts: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-chat: 0.16.1(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-chips: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-cjk: 0.16.1(comark@0.10.1)
+      comark-code: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-code-notes: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-colors: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-comments: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-critic: 0.16.1(comark@0.10.1)
+      comark-deflist: 0.16.1(comark@0.10.1)
+      comark-details: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-diagrams: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-diff: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-embed: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-fields: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-figure: 0.16.1(comark@0.10.1)
+      comark-file-tree: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-files: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-footnotes: 0.16.1(comark@0.10.1)
+      comark-git-graph: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-github: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-include: 0.16.1(comark@0.10.1)
+      comark-keys: 0.16.1(comark@0.10.1)
+      comark-links: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-magic-move: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-mark: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-mathml: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-media: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-metrics: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-motion: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-outline: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-properties: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-qr: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-quiz: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-reading-time: 0.16.1(comark@0.10.1)
+      comark-social: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-sources: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-steps: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-table: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-tabs: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-tests: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-time: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-xref: 0.16.1(comark@0.10.1)
+      comark-zoom: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       '@tiptap/core': 3.35.0(@tiptap/pm@3.35.0)
@@ -37494,7 +37329,7 @@ snapshots:
       '@tiptap/starter-kit': 3.35.0
       '@tiptap/vue-3': 3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3))
       react: 19.2.6
-      shiki: 4.6.0
+      shiki: 4.6.1
       vue: 3.5.47(typescript@6.0.3)
     transitivePeerDependencies:
       - '@comark/react'
@@ -37503,63 +37338,61 @@ snapshots:
       - '@napi-rs/canvas'
       - katex
 
-  comark-ui@0.18.0(d88e7dae6bfe3c79ab6b95d2263d8f45):
+  comark-ui@0.16.1(aae98d4d53bb295c5d59755d88e9c955):
     dependencies:
       comark: 0.10.1
-      comark-annotate: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-badge: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-blocks: 0.18.0(comark@0.10.1)(markshape@0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(20b34b8eab457840e0995c955350be1d))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3)))
-      comark-bundle: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-calendar: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-cards: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-carousel: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-cast: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-charts: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-chat: 0.18.0(@comark/vue@0.10.1(@nuxt/kit@4.7.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-chips: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-cjk: 0.18.0(comark@0.10.1)
-      comark-code: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-code-notes: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-colors: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-comments: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-critic: 0.18.0(comark@0.10.1)
-      comark-deflist: 0.18.0(comark@0.10.1)
-      comark-details: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-diagrams: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-diff: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-embed: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-fields: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-figure: 0.18.0(comark@0.10.1)
-      comark-file-tree: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-files: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-footnotes: 0.18.0(comark@0.10.1)
-      comark-git-graph: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-github: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-icon: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-include: 0.18.0(comark@0.10.1)
-      comark-keys: 0.18.0(comark@0.10.1)
-      comark-links: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-magic-move: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-mark: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-mathml: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-media: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-metrics: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-motion: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-outline: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-properties: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-qr: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-quiz: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)
-      comark-reading-time: 0.18.0(comark@0.10.1)
-      comark-social: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-sources: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-steps: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-table: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-tabs: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-tests: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-time: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      comark-xref: 0.18.0(comark@0.10.1)
-      comark-zoom: 0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
-      markshape: 0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(20b34b8eab457840e0995c955350be1d))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
+      comark-annotate: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-badge: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-bundle: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-calendar: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-cards: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-carousel: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-cast: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-charts: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-chat: 0.16.1(@comark/vue@0.10.1(@nuxt/kit@4.7.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-chips: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-cjk: 0.16.1(comark@0.10.1)
+      comark-code: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-code-notes: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-colors: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-comments: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-critic: 0.16.1(comark@0.10.1)
+      comark-deflist: 0.16.1(comark@0.10.1)
+      comark-details: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-diagrams: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-diff: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-embed: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-fields: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-figure: 0.16.1(comark@0.10.1)
+      comark-file-tree: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-files: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-footnotes: 0.16.1(comark@0.10.1)
+      comark-git-graph: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-github: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-include: 0.16.1(comark@0.10.1)
+      comark-keys: 0.16.1(comark@0.10.1)
+      comark-links: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-magic-move: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-mark: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-mathml: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-media: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-metrics: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-motion: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-outline: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-properties: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-qr: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-quiz: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-reading-time: 0.16.1(comark@0.10.1)
+      comark-social: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-sources: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-steps: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-table: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-tabs: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-tests: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-time: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
+      comark-xref: 0.16.1(comark@0.10.1)
+      comark-zoom: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       '@tiptap/core': 3.35.0(@tiptap/pm@3.35.0)
@@ -37579,11 +37412,85 @@ snapshots:
       - '@napi-rs/canvas'
       - katex
 
-  comark-xref@0.18.0(comark@0.10.1):
+  comark-ui@0.16.1(b2f5b4f62cceab57fe436d0a2ef6c396):
+    dependencies:
+      comark: 0.10.1
+      comark-annotate: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-badge: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-bundle: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-calendar: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-cards: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-carousel: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-cast: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-charts: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-chat: 0.16.1(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-chips: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-cjk: 0.16.1(comark@0.10.1)
+      comark-code: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-code-notes: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-colors: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-comments: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-critic: 0.16.1(comark@0.10.1)
+      comark-deflist: 0.16.1(comark@0.10.1)
+      comark-details: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-diagrams: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-diff: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-embed: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-fields: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-figure: 0.16.1(comark@0.10.1)
+      comark-file-tree: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-files: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-footnotes: 0.16.1(comark@0.10.1)
+      comark-git-graph: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-github: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-include: 0.16.1(comark@0.10.1)
+      comark-keys: 0.16.1(comark@0.10.1)
+      comark-links: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-magic-move: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-mark: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-mathml: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-media: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-metrics: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-motion: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-outline: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-properties: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-qr: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-quiz: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-reading-time: 0.16.1(comark@0.10.1)
+      comark-social: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-sources: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-steps: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-table: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-tabs: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-tests: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-time: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+      comark-xref: 0.16.1(comark@0.10.1)
+      comark-zoom: 0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      '@tiptap/core': 3.35.0(@tiptap/pm@3.35.0)
+      '@tiptap/extension-image': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))
+      '@tiptap/extension-list': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
+      '@tiptap/extension-table': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
+      '@tiptap/pm': 3.35.0
+      '@tiptap/starter-kit': 3.35.0
+      '@tiptap/vue-3': 3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3))
+      react: 19.2.6
+      shiki: 4.6.0
+      vue: 3.5.47(typescript@6.0.3)
+    transitivePeerDependencies:
+      - '@comark/react'
+      - '@comark/svelte'
+      - '@comark/vue'
+      - '@napi-rs/canvas'
+      - katex
+
+  comark-xref@0.16.1(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
-  comark-zoom@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+  comark-zoom@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37591,12 +37498,20 @@ snapshots:
       react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-zoom@0.18.0(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
+  comark-zoom@0.16.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.3.1
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-zoom@0.18.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.2.6)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.2.6
       vue: 3.5.47(typescript@6.0.3)
 
   comark@0.10.1:
@@ -40474,21 +40389,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      mdast-util-from-markdown: 2.1.0(supports-color@8.1.1)
-      mdast-util-gfm: 3.1.0(supports-color@8.1.1)
-      micromark-extension-gfm: 3.0.0
-      readerly: 0.2.1
-      yaml: 2.9.1
-    optionalDependencies:
-      comark: 0.10.1
-      react: 19.2.6
-      vite-doctor: 0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)
-      vue: 3.5.47(typescript@6.0.3)
-    transitivePeerDependencies:
-      - supports-color
-
   markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(8bd6a498e994b977e6dcf3be1576dc6e))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       mdast-util-from-markdown: 2.1.0(supports-color@8.1.1)
@@ -40504,21 +40404,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  markshape@0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(94fd547233b77b7821389027f28abb85))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      mdast-util-from-markdown: 2.1.0(supports-color@8.1.1)
-      mdast-util-gfm: 3.1.0(supports-color@8.1.1)
-      micromark-extension-gfm: 3.0.0
-      readerly: 0.2.1
-      yaml: 2.9.1
-    optionalDependencies:
-      comark: 0.10.1
-      react: 19.2.6
-      vite-doctor: 0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(94fd547233b77b7821389027f28abb85))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)
-      vue: 3.5.47(typescript@6.0.3)
-    transitivePeerDependencies:
-      - supports-color
-
   markshape@0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@10.2.2)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       mdast-util-from-markdown: 2.1.0(supports-color@10.2.2)
@@ -40530,21 +40415,6 @@ snapshots:
       comark: 0.10.1
       react: 19.3.1
       vite-doctor: 0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt@4.7.0(610a847b76311bcba46df3c7509b2ae7))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2)
-      vue: 3.5.47(typescript@6.0.3)
-    transitivePeerDependencies:
-      - supports-color
-
-  markshape@0.1.0(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(20b34b8eab457840e0995c955350be1d))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      mdast-util-from-markdown: 2.1.0(supports-color@8.1.1)
-      mdast-util-gfm: 3.1.0(supports-color@8.1.1)
-      micromark-extension-gfm: 3.0.0
-      readerly: 0.2.1
-      yaml: 2.9.1
-    optionalDependencies:
-      comark: 0.10.1
-      react: 19.3.1
-      vite-doctor: 0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(20b34b8eab457840e0995c955350be1d))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)
       vue: 3.5.47(typescript@6.0.3)
     transitivePeerDependencies:
       - supports-color
@@ -48028,37 +47898,6 @@ snapshots:
       std-env: 4.3.0
       undici: 8.13.1
 
-  unimport@6.4.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2):
-    dependencies:
-      acorn: 8.19.0
-      escape-string-regexp: 5.0.0
-      estree-walker: 3.0.3
-      local-pkg: 1.2.1
-      magic-string: 1.4.5
-      mlly: 1.8.2
-      pathe: 2.0.3
-      picomatch: 4.0.7
-      pkg-types: 2.4.0
-      scule: 1.3.0
-      strip-literal: 4.0.0
-      tinyglobby: 0.2.17
-      unplugin: 3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)
-      unplugin-utils: 0.3.2
-    optionalDependencies:
-      oxc-parser: 0.160.0
-      rolldown: 1.2.19
-    transitivePeerDependencies:
-      - '@farmfe/core'
-      - '@rsbuild/core'
-      - '@rspack/core'
-      - bun-types-no-globals
-      - esbuild
-      - rollup
-      - unloader
-      - vite
-      - webpack
-    optional: true
-
   unimport@6.4.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2):
     dependencies:
       acorn: 8.19.0
@@ -48775,66 +48614,6 @@ snapshots:
       vite-hot-client: 2.2.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))
     optional: true
 
-  vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(20b34b8eab457840e0995c955350be1d))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1):
-    dependencies:
-      '@jridgewell/trace-mapping': 0.3.31
-      '@loadsheet/mcp': 0.1.7
-      '@shadcn/lint': 0.2.5(@typescript-eslint/parser@8.74.0(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3))(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))
-      '@typescript-eslint/parser': 8.74.0(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
-      '@typescript-eslint/scope-manager': 8.74.0
-      '@typescript-eslint/visitor-keys': 8.74.0
-      '@vue/compiler-sfc': 3.5.47
-      c12: 4.0.0-rc.4(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)
-      cac: 7.1.0
-      consola: 3.4.2
-      defu: 6.1.7
-      eslint: 10.12.0(jiti@2.7.0)(supports-color@8.1.1)
-      eslint-plugin-vue: 10.11.1(@typescript-eslint/parser@8.74.0(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3))(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(vue-eslint-parser@10.4.1(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1))
-      ignore: 7.0.17
-      magic-string: 1.4.5
-      mdast-util-from-markdown: 2.1.0(supports-color@8.1.1)
-      mime: 4.1.2
-      nostics: 1.4.0
-      oxc-parser: 0.160.0
-      path-to-regexp: 6.3.0
-      pathe: 2.0.3
-      picomatch: 4.0.7
-      postcss: 8.5.33
-      postcss-selector-parser: 7.2.1
-      radix3: 1.1.2
-      readerly: 0.1.2
-      semver: 7.8.6
-      std-env: 4.3.0
-      tinyglobby: 0.2.17
-      typescript: 6.0.3
-      unimport: 7.0.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2)
-      unimport-nitro-v6: unimport@6.4.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2)
-      unimport-nitro-v65: unimport@6.5.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2)
-      vue-eslint-parser: 10.4.1(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)
-      yaml: 2.9.1
-    optionalDependencies:
-      nuxt: nuxt-nightly@5.0.0-2611222336-0ed8910(20b34b8eab457840e0995c955350be1d)
-      vite: '@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
-    transitivePeerDependencies:
-      - '@farmfe/core'
-      - '@rsbuild/core'
-      - '@rspack/core'
-      - '@stylistic/eslint-plugin'
-      - '@typescript/native'
-      - acorn
-      - bun-types-no-globals
-      - dotenv
-      - esbuild
-      - giget
-      - jiti
-      - magicast
-      - rolldown
-      - rollup
-      - supports-color
-      - unloader
-      - webpack
-    optional: true
-
   vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(2dd16342be144c6b44863842c7a36412))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@10.2.2):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
@@ -48894,66 +48673,6 @@ snapshots:
       - unloader
       - webpack
 
-  vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1):
-    dependencies:
-      '@jridgewell/trace-mapping': 0.3.31
-      '@loadsheet/mcp': 0.1.7
-      '@shadcn/lint': 0.2.5(@typescript-eslint/parser@8.74.0(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3))(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))
-      '@typescript-eslint/parser': 8.74.0(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
-      '@typescript-eslint/scope-manager': 8.74.0
-      '@typescript-eslint/visitor-keys': 8.74.0
-      '@vue/compiler-sfc': 3.5.47
-      c12: 4.0.0-rc.4(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)
-      cac: 7.1.0
-      consola: 3.4.2
-      defu: 6.1.7
-      eslint: 10.12.0(jiti@2.7.0)(supports-color@8.1.1)
-      eslint-plugin-vue: 10.11.1(@typescript-eslint/parser@8.74.0(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3))(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(vue-eslint-parser@10.4.1(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1))
-      ignore: 7.0.17
-      magic-string: 1.4.5
-      mdast-util-from-markdown: 2.1.0(supports-color@8.1.1)
-      mime: 4.1.2
-      nostics: 1.4.0
-      oxc-parser: 0.160.0
-      path-to-regexp: 6.3.0
-      pathe: 2.0.3
-      picomatch: 4.0.7
-      postcss: 8.5.33
-      postcss-selector-parser: 7.2.1
-      radix3: 1.1.2
-      readerly: 0.1.2
-      semver: 7.8.6
-      std-env: 4.3.0
-      tinyglobby: 0.2.17
-      typescript: 6.0.3
-      unimport: 7.0.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2)
-      unimport-nitro-v6: unimport@6.4.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2)
-      unimport-nitro-v65: unimport@6.5.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2)
-      vue-eslint-parser: 10.4.1(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)
-      yaml: 2.9.1
-    optionalDependencies:
-      nuxt: nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a)
-      vite: '@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
-    transitivePeerDependencies:
-      - '@farmfe/core'
-      - '@rsbuild/core'
-      - '@rspack/core'
-      - '@stylistic/eslint-plugin'
-      - '@typescript/native'
-      - acorn
-      - bun-types-no-globals
-      - dotenv
-      - esbuild
-      - giget
-      - jiti
-      - magicast
-      - rolldown
-      - rollup
-      - supports-color
-      - unloader
-      - webpack
-    optional: true
-
   vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(8bd6a498e994b977e6dcf3be1576dc6e))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
@@ -48993,66 +48712,6 @@ snapshots:
       yaml: 2.9.1
     optionalDependencies:
       nuxt: nuxt-nightly@5.0.0-2611222336-0ed8910(8bd6a498e994b977e6dcf3be1576dc6e)
-      vite: '@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
-    transitivePeerDependencies:
-      - '@farmfe/core'
-      - '@rsbuild/core'
-      - '@rspack/core'
-      - '@stylistic/eslint-plugin'
-      - '@typescript/native'
-      - acorn
-      - bun-types-no-globals
-      - dotenv
-      - esbuild
-      - giget
-      - jiti
-      - magicast
-      - rolldown
-      - rollup
-      - supports-color
-      - unloader
-      - webpack
-    optional: true
-
-  vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(94fd547233b77b7821389027f28abb85))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1):
-    dependencies:
-      '@jridgewell/trace-mapping': 0.3.31
-      '@loadsheet/mcp': 0.1.7
-      '@shadcn/lint': 0.2.5(@typescript-eslint/parser@8.74.0(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3))(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))
-      '@typescript-eslint/parser': 8.74.0(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
-      '@typescript-eslint/scope-manager': 8.74.0
-      '@typescript-eslint/visitor-keys': 8.74.0
-      '@vue/compiler-sfc': 3.5.47
-      c12: 4.0.0-rc.4(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)
-      cac: 7.1.0
-      consola: 3.4.2
-      defu: 6.1.7
-      eslint: 10.12.0(jiti@2.7.0)(supports-color@8.1.1)
-      eslint-plugin-vue: 10.11.1(@typescript-eslint/parser@8.74.0(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3))(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(vue-eslint-parser@10.4.1(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1))
-      ignore: 7.0.17
-      magic-string: 1.4.5
-      mdast-util-from-markdown: 2.1.0(supports-color@8.1.1)
-      mime: 4.1.2
-      nostics: 1.4.0
-      oxc-parser: 0.160.0
-      path-to-regexp: 6.3.0
-      pathe: 2.0.3
-      picomatch: 4.0.7
-      postcss: 8.5.33
-      postcss-selector-parser: 7.2.1
-      radix3: 1.1.2
-      readerly: 0.1.2
-      semver: 7.8.6
-      std-env: 4.3.0
-      tinyglobby: 0.2.17
-      typescript: 6.0.3
-      unimport: 7.0.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2)
-      unimport-nitro-v6: unimport@6.4.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2)
-      unimport-nitro-v65: unimport@6.5.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2)
-      vue-eslint-parser: 10.4.1(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)
-      yaml: 2.9.1
-    optionalDependencies:
-      nuxt: nuxt-nightly@5.0.0-2611222336-0ed8910(94fd547233b77b7821389027f28abb85)
       vite: '@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
     transitivePeerDependencies:
       - '@farmfe/core'
