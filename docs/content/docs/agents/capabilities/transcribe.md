@@ -19,6 +19,7 @@ import { transcribe } from 'vite-hub/agent/capabilities'
 
 export default defineAgent({
   driver: { model },
+  workspace: { mode: 'write' },
   capabilities: [
     transcribe({
       model: transcriptionModel,

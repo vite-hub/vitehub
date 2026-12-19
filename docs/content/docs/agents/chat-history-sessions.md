@@ -165,6 +165,10 @@ export const supportChat = chat({
     metadataKey: 'sessionId',
     strategy: 'hybrid',
   },
+  triggerHistory: {
+    maxMessages: 20,
+    source: 'thread',
+  },
 })
 ```
 
@@ -214,5 +218,12 @@ Pass `transcripts: { retention: 'forever' }` to `createLibsqlAgentState()` from
 startup cleanup, including rows that already expired, and ignores later
 transcript TTLs. Other cached state keeps its normal expiry. ViteHub cannot
 recover rows that it deleted before you enabled this option.
+
+## Inspect the result
+
+Send two messages in the same thread or session. Inspect the second
+Invocation with the [CLI](/docs/cli). Its input has the earlier
+messages in the window and the current message. Another thread or session
+starts with no history.
 
 See [Workspace context](/docs/agents/workspace-context) for project files, [Channels](/docs/channels/agent-channels) for message delivery, [Build a chat app](/docs/agents/build-a-chat-app) for browser chat streaming, and [Invocation storage](/docs/agents/invocation-storage) for run records.

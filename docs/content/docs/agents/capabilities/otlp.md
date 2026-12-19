@@ -109,6 +109,12 @@ Secret-shaped metadata keys become `[redacted]`. Keep receiver credentials in `h
 | Provider-backed | Trace with normalized provider tool and command activity. |
 | Custom-run-backed | Trace recorded around `driver.run`. |
 
+## Verify OTLP export
+
+1. Run once against a local OpenTelemetry Collector with a debug exporter.
+2. One trace with a `vitehub.agent.configured` event reaches `/v1/traces`, and LogRecords reach `/v1/logs` with `live`.
+3. With the receiver stopped, output is unchanged and a local export error appears.
+
 ## Options
 
 | Option | Type | Default | Description |

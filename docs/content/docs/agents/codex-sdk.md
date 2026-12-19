@@ -30,7 +30,33 @@ pnpm add @vite-hub/agent @openai/codex@0.169.0
 
 ### Enable Agents on the Node host
 
-Enable Agents (`agent: true`) as in [First Agent](/docs/getting-started/first-agent#enable-agents). Codex starts as a local process, so it needs a Node.js host. See [Where Codex can run](#where-codex-can-run).
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    agent: true,
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [vitehub({
+    agent: true,
+  })],
+})
+```
+:::
+::
+
+The Agent runs inline and finishes inside the HTTP request. Codex starts as a local process, so it needs a Node.js host. See [Where Codex can run](#where-codex-can-run).
 
 ### Define the Agent
 
@@ -81,11 +107,37 @@ With neither a gateway nor `credentials`, Codex uses the host user's Codex Home.
 
 ### Call the Agent from a route
 
-Call `runAgent(reviewer, { prompt })` from a route as in [First Agent](/docs/getting-started/first-agent#call-the-agent-from-a-route), or see [Invocations](/docs/agents/invocations) to stream events instead.
+```ts [server/api/review.post.ts]
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
+import { runAgent } from 'vite-hub/agent'
+import reviewer from '../agents/reviewer'
+
+export default defineEventHandler(async (event) => {
+  const body = await readBody<{ prompt?: unknown }>(event)
+  if (typeof body?.prompt !== 'string' || !body.prompt.trim()) {
+    throw new HTTPError({ status: 400, message: 'Send a non-empty prompt.' })
+  }
+
+  const [error, result] = await runAgent(reviewer, { prompt: body.prompt })
+  if (error) throw error
+  return { text: result.text }
+})
+```
+
+`runAgent()` waits for the run to end and returns `[error, result]`. Read [Invocations](/docs/agents/invocations) to stream the events instead.
 
 ::warning
-Add [Auth](/docs/auth) before you deploy a route that calls `reviewer`: each request starts Codex on your server with your API key.
+This route has no sign-in. Each request starts Codex on your server with your API key. Add [Auth](/docs/auth) before you deploy it.
 ::
+
+Start the app and send a prompt:
+
+```bash [Terminal]
+pnpm dev
+curl -X POST http://localhost:3000/api/review \
+  -H 'content-type: application/json' \
+  -d '{"prompt":"Create hello.txt with the text hi, then list the files."}'
+```
 
 Each Invocation runs in a new temporary folder, deleted at the end. To give Codex files and keep its changes, add a [Workspace](/docs/agents/workspace-context), or set `cwd` to a folder your app prepares, such as a pull request checkout.
 
