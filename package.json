@@ -54,6 +54,7 @@
     "semver": "^7.8.6",
     "tsrs": "7.1.0-beta.tsrs4",
     "typescript": "catalog:tooling",
+    "tla": "catalog:",
     "typescript-native": "npm:typescript@7.0.2",
     "valibot": "catalog:runtime",
     "vite": "catalog:vite",
