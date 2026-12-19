@@ -103,6 +103,7 @@ export function airtableTickets(options: AirtableTicketsOptions): TicketProvider
       const query = new URLSearchParams({ filterByFormula: formula })
       if (max) query.set("maxRecords", String(max))
       if (offset) query.set("offset", offset)
+      // SAFETY: Airtable's list records endpoint answers 200 with this shape; request() threw on any other status.
       const page = await request("GET", tablePath, { query, signal }) as { records: AirtableRecord[], offset?: string }
       records.push(...page.records)
       offset = max ? undefined : page.offset
@@ -114,6 +115,7 @@ export function airtableTickets(options: AirtableTicketsOptions): TicketProvider
     if (ref.source !== source) return undefined
     if (recordId.test(ref.key)) {
       try {
+        // SAFETY: Airtable's get record endpoint answers 200 with one record; request() threw on any other status.
         return await request("GET", `${tablePath}/${ref.key}`, { signal }) as AirtableRecord
       }
       catch (error) {
@@ -121,7 +123,7 @@ export function airtableTickets(options: AirtableTicketsOptions): TicketProvider
         throw error
       }
     }
-    return (await list(`(${column(columns.key)}&"")=${quote(ref.key)}`, signal, 1))[0]
+    return (await list(`(${column(columns.key)}&"")=${formulaString(ref.key)}`, signal, 1))[0]
   }
 
   function states(signal: AbortSignal | undefined): Promise<TicketState[]> {
@@ -137,6 +139,7 @@ export function airtableTickets(options: AirtableTicketsOptions): TicketProvider
 
   async function readStates(signal: AbortSignal | undefined): Promise<TicketState[]> {
     if (!columns.state) return []
+    // SAFETY: Airtable's base schema endpoint answers 200 with its tables; request() threw on any other status.
     const meta = await request("GET", `/meta/bases/${encodeURIComponent(baseId)}/tables`, { signal }) as { tables: { id: string, name: string, fields: { id: string, name: string, options?: { choices?: { name: string }[] } }[] }[] }
     const field = meta.tables.find(candidate => candidate.id === table || candidate.name === table)?.fields.find(candidate => candidate.name === columns.state || candidate.id === columns.state)
     const choices = field?.options?.choices
@@ -146,35 +149,35 @@ export function airtableTickets(options: AirtableTicketsOptions): TicketProvider
 
   async function ticketOf(record: AirtableRecord, signal: AbortSignal | undefined): Promise<Ticket> {
     const all = await states(signal)
-    const current = text(record.fields[columns.state ?? ""])
-    const description = text(record.fields[columns.description ?? ""])
+    const current = text(field(record, columns.state))
+    const description = text(field(record, columns.description))
     const checklist: TicketChecklistItem[] = []
     mapTasks(description ?? "", (task) => {
       checklist.push(task)
       return task.done
     })
-    const url = text(record.fields[columns.pullRequest ?? ""])
-    const priority = text(record.fields[columns.priority ?? ""])
+    const url = text(field(record, columns.pullRequest))
+    const priority = text(field(record, columns.priority))
     return {
       ref: refOf(record),
       sourceName: name,
       url: table.startsWith("tbl") ? `https://airtable.com/${baseId}/${table}/${record.id}` : undefined,
-      title: text(record.fields[columns.title]) ?? "",
+      title: text(field(record, columns.title)) ?? "",
       description,
       state: (current && (all.find(state => state.id === current) ?? toState(current))) || { id: "", name: "No state", type: "backlog" },
       states: all,
-      assignees: people(record.fields[columns.assignee ?? ""]),
+      assignees: people(field(record, columns.assignee)),
       priority: priority ? toPriority(priority) : undefined,
-      labels: labelsOf(record.fields[columns.labels ?? ""]),
+      labels: labelsOf(field(record, columns.labels)),
       checklist,
       pullRequests: url ? [{ title: url, state: "unknown", url }] : [],
       createdAt: date(record.createdTime),
-      updatedAt: date(record.fields[columns.updatedAt ?? ""]),
+      updatedAt: date(field(record, columns.updatedAt)),
     }
   }
 
   function refOf(record: AirtableRecord): TicketRef {
-    return { source, key: text(record.fields[columns.key]) ?? record.id }
+    return { source, key: text(field(record, columns.key)) ?? record.id }
   }
 
   async function required(ref: TicketRef, signal: AbortSignal | undefined): Promise<AirtableRecord> {
@@ -200,7 +203,7 @@ export function airtableTickets(options: AirtableTicketsOptions): TicketProvider
       const ticket = refOf(record)
       const events: TicketEvent[] = []
       const created = date(record.createdTime)
-      const changed = date(record.fields[columns.updatedAt ?? ""])
+      const changed = date(field(record, columns.updatedAt))
       if (created) events.push({ id: `${ticket.key}-created`, ticket, kind: "opened", at: created, summary: "created" })
       if (changed && changed.getTime() !== created?.getTime()) events.push({ id: `${ticket.key}-modified`, ticket, kind: "other", at: changed, summary: "last modified" })
       return events.sort((a, b) => a.at.getTime() - b.at.getTime())
@@ -208,7 +211,7 @@ export function airtableTickets(options: AirtableTicketsOptions): TicketProvider
     async forPullRequest(pull, { signal }: TicketOptions = {}) {
       if (!columns.pullRequest) return []
       const url = (options.pullRequestUrl ?? githubUrl)(pull)
-      return (await list(`(${column(columns.pullRequest)}&"")=${quote(url)}`, signal)).map(refOf)
+      return (await list(`(${column(columns.pullRequest)}&"")=${formulaString(url)}`, signal)).map(refOf)
     },
   }
   if (columns.state) {
@@ -223,7 +226,7 @@ export function airtableTickets(options: AirtableTicketsOptions): TicketProvider
     const description = columns.description
     provider.setChecklistItem = async (ref, item, done, { signal }: TicketOptions = {}) => {
       const record = await required(ref, signal)
-      const current = text(record.fields[description]) ?? ""
+      const current = text(field(record, description)) ?? ""
       const body = mapTasks(current, task => task.id === item ? done : task.done)
       if (body !== current) await write(record, { [description]: body }, signal)
     }
@@ -231,8 +234,11 @@ export function airtableTickets(options: AirtableTicketsOptions): TicketProvider
   return provider
 }
 
-/** A string literal of a formula. A quote or a backslash in the value cannot end the literal. */
-function quote(value: string): string {
+function field(record: AirtableRecord, name: string | undefined): unknown {
+  return name && Object.hasOwn(record.fields, name) ? record.fields[name] : undefined
+}
+
+function formulaString(value: string): string {
   return `"${value.replace(/[\\"]/g, "\\$&").replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"`
 }
 
@@ -278,6 +284,7 @@ function toPriority(value: string): TicketPriority | undefined {
 function people(value: unknown): TicketPerson[] {
   return (Array.isArray(value) ? value : value ? [value] : []).flatMap((entry): TicketPerson[] => {
     if (typeof entry === "string") return entry ? [{ id: entry, login: entry, name: entry }] : []
+    // SAFETY: Airtable returns a collaborator as an object with id, email and name; strings were handled above.
     const { id, email, name } = entry as { id?: string, email?: string, name?: string }
     return id || email ? [{ id: id ?? email!, login: email ?? name ?? id!, name }] : []
   })
