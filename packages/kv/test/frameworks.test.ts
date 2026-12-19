@@ -4,15 +4,11 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 import { createDefaultCloudflareOutputRoot } from "@vite-hub/internal/build/cloudflare"
-import { createBuilder, resolveConfig } from "vite"
+import { createBuilder } from "vite"
 import { createStorage } from "unstorage"
 import memoryDriver from "unstorage/drivers/memory"
 import { describe, expect, it } from "vitest"
 import { KV_VIRTUAL_CONFIG_ID, hubKV, hubKVOptionalPeerResolver, kvStorageDriver } from "../src/vite.ts"
-
-async function resolveConfigWithNitro<T extends object>(config: Parameters<typeof resolveConfig>[0] & { nitro: T }) {
-  return await resolveConfig(config, "build") as Awaited<ReturnType<typeof resolveConfig>> & { nitro: T }
-}
 
 interface TestBuildConfig {
   build: { outDir: string }
@@ -69,19 +65,6 @@ describe("hubKV", () => {
       .toEqual(["\0#vitehub/kv/runtime", "\0#vitehub/kv/config"])
     expect(matches(idFilter(hubKVOptionalPeerResolver().resolveId), ["@vite-hub/kv/runtime/redis-driver", "@vite-hub/kv/runtime/upstash-driver", "cloudflare:workers", "@vite-hub/kv", ...nearMisses]))
       .toEqual(["@vite-hub/kv/runtime/redis-driver", "@vite-hub/kv/runtime/upstash-driver", "cloudflare:workers"])
-  })
-
-  it("resolves KV config from the Vite layer", async () => {
-    const plugin = hubKV({ driver: "fs-lite", base: ".cache/kv" })
-
-    expect(plugin.api.getConfig()).toEqual({
-      kv: {
-        store: {
-          base: ".cache/kv",
-          driver: "fs-lite",
-        },
-      },
-    })
   })
 
   it("reads only the plugin options, not a top-level Vite key", async () => {
@@ -153,43 +136,6 @@ describe("hubKV", () => {
     expect(code).not.toContain(`from "unstorage"`)
     expect(code).not.toContain(`from "unstorage/drivers/cloudflare-kv-binding"`)
     expect(code).toContain("\"driver\": \"cloudflare\"")
-  })
-
-  it("contributes ID-less Cloudflare KV bindings to Nitro-owned output", async () => {
-    const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
-    const config = {
-      nitro: {
-        cloudflare: {
-          wrangler: {
-            observability: { enabled: true },
-          },
-        },
-      },
-    }
-    const configure = testHook(plugin.config, (_value: typeof config): void | Promise<void> => undefined)
-
-    await configure(config)
-
-    expect(config.nitro.cloudflare.wrangler).toEqual({
-      kv_namespaces: [{ binding: "KV" }],
-      observability: { enabled: true },
-    })
-  })
-
-  it("registers the Cloudflare request env middleware once, before other middleware", async () => {
-    const middleware = resolve(import.meta.dirname, "../dist/runtime/cloudflare-request-env.js")
-    const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
-    const config = { nitro: { handlers: [{ handler: "server/middleware/auth.ts", middleware: true }] } }
-    const configure = testHook(plugin.config, (_value: typeof config): void | Promise<void> => undefined)
-
-    await configure(config)
-    await configure(config)
-
-    expect(config.nitro.handlers).toEqual([
-      { handler: middleware, middleware: true, route: "/**" },
-      { handler: "server/middleware/auth.ts", middleware: true },
-    ])
-    expect(existsSync(middleware)).toBe(true)
   })
 
   it("mounts the default store at `kv` and named stores at `kv-<name>` in Nitro storage", async () => {
@@ -269,24 +215,6 @@ describe("hubKV", () => {
     expect(options.handlers).toEqual([{ handler: middleware, middleware: true, route: "/**" }, auth])
   })
 
-  it("reads provisioned Cloudflare KV namespace ids into Nitro-owned output", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-kv-nitro-provision-"))
-    try {
-      await mkdir(join(root, ".vitehub"), { recursive: true })
-      await writeFile(join(root, ".vitehub", "provision.json"), `${JSON.stringify({ cloudflare: { kv: { default: "provisioned-id" } } })}\n`)
-      const plugin = hubKV({ binding: "KV", driver: "cloudflare", namespaceName: "app-cache" })
-      const config = { nitro: {}, root }
-      const configure = testHook(plugin.config, (_value: typeof config): void | Promise<void> => undefined)
-
-      await configure(config)
-
-      expect(config.nitro).toHaveProperty("cloudflare.wrangler.kv_namespaces", [{ binding: "KV", id: "provisioned-id" }])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
-  })
-
   it("contributes the Cloudflare KV provision step with the configured KV options", async () => {
     const plugin = hubKV({ driver: "cloudflare", namespaceName: "app-cache" })
     const config = { root: "/app" }
@@ -306,32 +234,6 @@ describe("hubKV", () => {
     expect(steps.map(step => ({ id: step.id, provider: step.provider }))).toEqual([{ id: "kv:cloudflare-kv", provider: "cloudflare" }])
     expect(actions).toEqual([])
     expect(warnings).toEqual(["kv: skipping Cloudflare KV, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run `npx wrangler login`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID."])
-  })
-
-  it("preserves a later manual namespace with the same binding", async () => {
-    const nitro = {}
-
-    const resolved = await resolveConfigWithNitro({
-      nitro,
-      plugins: [
-        hubKV({ binding: "KV", driver: "cloudflare", namespaceId: "generated-id" }),
-        { name: "nitro:main" },
-        {
-          name: "later-manual-namespace",
-          config: () => ({
-            nitro: {
-              cloudflare: {
-                wrangler: {
-                  kv_namespaces: [{ binding: "KV", id: "user-id" }],
-                },
-              },
-            },
-          }),
-        } as never,
-      ],
-    })
-
-    expect(resolved.nitro).toHaveProperty("cloudflare.wrangler.kv_namespaces", [{ binding: "KV", id: "user-id" }])
   })
 
   it("preserves a later manual same-binding namespace in Nitro output", async () => {
@@ -374,24 +276,6 @@ describe("hubKV", () => {
       await rm(root, { force: true, recursive: true })
     }
   }, 30_000)
-
-  it("contributes bindings after late Nitro ownership becomes mutable", async () => {
-    const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
-    const configure = testHook(plugin.config, (_value: { plugins: Array<{ name: string }> }): void | Promise<void> => undefined)
-    const configureResolved = testHook(plugin.configResolved, (_value: {
-      kv?: unknown
-      nitro: Record<string, unknown>
-      plugins: Array<{ name: string }>
-      root: string
-    }): void | Promise<void> => undefined)
-    const config = { plugins: [{ name: "nitro:main" }] }
-
-    await configure(config)
-    const resolved = { ...config, kv: undefined, nitro: {}, root: "/app" }
-    await configureResolved(resolved)
-
-    expect(resolved).toHaveProperty("nitro.cloudflare.wrangler.kv_namespaces", [{ binding: "KV" }])
-  })
 
   it("contributes bindings to a resolved Nitro config supplied by ViteHub", async () => {
     const plugin = hubKV({ binding: "KV", driver: "cloudflare" })

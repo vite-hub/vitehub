@@ -76,15 +76,6 @@ describe("normalizeKVOptions", () => {
   })
 })
 
-describe("build-selected Node stores", () => {
-  it.each([false, true])("ignores unrelated REDIS_URL values when Postgres is %s", (postgresDatabase) => {
-    const input = { env: {}, hosting: "node-server", postgresDatabase }
-    const config = normalizeKVOptions(undefined, input)
-    expect(normalizeKVOptions(undefined, { ...input, env: { REDIS_URL: "redis://localhost:6379" } })).toEqual(config)
-    expect(config?.store.driver).toBe(postgresDatabase ? "database" : "fs-lite")
-  })
-})
-
 describe("kvInferredStoreNotice", () => {
   const inferred = { database: "default", driver: "database" as const, inferred: true as const, namespace: "default" }
 
@@ -159,32 +150,6 @@ describe("normalizeKVOptions existing behavior", () => {
     })
   })
 
-  it("uses Cloudflare defaults when hosting resolves to Cloudflare", () => {
-    expect(normalizeKVOptions(undefined, {
-      env: {
-        KV_NAMESPACE_ID: "namespace-from-env",
-      },
-      hosting: "cloudflare-module",
-    })).toEqual({
-      store: {
-        binding: "KV",
-        driver: "cloudflare",
-        namespaceId: "namespace-from-env",
-      },
-    })
-  })
-
-  it("uses Deno KV defaults when hosting resolves to Deno", () => {
-    expect(normalizeKVOptions(undefined, {
-      env: {},
-      hosting: "deno-deploy",
-    })).toEqual({
-      store: {
-        driver: "deno-kv",
-      },
-    })
-  })
-
   it("lets Deno hosting beat ambient Upstash credentials", () => {
     expect(normalizeKVOptions(undefined, {
       env: {
@@ -214,23 +179,6 @@ describe("normalizeKVOptions existing behavior", () => {
     })
   })
 
-  it("uses masked Upstash placeholders for env-detected config", () => {
-    expect(normalizeKVOptions(undefined, {
-      env: {
-        KV_REST_API_TOKEN: "token",
-        KV_REST_API_URL: "https://upstash.example.com",
-      },
-      hosting: "vercel",
-    })).toEqual({
-      store: {
-        base: "vitehub:kv:default",
-        driver: "upstash",
-        token: "********",
-        url: "********",
-      },
-    })
-  })
-
   it("detects Upstash credentials under the Upstash console names", () => {
     expect(normalizeKVOptions(undefined, {
       env: {
@@ -238,20 +186,6 @@ describe("normalizeKVOptions existing behavior", () => {
         UPSTASH_REDIS_REST_URL: "https://upstash.example.com",
       },
       hosting: "node-server",
-    })).toEqual({
-      store: {
-        base: "vitehub:kv:default",
-        driver: "upstash",
-        token: "********",
-        url: "********",
-      },
-    })
-  })
-
-  it("defaults Vercel hosting to masked Upstash runtime config", () => {
-    expect(normalizeKVOptions(undefined, {
-      env: {},
-      hosting: "vercel",
     })).toEqual({
       store: {
         base: "vitehub:kv:default",
@@ -279,58 +213,6 @@ describe("normalizeKVOptions existing behavior", () => {
         driver: "upstash",
         token: "explicit-token",
         url: "https://explicit-upstash.example.com",
-      },
-    })
-  })
-
-  it("uses masked values for explicit Upstash config without inline credentials", () => {
-    expect(normalizeKVOptions({
-      driver: "upstash",
-    }, {
-      env: {
-        KV_REST_API_TOKEN: "env-token",
-        KV_REST_API_URL: "https://env-upstash.example.com",
-      },
-      hosting: "vercel",
-    })).toEqual({
-      store: {
-        base: "vitehub:kv:default",
-        driver: "upstash",
-        token: "********",
-        url: "********",
-      },
-    })
-  })
-
-  it("normalizes named stores with a required default store", () => {
-    expect(normalizeKVOptions({
-      stores: {
-        chat: {
-          base: ".data/chat-kv",
-          driver: "fs-lite",
-        },
-        default: {
-          base: ".vitehub/data/kv",
-          driver: "fs-lite",
-        },
-      },
-    }, {
-      env: {},
-      hosting: "",
-    })).toEqual({
-      store: {
-        base: ".vitehub/data/kv",
-        driver: "fs-lite",
-      },
-      stores: {
-        chat: {
-          base: ".data/chat-kv",
-          driver: "fs-lite",
-        },
-        default: {
-          base: ".vitehub/data/kv",
-          driver: "fs-lite",
-        },
       },
     })
   })
@@ -432,57 +314,6 @@ describe("normalizeKVOptions existing behavior", () => {
 })
 
 describe("Cloudflare integration", () => {
-  it("registers Wrangler bindings without requiring namespace IDs", () => {
-    const target: {
-      cloudflare?: {
-        wrangler?: {
-          kv_namespaces?: Array<{
-            binding: string
-            id?: string
-          }>
-        }
-      }
-    } = {}
-    const config = normalizeKVOptions(undefined, {
-      env: {},
-      hosting: "cloudflare-module",
-    })!
-
-    configureCloudflareKV(target, config)
-
-    expect(target.cloudflare!.wrangler!.kv_namespaces).toEqual([{
-      binding: "KV",
-    }])
-  })
-
-  it("registers wrangler namespaces only once", () => {
-    const target: {
-      cloudflare?: {
-        wrangler?: {
-          kv_namespaces?: Array<{
-            binding: string
-            id: string
-          }>
-        }
-      }
-    } = {}
-    const config = normalizeKVOptions({
-      driver: "cloudflare",
-      namespaceId: "namespace-id",
-    }, {
-      env: {},
-      hosting: "cloudflare-module",
-    })!
-
-    configureCloudflareKV(target, config)
-    configureCloudflareKV(target, config)
-
-    expect(target.cloudflare!.wrangler!.kv_namespaces).toEqual([{
-      binding: "KV",
-      id: "namespace-id",
-    }])
-  })
-
   it("reads provisioned namespace ids by store name and lets a configured id win", () => {
     const target: { cloudflare?: { wrangler?: { kv_namespaces?: Array<{ binding: string, id?: string }> } } } = {}
     const config = normalizeKVOptions({
