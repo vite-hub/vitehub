@@ -6,8 +6,12 @@ import { H3 } from "nitro/h3"
 import type { CacheOptions, CachedEventHandlerOptions, EventHandler as OcacheEventHandler, HTTPEvent, StorageInterface } from "ocache"
 import { createStorage, prefixStorage, type Driver, type Storage } from "unstorage"
 import fsLite from "unstorage/drivers/fs-lite"
+import * as v from "valibot"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { documents } from "../../content/src/collections.ts"
+import { defineContent } from "../../content/src/index.ts"
+import { historyWorkspace } from "../../content/test/history-workspace.ts"
 import { defineCachedFunction, defineCachedHandler, invalidateTag } from "../src/cache.ts"
 
 const kvState = vi.hoisted(() => ({ root: undefined as Storage | undefined }))
@@ -289,5 +293,38 @@ describe.each([
     await expect(invalidateTag("")).rejects.toThrow("Cache tags must be non-empty strings")
     const broken = defineCachedFunction(async () => 1, { name: "broken", tags: () => [""], waitUntil })
     await expect(broken()).rejects.toMatchObject({ code: "VITE_HUB_CACHE_TAG_INVALID" })
+  })
+
+  it("runs a function tagged with content.tags() again after a Content publish", async () => {
+    const cleanup: Array<() => Promise<void> | void> = []
+    const content = defineContent({
+      workspace: await historyWorkspace(cleanup),
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: v.string() } }) },
+      invalidate: invalidateTag,
+      logger: false,
+    })
+    const posts = content.collection("posts")
+    let computed = 0
+    const readPost = defineCachedFunction(async () => ++computed, { maxAge: 3600, name: "content-post", tags: content.tags("posts", "a"), waitUntil })
+    try {
+      const first = await posts.save("a", { data: { title: "One" }, body: "One" })
+      await content.publish({ expect: [{ collection: "posts", id: "a", digest: first.digest }] })
+      tick()
+      expect(await readPost()).toBe(1)
+      await settle()
+      tick()
+      expect(await readPost()).toBe(1)
+
+      tick()
+      const second = await posts.save("a", { data: { title: "Two" }, body: "Two" })
+      const result = await content.publish({ expect: [{ collection: "posts", id: "a", digest: second.digest }] })
+      expect(result.cache?.dropped).toEqual(["content:posts", "content:posts:a"])
+      tick()
+      expect(await readPost()).toBe(2)
+    }
+    finally {
+      await content.dispose()
+      for (const dispose of cleanup.splice(0).reverse()) await dispose()
+    }
   })
 })
