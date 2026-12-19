@@ -17,6 +17,7 @@ catalog:
   "@types/proper-lockfile": 4.1.4
   ai-harnesses: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f
   forges: 0.4.1
+  markshape: 0.1.0
   proper-lockfile: 4.1.2
   vite-doctor: 0.3.3
   whoasks: 0.1.0
@@ -435,3 +436,4 @@ minimumReleaseAgeExclude:
   - comark-ui@0.17.1
   - comark-xref@0.17.1
   - comark-zoom@0.17.1
+  - markshape@0.1.0
