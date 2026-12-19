@@ -8,13 +8,7 @@ icon: i-lucide-key-round
 
 Env Bridge is an [Env provider](/docs/env/server-api#read-external-env-storage) that adds a secret store, access rules, and a stored activity log to Server Env. Use it for credentials that an admin must replace while the app runs, such as an API token that rotates.
 
-A user, Agent, or service gets only the permissions you grant for each key. Env Bridge records every read, replacement, and grant change. Host variables, such as `process.env` and Worker bindings, stay read-only.
-
-::tip
-- **[Env](/docs/env)** reads values from the host or a read-only provider. Use it for most configuration.
-- **Env Bridge** adds runtime replacement, per-key grants, and activity to one provider. Use it to change a credential without a redeploy, or to audit its use.
-- **[Connections](/docs/connections)** store OAuth account tokens through Env Bridge. Use them to call a third-party API for a connected account.
-::
+A user, Agent, or service gets only the permissions you grant for each key. Env Bridge records every read, replacement, and grant change. Host variables, such as `process.env` and Worker bindings, stay read-only. For third-party OAuth account tokens, use [Connections](/docs/connections).
 
 ## Quick start
 
@@ -335,9 +329,3 @@ A context that your code builds now fails with `ENV_BRIDGE_UNTRUSTED`.
 - Get request contexts from `createEnvAuthenticator()`, also in a custom `authenticate`.
 - For an Agent, use a Connection capability in a ViteHub Agent, or an Agent token through `createEnvAuthenticator()`.
 - Keep `EnvAccessContext` in your types. Only the value must come from Env.
-
-## Next steps
-
-- Declare provider-backed values with [Env](/docs/env/server-api#read-external-env-storage).
-- Call third-party APIs for connected accounts with [Connections](/docs/connections).
-- Protect management with [Auth](/docs/auth) and the [Console](/docs/console/access#who-can-call-the-endpoint).

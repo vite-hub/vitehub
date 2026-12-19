@@ -37,3 +37,9 @@ CREATE TABLE workspace_history_metadata (
   value TEXT NOT NULL,
   PRIMARY KEY (workspace, key)
 );
+CREATE TABLE workspace_history_partitions (
+  parent TEXT NOT NULL,
+  partition TEXT NOT NULL,
+  workspace TEXT NOT NULL UNIQUE,
+  PRIMARY KEY (parent, partition)
+);
