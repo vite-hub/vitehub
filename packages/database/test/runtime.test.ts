@@ -478,6 +478,24 @@ describe("hosted drizzle runtime", () => {
     expect(() => db.run).toThrow("The database \"default\" has no connection. It needs an active Cloudflare D1 binding, `cloudflare.http` with `cloudflare.databaseId`, or a remote libSQL URL")
   })
 
+  it("rejects non-libsql remote schemes in hosted mode", async () => {
+    const { createHostedDrizzleDb } = await import("../src/runtime/hosted.ts")
+
+    const db = createHostedDrizzleDb({
+      connection: {
+        url: "postgres://database.example.com/app",
+      },
+      dialect: "sqlite",
+      generatedSchemaFile: ".vitehub/database/schema/default.ts",
+      migrationsDir: "src/database/migrations",
+      mode: "default",
+      name: "default",
+      orm: "drizzle",
+    }, defineRelations(defaultSchema))
+
+    expect(() => db.run).toThrow("The database \"default\" has no connection. It needs an active Cloudflare D1 binding, `cloudflare.http` with `cloudflare.databaseId`, or a remote libSQL URL")
+  })
+
   it("uses the active Cloudflare binding when hosted outputs run on Cloudflare", async () => {
     const binding = createFakeD1Binding()
     setActiveCloudflareEnv({ DB_ANALYTICS: binding })

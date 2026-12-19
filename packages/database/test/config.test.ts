@@ -83,6 +83,21 @@ describe("discoverDatabaseDefinitions", () => {
     expect(discoverDatabaseDefinitions(rootDir)).toEqual([expect.objectContaining({ name: "alpha" })])
   })
 
+  it("selects an indirectly default-exported Definition over an earlier call", async () => {
+    const rootDir = await createTempProject()
+    const file = join(rootDir, "src/analytics.database.ts")
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, [
+      "import { defineDatabase } from '@vite-hub/database'",
+      "const decoy = defineDatabase({ name: 'wrong', schema: {} })",
+      "const database = defineDatabase({ name: 'analytics', schema: {} })",
+      "export default database",
+      "",
+    ].join("\n"))
+
+    expect(discoverDatabaseDefinitions(rootDir)).toEqual([expect.objectContaining({ handler: file, name: "analytics" })])
+  })
+
   it("selects the indirectly exported binding after an earlier shadowed declaration", async () => {
     const rootDir = await createTempProject()
     const file = join(rootDir, "src/analytics.database.ts")
@@ -111,6 +126,29 @@ describe("discoverDatabaseDefinitions", () => {
     ].join("\n"))
 
     expect(discoverDatabaseDefinitions(rootDir)).toEqual([expect.objectContaining({ handler: file, name: "analytics" })])
+  })
+
+  it("preserves prototype-named databases in resolved maps", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "src/__proto__.database.ts")
+
+    const resolved = resolveDBViteConfig(undefined, rootDir)!
+
+    expect(resolved.databaseNames).toEqual(["__proto__"])
+    expect(Object.hasOwn(resolved.databases, "__proto__")).toBe(true)
+    expect(resolved.databases["__proto__"]?.name).toBe("__proto__")
+    expect(Object.hasOwn(resolved.definitionDefaults.cloudflareProjections, "__proto__")).toBe(true)
+    expect(Object.hasOwn(resolved.generatedDrizzleConfigFilesByDatabase, "__proto__")).toBe(true)
+    expect(Object.hasOwn(resolved.generatedSchemaFilesByDatabase, "__proto__")).toBe(true)
+  })
+
+  it("discovers Vite default and suffix database definitions", async () => {
+    const rootDir = await createTempProject()
+    const analytics = await writeDefinition(rootDir, "src/analytics.database.ts", "events")
+
+    expect(discoverDatabaseDefinitions(rootDir)).toEqual([
+      expect.objectContaining({ handler: analytics, mode: "named", name: "analytics", source: "vite-database-suffix" }),
+    ])
   })
 
   it("reads static fallback table names from the exported database definition only", async () => {
