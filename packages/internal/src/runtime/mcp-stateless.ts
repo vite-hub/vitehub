@@ -71,9 +71,17 @@ export function statelessCapabilities(params: Record<string, unknown>): unknown 
   return isRecord(params._meta) ? params._meta[metaKeys.capabilities] : undefined
 }
 
-/** The `resultType` and the cache hints that a result of the stateless protocol needs. Clients do not cache it. */
-export function statelessResultFields(method: string): Record<string, unknown> {
-  return { resultType: "complete", ...(cacheableMethods.has(method) ? { ttlMs: 0, cacheScope: "private" } : {}) }
+/** How long and for whom a client may keep the list results of the stateless protocol. */
+export interface McpCacheHint {
+  ttlMs: number
+  cacheScope: "public" | "private"
+}
+
+const noCache: McpCacheHint = { cacheScope: "private", ttlMs: 0 }
+
+/** The `resultType` and the cache hints that a result of the stateless protocol needs. Without `cache`, clients do not cache it. */
+export function statelessResultFields(method: string, cache: McpCacheHint = noCache): Record<string, unknown> {
+  return { resultType: "complete", ...(cacheableMethods.has(method) ? { ttlMs: cache.ttlMs, cacheScope: cache.cacheScope } : {}) }
 }
 
 /** The JSON-RPC code and the HTTP status of an error on the stateless protocol. An unknown resource is `-32602`. */
@@ -81,7 +89,7 @@ export function statelessError(code: number, status: number): { code: number, st
   return { code: code === -32002 ? -32602 : code, status: errorStatuses[code] ?? status }
 }
 
-/** The `_meta` of `server/discover`, which names the server. */
+/** The `_meta` of every result on `2026-07-28`, which names the server. */
 export function statelessServerMeta(serverInfo: McpServerInfo): Record<string, unknown> {
   return { [metaKeys.serverInfo]: serverInfo }
 }

@@ -2,6 +2,7 @@ import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { isStatelessMcpRequest, mcpStatelessVersion, startQuestionRun, statelessCapabilities, statelessError, statelessRequestProblem, statelessResultFields, statelessServerMeta } from "./mcp-stateless.ts"
 import { applicationRequestOrigin } from "./request-origin.ts"
 
+import type { McpCacheHint } from "./mcp-stateless.ts"
 import type { ViteHubMcpToolResult } from "./mcp-tools.ts"
 
 /**
@@ -260,11 +261,15 @@ export interface McpServer {
    * from the same principal as the `tools/call` that asked.
    */
   principal?: string
+  /** Origins besides the origin of the request that may call the server from a browser, such as `https://app.example.com`. */
+  allowedOrigins?: readonly string[]
   /**
    * Runs once for each answered request that has an id and a method, with the final answer. A `tools/call` that elicits
    * is observed when its last message is produced. An error that it throws is logged and does not change the answer.
    */
   observe?: (request: McpObservedRequest) => void | Promise<void>
+  /** The cache hints of `server/discover`, the lists, and `resources/read` on `2026-07-28`. Defaults to no caching. */
+  cache?: McpCacheHint
 }
 
 type McpJsonRpcResult = McpToolResult | McpPromptResult | Record<string, unknown>
@@ -457,7 +462,7 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
 
 type McpOutcome = { result: object } | { error: { code: number, message: string } }
 
-function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, params: Readonly<Record<string, unknown>>, observe: McpServer["observe"], stateless: boolean) {
+function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, params: Readonly<Record<string, unknown>>, observe: McpServer["observe"], stateless: boolean, serverInfo: McpServerInfo, cache?: McpCacheHint) {
   const started = performance.now()
   async function seen(outcome: McpOutcome): Promise<void> {
     if (!observe) return
@@ -471,7 +476,7 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
     }
   }
   async function result(answer: McpJsonRpcResult): Promise<Response> {
-    const value = stateless ? { ...statelessResultFields(method), ...answer } : answer
+    const value = stateless ? { ...statelessResultFields(method, cache), ...answer, _meta: { ...statelessServerMeta(serverInfo), ...record(Reflect.get(answer, "_meta")) } } : answer
     let response: Response
     try {
       response = await reply(id, value, acceptEncoding)
@@ -727,7 +732,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     return response
   }
   const origin = request.headers.get("origin")
-  if (origin && origin !== applicationRequestOrigin(request)) return rpcError(null, -32600, `This origin may not call ${server.serverInfo.title}.`, 403)
+  if (origin && origin !== applicationRequestOrigin(request) && !server.allowedOrigins?.includes(origin)) return rpcError(null, -32600, `This origin may not call ${server.serverInfo.title}.`, 403)
   const readLimit = Math.max(maximumBodyBytes, ...(typeof server.tools === "function" ? [] : server.tools).map(tool => tool.maxRequestBytes ?? 0))
   const tooLarge = (limit: number) => rpcError(null, -32600, `The request is larger than ${limit} bytes.`, 413)
   let message: Record<string, unknown> | undefined
@@ -750,7 +755,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   if (typeof method !== "string" || !method) return rpcError(id, -32600, "A request needs a method, such as tools/list.", 400)
   const params = record(message.params) ?? {}
   const stateless = isStatelessMcpRequest(request, method, params, mcpProtocolVersions)
-  const out = answerer(id, request.headers.get("accept-encoding"), method, params, id === null ? undefined : server.observe, stateless)
+  const out = answerer(id, request.headers.get("accept-encoding"), method, params, id === null ? undefined : server.observe, stateless, server.serverInfo, server.cache)
   const version = request.headers.get("mcp-protocol-version")
   if (stateless && id === null) return new Response(null, { headers, status: 202 })
   if (stateless) {
@@ -855,7 +860,6 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
       supportedVersions: [mcpStatelessVersion, ...mcpProtocolVersions],
       capabilities,
       instructions: server.instructions,
-      _meta: statelessServerMeta(server.serverInfo),
     })
   }
   if (stateless && method === "ping") return out.error(-32601, `${server.serverInfo.title} has no method ping in MCP ${mcpStatelessVersion}.`)
