@@ -88,3 +88,11 @@ function skillDirectorySource(source: WorkspaceSource, root: string, parentFinge
     getMeta: source.getMeta ? (key, ctx) => source.getMeta!(`${prefix}${key}`, ctx) : undefined,
   }
 }
+
+/** The inline Sources, such as MCP Skills, that put a file under a Skill root. */
+export function inlineSourceSkills(sources: Record<string, WorkspaceSourceInput> | undefined): Record<string, WorkspaceSourceInput> {
+  return Object.fromEntries(Object.entries(sources ?? {}).filter(([, source]) => {
+    const path = isRuntimeRecord(source) && "content" in source ? (source as { workspacePath?: unknown }).workspacePath : undefined
+    return typeof path === "string" && sourceSkillRoots.some(root => path.startsWith(`${root}/`))
+  }))
+}

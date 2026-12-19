@@ -47,7 +47,7 @@ import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
 import { colocatedAgentSkillsContextKey } from "./internal/colocated-agent-skills.ts"
 import { addProviderSandboxSkills, assertProviderSkillDelivery, materializeProviderSkills, selectProviderSkills } from "./internal/provider-skills.ts"
-import { sourceSkillMounts } from "./internal/source-skills.ts"
+import { inlineSourceSkills, sourceSkillMounts } from "./internal/source-skills.ts"
 import { assertProviderExecutionOptions, defaultAgentProviderPermissions } from "./internal/agent-driver.ts"
 import { resolveInstalledProviderExecutable } from "./internal/provider-runtime-packages.ts"
 import { codexLaunchArgsEnv, providerHarnessProfile, providerHarnessProfiles } from "./internal/provider-profiles.ts"
@@ -3179,8 +3179,9 @@ async function startProviderDriver<
     }
   }
   const privateHome = gateway?.home ? gateway.environment[gateway.home.env] : undefined
+  const colocated = context.context.get(colocatedAgentSkillsContextKey)
   const providerSkills = await selectProviderSkills({
-    colocated: context.context.get(colocatedAgentSkillsContextKey),
+    colocated: ownsRoot ? colocated : { ...(inlineSourceSkills(context.workspaceDefinition?.sources)), ...(colocated as object) },
     cwd: state.providerCwd,
     privateHome: privateHome !== undefined,
     provider: options.provider,
