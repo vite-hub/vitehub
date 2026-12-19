@@ -122,6 +122,54 @@ It also adds these routes at the root of the app: `/raw/**` for the Markdown cop
 
 To serve the docs at another prefix, rename the folder and set `base`: `content/help/` with `docs: { base: '/help' }` is at `/help`. To make the docs the whole site, leave out `content/docs/` and write the sections in `content/`. See [Organize the content](/docs/docs-site/configure#organize-the-content).
 
+## Put the docs in your own shell
+
+A host app that has its own header, section links, and `⌘K` search can keep them. In an app with its own `app.vue`, the docs draw only the sidebar and the page. The `embed` option brings the rest back:
+
+```ts [nuxt.config.ts] fragment
+export default defineNuxtConfig({
+  modules: ['vite-hub/docs/nuxt'],
+  docs: {
+    site: { name: 'Acme', url: 'https://acme.dev' },
+    embed: { header: false, rail: false, search: 'host' },
+  },
+})
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `header` | `false` | Draws the docs header. Off, `--ui-header-height` is `0px`. |
+| `rail` | `false` | Draws the rail of sections. Off, the sidebar lists every section. |
+| `search` | `'host'` | `'own'` keeps the docs search dialog. `'host'` leaves it to the app. |
+
+The mobile menu is part of the docs header. Without the header, narrow screens have no docs menu, so the app adds its own button for the sidebar.
+
+With `search: 'host'`, the docs search button sets the `docs:search` state. Open the app's search from it, and fill that search with `useDocsSearchResults()`. It queries the index of the docs dialog. Each hit has a `title`, a `section`, a `snippet`, and a `path` for `navigateTo()`. An empty query gives an empty list:
+
+```vue [app/components/AppSearch.vue] fragment
+<script setup lang="ts">
+const open = useState('docs:search', () => false)
+const query = ref('')
+const search = useDocsSearchResults()
+const results = ref<Awaited<ReturnType<typeof search>>>([])
+watch(query, async value => { results.value = await search(value) })
+</script>
+
+<template>
+  <dialog :open="open">
+    <input v-model="query" placeholder="Search" />
+    <ul>
+      <li v-for="hit in results" :key="hit.path">
+        <NuxtLink :to="hit.path" @click="open = false">{{ hit.title }}</NuxtLink>
+        <p>{{ hit.snippet }}</p>
+      </li>
+    </ul>
+  </dialog>
+</template>
+```
+
+Place the GitHub star count and the social icons in your own footer with `<DocsFooterLinks />`. It reads `socials` and `github` from the docs config. `DocsArticle` and `DocsOutline` are public too, for an app that draws docs pages in its own layout.
+
 ## Use without ViteHub
 
 Before configuring the module, install any missing peers from `comark`, `@comark/vue`, `@comark/html`, and `comark-ui`. On Nuxt 4.7, install `nitro` too. Without it, setup stops with [`DOCS_NITRO_3_MISSING`](/docs/docs-site/diagnostics/docs_nitro_3_missing).
