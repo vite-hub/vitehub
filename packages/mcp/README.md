@@ -28,7 +28,7 @@ The client uses `mcp.route` under Nitro's `baseURL` and keeps the server's acces
 
 - [MCP server configuration](https://vitehub.dev/docs/mcp/configure) for `route`, `auth` (`true`, `"optional"`, `false`), `publicRoute`, `instructions`, `serverInfo`, `mcpOAuth()`, and non-root `baseURL`.
 - [MCP server API](https://vitehub.dev/docs/mcp/server-api) for `defineMcpTool()`, `defineMcpFeedbackTool()`, `mcpFeedbackInstructions()`, `defineMcpPrompt()` (and `.md` prompts), `defineMcpResource()`, MCP Apps (`ui://`), `defineMcpHooks()` (`verifyToken`, `resolveCaller`, `resolveTools`, `onToolCall`, `onRequest`), `elicit()`, `McpToolError`, and [public imports](https://vitehub.dev/docs/mcp/server-api#public-imports).
-- [MCP server limits and errors](https://vitehub.dev/docs/mcp/limits-and-errors) for Streamable HTTP revisions, host elicitation limits, and `MCP_*` / `SOURCE_B0010` codes.
+- [MCP server limits and errors](https://vitehub.dev/docs/mcp/limits-and-errors) for Streamable HTTP revisions, host elicitation limits ([MCP server hosts](https://vitehub.dev/docs/mcp/hosts)), and `MCP_*` / `SOURCE_B0010` codes.
 - [MCP tool-use evals](https://vitehub.dev/docs/mcp/evals) for `@vite-hub/mcp/eval` (`runMcpEval()`, `readMcpEvalRun()`, optional `ai` and `@ai-sdk/mcp` peers, Readerly output, baselines, and dry runs).
 
 ## Contributor contracts

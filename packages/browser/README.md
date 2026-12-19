@@ -78,7 +78,7 @@ This example uses a fixed public URL. If a request supplies the destination, do 
 
 ## Contributor contracts and host invariants
 
-- **Definition errors**: Page and locator methods throw as Playwright does, and `useBrowser(name).run()` turns a thrown error into `BROWSER_RUN_FAILED` with the error in `error.cause`. In a route, `toResponse(error)` from `vite-hub/runtime` answers with the status of the error and omits the cause.
+- **Definition errors**: Page and locator methods throw as Playwright does, and `useBrowser(name).run()` turns a thrown error into `BROWSER_RUN_FAILED` with the error in `error.cause`. An unknown name returns `BROWSER_DEFINITION_NOT_FOUND`. In a route, `toResponse(error)` from `vite-hub/runtime` answers with the status of the error and omits the cause.
 - **Request-level network checks**: `network: { access: "public", enforce: "requests" }` applies on a managed Browser Definition page, including when called through `createBrowser({ driver }).run(definition, input)`.
 - **Local Chromium profile and DevTools host**: `localBrowser()` uses a temporary browser profile and removes that profile when the session closes. Chromium answers DevTools requests only when the host is an IP address or `localhost`.
 - **Controller release and rollback**: Concurrent `control.release()` calls wait for the same cleanup. If controller cleanup fails, the session keeps controller ownership and rejects another attachment or handoff; retry `control.release()` or call `session.close()` to terminate the provider session. If the detach trace fails after cleanup succeeds, `control.release()` rejects with controller ownership already cleared.

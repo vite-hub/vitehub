@@ -28,6 +28,8 @@ export default defineNuxtConfig({
 
 ## Contributor exports
 
+- `@vite-hub/i18n` exports `t`, `plural`, `select`, `selectOrdinal`, `msg`, `translate()`, `getLocale()`, `getLocales()`, and `setLocale()`.
+- `@vite-hub/i18n/vue` exports `createI18n()`, `i18nPlugin()`, and `useLocale()` for Vue apps.
 - `@vite-hub/i18n/server` exports `useTranslations()` and `agentI18n` (for the `i18n()` Agent Capability).
 - `@vite-hub/i18n/vite` exports `hubI18n()`, the plugin that `vitehub({ i18n })` adds. It is for `vitehub()` and library authors; an app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
