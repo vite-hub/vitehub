@@ -148,6 +148,48 @@ async function tempRoot(prefix: string) {
   return root
 }
 
+function githubWebhookAgent(run: () => unknown, prompt = "preserve execution") {
+  return defineAgent({
+    channels: {
+      github: github({
+        triggers: {
+          webhook: {
+            invoke: (_context, input) => ({
+              input: { prompt },
+              webhook: {
+                concurrencyLimit: 1,
+                deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
+              },
+            }),
+          },
+        },
+        webhooks: { secret: false },
+      }),
+    },
+    driver: { run },
+  })
+}
+
+function helloChatRequest() {
+  return new Request("https://example.com/_vitehub/agents/support/chat", {
+    body: JSON.stringify({
+      messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
+    }),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  })
+}
+
+function telegramChat<const TOptions extends Omit<NonNullable<Parameters<typeof defineChatCapability>[0]>, "platforms" | "webhooks"> = {}>(adapter: unknown, options: TOptions = {} as TOptions) {
+  return defineChatCapability({ platforms: { telegram: () => adapter as never }, webhooks: { telegram: {} }, ...options })
+}
+
+function mutedConsole(method: "error" | "info") {
+  const spy = vi.spyOn(console, method).mockImplementation(() => undefined)
+  onTestFinished(() => spy.mockRestore())
+  return spy
+}
+
 function deferred<T>() {
   let reject!: (reason?: unknown) => void
   let resolve!: (value: T | PromiseLike<T>) => void
@@ -3267,130 +3309,118 @@ const timeoutFallbackText = "I ran out of time before I could finish this. Pleas
 
 describe("server helpers", () => {
   it("registers workspace agents for app-owned routes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-runtime-workspace-"))
+    const root = await tempRoot("vitehub-agent-runtime-workspace-")
     const sourceRoot = join(root, "support", "workspace")
     await mkdir(sourceRoot, { recursive: true })
     await writeFile(join(sourceRoot, "AGENTS.md"), "# Support\n")
 
-    try {
-      const agent = defineAgent({
-        driver: {
-          async run({ workspace }) {
-            return await (workspace as { fs: { readFile(path: string): Promise<string> } }).fs.readFile("AGENTS.md")
-          },
+    const agent = defineAgent({
+      driver: {
+        async run({ workspace }) {
+          return await (workspace as { fs: { readFile(path: string): Promise<string> } }).fs.readFile("AGENTS.md")
         },
-        workspace: defineWorkspace({
-          store: { driver: "memory" },
-          sources: {
-            instructions: file("AGENTS.md"),
-          },
-        }),
-      })
+      },
+      workspace: defineWorkspace({
+        store: { driver: "memory" },
+        sources: {
+          instructions: file("AGENTS.md"),
+        },
+      }),
+    })
 
-      const preparedAgent = registerWorkspaceAgent(agent, {
-        sourceRootDir: sourceRoot,
-        workspace: "support-runtime",
-      })
-      const workspace = useWorkspace("support-runtime")
+    const preparedAgent = registerWorkspaceAgent(agent, {
+      sourceRootDir: sourceRoot,
+      workspace: "support-runtime",
+    })
+    const workspace = useWorkspace("support-runtime")
 
-      expect(preparedAgent).toBe(agent)
-      expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Support\n"])
-      await expect(
-        runAgentInline(
-          preparedAgent,
-          {
-            agentIdentity: { name: "support", workspace: "support-runtime" },
-            memo: vi.fn(),
-            runtime: "unknown",
-            waitUntil: vi.fn(),
-          },
-          {},
-        ),
-      ).resolves.toBe("# Support\n")
-    } finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(preparedAgent).toBe(agent)
+    expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Support\n"])
+    await expect(
+      runAgentInline(
+        preparedAgent,
+        {
+          agentIdentity: { name: "support", workspace: "support-runtime" },
+          memo: vi.fn(),
+          runtime: "unknown",
+          waitUntil: vi.fn(),
+        },
+        {},
+      ),
+    ).resolves.toBe("# Support\n")
   })
 
   it("does not shadow named workspace references", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-runtime-workspace-"))
+    const root = await tempRoot("vitehub-agent-runtime-workspace-")
     const sourceRoot = join(root, "registered", "workspace")
     await mkdir(sourceRoot, { recursive: true })
     await writeFile(join(sourceRoot, "AGENTS.md"), "# Registered\n")
 
-    try {
-      const workspaceName = "support-runtime-named-reference"
-      registerWorkspace(
-        workspaceName,
-        defineWorkspace({
-          sourceRootDir: sourceRoot,
-          store: { driver: "memory" },
-          sources: {
-            instructions: file("AGENTS.md"),
-          },
-        }),
-      )
-      const agent = defineAgent({
-        driver: {
-          async run() {
-            return "ok"
-          },
+    const workspaceName = "support-runtime-named-reference"
+    registerWorkspace(
+      workspaceName,
+      defineWorkspace({
+        sourceRootDir: sourceRoot,
+        store: { driver: "memory" },
+        sources: {
+          instructions: file("AGENTS.md"),
         },
-        workspace: workspaceName,
-      })
+      }),
+    )
+    const agent = defineAgent({
+      driver: {
+        async run() {
+          return "ok"
+        },
+      },
+      workspace: workspaceName,
+    })
 
-      const preparedAgent = registerWorkspaceAgent(agent, {
-        sourceRootDir: join(root, "ignored", "workspace"),
-      })
-      const workspace = useWorkspace(workspaceName)
+    const preparedAgent = registerWorkspaceAgent(agent, {
+      sourceRootDir: join(root, "ignored", "workspace"),
+    })
+    const workspace = useWorkspace(workspaceName)
 
-      expect(preparedAgent.__vitehubWorkspaceAgentOptions.workspace).toBe(workspaceName)
-      expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Registered\n"])
-    } finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(preparedAgent.__vitehubWorkspaceAgentOptions.workspace).toBe(workspaceName)
+    expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Registered\n"])
   })
 
   it("does not register object workspace references as definitions", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-runtime-workspace-"))
+    const root = await tempRoot("vitehub-agent-runtime-workspace-")
     const sourceRoot = join(root, "registered", "workspace")
     await mkdir(sourceRoot, { recursive: true })
     await writeFile(join(sourceRoot, "AGENTS.md"), "# Registered\n")
 
-    try {
-      const workspaceName = "support-runtime-object-reference"
-      registerWorkspace(
-        workspaceName,
-        defineWorkspace({
-          sourceRootDir: sourceRoot,
-          store: { driver: "memory" },
-          sources: {
-            instructions: file("AGENTS.md"),
-          },
-        }),
-      )
-      const agent = defineAgent({
-        driver: {
-          async run() {
-            return "ok"
-          },
+    const workspaceName = "support-runtime-object-reference"
+    registerWorkspace(
+      workspaceName,
+      defineWorkspace({
+        sourceRootDir: sourceRoot,
+        store: { driver: "memory" },
+        sources: {
+          instructions: file("AGENTS.md"),
         },
-        workspace: { mode: "write", name: workspaceName },
-      })
+      }),
+    )
+    const agent = defineAgent({
+      driver: {
+        async run() {
+          return "ok"
+        },
+      },
+      workspace: { mode: "write", name: workspaceName },
+    })
 
-      const preparedAgent = registerWorkspaceAgent(agent, {
-        sourceRootDir: join(root, "ignored", "workspace"),
-      })
-      const workspace = useWorkspace(workspaceName)
+    const preparedAgent = registerWorkspaceAgent(agent, {
+      sourceRootDir: join(root, "ignored", "workspace"),
+    })
+    const workspace = useWorkspace(workspaceName)
 
-      expect(preparedAgent.__vitehubWorkspaceAgentOptions.workspace).toEqual({
-        mode: "write",
-        name: workspaceName,
-      })
-      expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Registered\n"])
-    } finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(preparedAgent.__vitehubWorkspaceAgentOptions.workspace).toEqual({
+      mode: "write",
+      name: workspaceName,
+    })
+    expect(await workspace.fs.readFile("AGENTS.md")).toEqual([undefined, "# Registered\n"])
   })
 
   it("serves AI SDK UI message chat requests through the chat trigger", async () => {
@@ -3799,13 +3829,7 @@ describe("server helpers", () => {
     )
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
-        }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-      }),
+      helloChatRequest(),
       { agentName: "support" },
     )
 
@@ -4158,13 +4182,7 @@ describe("server helpers", () => {
     )
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
-        }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-      }),
+      helloChatRequest(),
       { agentName: "support" },
     )
 
@@ -4839,17 +4857,11 @@ describe("server helpers", () => {
             resolve: admitChat,
           },
         }),
-        defineChatCapability({
+        telegramChat(adapter, {
           identity: ({ adapter, author }) => `${adapter}:${author.userId}`,
-          platforms: {
-            telegram: () => adapter as never,
-          },
           transcripts: {
             maxPerUser: 50,
             retention: "30d",
-          },
-          webhooks: {
-            telegram: {},
           },
         }),
       ],
@@ -5438,16 +5450,12 @@ describe("server helpers", () => {
   })
 
   it("persists an inspectable custody timeline for adapter Channel deliveries", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    mutedConsole("info")
     const adapter = createTestChatAdapter()
     const state = await createChannelState()
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: { telegram: () => adapter as never },
-          stream: false,
-          webhooks: { telegram: {} },
-        }),
+        telegramChat(adapter, { stream: false }),
       ],
       driver: { run: () => "agent answer" },
     })
@@ -5455,37 +5463,33 @@ describe("server helpers", () => {
     const request = () => telegramUpdateRequest(42, { messageId: 7 })
     const options = { agentName: "support", state: () => state }
 
-    try {
-      const response = await handler(request(), "telegram", options)
-      expect(response.status).toBe(200)
-      await response.json()
-      const deliveries = await handler.deliveries(request(), "telegram", options)
-      const delivery = deliveries.find((item) => item.sourceId === "42")
+    const response = await handler(request(), "telegram", options)
+    expect(response.status).toBe(200)
+    await response.json()
+    const deliveries = await handler.deliveries(request(), "telegram", options)
+    const delivery = deliveries.find((item) => item.sourceId === "42")
 
-      expect(delivery).toMatchObject({
-        agentName: "support",
-        provider: "telegram",
-        sourceId: "42",
-        status: "completed",
-      })
-      expect(delivery?.events).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ type: "received" }),
-          expect.objectContaining({ type: "accepted" }),
-          expect.objectContaining({ type: "invocation.started" }),
-          expect.objectContaining({ messageId: "sent-1", type: "outbound.completed" }),
-          expect.objectContaining({ type: "invocation.completed" }),
-          expect.objectContaining({ type: "completed" }),
-        ]),
-      )
-    } finally {
-      info.mockRestore()
-    }
+    expect(delivery).toMatchObject({
+      agentName: "support",
+      provider: "telegram",
+      sourceId: "42",
+      status: "completed",
+    })
+    expect(delivery?.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "received" }),
+        expect.objectContaining({ type: "accepted" }),
+        expect.objectContaining({ type: "invocation.started" }),
+        expect.objectContaining({ messageId: "sent-1", type: "outbound.completed" }),
+        expect.objectContaining({ type: "invocation.completed" }),
+        expect.objectContaining({ type: "completed" }),
+      ]),
+    )
   })
 
   it("keeps alias persistence failures observable without disrupting adapter delivery", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
-    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    const error = mutedConsole("error")
+    mutedConsole("info")
     const adapter = createTestChatAdapter()
     const state = await createChannelState()
     const set = state.set.bind(state)
@@ -5495,11 +5499,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: { telegram: () => adapter as never },
-          stream: false,
-          webhooks: { telegram: {} },
-        }),
+        telegramChat(adapter, { stream: false }),
       ],
       driver: { run: () => "agent answer" },
     })
@@ -5507,24 +5507,19 @@ describe("server helpers", () => {
     const request = () => telegramUpdateRequest(43, { messageId: 8 })
     const options = { agentName: "support", state: () => state }
 
-    try {
-      const response = await handler(request(), "telegram", options)
-      expect(response.status).toBe(200)
-      await response.json()
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
-      expect(error.mock.calls.map(([entry]) => String(entry))).toEqual(
-        expect.arrayContaining([expect.stringContaining('"event":"alias.failed","alias":"message"')]),
-      )
-      const deliveries = await handler.deliveries(request(), "telegram", options)
-      expect(deliveries.find((delivery) => delivery.sourceId === "43")?.status).toBe("completed")
-    } finally {
-      error.mockRestore()
-      info.mockRestore()
-    }
+    const response = await handler(request(), "telegram", options)
+    expect(response.status).toBe(200)
+    await response.json()
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+    expect(error.mock.calls.map(([entry]) => String(entry))).toEqual(
+      expect.arrayContaining([expect.stringContaining('"event":"alias.failed","alias":"message"')]),
+    )
+    const deliveries = await handler.deliveries(request(), "telegram", options)
+    expect(deliveries.find((delivery) => delivery.sourceId === "43")?.status).toBe("completed")
   })
 
   it("settles handled webhook custody only after its response stream finishes", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    mutedConsole("info")
     const state = await createChannelState()
     let finish!: () => void
     const response = new Response(
@@ -5558,30 +5553,23 @@ describe("server helpers", () => {
       })
     const options = { agentName: "review", webhookState: () => state }
 
-    try {
-      const handled = await handler(request(), "github", options)
-      const reader = handled.body!.getReader()
-      await expect(reader.read()).resolves.toMatchObject({ done: false })
-      let delivery = (await handler.deliveries(request(), "github", options)).find((item) => item.sourceId === "handled-stream-1")
-      expect(delivery?.events.some((event) => event.type === "completed")).toBe(false)
-      finish()
-      await expect(reader.read()).resolves.toMatchObject({ done: true })
-      delivery = (await handler.deliveries(request(), "github", options)).find((item) => item.sourceId === "handled-stream-1")
-      expect(delivery?.status).toBe("completed")
-    } finally {
-      info.mockRestore()
-    }
+    const handled = await handler(request(), "github", options)
+    const reader = handled.body!.getReader()
+    await expect(reader.read()).resolves.toMatchObject({ done: false })
+    let delivery = (await handler.deliveries(request(), "github", options)).find((item) => item.sourceId === "handled-stream-1")
+    expect(delivery?.events.some((event) => event.type === "completed")).toBe(false)
+    finish()
+    await expect(reader.read()).resolves.toMatchObject({ done: true })
+    delivery = (await handler.deliveries(request(), "github", options)).find((item) => item.sourceId === "handled-stream-1")
+    expect(delivery?.status).toBe("completed")
   })
 
   it("settles custody when an adapter ignores a webhook without claiming a message", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    mutedConsole("info")
     const state = await createChannelState()
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: { telegram: () => createTestChatAdapter() as never },
-          webhooks: { telegram: {} },
-        }),
+        telegramChat(createTestChatAdapter()),
       ],
       driver: { run: vi.fn() },
     })
@@ -5590,23 +5578,19 @@ describe("server helpers", () => {
     const request = new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", { body, method: "POST" })
     const options = { agentName: "support", state: () => state }
 
-    try {
-      const response = await handler(request, "telegram", options)
-      await expect(response.json()).resolves.toEqual({ ignored: true, ok: true })
-      await vi.waitFor(async () => await expect(handler.deliveries(new Request(request.url, { body, method: "POST" }), "telegram", options)).resolves.toEqual([
-        expect.objectContaining({
-          events: [
-            expect.objectContaining({ type: "received" }),
-            expect.objectContaining({ status: 200, type: "acknowledged" }),
-            expect.objectContaining({ reason: "unhandled", type: "rejected" }),
-          ],
-          sourceId: "43",
-          status: "rejected",
-        }),
-      ]))
-    } finally {
-      info.mockRestore()
-    }
+    const response = await handler(request, "telegram", options)
+    await expect(response.json()).resolves.toEqual({ ignored: true, ok: true })
+    await vi.waitFor(async () => await expect(handler.deliveries(new Request(request.url, { body, method: "POST" }), "telegram", options)).resolves.toEqual([
+      expect.objectContaining({
+        events: [
+          expect.objectContaining({ type: "received" }),
+          expect.objectContaining({ status: 200, type: "acknowledged" }),
+          expect.objectContaining({ reason: "unhandled", type: "rejected" }),
+        ],
+        sourceId: "43",
+        status: "rejected",
+      }),
+    ]))
   })
 
   it("filters adapter messages before Agent invocation", async () => {
@@ -8108,7 +8092,7 @@ describe("server helpers", () => {
   })
 
   it("keeps identical id-less raw webhooks as distinct admissions", async () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    mutedConsole("info")
     const state = await createChannelState()
     const body = JSON.stringify({ action: "opened", repository: { id: 42 } })
     const request = () =>
@@ -8134,18 +8118,14 @@ describe("server helpers", () => {
     )
     const options = { agentName: "support", state: () => state }
 
-    try {
-      await handler(request(), "", options)
-      await handler(request(), "", options)
-      const deliveries = await handler.deliveries(request(), "", options)
+    await handler(request(), "", options)
+    await handler(request(), "", options)
+    const deliveries = await handler.deliveries(request(), "", options)
 
-      expect(deliveries).toHaveLength(2)
-      expect(deliveries.every((delivery) => delivery.provider === "github")).toBe(true)
-      expect(new Set(deliveries.map((delivery) => delivery.sourceId))).toHaveLength(2)
-      expect(deliveries.flatMap((delivery) => delivery.events).filter((event) => event.type === "duplicate")).toHaveLength(0)
-    } finally {
-      info.mockRestore()
-    }
+    expect(deliveries).toHaveLength(2)
+    expect(deliveries.every((delivery) => delivery.provider === "github")).toBe(true)
+    expect(new Set(deliveries.map((delivery) => delivery.sourceId))).toHaveLength(2)
+    expect(deliveries.flatMap((delivery) => delivery.events).filter((event) => event.type === "duplicate")).toHaveLength(0)
   })
 
   it("acks slow GitHub channel webhooks before the background run completes", async () => {
@@ -8489,25 +8469,7 @@ describe("server helpers", () => {
       await appendToList(key, value, options)
     })
     const run = vi.fn(() => "accepted")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => ({
-                input: { prompt: "preserve execution" },
-                webhook: {
-                  concurrencyLimit: 1,
-                  deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubWebhookAgent(run)
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
