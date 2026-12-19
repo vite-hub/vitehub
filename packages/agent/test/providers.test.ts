@@ -9612,25 +9612,7 @@ describe("server helpers", () => {
     const state = createLibsqlAgentState({ url })
     const body = JSON.stringify({ number: 42 })
     const run = vi.fn(() => "accepted")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => ({
-                input: { prompt: "resumed" },
-                webhook: {
-                  concurrencyLimit: 1,
-                  deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubWebhookAgent(run, "resumed")
     let stop: () => void | Promise<void> = () => undefined
 
     try {
@@ -9706,25 +9688,7 @@ describe("server helpers", () => {
         abortSignal.addEventListener("abort", () => reject(abortSignal.reason), { once: true })
       })
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => ({
-                input: { prompt: "stop" },
-                webhook: {
-                  concurrencyLimit: 1,
-                  deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubWebhookAgent(run, "stop")
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (deliveryId: string) => pullRequestWebhook(deliveryId)
     let stop: () => void | Promise<void> = () => undefined
@@ -9839,25 +9803,7 @@ describe("server helpers", () => {
     const completeDelivery = vi.spyOn(state, "completeWebhookDelivery")
     const retryDelivery = vi.spyOn(state, "retryWebhookDelivery")
     const run = vi.fn().mockRejectedValueOnce(new Error("temporary failure")).mockResolvedValue("accepted")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => ({
-                input: { prompt: "retry" },
-                webhook: {
-                  concurrencyLimit: 1,
-                  deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubWebhookAgent(run, "retry")
     const handler = createChannelWebhookRouteHandler(agent as never)
     let stop: () => void = () => undefined
     const request = () => pullRequestWebhook("delivery-retry")
@@ -9910,25 +9856,7 @@ describe("server helpers", () => {
     const run = vi.fn(async () => {
       throw new Error("persistent failure")
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => ({
-                input: { prompt: "fail" },
-                webhook: {
-                  concurrencyLimit: 1,
-                  deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubWebhookAgent(run, "fail")
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = () => pullRequestWebhook("delivery-terminal")
     let stop: () => void | Promise<void> = () => undefined
@@ -10238,25 +10166,7 @@ describe("server helpers", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const state = await createChannelState()
     const run = vi.fn().mockRejectedValueOnce(new Error("temporary failure")).mockResolvedValue("accepted")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => ({
-                input: { prompt: "retry" },
-                webhook: {
-                  concurrencyLimit: 1,
-                  deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubWebhookAgent(run, "retry")
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntil = vi.fn((_task: Promise<unknown>) => undefined)
 
@@ -11656,14 +11566,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter),
       ],
       driver: { run: () => ({ text: "ok" }) },
     })
@@ -11696,14 +11599,7 @@ describe("server helpers", () => {
     adapter.startTyping.mockImplementation(() => new Promise(() => {}))
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter),
       ],
       driver: { run: () => ({ text: "ok" }) },
     })
@@ -11735,14 +11631,7 @@ describe("server helpers", () => {
     adapter.startTyping.mockImplementation(() => new Promise(() => {}))
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter),
       ],
       driver: {
         run: async () => {
@@ -11804,14 +11693,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter),
       ],
       driver: {
         run: async () => {
@@ -11880,15 +11762,7 @@ describe("server helpers", () => {
     const { promise: finishRunPromise, resolve: finishRun } = deferred<void>()
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          ...(fallbackStreamingPlaceholderText ? { fallbackStreamingPlaceholderText } : {}),
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, fallbackStreamingPlaceholderText ? { fallbackStreamingPlaceholderText } : {}),
       ],
       driver: {
         run: async () => {
@@ -11922,14 +11796,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter),
       ],
       driver: {
         run: () => ({
@@ -11971,15 +11838,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          fallbackStreamingPlaceholderText: "Working on it...",
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { fallbackStreamingPlaceholderText: "Working on it..." }),
       ],
       driver: {
         run: async () => {
@@ -12044,15 +11903,7 @@ describe("server helpers", () => {
     adapter.stream = vi.fn(async () => null)
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          fallbackStreamingPlaceholderText: "Working on it...",
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { fallbackStreamingPlaceholderText: "Working on it..." }),
       ],
       driver: { run: async () => "done" },
     })
@@ -12070,64 +11921,38 @@ describe("server helpers", () => {
   })
 
   it("does not retry an ambiguously failed streaming placeholder post", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     adapter.postMessage.mockRejectedValueOnce(new Error("provider response lost"))
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          errorFallbackText: null,
-          fallbackStreamingPlaceholderText: "Working on it...",
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { errorFallbackText: null, fallbackStreamingPlaceholderText: "Working on it..." }),
       ],
       driver: { run: async () => "done" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await expect(handler(chatWebhookRequest(21050), "telegram")).rejects.toThrow("provider response lost")
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Working on it...")
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(chatWebhookRequest(21050), "telegram")).rejects.toThrow("provider response lost")
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Working on it...")
   })
 
   it("does not retry an ambiguously failed native streaming placeholder post", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter()
     adapter.postMessage.mockRejectedValueOnce(new Error("provider response lost"))
     adapter.stream = vi.fn(async () => null)
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          errorFallbackText: null,
-          fallbackStreamingPlaceholderText: "Working on it...",
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { errorFallbackText: null, fallbackStreamingPlaceholderText: "Working on it..." }),
       ],
       driver: { run: async () => "done" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      await expect(handler(chatWebhookRequest(21051), "telegram")).rejects.toThrow("provider response lost")
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Working on it...")
-    } finally {
-      consoleError.mockRestore()
-    }
+    await expect(handler(chatWebhookRequest(21051), "telegram")).rejects.toThrow("provider response lost")
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Working on it...")
   })
 
   it("does not block native output on slow fallback delivery or cleanup", async () => {
@@ -12154,15 +11979,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          fallbackStreamingPlaceholderText: "Working on it...",
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { fallbackStreamingPlaceholderText: "Working on it..." }),
       ],
       driver: { run: async () => "done" },
     })
@@ -12187,14 +12004,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter),
       ],
       driver: { run: () => String(getActiveCloudflareEnv()?.OPENAI_API_KEY) },
     })
@@ -12221,20 +12031,12 @@ describe("server helpers", () => {
   })
 
   it("posts chat error fallback when deferred webhook work fails", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const consoleError = mutedConsole("error")
     const adapter = createTestChatAdapter({ deferMessageProcessing: true })
     const waitUntilTasks: Promise<unknown>[] = []
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: {
-            telegram: () => adapter as never,
-          },
-          errorFallbackText: "No pude procesar ese mensaje.",
-          webhooks: {
-            telegram: {},
-          },
-        }),
+        telegramChat(adapter, { errorFallbackText: "No pude procesar ese mensaje." }),
       ],
       driver: {
         run: () => {
@@ -12244,29 +12046,25 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = await handler(
-        telegramUpdateRequest(1047),
-        "telegram",
-        {
-          waitUntil: (task) => waitUntilTasks.push(task),
-        },
-      )
+    const response = await handler(
+      telegramUpdateRequest(1047),
+      "telegram",
+      {
+        waitUntil: (task) => waitUntilTasks.push(task),
+      },
+    )
 
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual({ ok: true })
-      await Promise.all(waitUntilTasks)
-      expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "No pude procesar ese mensaje.")
-      expect(consoleError).toHaveBeenCalledWith(
-        expect.objectContaining({
-          component: "@vite-hub/agent",
-          event: "chat.message.error",
-          thread_id: "telegram:456",
-        }),
-      )
-    } finally {
-      consoleError.mockRestore()
-    }
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ ok: true })
+    await Promise.all(waitUntilTasks)
+    expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "No pude procesar ese mensaje.")
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        component: "@vite-hub/agent",
+        event: "chat.message.error",
+        thread_id: "telegram:456",
+      }),
+    )
   })
 
   it.each(["normal", "stale recovery", "slow recovery fallback", "citation notice", "cutoff", "initialize failure", "retry failure", "slow persistence", "second restart", "concurrent recovery", "expired recovery lease", "claim lease loss", "cleanup lease loss", "replacement recovery owner", "index contention"])("tells the thread about a host restart and retries the interrupted inline chat once: %s", async (scenario) => {
@@ -12312,10 +12110,7 @@ describe("server helpers", () => {
           },
         }),
       } } : { capabilities: [
-        defineChatCapability({
-          platforms: { telegram: () => adapter as never },
-          webhooks: { telegram: {} },
-        }),
+        telegramChat(adapter),
       ] }),
       driver: {
         run: async ({ input }: { input: { abortSignal?: AbortSignal } }) => {
@@ -12534,42 +12329,35 @@ describe("server helpers", () => {
   }, 30_000)
 
   it("posts the sanitized rate-limit message to chat", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
 
-    try {
-      for (const [index, message] of [undefined, "You've reached today's limit."].entries()) {
-        const adapter = createTestChatAdapter({ deferMessageProcessing: true })
-        const agent = defineAgent({
-          capabilities: [
-            defineChatCapability({
-              platforms: { telegram: () => adapter as never },
-              webhooks: { telegram: {} },
-            }),
-          ],
-          driver: {
-            run: () => {
-              throw new ViteHubError("RATE_LIMIT_REJECTED", message || "Rate limit exceeded. Try again later.")
-            },
+    for (const [index, message] of [undefined, "You've reached today's limit."].entries()) {
+      const adapter = createTestChatAdapter({ deferMessageProcessing: true })
+      const agent = defineAgent({
+        capabilities: [
+          telegramChat(adapter),
+        ],
+        driver: {
+          run: () => {
+            throw new ViteHubError("RATE_LIMIT_REJECTED", message || "Rate limit exceeded. Try again later.")
           },
-        })
-        const handler = createChannelWebhookRouteHandler(agent as never)
+        },
+      })
+      const handler = createChannelWebhookRouteHandler(agent as never)
 
-        const tasks: Promise<unknown>[] = []
-        const response = await handler(chatWebhookRequest(2001 + index), "telegram", {
-          waitUntil: (task) => tasks.push(task),
-        })
-        expect(response.status).toBe(200)
-        await Promise.all(tasks)
+      const tasks: Promise<unknown>[] = []
+      const response = await handler(chatWebhookRequest(2001 + index), "telegram", {
+        waitUntil: (task) => tasks.push(task),
+      })
+      expect(response.status).toBe(200)
+      await Promise.all(tasks)
 
-        expect(adapter.postMessage).toHaveBeenLastCalledWith("telegram:456", "Rate limit exceeded. Try again later.")
-      }
-    } finally {
-      consoleError.mockRestore()
+      expect(adapter.postMessage).toHaveBeenLastCalledWith("telegram:456", "Rate limit exceeded. Try again later.")
     }
   })
 
   it("posts the sanitized provider quota message to chat", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter({ deferMessageProcessing: true })
     const error = Object.assign(new Error("private balance"), {
       data: { error: { code: "insufficient_quota" } },
@@ -12578,10 +12366,7 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: { telegram: () => adapter as never },
-          webhooks: { telegram: {} },
-        }),
+        telegramChat(adapter),
       ],
       driver: {
         run: () => {
@@ -12591,33 +12376,26 @@ describe("server helpers", () => {
     })
     const tasks: Promise<unknown>[] = []
 
-    try {
-      const response = await createChannelWebhookRouteHandler(agent as never)(chatWebhookRequest(90_003), "telegram", {
-        waitUntil: (task) => tasks.push(task),
-      })
-      expect(response.status).toBe(200)
-      await Promise.all(tasks)
-      expect(adapter.postMessage).toHaveBeenLastCalledWith(
-        "telegram:456",
-        "The AI provider usage limit has been reached. Usage will reset when the provider quota renews.",
-      )
-    } finally {
-      consoleError.mockRestore()
-    }
+    const response = await createChannelWebhookRouteHandler(agent as never)(chatWebhookRequest(90_003), "telegram", {
+      waitUntil: (task) => tasks.push(task),
+    })
+    expect(response.status).toBe(200)
+    await Promise.all(tasks)
+    expect(adapter.postMessage).toHaveBeenLastCalledWith(
+      "telegram:456",
+      "The AI provider usage limit has been reached. Usage will reset when the provider quota renews.",
+    )
   })
 
   it("keeps name-spoofed rate-limit errors behind the generic chat fallback", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    mutedConsole("error")
     const adapter = createTestChatAdapter({ deferMessageProcessing: true })
     const waitUntilTasks: Promise<unknown>[] = []
     const error = new Error("internal details")
     error.name = "RateLimitRejectedError"
     const agent = defineAgent({
       capabilities: [
-        defineChatCapability({
-          platforms: { telegram: () => adapter as never },
-          webhooks: { telegram: {} },
-        }),
+        telegramChat(adapter),
       ],
       driver: {
         run: () => {
@@ -12627,17 +12405,13 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
-    try {
-      const response = await handler(chatWebhookRequest(2003), "telegram", {
-        waitUntil: (task) => waitUntilTasks.push(task),
-      })
-      expect(response.status).toBe(200)
-      await Promise.all(waitUntilTasks)
-      expect(adapter.postMessage).toHaveBeenLastCalledWith("telegram:456", "Sorry, I couldn't process that message.")
-      expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "internal details")
-    } finally {
-      consoleError.mockRestore()
-    }
+    const response = await handler(chatWebhookRequest(2003), "telegram", {
+      waitUntil: (task) => waitUntilTasks.push(task),
+    })
+    expect(response.status).toBe(200)
+    await Promise.all(waitUntilTasks)
+    expect(adapter.postMessage).toHaveBeenLastCalledWith("telegram:456", "Sorry, I couldn't process that message.")
+    expect(adapter.postMessage).not.toHaveBeenCalledWith("telegram:456", "internal details")
   })
 
   it.each([
@@ -15224,12 +14998,7 @@ describe("server helpers", () => {
     const agent = defineAgent({
       name: "support",
       capabilities: [
-        defineChatCapability({
-          platforms: { telegram: () => adapter as never },
-          consoleLink,
-          errorFallbackText,
-          webhooks: { telegram: {} },
-        }),
+        telegramChat(adapter, { consoleLink, errorFallbackText }),
       ],
       driver: {
         run: () => {
