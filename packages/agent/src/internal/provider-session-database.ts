@@ -1,6 +1,6 @@
 /**
  * A file holds all provider sessions for a host. Migrate the previous table
- * under a write lock, then claim each cursor with a single DELETE RETURNING.
+ * under a write lock, then replace each claimed cursor in one transaction.
  * The JSON envelope stays opaque until a Driver consumes the record.
  */
 import { existsSync } from "node:fs"
@@ -44,9 +44,19 @@ export async function openProviderSessionDatabase(path: string) {
       deleteThread(threadId: string) {
         database.prepare("DELETE FROM vitehub_provider_sessions WHERE json_valid(thread_id) AND json_extract(thread_id, '$[3]') = ?").run(threadId)
       },
-      take(key: string): unknown {
-        const value = take.get(key)?.resume_cursor_json
-        if (typeof value === "string") return JSON.parse(value)
+      take(key: string, replacement: (cursor: unknown) => unknown) {
+        database.exec("BEGIN IMMEDIATE")
+        try {
+          const value = take.get(key)?.resume_cursor_json
+          const cursor: unknown = typeof value === "string" ? JSON.parse(value) : undefined
+          const next = replacement(cursor)
+          if (next !== undefined) save.run(key, JSON.stringify(next), Date.now())
+          database.exec("COMMIT")
+        }
+        catch (error) {
+          database.exec("ROLLBACK")
+          throw error
+        }
       },
       set(key: string, value: unknown) { save.run(key, JSON.stringify(value), Date.now()) },
     }

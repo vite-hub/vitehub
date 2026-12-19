@@ -113,6 +113,18 @@ describe.each([
 })
 
 describe("stores that reach the provider through a Cloudflare binding", () => {
+  it("uses the regional S3 host for dotted buckets on plain and conditional writes", async () => {
+    const urls: string[] = []
+    setActiveCloudflareEnv({ MEDIA: { fetch: async (request: Request) => {
+      urls.push(request.url)
+      return new Response(null, { headers: { etag: '"1"' } })
+    } } })
+    const storage = s3Store({ binding: "MEDIA", bucket: "media.example" })
+    expect((await storage.put("a b.txt", "a"))[0]).toBeUndefined()
+    expect((await storage.put("c.txt", "c", { overwrite: false }))[0]).toBeUndefined()
+    expect(urls).toEqual(["https://s3.eu-west-1.amazonaws.com/media.example/a%20b.txt", "https://s3.eu-west-1.amazonaws.com/media.example/c.txt"])
+  })
+
   it("finds the binding in the env of each request", async () => {
     const first = fakeS3("media", "eu-west-1")
     const second = fakeS3("media", "eu-west-1")
@@ -194,6 +206,13 @@ describe("stores that exchange the Vercel OIDC token", () => {
     expect(gcs.requests.map(request => request.headers.get("authorization"))).toEqual(["Bearer impersonated-2", "Bearer impersonated-4"])
   })
 
+  it("signs dotted bucket URLs on the regional S3 host", async () => {
+    vercelProviders()
+    const storage = s3Store({ bucket: "media.example", roleArn })
+    const [, signed] = await storage.sign("a.txt", { expiresIn: 60, method: "GET" })
+    expect(signed?.url).toContain("https://s3.eu-west-1.amazonaws.com/media.example/a.txt?")
+  })
+
   it("signs S3 URLs with the temporary credentials and refuses longer ones", async () => {
     vercelProviders()
     const storage = s3Store({ roleArn })
@@ -256,6 +275,16 @@ describe("stores that exchange the Vercel OIDC token", () => {
 
 describe("keyless store config", () => {
   it.each([
+    { binding: "MEDIA_AWS", bucket: "media", driver: "s3", region: "eu-west-1" },
+    { bucket: "media", driver: "s3", region: "eu-west-1", roleArn },
+    { binding: "MEDIA_GCP", bucket: "archive", driver: "gcs" },
+    { bucket: "archive", driver: "gcs", workloadIdentityProvider },
+    { bucket: "archive", driver: "gcs", serviceAccount: "blob@app.iam.gserviceaccount.com", workloadIdentityProvider },
+  ] as const)("keeps literal identity settings in %o without requiring secret variables", (store) => {
+    expect(normalizeBlobOptions(store, { env: {} })?.store).toEqual(store)
+  })
+
+  it.each([
     [{ binding: "", bucket: "media", driver: "s3", region: "eu-west-1" }, "non-empty `binding`"],
     [{ bucket: "media", driver: "s3", region: "eu-west-1", roleArn: "" }, "non-empty `roleArn`"],
     [{ binding: "  ", bucket: "media", driver: "gcs" }, "non-empty `binding`"],
@@ -263,6 +292,8 @@ describe("keyless store config", () => {
     [{ bucket: "media", driver: "gcs", serviceAccount: "", workloadIdentityProvider }, "non-empty `serviceAccount`"],
     [{ binding: "MEDIA", bucket: "media", driver: "s3", roleArn, region: "eu-west-1" }, "sets both `binding` and `roleArn`"],
     [{ binding: "MEDIA", bucket: "media", driver: "s3" }, "without `region`"],
+    [{ bucket: "media", driver: "s3", region: "example.invalid/path", roleArn }, "AWS region name"],
+    [{ bucket: "example.invalid/path", driver: "s3", region: "eu-west-1", roleArn }, "S3 bucket name"],
     [{ bucket: "media", driver: "s3", endpoint: "https://s3.example", region: "eu-west-1", roleArn }, "sets `endpoint` with `roleArn`"],
     [{ bucket: "media", defaultUrlExpiresIn: 7200, driver: "s3", region: "eu-west-1", roleArn }, "above 3300"],
     [{ binding: "MEDIA", bucket: "media", driver: "gcs", keyFilename: "key.json" }, "sets `keyFilename` with `binding`"],

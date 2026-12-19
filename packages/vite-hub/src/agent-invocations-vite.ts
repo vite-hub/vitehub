@@ -207,6 +207,7 @@ export async function agentInvocationsDatabaseContributions(context: DatabaseCon
     tables: {
       agentInvocations: "vitehub_agent_invocations",
       agentInvocationObservations: "vitehub_agent_invocations_observations",
+      agentInvocationSteps: "vitehub_agent_invocations_steps",
       agentChatStreams: "vitehub_agent_chat_streams",
       agentChatStreamChunks: "vitehub_agent_chat_stream_chunks",
     },

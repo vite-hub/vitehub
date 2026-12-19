@@ -1,10 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { runInNewContext } from "node:vm"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { createHostedKVStorage } from "../../kv/src/runtime/hosted-storage.ts"
 import { defineSchedule } from "../src/definition.ts"
 import { createProcessWakeDriver } from "../src/internal/process-wake-runtime.ts"
@@ -38,7 +37,7 @@ afterEach(() => {
 
 describe("Process Schedule Runtime", () => {
   it("runs and records attempts for a long Schedule name on fs-lite", async () => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-schedule-"))
+    const base = await tempRoot("vitehub-schedule-", tmpdir())
     const storage = createHostedKVStorage({ store: { base, driver: "fs-lite" } })
     const scheduleRunStore = createKVScheduleRunStore({ kvStore: {
       delete: key => storage.removeItem(key),
@@ -49,26 +48,21 @@ describe("Process Schedule Runtime", () => {
     } })
     const name = "a".repeat(154)
     const handler = vi.fn()
+    onTestFinished(() => storage.dispose())
+    const controller = await installProcessScheduleRuntime({
+      now: () => new Date("2026-07-11T09:00:20.000Z"),
+      registry: { [name]: async () => ({ cron: "0 9 * * *", run: handler }) },
+      scheduleRunStore,
+    })
     try {
-      const controller = await installProcessScheduleRuntime({
-        now: () => new Date("2026-07-11T09:00:20.000Z"),
-        registry: { [name]: async () => ({ cron: "0 9 * * *", run: handler }) },
-        scheduleRunStore,
-      })
-      try {
-        await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
-      }
-      finally {
-        await controller.close()
-      }
-      const [run] = await scheduleRunStore.listRuns({ scheduleId: name })
-      expect(run?.status).toBe("completed")
-      expect(await scheduleRunStore.listAttempts(run!.id)).toHaveLength(1)
+      await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
     }
     finally {
-      await storage.dispose()
-      await rm(base, { recursive: true, force: true })
+      await controller.close()
     }
+    const [run] = await scheduleRunStore.listRuns({ scheduleId: name })
+    expect(run?.status).toBe("completed")
+    expect(await scheduleRunStore.listAttempts(run!.id)).toHaveLength(1)
   })
 
   it("runs a due Static Schedule and records the run", async () => {
@@ -597,14 +591,12 @@ describe("Process Schedule Wake Driver", () => {
       wake: vi.fn(),
     })
 
-    try {
-      await driver.reconcile([])
-      expect(unref).toHaveBeenCalledOnce()
-    }
-    finally {
+    onTestFinished(async () => {
       await driver.close()
       unref.mockRestore()
-    }
+    })
+    await driver.reconcile([])
+    expect(unref).toHaveBeenCalledOnce()
   })
 
   it("waits for active wakes to settle before closing", async () => {

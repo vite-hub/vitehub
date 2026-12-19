@@ -12,6 +12,7 @@ import { appsOperations } from "./apps.ts"
 import { keysOperations } from "./keys.ts"
 import { membersOperations } from "./members.ts"
 import { teamsOperations } from "./teams.ts"
+import { trashOperations } from "./trash.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ConsoleOperation } from "./define.ts"
@@ -23,6 +24,7 @@ export * from "./apps.ts"
 export * from "./keys.ts"
 export * from "./members.ts"
 export * from "./teams.ts"
+export * from "./trash.ts"
 export { consoleOAuthScopes, consoleOperationFlags, consoleOperationConfirmKey, confirmInput, defineConsoleOperation, teamInput } from "./define.ts"
 export type { ConsoleOAuthScope, ConsoleOperation, ConsoleOperationDefinition } from "./define.ts"
 
@@ -31,6 +33,7 @@ export const consoleOperations = [
   ...accountOperations,
   ...appsOperations,
   ...teamsOperations,
+  ...trashOperations,
   ...membersOperations,
   ...keysOperations,
   ...appEnvOperations,
@@ -49,7 +52,7 @@ export type ConsoleOperationOf<Name extends ConsoleOperationName> = Extract<Oper
 export type ConsoleOperationInput<Name extends ConsoleOperationName> = StandardSchemaV1.InferOutput<ConsoleOperationOf<Name>["input"]>
 
 /** The answer of a Console account operation. */
-export type ConsoleOperationOutput<Name extends ConsoleOperationName> = ConsoleOperationOf<Name> extends ConsoleOperation<Name, infer _Input, infer Output> ? Output : never
+export type ConsoleOperationOutput<Name extends ConsoleOperationName> = ConsoleOperationOf<Name> extends ConsoleOperation<Name, infer _Input, infer Output, infer _Accepts> ? Output : never
 
 /** The Console account operation of a name, or nothing for an unknown name. */
 export function findConsoleOperation(name: string): Operations | undefined {

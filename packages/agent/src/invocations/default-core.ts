@@ -1,7 +1,8 @@
+import { lazyAgentInvocationStore } from "./lazy-store.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { d1ChatStreamSql, libsqlChatStreamSql, registerChatStreamSql } from "../internal/chat-stream-sql.ts"
 import { isWorkersRuntime } from "../internal/workers-runtime.ts"
-import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../invocations.ts"
+import { createMemoryAgentInvocationStore, defineAgentInvocations, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { agentJournalBesideState, defaultAgentInvocationsAuthTokenEnv, defaultAgentInvocationsUrlEnv } from "./default-location.ts"
 
@@ -163,25 +164,6 @@ export function defaultAgentInvocationsDatabase(invocations: AgentInvocations): 
   return databases.get(invocations)
 }
 
-function lazyAgentInvocationStore(open: () => Promise<Required<Omit<AgentInvocationStore, "open">> & Pick<AgentInvocationStore, "open">>): Required<AgentInvocationStore> {
-  return {
-    open: async () => { await (await open()).open?.() },
-    claim: async (...input) => (await open()).claim(...input),
-    create: async input => (await open()).create(input),
-    delete: async id => (await open()).delete(id),
-    get: async (...input) => (await open()).get(...input),
-    getClaimToken: async id => (await open()).getClaimToken(id),
-    getSummary: async id => (await open()).getSummary(id),
-    list: async options => (await open()).list(options),
-    listAgentNames: async () => (await open()).listAgentNames(),
-    listCapabilityIds: async agentName => (await open()).listCapabilityIds(agentName),
-    listTriggeredBy: async agentName => (await open()).listTriggeredBy(agentName),
-    prune: async options => (await open()).prune(options),
-    release: async (id, claimId) => (await open()).release(id, claimId),
-    update: async (...input) => (await open()).update(...input),
-  }
-}
-
 function isD1Database(value: unknown): value is DefaultAgentInvocationsD1Database {
   if (typeof value !== "object" || value === null || !("prepare" in value) || typeof value.prepare !== "function" || !("batch" in value) || typeof value.batch !== "function") return false
   const statement: unknown = value.prepare("SELECT 1")
@@ -249,7 +231,8 @@ function libsqlJournal(target: DefaultAgentInvocationsTarget, options: DefaultAg
       opened = undefined
       throw error
     })
-  const invocations = journal(lazyAgentInvocationStore(async () => (await open()).store), options.observations)
+  const store = lazyAgentInvocationStore(async () => (await open()).store)
+  const invocations = journal(target.kind === "file" || target.url === ":memory:" ? markInstanceLocalAgentInvocationStore(store) : store, options.observations)
   let ready: Promise<Client> | undefined
   const database = () => ready ??= open()
     .then(async ({ client, store }) => {

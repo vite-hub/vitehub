@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http"
 import type { Plugin } from "vite"
 
-import { operationRpcPath, operationRpcRefusal, readOperationRpcCall } from "../../packages/internal/src/operation-rpc.ts"
+import { operationRpcBase } from "../../packages/internal/src/operation-rpc-path.ts"
 import { consoleDiagnosticBody, consoleStatusDiagnosticCode } from "../../packages/vite-hub/src/console/runtime/diagnostics.ts"
 import type { ConsoleRpcResult } from "../../packages/vite-hub/src/console/runtime/rpc.ts"
 import { consolePublicURL } from "../../packages/vite-hub/src/console/runtime/server/request.ts"
@@ -143,43 +143,48 @@ export function consoleMockRPC(): Plugin {
           response.end(JSON.stringify({
             hasEmail: true,
             projects: [],
-            roles: [],
-            teams: [],
+            roles: ["owner"],
+            teamId: "studio",
+            teams: [{ id: "studio", name: "Studio", slug: "studio" }],
             user: { email: "ada@example.com", id: "playground", name: "Ada" },
           }))
           return
         }
-        const mcpPath = path === "/api/mcp-client"
-        if (request.method !== "POST" || (path !== operationRpcPath && !mcpPath)) {
+        const mcpPath = path.startsWith("/api/mcp-client/")
+        const base = mcpPath ? "/api/mcp-client" : operationRpcBase(path)
+        if (request.method !== "POST" || !base) {
           next()
           return
         }
         void (async () => {
-          const call = readOperationRpcCall(JSON.parse(await readBody(request)))
-          if (!call || mcpPath !== call.m.startsWith("mcp-client.")) {
-            response.statusCode = 400
+          const name = decodeURIComponent(path.slice(base.length + 1))
+          const body: unknown = JSON.parse(await readBody(request) || "{}")
+          const input = body instanceof Object && !Array.isArray(body) ? Object.fromEntries(Object.entries(body)) : {}
+          const started = Date.now()
+          const answer = (status: number, result: Record<string, unknown>) => {
+            response.statusCode = status
+            response.setHeader("cache-control", "no-store")
             response.setHeader("content-type", "application/json")
-            response.end(JSON.stringify(operationRpcRefusal({ code: "CONSOLE_REQUEST_INVALID", message: "Invalid Console request.", status: 400 })))
+            response.end(JSON.stringify({ operation: name, changed: "no", ...result, durationMs: Date.now() - started }))
+          }
+          if (mcpPath !== name.startsWith("mcp-client.")) {
+            answer(404, { ok: false, failure: { code: "WHOCALLS_UNKNOWN_OPERATION", why: `The playground has no operation named ${name} on this path.` } })
             return
           }
-          const payload = { operation: call.m, input: call.a[0] instanceof Object && !Array.isArray(call.a[0]) ? Object.fromEntries(Object.entries(call.a[0])) : {} }
           const origin = mcpPath
-            ? consolePublicURL(new Request(new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`), { headers: Object.entries(request.headers).flatMap(([name, value]) => value === undefined ? [] : [[name, Array.isArray(value) ? value.join(", ") : value]]) })).origin
+            ? consolePublicURL(new Request(new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`), { headers: Object.entries(request.headers).flatMap(([header, value]) => value === undefined ? [] : [[header, Array.isArray(value) ? value.join(", ") : value]]) })).origin
             : server.resolvedUrls?.local[0] ?? server.resolvedUrls?.network[0]
           if (!origin) throw new Error("Playground server is not listening")
-          const contentFixture: typeof import("./content-fixture.ts").contentFixture | undefined = payload.operation === "content.head" || payload.input.section === "content"
+          const contentFixture: typeof import("./content-fixture.ts").contentFixture | undefined = name === "content.head" || input.section === "content"
             ? (await server.ssrLoadModule("/content-fixture.ts")).contentFixture
             : undefined
-          const result = await contentFixture?.(payload.operation, payload.input) ?? await callConsoleFixture(origin, payload, request.headers.cookie)
-          response.statusCode = result.ok ? 200 : result.status
-          response.setHeader("cache-control", "no-store")
-          response.setHeader("content-type", "application/json")
+          const result = await contentFixture?.(name, input) ?? await callConsoleFixture(origin, { input, operation: name }, request.headers.cookie)
           if (result.ok) {
-            response.end(JSON.stringify({ t: "s", i: call.i, r: result.value }))
+            answer(200, { ok: true, output: result.value })
             return
           }
-          const { ok: _ok, ...failure } = result
-          response.end(JSON.stringify({ t: "s", i: call.i, e: failure }))
+          const { code, details, docs, fix, message, status } = result
+          answer(status, { ok: false, failure: { code, why: message, status, ...(fix ? { fix } : {}), ...(docs ? { docs } : {}), ...(details ? { details } : {}) } })
         })().catch(next)
       })
     },

@@ -18,34 +18,7 @@ you turn them on. Use package versions that match your `vite-hub` release.
 
 ## Define one Postgres Database
 
-The Default Database is the shared store. Queue, Schedule, Workflow, KV, Rate
-Limit, and Realtime can use its connection, so you set one URL. Install the
-Database package, the Postgres client, Drizzle ORM for the schema, and Drizzle
-Kit for generating migrations. Use a matching pair of Drizzle versions supported
-by your ViteHub release; for example:
-
-```bash [Terminal]
-pnpm add @vite-hub/database postgres drizzle-orm@1.0.0-rc.6
-pnpm add -D drizzle-kit@1.0.0-rc.6
-```
-
-```ts [server/databases/default.ts]
-import { pgTable, serial, text } from 'drizzle-orm/pg-core'
-import { defineDatabase } from 'vite-hub/database'
-
-export default defineDatabase({
-  dialect: 'postgresql',
-  connection: { url: process.env.DATABASE_URL },
-  schema: {
-    notes: pgTable('notes', {
-      id: serial('id').primaryKey(),
-      title: text('title').notNull(),
-    }),
-  },
-})
-```
-
-The server reads `DATABASE_URL` when it starts. The build does not need it.
+The Default Database is the shared store. Queue, Schedule, Workflow, KV, Rate Limit, and Realtime share its connection, so you configure one `DATABASE_URL`. Install `@vite-hub/database`, `postgres`, `drizzle-orm`, and `drizzle-kit` and create `server/databases/default.ts` with `dialect: 'postgresql'` as shown in [Define a Postgres database](/docs/database/postgres#define-a-postgres-database). The server reads `DATABASE_URL` at startup; the build does not need it.
 
 ## Configure the app
 
@@ -183,38 +156,16 @@ shared chat stream resumes on another server, and that a Blob + Database
 Workspace is shared and detects conflicts.
 
 The Workflow and its recovery run own the outcome of a Workflow-backed
-Invocation. A Workflow-backed turn runs its Driver at most once. See
+Invocation. A Workflow-backed turn runs its Driver at most once, unless
+the journal keeps a [step log](/docs/agents/invocation-storage#continue-an-interrupted-workflow-turn). See
 [Recover interrupted Invocations](/docs/agents/invocation-storage#recover-interrupted-invocations)
 and [Host recovery limits](/docs/agents/invocation-storage#host-recovery-limits).
 
 ## Migrations on start
 
-A Node build with a Postgres Database applies pending migrations when the
-server starts, before it accepts a request. The build puts the migrations in the
-server output, so the image needs no migrations folder.
+A Node build bundles pending migrations into `.output` and applies them on startup before accepting requests. Starting instances serialize under the `hashtext('vitehub:migrations')` Postgres advisory lock (or a session lock for `-- vitehub:no-transaction` files); `vitehub database migrate` takes the same lock, while `drizzle-kit migrate` does not and must not run while instances start.
 
-Instances that start together take turns. Each one takes an advisory lock on
-`hashtext('vitehub:migrations')` before it reads the migrations table. The lock
-is `pg_advisory_xact_lock`, held by the migration transaction. When a pending
-file starts with `-- vitehub:no-transaction`, the run holds a session lock with
-`pg_advisory_lock` on one connection instead. The first instance applies the
-migrations. An instance that finds the lock taken logs that it waits, then finds
-nothing pending and starts. `vitehub database migrate` takes the same lock.
-`drizzle-kit migrate` does not, so do not run it while instances start.
-
-When a migration fails, the server stops before it listens, with
-`DATABASE_MIGRATION_FAILED`. Without a `-- vitehub:no-transaction` file, the
-pending migrations run in one transaction, so the database keeps none of them.
-A run with such a file commits each stretch of migrations, and each statement
-of the marked file, on its own. The database then keeps the migrations that ran
-before the failed one, and `error.why` lists them. See
-[Run a Postgres migration outside a transaction](/docs/database/migrations#run-a-postgres-migration-outside-a-transaction).
-A migration that loses data stops the server with
-`DATABASE_MIGRATION_DATA_LOSS`, until you set
-`database: { migrateOnStart: { allowDataLoss: ["<migration folder>"] } }`, which
-accepts only the migrations that it names, or `allowDataLoss: true`. Set
-`database: { migrateOnStart: false }` to migrate only from a deploy step. See
-[Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts).
+A failed migration stops the server with `DATABASE_MIGRATION_FAILED`, and a migration that loses data stops it with `DATABASE_MIGRATION_DATA_LOSS` until you set `database: { migrateOnStart: { allowDataLoss: ["<migration folder>"] } }` or `allowDataLoss: true`. Set `database: { migrateOnStart: false }` to migrate only from a deploy step. See [Several instances on Postgres](/docs/database/migrations#several-instances-on-postgres), [Run a Postgres migration outside a transaction](/docs/database/migrations#run-a-postgres-migration-outside-a-transaction), and [Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts).
 
 ## Tables that ViteHub creates
 
@@ -276,41 +227,7 @@ KV, the Nitro cache, or Rate Limit counters. To move those too, set the `redis`
 KV driver and rebuild. Queue, Schedule leases, Workflow, and migrations stay
 in Postgres.
 
-KV keys use the prefix `vitehub:kv:<store>`, which has no app name. Two
-ViteHub apps on one Redis database share `vitehub:kv:default`, and with it the
-Nitro cache and the Rate Limit counts. Give each app its own Redis database in
-the URL, such as `redis://redis:6379/1`, or set its own `base`:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    kv: { driver: 'redis', base: 'shop:kv' },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      kv: { driver: 'redis', base: 'shop:kv' },
-    }),
-  ],
-})
-```
-:::
-::
-
-An explicit `driver: 'redis'` requires `REDIS_URL` on every production instance.
-It also uses Redis in development, so give development its own Redis URL.
+KV keys use the prefix `vitehub:kv:<store>`, which has no app name. Two ViteHub apps on one Redis database share `vitehub:kv:default`, along with the Nitro cache and Rate Limit counts. Give each app its own Redis database in the URL, such as `redis://redis:6379/1`, or set `kv: { driver: 'redis', base: 'shop:kv' }` in `vitehub`. An explicit `driver: 'redis'` requires `REDIS_URL` on every production instance and uses Redis in development too, so give development its own Redis URL. See [Node picks a shared store](/docs/kv/configure#node-picks-a-shared-store).
 
 Realtime keeps apps apart by itself. Its namespace is `realtime.namespace`,
 else the `name` of `vitehub()`, else the `name` in your `package.json`. Two
@@ -491,25 +408,4 @@ trust if clients can reach Node directly.
 
 ## Check durability
 
-Each Node server prints where each primitive keeps its state when it starts. It
-prints one line per primitive, with its store and its scope: `shared`, `host`,
-or `process`.
-
-```txt
-[vitehub] Durability (3 instances, from VITEHUB_INSTANCES):
-```
-
-Set `VITEHUB_INSTANCES` to the number of instances, as the compose file does.
-When it is greater than 1 and a primitive keeps its state on one host or in one
-process, the server stops at boot with `RUNTIME_R0017`. The error names each
-primitive and how to share it. So a store that would split fails the deploy,
-and does not lose jobs later. You can also set `node: { instances: 3 }` in the
-config. `VITEHUB_INSTANCES` wins over it. See [Node and self-hosted](/docs/hosts/node-self-hosted)
-for how to read the report from the CLI.
-
-## Next steps
-
-- Read [Node and self-hosted](/docs/hosts/node-self-hosted) for the
-  `node` host on one instance.
-- Read [Production deployment](/docs/hosts/production) before you
-  serve traffic.
+Each Node server prints a startup durability report (`shared`, `host`, or `process` per primitive). Set `VITEHUB_INSTANCES` (as the compose file does) or `node: { instances: 3 }` in the config (`VITEHUB_INSTANCES` wins); with more than 1 instance, any `host` or `process` store stops boot with `RUNTIME_R0017`. See [Durability and instances](/docs/hosts/node-self-hosted#durability-and-instances) for the report format and CLI command, [Node and self-hosted](/docs/hosts/node-self-hosted) for one instance, and [Production deployment](/docs/hosts/production) before serving traffic.

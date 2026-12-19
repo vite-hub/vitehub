@@ -6,7 +6,7 @@ import { consoleProject, isRemoteProject, setConsoleProject } from "../src/conso
 import { consoleAuthorAvatarUrl, consoleProjectBuildOf, consoleProjectProblem, probeConsoleProject } from "../src/console/runtime/client/project-link.ts"
 import { consoleProjectHost, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage, normalizeProjectUrl, orderSwitcherProjects } from "../src/console/runtime/client/projects.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
-import { operationRpcFetch, operationRpcRequest } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcFetch, operationRpcRequest } from "./support/operation-rpc.ts"
 
 const pageProject = consoleProject()
 afterEach(() => {
@@ -145,10 +145,10 @@ describe("project.get probe", () => {
     const probe = await probeConsoleProject(target, { fetch })
     expect(probe).toEqual({ kind: "ready", info: { protocol: 1, name: "Shop", vitehub: "0.1.0", sections: ["kv", "logs"], operations: ["kv.list"] } })
     const [url, init] = fetch.mock.calls[0]! as unknown as [string, RequestInit]
-    expect(url).toBe("https://app.example.com/portal/_vitehub/rpc")
+    expect(url).toBe("https://app.example.com/portal/_vitehub/rpc/project.get")
     expect(init.credentials).toBe("same-origin")
     expect(init.headers).toEqual({ "content-type": "application/json", [consoleRpcHeader]: "1" })
-    expect(operationRpcRequest(init.body)).toEqual({ operation: "project.get", input: {} })
+    expect(operationRpcRequest(url, init.body)).toEqual({ operation: "project.get", input: {} })
   })
 
   it("reads the build of the project, and drops a build without a valid time", async () => {
@@ -182,7 +182,7 @@ describe("project.get probe", () => {
 
   it("keeps the name, the build, and the open comments of a connected app from the check of the Console server", async () => {
     const build = { commit: { sha: "4f9c2e1" }, time: "2026-11-14T10:00:00.000Z" }
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { ...projectGet.value, build, comments: { open: 3 } }, linked: true, status: 200 } })))
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, output: { answer: { ...projectGet.value, build, comments: { open: 3 } }, linked: true, status: 200 } })))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     expect(await checkConsoleAccountProject("p-1")).toEqual({ build, code: 200, comments: { open: 3 }, name: "Shop", sections: ["kv", "logs"], status: "connected" })
   })
@@ -192,7 +192,7 @@ describe("project.get probe", () => {
     [401, { code: "CONSOLE_SIGNATURE_ORIGIN", message: "The request was signed for another origin." }, "unconfigured", "The request was signed for another origin."],
     [502, { code: "CONSOLE_FORWARD_UNREACHABLE" }, "unreachable", "app.example.com did not answer this Console."],
   ] as const)("keeps the app's %s diagnostic in a connection check", async (status, answer, appStatus, message) => {
-    vi.stubGlobal("fetch", async () => Response.json({ ok: true, value: { answer, linked: false, status } }))
+    vi.stubGlobal("fetch", async () => Response.json({ ok: true, output: { answer, linked: false, status } }))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     const checked = await checkConsoleAccountProject("p-1")
     expect(checked.status).toBe(appStatus)
@@ -203,13 +203,13 @@ describe("project.get probe", () => {
     { section: "comments", comments: {} },
     { section: "logs", comments: undefined },
   ])("uses the $section section to check Comments availability when there is no count", async ({ section, comments }) => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { sections: [section] }, linked: true, status: 200 } })))
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, output: { answer: { sections: [section] }, linked: true, status: 200 } })))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     expect((await checkConsoleAccountProject("p-1")).comments).toEqual(comments)
   })
 
   it("uses the Site access operation, not the Comments section, to detect support for signed visits", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { sections: ["comments", "site"], operations: ["site.access"] }, linked: true, status: 200 } })))
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, output: { answer: { sections: ["comments", "site"], operations: ["site.access"] }, linked: true, status: 200 } })))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     expect(await checkConsoleAccountProject("p-1")).toMatchObject({ siteAccess: true })
   })
@@ -463,8 +463,8 @@ describe("account Console", () => {
     expect(module.useConsoleProjects().gate.value).toEqual({ kind: "site", page: "/runs/42", state })
     await module.openConsoleSite()
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe("/p/p-1/_vitehub/rpc")
-    expect(JSON.parse(String(init.body))).toMatchObject({ m: "site.link", a: [{ path: "/runs/42", state }] })
+    expect(url).toBe("/p/p-1/_vitehub/rpc/site.link")
+    expect(JSON.parse(String(init.body))).toMatchObject({ path: "/runs/42", state })
     expect(replace).toHaveBeenCalledWith(`https://app.example.com/portal/_vitehub/rpc?ticket=vt1_${"t".repeat(43)}`)
   })
 
@@ -509,10 +509,10 @@ describe("account Console", () => {
     const { state } = await account(async (url, init) => {
       const name = decodeURIComponent(url.slice("/api/operations/".length))
       calls.push([name, JSON.parse(String(init.body))])
-      if (name === "access.site-invite") return Response.json({ code: "CONSOLE_SITE_INVITE_INVALID", message: "An invite lasts 1, 7, 30 days.", ok: false, status: 400 }, { status: 400 })
-      if (name === "access.site-list") return Response.json({ ok: true, value: { sessions: [], invites: [], grants: [{ id: "comments-read", label: "Read comments" }] } })
-      if (name === "access.site-phone-link") return Response.json({ ok: true, value: { url: "https://console.example.com/go/x", expiresAt: "2026-11-23T00:10:00.000Z" } })
-      return Response.json({ ok: true, value: { revoked: true } })
+      if (name === "access.site-invite") return Response.json({ ok: false, failure: { code: "CONSOLE_SITE_INVITE_INVALID", why: "An invite lasts 1, 7, 30 days.", status: 400 } }, { status: 400 })
+      if (name === "access.site-list") return Response.json({ ok: true, output: { sessions: [], invites: [], grants: [{ id: "comments-read", label: "Read comments" }] } })
+      if (name === "access.site-phone-link") return Response.json({ ok: true, output: { url: "https://console.example.com/go/x", expiresAt: "2026-11-23T00:10:00.000Z" } })
+      return Response.json({ ok: true, output: { revoked: true } })
     })
     state.info.value = { protocol: 1, name: "Shop", sections: ["kv"], operations: ["kv.list", "site.access"] }
     const site = await import("../src/console/runtime/client/site-access.ts")
@@ -550,8 +550,8 @@ describe("account Console", () => {
   it("keeps the site.* operations of an app that does not answer site.access", async () => {
     const sent: [string, string, unknown][] = []
     const { state } = await account(async (url, init) => {
-      const { operation, input } = operationRpcRequest(init.body)
-      sent.push([url, operation, input])
+      const { operation, input } = operationRpcRequest(url, init.body)
+      sent.push([url.slice(0, url.lastIndexOf("/")), operation, input])
       if (operation === "site.sessions") return Response.json({ ok: false, code: "AUTH_CONSOLE_UNAVAILABLE", message: "Auth could not list site browsers.", status: 409 }, { status: 409 })
       return Response.json({ ok: true, value: { invites: [], grants: [{ id: "comments-read", label: "Read comments" }], url: "https://app.example.com/portal/_vitehub/rpc?ticket=x", expiresAt: "2026-11-23T00:10:00.000Z" } })
     })
@@ -610,8 +610,8 @@ describe("account Console", () => {
         sent.push(`account ${JSON.stringify(init)}`)
         return account.promise
       }
-      const { operation } = operationRpcRequest(init.body)
-      sent.push(`${operation} ${url}`)
+      const { operation } = operationRpcRequest(url, init.body)
+      sent.push(`${operation} ${url.slice(0, url.lastIndexOf("/"))}`)
       return Response.json({ ok: true, value: { ...projectGet.value, navigation } })
     }))
     vi.stubGlobal("fetch", fetch)
@@ -638,8 +638,8 @@ describe("account Console", () => {
     const sent: string[] = []
     vi.stubGlobal("fetch", vi.fn(operationRpcFetch(async (url: string, init: RequestInit) => {
       if (url === "/api/account") return Response.json(session)
-      const { operation } = operationRpcRequest(init.body)
-      sent.push(`${operation} ${url}`)
+      const { operation } = operationRpcRequest(url, init.body)
+      sent.push(`${operation} ${url.slice(0, url.lastIndexOf("/"))}`)
       return Response.json(operation === "project.get" ? projectGet : { ok: true, value: { sections: ["logs"] } })
     })))
     const module = await import("../src/console/runtime/client/project-session.ts")
@@ -761,7 +761,7 @@ describe("account Console", () => {
     await module.openConsoleProject()
     expect(state.gate.value).toEqual({ kind: "ready" })
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe("/p/p-1/_vitehub/rpc")
+    expect(url).toBe("/p/p-1/_vitehub/rpc/project.get")
     expect(init.credentials).toBe("same-origin")
     expect(new Headers(init.headers).has("authorization")).toBe(false)
     const transport = await import("../src/console/runtime/client/project.ts")
@@ -798,7 +798,7 @@ describe("account Console", () => {
 
   it("renames an app", async () => {
     vi.doUnmock("../src/console/runtime/client/account.ts")
-    const fetch = vi.fn(json(200, { ok: true, value: { app: { ...linked, label: "Handbook" } } }))
+    const fetch = vi.fn(json(200, { ok: true, output: { app: { ...linked, label: "Handbook" } } }))
     const { module } = await account(fetch)
     await module.renameAccountProject(linked.id, "  Handbook ")
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
@@ -973,7 +973,7 @@ describe("MCP sign-in callback of an account Console", () => {
     const calls: Array<{ input: unknown, operation: string, url: string }> = []
     vi.stubGlobal("fetch", operationRpcFetch(async (url: string, init: RequestInit) => {
       if (url === "/api/account") return Response.json(session)
-      calls.push({ url, ...operationRpcRequest(init.body) })
+      calls.push({ url: url.slice(0, url.lastIndexOf("/")), ...operationRpcRequest(url, init.body) })
       return Response.json(answer)
     }))
     const switchConsoleTeam = vi.fn(async () => {})
@@ -1038,7 +1038,7 @@ describe("embedded Console", () => {
     expect(state.gate.value).toEqual({ kind: "ready" })
     expect(state.info.value?.name).toBe("Shop")
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe("/portal/_vitehub/rpc")
+    expect(url).toBe("/portal/_vitehub/rpc/project.get")
     expect(new Headers(init.headers).has("authorization")).toBe(false)
   })
 

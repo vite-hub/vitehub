@@ -133,6 +133,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/env/seal",
   "@vite-hub/forge/build",
   "@vite-hub/forge/build/node",
+  "@vite-hub/forge/tickets",
   "@vite-hub/docs/primitive-rail",
   "@vite-hub/docs/runnable",
   "@vite-hub/ui/comment-marks.css",
@@ -142,6 +143,8 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/ui/editor",
   "@vite-hub/ui/markdown",
   "@vite-hub/ui/message-parts",
+  "@vite-hub/web-container/vivari",
+  "@vite-hub/web-container/vivari-assets",
   "@vite-hub/web-container/vue",
   "@vite-hub/workspace/source-metadata",
 ]);
@@ -685,8 +688,8 @@ describe("framework package contract", () => {
     expect(consolePage).toContain("decodeAgentRouteParam(route.params.agent)");
     expect(consoleSessionNavbar).toContain('data-part="mobile-session-navigation"');
     expect(consolePage).toContain('window.matchMedia("(min-width: 981px)")');
-    expect(consolePage).toContain('class="vitehub-console__sessions md:flex"');
-    expect(consolePage).toContain('menu-class="md:hidden w-[calc(100vw-0.75rem)] max-w-none"');
+    expect(consolePage).toContain('class="vitehub-console__sessions"');
+    expect(consolePage).toContain('breakpoint="md"');
     expect(consolePage).toContain('details: queryChoice(["closed", "open", "max"], "closed", { history: "push" })');
     expect(consolePage).toContain("}, 60_000);");
     expect(consolePage).toContain(
@@ -778,7 +781,7 @@ describe("framework package contract", () => {
     expect(consoleRail).toContain("open('vitehub-console')");
     expect(consoleRail).toContain("subscribeConsoleNavigation(props.sectionsBase");
     expect(consoleRail).not.toContain("@nuxt/ui");
-    expect(consoleRail).toContain('window.addEventListener("keydown", onGoToKeydown)');
+    expect(consoleRail).toContain("useShortcut(consoleGoToKey");
     expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-usage.vue`)).toBe(
       true,
     );
@@ -827,7 +830,7 @@ describe("framework package contract", () => {
       if (!Array.isArray(handlers)) {
         throw new TypeError("Expected the distributed Console Nitro configuration.");
       }
-      expect(handlers.map((registration) => Reflect.get(Object(registration), "route"))).toEqual(["/_vitehub/**", "/_vitehub", "/_vitehub/rpc", "/_vitehub/site"]);
+      expect(handlers.map((registration) => Reflect.get(Object(registration), "route"))).toEqual(["/_vitehub/**", "/_vitehub", "/_vitehub/rpc/**", "/_vitehub/site"]);
       for (const registration of handlers) {
         const handler = Reflect.get(Object(registration), "handler");
         if (String(handler) !== handler) throw new TypeError("Expected a Console handler path.");

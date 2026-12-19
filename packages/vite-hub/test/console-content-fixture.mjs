@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
+import { rpcCall, rpcFailure, rpcOutput, rpcRoute } from "./support/browser-rpc.mjs";
 
 export const origin = process.env.CONSOLE_TEST_URL ?? "http://127.0.0.1:3087";
 export const output = process.env.CONSOLE_TEST_ARTIFACTS;
@@ -47,26 +48,19 @@ export async function fixture(page, collectionDefinitions = collections) {
     published: documents.filter((doc) => doc.state === "published").length,
     deleted: 0,
   });
-  await page.route("**/_vitehub/rpc", async (route) => {
-    const { m: operation, a: [input = {}], i } = route.request().postDataJSON();
+  await page.route(rpcRoute, async (route) => {
+    const { operation, input } = rpcCall(route);
     const action = operation === "documents.action" ? input.action : operation;
     if (controls.hold[action]) await controls.hold[action];
     if (controls.delay[action])
       await new Promise((resolve) => setTimeout(resolve, controls.delay[action]));
     const failure = controls.fail[action];
     if (failure)
-      return route.fulfill({
-        status: failure.status ?? 503,
-        json: {
-          t: "s",
-          i,
-          e: failure === true ? {
-            status: 503,
-            code: "CONSOLE_REQUEST_FAILED",
-            message: "The local fixture is temporarily unavailable.",
-          } : failure,
-        },
-      });
+      return rpcFailure(route, operation, failure === true ? {
+        status: 503,
+        code: "CONSOLE_REQUEST_FAILED",
+        message: "The local fixture is temporarily unavailable.",
+      } : { status: 503, ...failure });
     const query = input.body ?? {};
     let value;
     if (operation === "sections.list")
@@ -120,7 +114,7 @@ export async function fixture(page, collectionDefinitions = collections) {
           scheduled: 0,
         };
       } else if (action === "get" && document?.denied) {
-        return route.fulfill({ status: 403, json: { t: "s", i, e: { status: 403, message: "Read denied." } } });
+        return rpcFailure(route, operation, { status: 403, code: "CONSOLE_ACCESS_DENIED", message: "Read denied." });
       } else if (action === "get") {
         controls.reads.push(query);
         value = document && controls.usedIn[document.id] ? { ...document, usedIn: controls.usedIn[document.id] } : (document ?? null);
@@ -164,21 +158,14 @@ export async function fixture(page, collectionDefinitions = collections) {
       } else if (action === "rename") {
         assert.ok(document);
         if (documents.some((doc) => doc.id === query.to))
-          return route.fulfill({
-            status: 409,
-            json: {
-              t: "s",
-              i,
-              e: { status: 409, code: "CONTENT_RENAME_TARGET_EXISTS", message: "This id is already taken." },
-            },
-          });
+          return rpcFailure(route, operation, { status: 409, code: "CONTENT_RENAME_TARGET_EXISTS", message: "This id is already taken." });
         controls.renames.push(query);
         Object.assign(document, { id: query.to, path: `content/en/${query.to}.md`, pendingRename: true, state: "draft" });
         value = document;
       } else if (action === "revisions") value = { revisions: [] };
       else value = null;
     } else return route.continue();
-    return route.fulfill({ json: { t: "s", i, r: value } });
+    return rpcOutput(route, operation, value);
   });
   return Object.assign(controls, { documents });
 }

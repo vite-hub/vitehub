@@ -81,7 +81,9 @@ catalogs:
   browser:
     "@cloudflare/playwright": ^1.4.0
     "@msgpack/msgpack": 3.1.3
+    "@vivari/core": 1.14.1
     "@webcontainer/api": 1.6.4
+    modern-tar: 0.8.6
     playwright-core: ^1.66.0
   chat:
     "@chat-adapter/discord": 4.47.0
@@ -126,9 +128,11 @@ catalogs:
     "@comark/html": ^0.10.1
     "@comark/plugin-shiki": ^0.10.1
     comark: ^0.10.1
+    comark-blocks: ^0.18.1
     comark-content: 0.7.0
-    comark-ui: ^0.15.4 || ^0.16.0
-    comark-zoom: ^0.15.4
+    comark-ui: ^0.15.4 || ^0.16.0 || ^0.17.1 || ^0.18.1
+    comark-zoom: ^0.18.1
+    markshape: ^0.1.0
   # The Nitro versions that ViteHub supports as a peer: the workspace pin and the one that Nuxt 5 nightly uses.
   # A caret on an RC matches only that RC until Nitro 3 is stable, so each supported RC is listed.
   nitro-compat:
@@ -167,7 +171,6 @@ catalogs:
   runtime:
     "@standard-schema/spec": ^1.1.0
     "@valibot/to-json-schema": ^1.8.1
-    birpc: ^4.2.0
     diff: ^9.0.0
     nostics: 1.4.0
     ocache: ^0.3.2
@@ -175,6 +178,7 @@ catalogs:
     my-bad: 1.3.1
     readerly: 0.2.1
     whoacted: 0.1.0
+    whocalls: ^0.1.0
     standard-context: 0.0.4
     valibot: ^1.6.0
     zod: ^4.6.7
@@ -228,6 +232,7 @@ catalogs:
     uqr: ^0.1.3
     vue: 3.5.47
   unjs:
+    crossws: ^0.4.17
     defu: ^6.1.7
     exsolve: ^1.2.0
     h3: ^2.0.8
@@ -247,6 +252,8 @@ catalogs:
     vite: ^8.4.2
   vite-compat:
     vite: ">=8.0.0"
+  vivari-compat:
+    "@vivari/core": ~1.14.1
   vue-compat:
     vue: ^3.5.0
   workflow:
@@ -262,9 +269,6 @@ catalogs:
     tinyglobby: ^0.2.17
 
 overrides:
-  # Keep the preview out of published manifests until https://github.com/onmax/comark-ui/pull/569 ships.
-  comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@ecb78af
-  comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@ecb78af
   # micromark 4.0.3 parses block quotes and nested lists in quadratic time.
   # Remove when micromark releases a fix (https://github.com/micromark/micromark/issues/246).
   "mdast-util-from-markdown>micromark": 4.0.2
@@ -293,6 +297,10 @@ patchedDependencies:
   # Remove each hunk when the kit moves to a release with its fix.
   "@ui-sdk/core@0.1.0-beta.25": patches/@ui-sdk__core@0.1.0-beta.25.patch
   "@vercel/blob@2.9.0": patches/@vercel__blob@2.9.0.patch
+  # Rolldown resolves the entries while it loads modules, so an entry that another entry imports first can start as a
+  # non-entry. The dts plugin of `vp pack` then emits no declaration file for it, and publint fails on the missing
+  # `types` file. The patch reads the entry list that the plugin resolves in `buildStart`. See UPSTREAM.md.
+  "@voidzero-dev/vite-plus-core@8.4.2000": patches/@voidzero-dev__vite-plus-core@8.4.2000.patch
   # Cloudflare dev (Nitro 3 `miniflare` runner) served `require("*.json")` as CommonJS, so workerd failed to parse it
   # and @nuxt/icon's dev server bundle returned 500. The patch serves .json files as JSON modules. Remove it when an
   # env-runner release has the fix (https://github.com/unjs/env-runner/pull/111, for unjs/env-runner#110) and Nitro
@@ -312,6 +320,7 @@ patchedDependencies:
   vite-doctor@0.3.3: patches/vite-doctor@0.3.3.patch
 minimumReleaseAgeExclude:
   - whoacted@0.1.0
+  - whocalls@0.1.0
   - whoasks@0.1.0
   - "@ai-sdk/mcp@2.0.103 || 2.0.114"
   - "@cloudflare/workers-types@5.20261123.1"
@@ -372,3 +381,59 @@ minimumReleaseAgeExclude:
   - wrangler@4.173.1
   - "@nuxt/ui@4.13.2"
   - nuxt-schema-org@7.2.0
+  - "@vivari/core@1.14.1"
+  - markshape@0.1.0
+  - comark-annotate@0.18.1
+  - comark-badge@0.18.1
+  - comark-blocks@0.18.1
+  - comark-bundle@0.18.1
+  - comark-calendar@0.18.1
+  - comark-cards@0.18.1
+  - comark-carousel@0.18.1
+  - comark-cast@0.18.1
+  - comark-charts@0.18.1
+  - comark-chat@0.18.1
+  - comark-chips@0.18.1
+  - comark-cjk@0.18.1
+  - comark-code-notes@0.18.1
+  - comark-code@0.18.1
+  - comark-colors@0.18.1
+  - comark-comments@0.18.1
+  - comark-critic@0.18.1
+  - comark-deflist@0.18.1
+  - comark-details@0.18.1
+  - comark-diagrams@0.18.1
+  - comark-diff@0.18.1
+  - comark-embed@0.18.1
+  - comark-fields@0.18.1
+  - comark-figure@0.18.1
+  - comark-file-tree@0.18.1
+  - comark-files@0.18.1
+  - comark-footnotes@0.18.1
+  - comark-git-graph@0.18.1
+  - comark-github@0.18.1
+  - comark-icon@0.18.1
+  - comark-include@0.18.1
+  - comark-keys@0.18.1
+  - comark-links@0.18.1
+  - comark-magic-move@0.18.1
+  - comark-mark@0.18.1
+  - comark-mathml@0.18.1
+  - comark-media@0.18.1
+  - comark-metrics@0.18.1
+  - comark-motion@0.18.1
+  - comark-outline@0.18.1
+  - comark-properties@0.18.1
+  - comark-qr@0.18.1
+  - comark-quiz@0.18.1
+  - comark-reading-time@0.18.1
+  - comark-social@0.18.1
+  - comark-sources@0.18.1
+  - comark-steps@0.18.1
+  - comark-table@0.18.1
+  - comark-tabs@0.18.1
+  - comark-tests@0.18.1
+  - comark-time@0.18.1
+  - comark-ui@0.18.1
+  - comark-xref@0.18.1
+  - comark-zoom@0.18.1

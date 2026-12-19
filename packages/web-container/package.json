@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/web-container",
-  "version": "0.14.0",
+  "version": "0.16.0",
   "description": "Run a ViteHub app inside a StackBlitz WebContainer in the browser.",
   "keywords": [
     "browser",
@@ -44,6 +44,11 @@
       "import": "./dist/env.js",
       "default": "./dist/env.js"
     },
+    "./gateway": {
+      "types": "./dist/gateway.d.ts",
+      "import": "./dist/gateway.js",
+      "default": "./dist/gateway.js"
+    },
     "./snapshot": {
       "types": "./dist/snapshot.d.ts",
       "import": "./dist/snapshot.js",
@@ -53,6 +58,16 @@
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",
       "default": "./dist/vite.js"
+    },
+    "./vivari": {
+      "types": "./dist/vivari.d.ts",
+      "import": "./dist/vivari.js",
+      "default": "./dist/vivari.js"
+    },
+    "./vivari-assets": {
+      "types": "./dist/vivari-assets.d.ts",
+      "import": "./dist/vivari-assets.js",
+      "default": "./dist/vivari-assets.js"
     },
     "./vue": {
       "types": "./dist/vue.d.ts",
@@ -66,21 +81,25 @@
     "dev": "vp pack --watch",
     "typecheck": "vp run --cache -t @vite-hub/web-container#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
     "test": "vp run --cache -t @vite-hub/web-container#build && vp test",
-    "test:browser": "vp run --cache -t @vite-hub/web-container#build && node --test test/browser/boot.browser.mjs"
+    "test:browser": "vp run --cache -t @vite-hub/web-container#build && node --test test/browser/boot.browser.mjs test/browser/vivari.browser.mjs"
   },
   "dependencies": {
     "@msgpack/msgpack": "catalog:browser",
     "@webcontainer/api": "catalog:browser",
+    "crossws": "catalog:unjs",
+    "modern-tar": "catalog:browser",
     "nostics": "catalog:runtime",
     "valibot": "catalog:runtime"
   },
   "devDependencies": {
     "@types/node": "catalog:tooling",
     "@vite-hub/internal": "workspace:*",
+    "@vivari/core": "catalog:browser",
     "@vue/test-utils": "2.6.0",
     "happy-dom": "21.0.4",
     "playwright-core": "catalog:browser",
     "publint": "catalog:tooling",
+    "srvx": "catalog:unjs",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
     "vite-plus": "catalog:tooling",
@@ -88,10 +107,14 @@
     "vue": "catalog:ui"
   },
   "peerDependencies": {
+    "@vivari/core": "catalog:vivari-compat",
     "vite": "catalog:vite-compat",
     "vue": "catalog:vue-compat"
   },
   "peerDependenciesMeta": {
+    "@vivari/core": {
+      "optional": true
+    },
     "vite": {
       "optional": true
     },

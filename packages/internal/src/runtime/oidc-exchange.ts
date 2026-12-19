@@ -77,7 +77,7 @@ async function post({ fail, fetch = globalThis.fetch }: OidcExchangeOptions, url
   const { host } = new URL(url)
   let response: Response
   try {
-    response = await fetch(url, { ...init, method: "POST" })
+    response = await fetch(url, { ...init, method: "POST", redirect: "error" })
   }
   catch {
     throw fail(`${reason} (${host}).`)
@@ -93,8 +93,14 @@ function xmlField(xml: string, name: string): string | undefined {
   return new RegExp(`<${name}>([^<]+)</${name}>`).exec(xml)?.[1]
 }
 
+/** A region must stay within one DNS label of the AWS endpoint. */
+export function isAwsRegionName(region: string): boolean {
+  return /^[a-z0-9-]+$/.test(region)
+}
+
 /** AWS credentials for a role that trusts the OIDC issuer, renewed before they expire. */
 export function awsWebIdentityCredentials(options: AwsWebIdentityOptions): CredentialSource<AwsCredentials> {
+  if (options.region !== undefined && !isAwsRegionName(options.region)) throw options.fail("AWS STS requires an AWS region name.")
   const now = options.now ?? Date.now
   const url = options.region ? `https://sts.${options.region}.amazonaws.com/` : "https://sts.amazonaws.com/"
   return renewing(now, async () => {

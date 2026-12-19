@@ -53,6 +53,11 @@ it('the cached job log drops color codes and fetch branch listings', async () =>
  assert.equal(evidence.excerpt, 'FAIL test/a.test.ts\n FAIL  test/b.test.ts')
  assert.equal(((await inbox.meta(String(evidence.cacheKey))) as { value: { log: string } }).value.log, evidence.excerpt)
 })
+it('filters fetch listings after stripping color and preserves ordinary log line endings', () => {
+ const log = 'setup\r\n\r\nfinished\n'
+ assert.equal(compactCiLog(log), log)
+ assert.equal(compactCiLog('  * \u001b[32m[new tag]\u001b[0m v1 -> v1\n' + log), log)
+})
 it('an oversized job log keeps its tail and counts the lines it dropped', () => {
  const log = `${Array.from({ length: 1000 }, (_, n) => `built chunk ${n}`).join('\n')}\nERR_PNPM_PEER_DEP_ISSUES Unmet peer dependencies`
  const compact = compactCiLog(log, 2000)
@@ -75,6 +80,20 @@ it('pending, skipped, success and old-head checks never fetch job metadata or lo
  const { inbox, claim } = await fixture([check({ id: 1, status: 'queued', conclusion: null }), check({ id: 2, conclusion: 'success' }), check({ id: 3, conclusion: 'skipped' }), check({ id: 4, head_sha: 'old' })])
  await hydrateFailedCiEvidence(inbox, claim, { readJson: async () => assert.fail('no metadata request'), readLog: async () => assert.fail('no log request') })
  assert.deepEqual(claim.snapshot.ciEvidence, [])
+})
+it('shares a run listing across failed checks only within the current pass', async () => {
+ const html_url = `https://github.com/${repository}/actions/runs/1`
+ const { inbox, claim } = await fixture([check({ id: 21, html_url }), check({ id: 22, html_url })])
+ let listings = 0
+ const readers = {
+  readJson: async () => { listings++; return [job(), job({ id: 12, status: 'in_progress' })] },
+  readLog: async () => 'failed',
+ }
+ await hydrateFailedCiEvidence(inbox, claim, readers, 1000)
+ assert.equal(listings, 1)
+ assert.equal(claim.snapshot.ciEvidence?.length, 1)
+ await hydrateFailedCiEvidence(inbox, claim, readers, 121_000)
+ assert.equal(listings, 2)
 })
 it('failed run mapping downloads only completed failed current-head jobs and deduplicates direct job', async () => {
  const { inbox, claim } = await fixture([check({ id: 100, app: undefined, html_url: `https://github.com/${repository}/actions/runs/1` }), check()]); let logs = 0, json = 0
@@ -314,4 +333,12 @@ it('retains the rerun fence after an ambiguous HTTP 500 response', async () => {
  assert.equal(await rerunFailedActions(inbox, claim, provider, 121001), undefined)
  assert.equal(await rerunFailedActions(inbox, claim, provider, 241001), undefined)
  assert.equal(posts, 1)
+})
+it('prioritizes the newest diagnostics before overlapping context within the excerpt budget', () => {
+ const log = 'error: old\nbefore\nFAIL x\nafter\nTypecheck\nend'
+ assert.deepEqual(diagnosticExcerpt(log, 20, ['Typecheck']), {
+  excerpt: 'err\nFAIL x\nTypecheck', complete: false, totalLines: 6,
+  includedLineRanges: [[1, 1], [3, 3], [5, 5]], partialLines: [1],
+ })
+ assert.equal(diagnosticExcerpt(log, 30, ['Typecheck']).excerpt, 'error: old\nFAIL x\nTypecheck\nen')
 })

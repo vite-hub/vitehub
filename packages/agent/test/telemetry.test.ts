@@ -1,17 +1,123 @@
 import { runInNewContext } from "node:vm"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { MockLanguageModelV3 } from "ai/test"
 import { createTraceEventLog } from "@vite-hub/runtime"
-import { defineAgent, defineCapability, type AgentTelemetry } from "../src/index.ts"
+import { defineAgent, defineCapability, type AgentTelemetry, type AgentTelemetryExportContext } from "../src/index.ts"
 import { runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
 import { otlp } from "../src/capabilities.ts"
 import { otlpHttpJson } from "../src/telemetry.ts"
 import { agentTelemetryConfigurationFingerprint, getAgentTelemetryConfiguration, setAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import type { AgentRuntimeContextInput } from "../src/types.ts"
+
+function otlpText(stringValue: string) {
+  return { stringValue }
+}
+
+function otlpKvlist(entries: Record<string, unknown>) {
+  return { kvlistValue: { values: Object.entries(entries).map(([key, value]) => ({ key, value })) } }
+}
+
+function otlpTyped(type: string, entries: Record<string, unknown> = {}) {
+  return otlpKvlist({ type: otlpText(type), ...entries })
+}
 
 function telemetryCapability(exporter: AgentTelemetry) {
   return defineCapability({ id: "test-telemetry", telemetry: { exporter } })
+}
+
+function logRecord(attributes: Record<string, unknown>, eventName = "workspace.materialized") {
+  return {
+    attributes,
+    eventName,
+    spanId: "0123456789abcdef",
+    time: "2026-01-01T00:00:00.001Z",
+    traceId: "0123456789abcdef0123456789abcdef",
+  }
+}
+
+function otlpRuntime(): AgentTelemetryExportContext["runtime"] {
+  return { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() }
+}
+
+function exportLogs(records: Extract<AgentTelemetryExportContext, { signal: "logs" }>["records"], agent = {}) {
+  return otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({ agent, records, runtime: otlpRuntime(), signal: "logs" })
+}
+
+function mutedConsoleError() {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {})
+  onTestFinished(() => { error.mockRestore() })
+  return error
+}
+
+function stubFetch() {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 200 }))
+  vi.stubGlobal("fetch", fetch)
+  return fetch
+}
+
+function postedBody(fetch: ReturnType<typeof stubFetch>, call = 0) {
+  return JSON.parse(String(fetch.mock.calls[call]![1]?.body))
+}
+
+function liveCapability(exporter: AgentTelemetry, options: { content?: { inputs?: boolean, outputs?: boolean } } = {}) {
+  return defineCapability({ id: "live-telemetry", telemetry: { ...options, exporter, live: true } })
+}
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+function blockedDriver() {
+  const gate = deferred()
+  let traceLog: { append(event: { name: string, type: "run" }): unknown } | undefined
+  return {
+    append: (name: string) => Promise.resolve(traceLog!.append({ name, type: "run" })),
+    release: gate.resolve,
+    async run(context: { traceLog?: typeof traceLog }) {
+      traceLog = context.traceLog
+      await gate.promise
+      return "ok"
+    },
+    get traceLog() { return traceLog },
+  }
+}
+
+function appendRunEvent(context: { traceLog?: { append(event: { attributes: Record<string, unknown>, name: string, type: "run" }): unknown } }, name: string, attributes: Record<string, unknown>) {
+  return context.traceLog?.append({ attributes, name, type: "run" })
+}
+
+function mockModel(text: string, outputTokens: number, options: { modelId?: string, provider?: string } = {}) {
+  return new MockLanguageModelV3({
+    doGenerate: {
+      content: [{ text, type: "text" }],
+      finishReason: { raw: "stop", unified: "stop" },
+      usage: {
+        inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
+        outputTokens: { reasoning: 0, text: outputTokens, total: outputTokens },
+      },
+      warnings: [],
+    },
+    ...options,
+  })
+}
+
+function hostRuntime() {
+  const tasks: Promise<unknown>[] = []
+  return {
+    context: (overrides: Partial<AgentRuntimeContextInput> = {}): AgentRuntimeContextInput => ({
+      memo: vi.fn(),
+      runtime: "unknown",
+      waitUntil(task) { tasks.push(Promise.resolve(task)) },
+      ...overrides,
+    }),
+    settle: () => Promise.all(tasks),
+    tasks,
+  }
 }
 
 afterEach(() => {
@@ -37,14 +143,14 @@ describe("Agent telemetry", () => {
   })
 
   it.each([
-    [`Object(false)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "Boolean" } }, { key: "value", value: { boolValue: false } }] } }],
-    [`Object(5)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "Number" } }, { key: "value", value: { intValue: "5" } }] } }],
-    [`Object("one")`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "String" } }, { key: "value", value: { stringValue: "one" } }] } }],
-    [`Object(9n)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "BigInt" } }, { key: "value", value: { intValue: "9" } }] } }],
-    [`Object(2n ** 63n)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "BigInt" } }, { key: "value", value: { stringValue: "9223372036854775808" } }] } }],
-    [`Object(NaN)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "Number" } }, { key: "value", value: { stringValue: "NaN" } }] } }],
-    [`Object(Infinity)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "Number" } }, { key: "value", value: { stringValue: "Infinity" } }] } }],
-    [`Object(-0)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "Number" } }, { key: "value", value: { stringValue: "-0" } }] } }],
+    [`Object(false)`, otlpTyped("Boolean", { value: { boolValue: false } })],
+    [`Object(5)`, otlpTyped("Number", { value: { intValue: "5" } })],
+    [`Object("one")`, otlpTyped("String", { value: { stringValue: "one" } })],
+    [`Object(9n)`, otlpTyped("BigInt", { value: { intValue: "9" } })],
+    [`Object(2n ** 63n)`, otlpTyped("BigInt", { value: { stringValue: "9223372036854775808" } })],
+    [`Object(NaN)`, otlpTyped("Number", { value: { stringValue: "NaN" } })],
+    [`Object(Infinity)`, otlpTyped("Number", { value: { stringValue: "Infinity" } })],
+    [`Object(-0)`, otlpTyped("Number", { value: { stringValue: "-0" } })],
     [`new Proxy(Object(false), {})`, { stringValue: "[object Object]" }],
     [`new Proxy(Object(5), {})`, { stringValue: "[object Object]" }],
     [`new Proxy(Object("one"), {})`, { stringValue: "[object Object]" }],
@@ -58,21 +164,9 @@ describe("Agent telemetry", () => {
     const value: object = runInNewContext(expression)
     const valueOf = vi.fn(() => { throw new Error("Custom valueOf must not run") })
     Object.defineProperty(value, "valueOf", { value: valueOf })
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
-    await otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({
-      agent: {},
-      records: [{
-        attributes: { "vitehub.payload.value": value },
-        eventName: "workspace.materialized",
-        spanId: "0123456789abcdef",
-        time: "2026-01-01T00:00:00.001Z",
-        traceId: "0123456789abcdef0123456789abcdef",
-      }],
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
-      signal: "logs",
-    })
-    const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body))
+    const fetch = stubFetch()
+    await exportLogs([logRecord({ "vitehub.payload.value": value })])
+    const body = postedBody(fetch)
     expect(body.resourceLogs[0].scopeLogs[0].logRecords[0].attributes).toContainEqual({
       key: "vitehub.payload.value", value: expected,
     })
@@ -117,21 +211,16 @@ describe("Agent telemetry", () => {
       tools: [],
     }
 
-    try {
-      localeCompare.mockReturnValue(-1)
-      const first = await agentTelemetryConfigurationFingerprint(configuration)
-      localeCompare.mockReturnValue(1)
+    onTestFinished(() => { localeCompare.mockRestore() })
+    localeCompare.mockReturnValue(-1)
+    const first = await agentTelemetryConfigurationFingerprint(configuration)
+    localeCompare.mockReturnValue(1)
 
-      await expect(agentTelemetryConfigurationFingerprint(configuration)).resolves.toBe(first)
-    }
-    finally {
-      localeCompare.mockRestore()
-    }
+    await expect(agentTelemetryConfigurationFingerprint(configuration)).resolves.toBe(first)
   })
 
   it("sends completed spans as OTLP/HTTP JSON", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
     const telemetry = otlpHttpJson({
       endpoint: "https://telemetry.example/otlp",
       headers: { authorization: "Bearer token" },
@@ -195,12 +284,11 @@ describe("Agent telemetry", () => {
   })
 
   it("preserves an unset span status in OTLP/HTTP JSON", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
 
     await otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({
       agent: {},
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
+      runtime: otlpRuntime(),
       signal: "traces",
       spans: [{
         name: "vitehub.run",
@@ -211,29 +299,20 @@ describe("Agent telemetry", () => {
       }],
     })
 
-    const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body))
+    const body = postedBody(fetch)
     const span = body.resourceSpans[0].scopeSpans[0].spans[0]
     expect(span).not.toHaveProperty("endTimeUnixNano")
     expect(span.status).toEqual({ code: 0 })
   })
 
   it("sends live events as correlated OTLP/HTTP JSON logs", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
     const telemetry = otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })
 
     await telemetry({
       agent: { name: "support" },
-      records: [{
-        attributes: { "vitehub.event.sequence": 2 },
-        eventName: "agent.model.failed",
-        severityNumber: 17,
-        severityText: "ERROR",
-        spanId: "0123456789abcdef",
-        time: "2026-01-01T00:00:00.001Z",
-        traceId: "0123456789abcdef0123456789abcdef",
-      }],
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
+      records: [{ ...logRecord({ "vitehub.event.sequence": 2 }, "agent.model.failed"), severityNumber: 17, severityText: "ERROR" }],
+      runtime: otlpRuntime(),
       signal: "logs",
     })
 
@@ -251,8 +330,7 @@ describe("Agent telemetry", () => {
   })
 
   it("safely encodes structured public payload values as OTLP/HTTP JSON", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
     const cyclic: { self?: unknown } = {}
     cyclic.self = cyclic
     const pattern = /token/gi
@@ -260,8 +338,7 @@ describe("Agent telemetry", () => {
 
     await otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({
       agent: {},
-      records: [{
-        attributes: {
+      records: [logRecord({
           "vitehub.payload.value": {
             arrayBuffer: new Uint8Array([1, 2]).buffer,
             boxedBigInt: Object(9n),
@@ -285,156 +362,77 @@ describe("Agent telemetry", () => {
             uint8Array: new Uint8Array([1, 2]),
             undefined,
           },
-        },
-        eventName: "workspace.materialized",
-        spanId: "0123456789abcdef",
-        time: "2026-01-01T00:00:00.001Z",
-        traceId: "0123456789abcdef0123456789abcdef",
-      }],
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
+        })],
+      runtime: otlpRuntime(),
       signal: "logs",
     })
 
-    const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body))
+    const body = postedBody(fetch)
     const payload = body.resourceLogs[0].scopeLogs[0].logRecords[0].attributes
       .find((attribute: { key: string }) => attribute.key === "vitehub.payload.value").value
-    expect(payload).toMatchObject({
-      kvlistValue: {
-        values: [
-          { key: "arrayBuffer", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "ArrayBuffer" } },
-            { key: "bytes", value: { bytesValue: "AQI=" } },
-          ] } } },
-          { key: "boxedBigInt", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "BigInt" } },
-            { key: "value", value: { intValue: "9" } },
-          ] } } },
-          { key: "boxedBoolean", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Boolean" } },
-            { key: "value", value: { boolValue: false } },
-          ] } } },
-          { key: "boxedNumber", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Number" } },
-            { key: "value", value: { intValue: "5" } },
-          ] } } },
-          { key: "boxedString", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "String" } },
-            { key: "value", value: { stringValue: "one" } },
-          ] } } },
-          { key: "blob", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "application/octet-stream" } },
-            { key: "size", value: { intValue: "2" } },
-            { key: "bytes", value: { bytesValue: "AQI=" } },
-          ] } } },
-          { key: "cyclic", value: { kvlistValue: { values: [{ key: "self", value: { stringValue: "[Circular]" } }] } } },
-          { key: "date", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Date" } },
-            { key: "value", value: { stringValue: "2026-01-01T00:00:00.000Z" } },
-          ] } } },
-          {
-            key: "domException",
-            value: { kvlistValue: { values: [
-              { key: "type", value: { stringValue: "DOMException" } },
-              { key: "name", value: { stringValue: "AbortError" } },
-              { key: "message", value: { stringValue: "stopped" } },
-              { key: "code", value: { intValue: "20" } },
-            ] } },
-          },
-          {
-            key: "error",
-            value: { kvlistValue: { values: [
-              { key: "type", value: { stringValue: "Error" } },
-              { key: "name", value: { stringValue: "Error" } },
-              { key: "message", value: { stringValue: "outer" } },
-              { key: "cause", value: { kvlistValue: { values: [{ key: "code", value: { stringValue: "inner" } }] } } },
-            ] } },
-          },
-          { key: "file", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "File" } },
-            { key: "name", value: { stringValue: "report.txt" } },
-            { key: "lastModified", value: { intValue: "1768435200000" } },
-            { key: "mediaType", value: { stringValue: "text/plain" } },
-            { key: "size", value: { intValue: "2" } },
-            { key: "bytes", value: { bytesValue: "AwQ=" } },
-          ] } } },
-          { key: "fractionalFile", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "File" } },
-            { key: "name", value: { stringValue: "fractional.txt" } },
-            { key: "lastModified", value: { doubleValue: 1.5 } },
-            { key: "mediaType", value: { stringValue: "" } },
-            { key: "size", value: { intValue: "0" } },
-            { key: "bytes", value: { bytesValue: "" } },
-          ] } } },
-          { key: "invalidDate", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Date" } },
-            { key: "value", value: { stringValue: "Invalid Date" } },
-          ] } } },
-          {
-            key: "map",
-            value: {
-              kvlistValue: {
-                values: [
-                  { key: "type", value: { stringValue: "Map" } },
-                  { key: "entries", value: { arrayValue: { values: [
-                    { kvlistValue: { values: [{ key: "key", value: { intValue: "1" } }, { key: "value", value: { stringValue: "number" } }] } },
-                    { kvlistValue: { values: [{ key: "key", value: { stringValue: "1" } }, { key: "value", value: { stringValue: "string" } }] } },
-                  ] } } },
-                ],
-              },
-            },
-          },
-          { key: "negativeZero", value: { stringValue: "-0" } },
-          { key: "nonFiniteFile", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "File" } },
-            { key: "name", value: { stringValue: "non-finite.txt" } },
-            { key: "lastModified", value: { stringValue: "Infinity" } },
-            { key: "mediaType", value: { stringValue: "" } },
-            { key: "size", value: { intValue: "0" } },
-            { key: "bytes", value: { bytesValue: "" } },
-          ] } } },
-          { key: "pattern", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "RegExp" } },
-            { key: "source", value: { stringValue: "token" } },
-            { key: "flags", value: { stringValue: "gi" } },
-            { key: "lastIndex", value: { intValue: "4" } },
-          ] } } },
-          { key: "set", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Set" } },
-            { key: "values", value: { arrayValue: { values: [{ stringValue: "first" }, { stringValue: "second" }] } } },
-          ] } } },
-          { key: "spoofedBigInt", value: { kvlistValue: { values: [{ key: "label", value: { stringValue: "spoofed" } }] } } },
-          { key: "uint8Array", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Uint8Array" } },
-            { key: "bytes", value: { bytesValue: "AQI=" } },
-          ] } } },
-          { key: "undefined", value: { stringValue: "undefined" } },
-        ],
-      },
-    })
+    expect(payload).toMatchObject(otlpKvlist({
+      arrayBuffer: otlpTyped("ArrayBuffer", { bytes: { bytesValue: "AQI=" } }),
+      boxedBigInt: otlpTyped("BigInt", { value: { intValue: "9" } }),
+      boxedBoolean: otlpTyped("Boolean", { value: { boolValue: false } }),
+      boxedNumber: otlpTyped("Number", { value: { intValue: "5" } }),
+      boxedString: otlpTyped("String", { value: otlpText("one") }),
+      blob: otlpTyped("application/octet-stream", { size: { intValue: "2" }, bytes: { bytesValue: "AQI=" } }),
+      cyclic: otlpKvlist({ self: otlpText("[Circular]") }),
+      date: otlpTyped("Date", { value: otlpText("2026-01-01T00:00:00.000Z") }),
+      domException: otlpTyped("DOMException", { name: otlpText("AbortError"), message: otlpText("stopped"), code: { intValue: "20" } }),
+      error: otlpTyped("Error", { name: otlpText("Error"), message: otlpText("outer"), cause: otlpKvlist({ code: otlpText("inner") }) }),
+      file: otlpTyped("File", {
+        name: otlpText("report.txt"),
+        lastModified: { intValue: "1768435200000" },
+        mediaType: otlpText("text/plain"),
+        size: { intValue: "2" },
+        bytes: { bytesValue: "AwQ=" },
+      }),
+      fractionalFile: otlpTyped("File", {
+        name: otlpText("fractional.txt"),
+        lastModified: { doubleValue: 1.5 },
+        mediaType: otlpText(""),
+        size: { intValue: "0" },
+        bytes: { bytesValue: "" },
+      }),
+      invalidDate: otlpTyped("Date", { value: otlpText("Invalid Date") }),
+      map: otlpTyped("Map", {
+        entries: { arrayValue: { values: [
+          otlpKvlist({ key: { intValue: "1" }, value: otlpText("number") }),
+          otlpKvlist({ key: otlpText("1"), value: otlpText("string") }),
+        ] } },
+      }),
+      negativeZero: otlpText("-0"),
+      nonFiniteFile: otlpTyped("File", {
+        name: otlpText("non-finite.txt"),
+        lastModified: otlpText("Infinity"),
+        mediaType: otlpText(""),
+        size: { intValue: "0" },
+        bytes: { bytesValue: "" },
+      }),
+      pattern: otlpTyped("RegExp", { source: otlpText("token"), flags: otlpText("gi"), lastIndex: { intValue: "4" } }),
+      set: otlpTyped("Set", { values: { arrayValue: { values: [otlpText("first"), otlpText("second")] } } }),
+      spoofedBigInt: otlpKvlist({ label: otlpText("spoofed") }),
+      uint8Array: otlpTyped("Uint8Array", { bytes: { bytesValue: "AQI=" } }),
+      undefined: otlpText("undefined"),
+    }))
   })
 
   it("preserves undefined public payload values in OTLP/HTTP JSON", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
 
     await otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({
       agent: {},
-      records: [{
-        attributes: {
+      records: [logRecord({
           "ordinary.undefined": undefined,
           "vitehub.payload.value": undefined,
           "vitehub.payload.visibility": "public",
-        },
-        eventName: "workspace.materialized",
-        spanId: "0123456789abcdef",
-        time: "2026-01-01T00:00:00.001Z",
-        traceId: "0123456789abcdef0123456789abcdef",
-      }],
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
+        })],
+      runtime: otlpRuntime(),
       signal: "logs",
     })
 
-    const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body))
+    const body = postedBody(fetch)
     const attributes = body.resourceLogs[0].scopeLogs[0].logRecords[0].attributes
     expect(attributes).not.toContainEqual(expect.objectContaining({ key: "ordinary.undefined" }))
     expect(attributes).toContainEqual({ key: "vitehub.payload.value", value: { stringValue: "undefined" } })
@@ -444,18 +442,7 @@ describe("Agent telemetry", () => {
     const blob = new Blob([new Uint8Array(3 * 1024 * 1024)])
     const arrayBuffer = vi.spyOn(blob, "arrayBuffer")
 
-    await expect(otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({
-      agent: {},
-      records: [{
-        attributes: { "vitehub.payload.value": blob },
-        eventName: "workspace.materialized",
-        spanId: "0123456789abcdef",
-        time: "2026-01-01T00:00:00.001Z",
-        traceId: "0123456789abcdef0123456789abcdef",
-      }],
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
-      signal: "logs",
-    })).rejects.toThrow("bounded binary budget")
+    await expect(exportLogs([logRecord({ "vitehub.payload.value": blob })])).rejects.toThrow("bounded binary budget")
     expect(arrayBuffer).not.toHaveBeenCalled()
   })
 
@@ -463,43 +450,16 @@ describe("Agent telemetry", () => {
     const first = new Blob([new Uint8Array(2 * 1024 * 1024)])
     const second = new Blob([new Uint8Array(2 * 1024 * 1024)])
 
-    await expect(otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({
-      agent: {},
-      records: [first, second].map((value, index) => ({
-        attributes: { "vitehub.payload.value": value },
-        eventName: `workspace.materialized.${index}`,
-        spanId: "0123456789abcdef",
-        time: "2026-01-01T00:00:00.001Z",
-        traceId: "0123456789abcdef0123456789abcdef",
-      })),
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
-      signal: "logs",
-    })).rejects.toThrow("batch exceeds the bounded binary budget")
+    await expect(exportLogs([first, second].map((value, index) => logRecord({ "vitehub.payload.value": value }, `workspace.materialized.${index}`)))).rejects.toThrow("batch exceeds the bounded binary budget")
   })
 
   it("does not encode inherited sparse-array values as public OTLP data", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
     const inherited = "prototype secret"
     Object.defineProperty(Array.prototype, 0, { configurable: true, value: inherited, writable: true })
 
-    try {
-      await otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({
-        agent: {},
-        records: [{
-          attributes: { "vitehub.payload.value": Array(1) },
-          eventName: "workspace.materialized",
-          spanId: "0123456789abcdef",
-          time: "2026-01-01T00:00:00.001Z",
-          traceId: "0123456789abcdef0123456789abcdef",
-        }],
-        runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
-        signal: "logs",
-      })
-    }
-    finally {
-      delete Array.prototype[0]
-    }
+    onTestFinished(() => { delete Array.prototype[0] })
+    await exportLogs([logRecord({ "vitehub.payload.value": Array(1) })])
 
     const body = String(fetch.mock.calls[0]![1]?.body)
     expect(body).not.toContain(inherited)
@@ -508,25 +468,13 @@ describe("Agent telemetry", () => {
   })
 
   it("distinguishes sparse holes from explicit undefined array entries", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
     const value = Array(2)
     value[0] = undefined
 
-    await otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({
-      agent: {},
-      records: [{
-        attributes: { "vitehub.payload.value": value },
-        eventName: "workspace.materialized",
-        spanId: "0123456789abcdef",
-        time: "2026-01-01T00:00:00.001Z",
-        traceId: "0123456789abcdef0123456789abcdef",
-      }],
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
-      signal: "logs",
-    })
+    await exportLogs([logRecord({ "vitehub.payload.value": value })])
 
-    expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))
+    expect(postedBody(fetch)
       .resourceLogs[0].scopeLogs[0].logRecords[0].attributes[0].value)
       .toEqual({
         arrayValue: {
@@ -547,14 +495,8 @@ describe("Agent telemetry", () => {
 
     await expect(telemetry({
       agent: { name: "support" },
-      records: [{
-        attributes: { "vitehub.event.sequence": 2 },
-        eventName: "agent.model.failed",
-        spanId: "0123456789abcdef",
-        time: "2026-01-01T00:00:00.001Z",
-        traceId: "0123456789abcdef0123456789abcdef",
-      }],
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
+      records: [logRecord({ "vitehub.event.sequence": 2 }, "agent.model.failed")],
+      runtime: otlpRuntime(),
       signal: "logs",
     })).rejects.toThrow("partially rejected")
   })
@@ -574,7 +516,7 @@ describe("Agent telemetry", () => {
   })
 
   it("exports a distinct redacted Agent configuration event", async () => {
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const telemetry = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -591,13 +533,8 @@ describe("Agent telemetry", () => {
       name: "support",
     })
 
-    await runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-config" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, { prompt: "user prompt" })
-    await Promise.all(tasks)
+    await runAgentWithContext(agent, host.context({ run: { runId: "run-config" } }), { prompt: "user prompt" })
+    await host.settle()
 
     const root = telemetry.mock.calls[0]![0].spans[0]
     const configured = root.events.find((event: { name: string }) => event.name === "vitehub.agent.configured")
@@ -622,7 +559,7 @@ describe("Agent telemetry", () => {
   })
 
   it("exports the owning Capability only when its tool is used", async () => {
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const telemetry = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -651,14 +588,9 @@ describe("Agent telemetry", () => {
       })() },
     })
 
-    const stream = await streamAgentInline(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-capability-use" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, { prompt: "report a problem" })
+    const stream = await streamAgentInline(agent, host.context({ run: { runId: "run-capability-use" } }), { prompt: "report a problem" })
     for await (const _event of stream as AsyncIterable<unknown>) {}
-    await Promise.all(tasks)
+    await host.settle()
 
     const events = telemetry.mock.calls[0]![0].spans
       .filter((span: { name: string }) => span.name === "agent.tool")
@@ -680,11 +612,10 @@ describe("Agent telemetry", () => {
   })
 
   it("opts into input and output trace content independently", async () => {
-    const { MockLanguageModelV3 } = await import("ai/test")
     const inputs = vi.fn()
     const instructions = vi.fn()
     const outputs = vi.fn()
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const agent = defineAgent({
       capabilities: [
         defineCapability({ id: "input-traces", telemetry: { content: { inputs: true }, exporter: inputs } }),
@@ -703,27 +634,12 @@ describe("Agent telemetry", () => {
       ],
       driver: {
         instructions: "system instructions",
-        model: new MockLanguageModelV3({
-          doGenerate: {
-            content: [{ text: "assistant answer", type: "text" }],
-            finishReason: { raw: "stop", unified: "stop" },
-            usage: {
-              inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
-              outputTokens: { reasoning: 0, text: 2, total: 2 },
-            },
-            warnings: [],
-          },
-        }),
+        model: mockModel("assistant answer", 2),
       },
     })
 
-    await runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-content" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, { prompt: "user prompt" })
-    await Promise.all(tasks)
+    await runAgentWithContext(agent, host.context({ run: { runId: "run-content" } }), { prompt: "user prompt" })
+    await host.settle()
 
     expect(inputs.mock.calls[0]![0].spans[0].attributes).toMatchObject({ "input.prompt": "user prompt" })
     expect(inputs.mock.calls[0]![0].spans[0].attributes).not.toHaveProperty("result.text")
@@ -751,7 +667,7 @@ describe("Agent telemetry", () => {
   it.each(["system", "assistant"] as const)("requires the role's content opt-in for a %s trigger message", async (role) => {
     const inputs = vi.fn()
     const permitted = vi.fn()
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const agent = defineAgent({
       capabilities: [
         defineCapability({ id: "inputs", telemetry: { content: { inputs: true }, exporter: inputs } }),
@@ -759,16 +675,11 @@ describe("Agent telemetry", () => {
       ],
       driver: { run: () => "reply" },
     })
-    await runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { messageId: "selected", runId: `trigger-${role}` },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, { messages: [
+    await runAgentWithContext(agent, host.context({ run: { messageId: "selected", runId: `trigger-${role}` } }), { messages: [
       { id: "selected", parts: [{ type: "text", text: "Private trigger content" }], role },
       { id: "user", parts: [{ type: "text", text: "User input" }], role: "user" },
     ] })
-    await Promise.all(tasks)
+    await host.settle()
 
     expect(JSON.stringify(inputs.mock.calls)).toContain("User input")
     expect(JSON.stringify(inputs.mock.calls)).not.toContain("Private trigger content")
@@ -780,7 +691,7 @@ describe("Agent telemetry", () => {
     const inputs = vi.fn()
     const outputs = vi.fn()
     const instructions = vi.fn()
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const agent = defineAgent({
       capabilities: [
         defineCapability({ id: "instructions", telemetry: { content: { instructions: true }, exporter: instructions, live } }),
@@ -789,37 +700,16 @@ describe("Agent telemetry", () => {
       ],
       driver: {
         async run(context) {
-          await context.traceLog?.append({
-            attributes: { "message.content": "private steering input", "message.role": "user" },
-            name: "agent.input.message",
-            type: "run",
-          })
-          await context.traceLog?.append({
-            attributes: { "message.content": "public assistant response", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-          await context.traceLog?.append({
-            attributes: { "message.content": "application output without a role" },
-            name: "application.output",
-            type: "run",
-          })
-          await context.traceLog?.append({
-            attributes: { "message.content": "private system instruction", "message.role": "system" },
-            name: "agent.input.message",
-            type: "run",
-          })
+          await appendRunEvent(context, "agent.input.message", { "message.content": "private steering input", "message.role": "user" })
+          await appendRunEvent(context, "agent.message.delta", { "message.content": "public assistant response", "message.role": "assistant" })
+          await appendRunEvent(context, "application.output", { "message.content": "application output without a role" })
+          await appendRunEvent(context, "agent.input.message", { "message.content": "private system instruction", "message.role": "system" })
           return "ok"
         },
       },
     })
-    await runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-steered-content" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})
-    await Promise.all(tasks)
+    await runAgentWithContext(agent, host.context({ run: { runId: "run-steered-content" } }), {})
+    await host.settle()
 
     expect(JSON.stringify(instructions.mock.calls)).toContain("private system instruction")
     expect(JSON.stringify(instructions.mock.calls)).not.toContain("private steering input")
@@ -835,7 +725,7 @@ describe("Agent telemetry", () => {
   })
 
   it("keeps directly appended Trace Events in content-enabled exports", async () => {
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const telemetry = vi.fn()
     const traceLog = createTraceEventLog({ content: "content" })
     const agent = defineAgent({
@@ -845,24 +735,14 @@ describe("Agent telemetry", () => {
       })],
       driver: {
         async run(context) {
-          await context.traceLog?.append({
-            attributes: { "agent.invocation.id": "caller-value", output: "application answer" },
-            name: "application.output",
-            type: "run",
-          })
+          await appendRunEvent(context, "application.output", { "agent.invocation.id": "caller-value", output: "application answer" })
           return "ok"
         },
       },
     })
 
-    await runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-application-output" },
-      runtime: "unknown",
-      traceLog,
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})
-    await Promise.all(tasks)
+    await runAgentWithContext(agent, host.context({ run: { runId: "run-application-output" }, traceLog }), {})
+    await host.settle()
 
     const applicationEvent = traceLog.entries().find(event => event.name === "application.output")
     expect(applicationEvent?.attributes).toMatchObject({
@@ -880,7 +760,7 @@ describe("Agent telemetry", () => {
 
     await otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({
       agent: {},
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
+      runtime: otlpRuntime(),
       signal: "traces",
       spans: [{ name: "vitehub.run", spanId: "0123456789abcdef", startTime: "2026-01-01T00:00:00.000Z", status: { code: "OK" }, traceId: "0123456789abcdef0123456789abcdef" }],
     })
@@ -889,12 +769,11 @@ describe("Agent telemetry", () => {
   })
 
   it("encodes only safe integers as OTLP int64 values", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
 
     await otlpHttpJson({ endpoint: "https://telemetry.example/otlp", resource: { build: 1e21 } })({
       agent: {},
-      runtime: { capabilities: {}, memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn() },
+      runtime: otlpRuntime(),
       signal: "traces",
       spans: [{ attributes: { count: 12 }, name: "vitehub.run", spanId: "0123456789abcdef", startTime: "2026-01-01T00:00:00.000Z", status: { code: "OK" }, traceId: "0123456789abcdef0123456789abcdef" }],
     })
@@ -905,7 +784,7 @@ describe("Agent telemetry", () => {
   })
 
   it("exports one metadata-only trace after a successful invocation", async () => {
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const telemetry = vi.fn()
     const traceLog = createTraceEventLog({ content: "content" })
     const agent = defineAgent({
@@ -914,24 +793,14 @@ describe("Agent telemetry", () => {
       version: "1.0.0",
       driver: {
         async run(context) {
-          await context.traceLog?.append({
-            attributes: { "agent.invocation.id": "caller-value", "agent.run.id": "caller-run", prompt: "secret prompt", source: "custom" },
-            name: "application.content",
-            type: "run",
-          })
+          await appendRunEvent(context, "application.content", { "agent.invocation.id": "caller-value", "agent.run.id": "caller-run", prompt: "secret prompt", source: "custom" })
           return "ok"
         },
       },
     })
 
-    await expect(runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-1" },
-      runtime: "unknown",
-      traceLog,
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})).resolves.toBe("ok")
-    await Promise.all(tasks)
+    await expect(runAgentWithContext(agent, host.context({ run: { runId: "run-1" }, traceLog }), {})).resolves.toBe("ok")
+    await host.settle()
 
     expect(telemetry).toHaveBeenCalledTimes(1)
     const exported = telemetry.mock.calls[0]![0]
@@ -955,52 +824,41 @@ describe("Agent telemetry", () => {
 
   it("exports each live event once as logs, then one event-free terminal trace", async () => {
     vi.useFakeTimers()
-    let releaseFirst!: () => void
-    let releaseSecond!: () => void
-    let firstRecorded!: () => void
-    let secondRecorded!: () => void
-    const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
-    const secondGate = new Promise<void>(resolve => { releaseSecond = resolve })
-    const first = new Promise<void>(resolve => { firstRecorded = resolve })
-    const second = new Promise<void>(resolve => { secondRecorded = resolve })
+    const firstGate = deferred()
+    const secondGate = deferred()
+    const first = deferred()
+    const second = deferred()
     const telemetry = vi.fn()
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const agent = defineAgent({
-      capabilities: [defineCapability({
-        id: "live-telemetry",
-        telemetry: { exporter: telemetry, live: true },
-      })],
+      capabilities: [liveCapability(telemetry)],
       driver: {
         async run(context) {
           await context.traceLog?.append({ name: "application.progress.first", type: "run" })
-          firstRecorded()
-          await firstGate
+          first.resolve()
+          await firstGate.promise
           await context.traceLog?.append({ name: "application.progress.second", type: "run" })
-          secondRecorded()
-          await secondGate
+          second.resolve()
+          await secondGate.promise
           return "ok"
         },
       },
     })
 
-    const active = runAgentWithContext(agent, {
-      memo: vi.fn(),
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})
-    await first
+    const active = runAgentWithContext(agent, host.context(), {})
+    await first.promise
     await vi.advanceTimersByTimeAsync(5_000)
     expect(telemetry).toHaveBeenCalledWith(expect.objectContaining({
       records: expect.arrayContaining([expect.objectContaining({ eventName: "application.progress.first" })]),
       signal: "logs",
     }))
 
-    releaseFirst()
-    await second
+    firstGate.resolve()
+    await second.promise
     await vi.advanceTimersByTimeAsync(5_000)
-    releaseSecond()
+    secondGate.resolve()
     await active
-    await Promise.all(tasks)
+    await host.settle()
     const exports = telemetry.mock.calls.map(call => call[0])
     const logs = exports.filter(exported => exported.signal === "logs")
     const traces = exports.filter(exported => exported.signal === "traces")
@@ -1018,52 +876,32 @@ describe("Agent telemetry", () => {
 
   it("exports the final configuration after setup crosses the live batch boundary", async () => {
     vi.useFakeTimers()
-    const { MockLanguageModelV3 } = await import("ai/test")
-    let releaseModel!: () => void
-    let modelStarted!: () => void
-    const modelGate = new Promise<void>(resolve => { releaseModel = resolve })
-    const started = new Promise<void>(resolve => { modelStarted = resolve })
-    const model = new MockLanguageModelV3({
-      doGenerate: {
-        content: [{ text: "ok", type: "text" }],
-        finishReason: { raw: "stop", unified: "stop" },
-        usage: {
-          inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
-          outputTokens: { reasoning: 0, text: 1, total: 1 },
-        },
-        warnings: [],
-      },
-      modelId: "late-model",
-      provider: "late-provider",
-    })
+    const modelGate = deferred()
+    const started = deferred()
+    const model = mockModel("ok", 1, { modelId: "late-model", provider: "late-provider" })
     const telemetry = vi.fn()
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const agent = defineAgent({
       capabilities: [
         defineCapability({ id: "live-config", telemetry: { exporter: telemetry, live: true } }),
       ],
       driver: {
         async model() {
-          modelStarted()
-          await modelGate
+          started.resolve()
+          await modelGate.promise
           return model
         },
       },
     })
 
-    const active = runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-late-config" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, { prompt: "go" })
-    await started
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-late-config" } }), { prompt: "go" })
+    await started.promise
     await vi.advanceTimersByTimeAsync(5_000)
     expect(telemetry).toHaveBeenCalledWith(expect.objectContaining({ signal: "logs" }))
 
-    releaseModel()
+    modelGate.resolve()
     await active
-    await Promise.all(tasks)
+    await host.settle()
 
     const exports = telemetry.mock.calls.map(call => call[0])
     const configurationRecords = exports
@@ -1086,7 +924,7 @@ describe("Agent telemetry", () => {
   it("applies input and output content policy to live logs", async () => {
     const inputs = vi.fn()
     const outputs = vi.fn()
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const agent = defineAgent({
       capabilities: [
         defineCapability({ id: "live-inputs", telemetry: { content: { inputs: true }, exporter: inputs, live: true } }),
@@ -1094,23 +932,14 @@ describe("Agent telemetry", () => {
       ],
       driver: {
         async run(context) {
-          await context.traceLog?.append({
-            attributes: { "input.prompt": "private input", "result.text": "private output" },
-            name: "application.content",
-            type: "run",
-          })
+          await appendRunEvent(context, "application.content", { "input.prompt": "private input", "result.text": "private output" })
           return "ok"
         },
       },
     })
 
-    await runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-live-content" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})
-    await Promise.all(tasks)
+    await runAgentWithContext(agent, host.context({ run: { runId: "run-live-content" } }), {})
+    await host.settle()
 
     const inputLogs = inputs.mock.calls.find(call => call[0].signal === "logs")?.[0].records
     const outputLogs = outputs.mock.calls.find(call => call[0].signal === "logs")?.[0].records
@@ -1122,7 +951,7 @@ describe("Agent telemetry", () => {
 
   it("preserves the host trace for resolved content telemetry", async () => {
     const telemetry = vi.fn()
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const agent = defineAgent({
       capabilities: () => [defineCapability({
         id: "resolved-content",
@@ -1136,14 +965,8 @@ describe("Agent telemetry", () => {
       },
     })
 
-    await runAgentWithContext(agent, {
-      memo: vi.fn(),
-      runtime: "unknown",
-      trace: { id: "host-trace" },
-      traceLog: createTraceEventLog(),
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})
-    await Promise.all(tasks)
+    await runAgentWithContext(agent, host.context({ trace: { id: "host-trace" }, traceLog: createTraceEventLog() }), {})
+    await host.settle()
 
     const exports = telemetry.mock.calls.map(call => call[0])
     const logs = exports.filter(exported => exported.signal === "logs")
@@ -1154,19 +977,14 @@ describe("Agent telemetry", () => {
 
   it("flushes a live failure record before the terminal error trace", async () => {
     const telemetry = vi.fn()
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const agent = defineAgent({
       capabilities: [defineCapability({ id: "live-errors", telemetry: { exporter: telemetry, live: true } })],
       driver: { run() { throw new Error("provider failed") } },
     })
 
-    await expect(runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-live-error" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})).rejects.toThrow("provider failed")
-    await Promise.all(tasks)
+    await expect(runAgentWithContext(agent, host.context({ run: { runId: "run-live-error" } }), {})).rejects.toThrow("provider failed")
+    await host.settle()
 
     const exports = telemetry.mock.calls.map(call => call[0])
     expect(exports).toEqual([
@@ -1183,8 +1001,8 @@ describe("Agent telemetry", () => {
 
   it("retains span events when live log delivery fails", async () => {
     const traces: unknown[] = []
-    const tasks: Promise<unknown>[] = []
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const host = hostRuntime()
+    const error = mutedConsoleError()
     const agent = defineAgent({
       capabilities: [defineCapability({
         id: "live-fallback",
@@ -1204,12 +1022,8 @@ describe("Agent telemetry", () => {
       },
     })
 
-    await expect(runAgentWithContext(agent, {
-      memo: vi.fn(),
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})).resolves.toBe("ok")
-    await Promise.all(tasks)
+    await expect(runAgentWithContext(agent, host.context(), {})).resolves.toBe("ok")
+    await host.settle()
 
     expect(JSON.stringify(traces)).toContain("application.progress")
     expect(error).toHaveBeenCalledWith(expect.objectContaining({
@@ -1217,83 +1031,63 @@ describe("Agent telemetry", () => {
       event: "agent.telemetry.export.failed",
       phase: "terminal",
     }))
-    error.mockRestore()
   })
 
   it("bounds content retained after a live log failure", async () => {
     vi.useFakeTimers()
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
-    try {
-      let releaseDriver!: () => void
-      let releaseExport!: () => void
-      let runtimeTraceLog: { append(event: { name: string, type: "run" }): unknown } | undefined
-      const driverGate = new Promise<void>(resolve => { releaseDriver = resolve })
-      const exportGate = new Promise<void>(resolve => { releaseExport = resolve })
-      const accepted: Parameters<AgentTelemetry>[0][] = []
-      const tasks: Promise<unknown>[] = []
-      let failed = false
-      const telemetry = vi.fn(async (context: Parameters<AgentTelemetry>[0]) => {
-        if (context.signal === "logs" && !failed) {
-          await exportGate
-          failed = true
-          throw new Error("logs unavailable")
-        }
-        accepted.push(context)
-      })
-      const agent = defineAgent({
-        capabilities: [defineCapability({
-          id: "live-content-fallback",
-          telemetry: { content: { outputs: true }, exporter: telemetry, live: true },
-        })],
-        driver: {
-          async run(context) {
-            runtimeTraceLog = context.traceLog
-            await driverGate
-            return "ok"
-          },
-        },
-      })
-
-      const active = runAgentWithContext(agent, {
-        memo: vi.fn(),
-        runtime: "unknown",
-        waitUntil(task) { tasks.push(Promise.resolve(task)) },
-      }, {})
-      await vi.waitFor(() => expect(runtimeTraceLog).toBeDefined())
-      await Promise.resolve(runtimeTraceLog!.append({ name: "application.progress.0", type: "run" }))
-      await vi.advanceTimersByTimeAsync(5_000)
-      await vi.waitFor(() => expect(telemetry).toHaveBeenCalledTimes(1))
-      for (let index = 1; index < 1_200; index += 1) {
-        await Promise.resolve(runtimeTraceLog!.append({ name: `application.progress.${index}`, type: "run" }))
+    mutedConsoleError()
+    const gated = blockedDriver()
+    const exportGate = deferred()
+    const accepted: Parameters<AgentTelemetry>[0][] = []
+    const host = hostRuntime()
+    let failed = false
+    const telemetry = vi.fn(async (context: Parameters<AgentTelemetry>[0]) => {
+      if (context.signal === "logs" && !failed) {
+        await exportGate.promise
+        failed = true
+        throw new Error("logs unavailable")
       }
+      accepted.push(context)
+    })
+    const agent = defineAgent({
+      capabilities: [defineCapability({
+        id: "live-content-fallback",
+        telemetry: { content: { outputs: true }, exporter: telemetry, live: true },
+      })],
+      driver: { run: gated.run },
+    })
 
-      releaseDriver()
-      await active
-      releaseExport()
-      await vi.runAllTimersAsync()
-      await Promise.all(tasks)
+    const active = runAgentWithContext(agent, host.context(), {})
+    await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
+    await gated.append("application.progress.0")
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(telemetry).toHaveBeenCalledTimes(1))
+    for (let index = 1; index < 1_200; index += 1) {
+      await gated.append(`application.progress.${index}`)
+    }
 
-      const progress = accepted.flatMap(exported => exported.signal === "logs" ? exported.records : [])
-        .map(record => record.eventName)
-        .filter(name => name.startsWith("application.progress"))
-      expect(progress.length).toBeLessThanOrEqual(1_024)
-      expect(progress).toContain("application.progress.0")
-      expect(progress).toContain("application.progress.1199")
-      expect(progress).not.toContain("application.progress.600")
-      expect(accepted.at(-1)).toMatchObject({
-        signal: "traces",
-        spans: [expect.objectContaining({
-          events: expect.arrayContaining([
-            expect.objectContaining({ name: "application.progress.0" }),
-            expect.objectContaining({ name: "application.progress.1199" }),
-          ]),
-        })],
-      })
-    }
-    finally {
-      error.mockRestore()
-      vi.useRealTimers()
-    }
+    gated.release()
+    await active
+    exportGate.resolve()
+    await vi.runAllTimersAsync()
+    await host.settle()
+
+    const progress = accepted.flatMap(exported => exported.signal === "logs" ? exported.records : [])
+      .map(record => record.eventName)
+      .filter(name => name.startsWith("application.progress"))
+    expect(progress.length).toBeLessThanOrEqual(1_024)
+    expect(progress).toContain("application.progress.0")
+    expect(progress).toContain("application.progress.1199")
+    expect(progress).not.toContain("application.progress.600")
+    expect(accepted.at(-1)).toMatchObject({
+      signal: "traces",
+      spans: [expect.objectContaining({
+        events: expect.arrayContaining([
+          expect.objectContaining({ name: "application.progress.0" }),
+          expect.objectContaining({ name: "application.progress.1199" }),
+        ]),
+      })],
+    })
   })
 
   it("retains span events when an OTLP receiver partially accepts live logs", async () => {
@@ -1306,8 +1100,8 @@ describe("Agent telemetry", () => {
         : new Response(null, { status: 200 })
     })
     vi.stubGlobal("fetch", fetch)
-    const tasks: Promise<unknown>[] = []
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const host = hostRuntime()
+    const error = mutedConsoleError()
     const agent = defineAgent({
       capabilities: [otlp({ endpoint: "https://telemetry.example/otlp", live: true })],
       driver: {
@@ -1318,12 +1112,8 @@ describe("Agent telemetry", () => {
       },
     })
 
-    await expect(runAgentWithContext(agent, {
-      memo: vi.fn(),
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})).resolves.toBe("ok")
-    await Promise.all(tasks)
+    await expect(runAgentWithContext(agent, host.context(), {})).resolves.toBe("ok")
+    await host.settle()
 
     const traceRequest = requests.find(request => request.endpoint.endsWith("/v1/traces"))
     expect(JSON.stringify(traceRequest?.body)).toContain("application.progress")
@@ -1331,12 +1121,11 @@ describe("Agent telemetry", () => {
       capability_id: "otlp",
       event: "agent.telemetry.export.failed",
     }))
-    error.mockRestore()
   })
 
   it("exports live logs and a completed trace for streamed Agent output", async () => {
     const telemetry = vi.fn()
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const agent = defineAgent({
       capabilities: [defineCapability({ id: "live-stream", telemetry: { exporter: telemetry, live: true } })],
       driver: { run: () => (async function* () {
@@ -1345,14 +1134,9 @@ describe("Agent telemetry", () => {
         })() },
     })
 
-    const stream = await streamAgentInline(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-live-stream" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})
+    const stream = await streamAgentInline(agent, host.context({ run: { runId: "run-live-stream" } }), {})
     for await (const _event of stream as AsyncIterable<unknown>) {}
-    await Promise.all(tasks)
+    await host.settle()
 
     const exports = telemetry.mock.calls.map(call => call[0])
     expect(exports.find(exported => exported.signal === "logs")?.records).toEqual(expect.arrayContaining([
@@ -1363,30 +1147,24 @@ describe("Agent telemetry", () => {
 
   it("flushes live telemetry when an invocation is aborted", async () => {
     const telemetry = vi.fn()
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const abort = new AbortController()
-    let markStarted!: () => void
-    const started = new Promise<void>(resolve => { markStarted = resolve })
+    const started = deferred()
     const agent = defineAgent({
       capabilities: [defineCapability({ id: "live-abort", telemetry: { exporter: telemetry, live: true } })],
       driver: {
         run(context) {
-          markStarted()
+          started.resolve()
           return new Promise((_resolve, reject) => context.input.abortSignal?.addEventListener("abort", () => reject(context.input.abortSignal?.reason), { once: true }))
         },
       },
     })
 
-    const active = runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-live-abort" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, { abortSignal: abort.signal })
-    await started
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-live-abort" } }), { abortSignal: abort.signal })
+    await started.promise
     abort.abort(new DOMException("client disconnected", "AbortError"))
     await expect(active).rejects.toThrow("client disconnected")
-    await Promise.all(tasks)
+    await host.settle()
 
     const exports = telemetry.mock.calls.map(call => call[0])
     expect(exports.find(exported => exported.signal === "logs")?.records).toEqual(expect.arrayContaining([
@@ -1397,145 +1175,96 @@ describe("Agent telemetry", () => {
 
   it("coalesces live changes behind one blocked export and sends terminal telemetry next", async () => {
     vi.useFakeTimers()
-    try {
-      let releaseDriver!: () => void
-      let releaseExport!: () => void
-      let runtimeTraceLog: { append(event: { name: string, type: "run" }): unknown } | undefined
-      const driverGate = new Promise<void>(resolve => { releaseDriver = resolve })
-      const exportGate = new Promise<void>(resolve => { releaseExport = resolve })
-      const tasks: Promise<unknown>[] = []
-      const telemetry = vi.fn(async (_context: unknown) => {
-        if (telemetry.mock.calls.length === 1) await exportGate
-      })
-      const agent = defineAgent({
-        capabilities: [defineCapability({
-          id: "live-telemetry",
-          telemetry: { exporter: telemetry, live: true },
-        })],
-        driver: {
-          async run(context) {
-            runtimeTraceLog = context.traceLog
-            await driverGate
-            return "ok"
-          },
-        },
-      })
+    const gated = blockedDriver()
+    const exportGate = deferred()
+    const host = hostRuntime()
+    const telemetry = vi.fn(async (_context: unknown) => {
+      if (telemetry.mock.calls.length === 1) await exportGate.promise
+    })
+    const agent = defineAgent({
+      capabilities: [liveCapability(telemetry)],
+      driver: { run: gated.run },
+    })
 
-      const active = runAgentWithContext(agent, {
-        memo: vi.fn(),
-        run: { runId: "run-coalesced-live" },
-        runtime: "unknown",
-        waitUntil(task) { tasks.push(Promise.resolve(task)) },
-      }, {})
-      await vi.waitFor(() => expect(runtimeTraceLog).toBeDefined())
-      for (let index = 0; index < 6; index += 1) {
-        await Promise.resolve(runtimeTraceLog!.append({ name: `application.progress.${index}`, type: "run" }))
-        await vi.advanceTimersByTimeAsync(1_000)
-      }
-      await vi.advanceTimersByTimeAsync(5_000)
-      expect(telemetry).toHaveBeenCalledTimes(1)
-      expect(tasks).toHaveLength(1)
-
-      releaseDriver()
-      await active
-      releaseExport()
-      await vi.runAllTimersAsync()
-      await Promise.all(tasks)
-
-      expect(telemetry).toHaveBeenCalledTimes(3)
-      expect(telemetry.mock.calls[1]![0]).toMatchObject({ signal: "logs" })
-      expect((telemetry.mock.calls[2]![0] as { spans: Array<{ status: unknown }> }).spans[0]!.status).toEqual({ code: "OK" })
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-coalesced-live" } }), {})
+    await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
+    for (let index = 0; index < 6; index += 1) {
+      await gated.append(`application.progress.${index}`)
+      await vi.advanceTimersByTimeAsync(1_000)
     }
-    finally {
-      vi.useRealTimers()
-    }
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(telemetry).toHaveBeenCalledTimes(1)
+    expect(host.tasks).toHaveLength(1)
+
+    gated.release()
+    await active
+    exportGate.resolve()
+    await vi.runAllTimersAsync()
+    await host.settle()
+
+    expect(telemetry).toHaveBeenCalledTimes(3)
+    expect(telemetry.mock.calls[1]![0]).toMatchObject({ signal: "logs" })
+    expect((telemetry.mock.calls[2]![0] as { spans: Array<{ status: unknown }> }).spans[0]!.status).toEqual({ code: "OK" })
   })
 
   it("caps coalesced catch-up exports while one live export is blocked", async () => {
     vi.useFakeTimers()
-    try {
-      let releaseDriver!: () => void
-      let releaseExport!: () => void
-      let runtimeTraceLog: { append(event: { name: string, type: "run" }): unknown } | undefined
-      const driverGate = new Promise<void>(resolve => { releaseDriver = resolve })
-      const exportGate = new Promise<void>(resolve => { releaseExport = resolve })
-      const tasks: Promise<unknown>[] = []
-      const telemetry = vi.fn(async (_context: Parameters<AgentTelemetry>[0]) => {
-        if (telemetry.mock.calls.length === 1) await exportGate
-      })
-      const agent = defineAgent({
-        capabilities: [defineCapability({
-          id: "live-telemetry",
-          telemetry: { content: { outputs: true }, exporter: telemetry, live: true },
-        })],
-        driver: {
-          async run(context) {
-            runtimeTraceLog = context.traceLog
-            await driverGate
-            return "ok"
-          },
-        },
-      })
+    const gated = blockedDriver()
+    const exportGate = deferred()
+    const host = hostRuntime()
+    const telemetry = vi.fn(async (_context: Parameters<AgentTelemetry>[0]) => {
+      if (telemetry.mock.calls.length === 1) await exportGate.promise
+    })
+    const agent = defineAgent({
+      capabilities: [liveCapability(telemetry, { content: { outputs: true } })],
+      driver: { run: gated.run },
+    })
 
-      const active = runAgentWithContext(agent, {
-        memo: vi.fn(),
-        run: { runId: "run-bounded-live" },
-        runtime: "unknown",
-        waitUntil(task) { tasks.push(Promise.resolve(task)) },
-      }, {})
-      await vi.waitFor(() => expect(runtimeTraceLog).toBeDefined())
-      await Promise.resolve(runtimeTraceLog!.append({ name: "application.progress.initial", type: "run" }))
-      await vi.advanceTimersByTimeAsync(5_000)
-      await vi.waitFor(() => expect(telemetry).toHaveBeenCalledTimes(1))
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-bounded-live" } }), {})
+    await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
+    await gated.append("application.progress.initial")
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(telemetry).toHaveBeenCalledTimes(1))
 
-      for (let index = 0; index < 1_200; index += 1) {
-        await Promise.resolve(runtimeTraceLog!.append({ name: `application.progress.${index}`, type: "run" }))
-      }
-      expect(tasks).toHaveLength(1)
-
-      releaseDriver()
-      await active
-      releaseExport()
-      await vi.runAllTimersAsync()
-      await Promise.all(tasks)
-
-      const logs = telemetry.mock.calls.map(call => call[0])
-        .flatMap(exported => exported.signal === "logs" ? [exported] : [])
-      expect(logs.length).toBeGreaterThan(2)
-      expect(logs.slice(1).map(exported => exported.records.length)).toEqual([512, 512, 178])
-      expect(logs.every(exported => exported.records.length <= 512)).toBe(true)
-      const progress = logs.flatMap(exported => exported.records)
-        .map(record => record.eventName)
-        .filter(name => name.startsWith("application.progress"))
-      expect(progress).toHaveLength(1_201)
-      expect(new Set(progress).size).toBe(progress.length)
-      expect(logs.flatMap(exported => exported.records)
-        .filter(record => record.eventName === "vitehub.agent.configured")).toHaveLength(1)
-      expect(telemetry.mock.calls.at(-1)?.[0]).toMatchObject({ signal: "traces" })
+    for (let index = 0; index < 1_200; index += 1) {
+      await gated.append(`application.progress.${index}`)
     }
-    finally {
-      vi.useRealTimers()
-    }
+    expect(host.tasks).toHaveLength(1)
+
+    gated.release()
+    await active
+    exportGate.resolve()
+    await vi.runAllTimersAsync()
+    await host.settle()
+
+    const logs = telemetry.mock.calls.map(call => call[0])
+      .flatMap(exported => exported.signal === "logs" ? [exported] : [])
+    expect(logs.length).toBeGreaterThan(2)
+    expect(logs.slice(1).map(exported => exported.records.length)).toEqual([512, 512, 178])
+    expect(logs.every(exported => exported.records.length <= 512)).toBe(true)
+    const progress = logs.flatMap(exported => exported.records)
+      .map(record => record.eventName)
+      .filter(name => name.startsWith("application.progress"))
+    expect(progress).toHaveLength(1_201)
+    expect(new Set(progress).size).toBe(progress.length)
+    expect(logs.flatMap(exported => exported.records)
+      .filter(record => record.eventName === "vitehub.agent.configured")).toHaveLength(1)
+    expect(telemetry.mock.calls.at(-1)?.[0]).toMatchObject({ signal: "traces" })
   })
 
   it("exports final configuration after the terminal event starts a live flush", async () => {
-    let releaseExport!: () => void
-    let markExportStarted!: () => void
-    const exportGate = new Promise<void>(resolve => { releaseExport = resolve })
-    const exportStarted = new Promise<void>(resolve => { markExportStarted = resolve })
-    const tasks: Promise<unknown>[] = []
+    const exportGate = deferred()
+    const exportStarted = deferred()
+    const host = hostRuntime()
     const telemetry = vi.fn(async (context: Parameters<AgentTelemetry>[0]) => {
       const liveCalls = telemetry.mock.calls.filter(call => call[0].signal === "logs")
       if (context.signal === "logs" && liveCalls.length === 1) {
-        markExportStarted()
-        await exportGate
+        exportStarted.resolve()
+        await exportGate.promise
       }
     })
     const agent = defineAgent({
-      capabilities: [defineCapability({
-        id: "live-telemetry",
-        telemetry: { exporter: telemetry, live: true },
-      })],
+      capabilities: [liveCapability(telemetry)],
       driver: {
         async run(context) {
           for (let index = 0; index < 510; index += 1) {
@@ -1546,16 +1275,11 @@ describe("Agent telemetry", () => {
       },
     })
 
-    const active = runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-terminal-batch-boundary" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})
-    await exportStarted
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-terminal-batch-boundary" } }), {})
+    await exportStarted.promise
     await active
-    releaseExport()
-    await Promise.all(tasks)
+    exportGate.resolve()
+    await host.settle()
 
     const exports = telemetry.mock.calls.map(call => call[0])
     const logs = exports.filter(exported => exported.signal === "logs")
@@ -1566,141 +1290,99 @@ describe("Agent telemetry", () => {
   })
 
   it("keeps final configuration in the terminal trace when its live retry fails", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
-    try {
-      let releaseExport!: () => void
-      let markExportStarted!: () => void
-      const exportGate = new Promise<void>(resolve => { releaseExport = resolve })
-      const exportStarted = new Promise<void>(resolve => { markExportStarted = resolve })
-      const accepted: Parameters<AgentTelemetry>[0][] = []
-      const tasks: Promise<unknown>[] = []
-      const telemetry = vi.fn(async (context: Parameters<AgentTelemetry>[0]) => {
-        const liveCalls = telemetry.mock.calls.filter(call => call[0].signal === "logs")
-        if (context.signal === "logs" && liveCalls.length === 1) {
-          markExportStarted()
-          await exportGate
-        }
-        if (context.signal === "logs" && liveCalls.length === 2) throw new Error("configuration export failed")
-        accepted.push(context)
-      })
-      const agent = defineAgent({
-        capabilities: [defineCapability({
-          id: "live-telemetry",
-          telemetry: { exporter: telemetry, live: true },
-        })],
-        driver: {
-          async run(context) {
-            for (let index = 0; index < 510; index += 1) {
-              await context.traceLog?.append({ name: `application.progress.${index}`, type: "run" })
-            }
-            return "ok"
-          },
+    const consoleError = mutedConsoleError()
+    const exportGate = deferred()
+    const exportStarted = deferred()
+    const accepted: Parameters<AgentTelemetry>[0][] = []
+    const host = hostRuntime()
+    const telemetry = vi.fn(async (context: Parameters<AgentTelemetry>[0]) => {
+      const liveCalls = telemetry.mock.calls.filter(call => call[0].signal === "logs")
+      if (context.signal === "logs" && liveCalls.length === 1) {
+        exportStarted.resolve()
+        await exportGate.promise
+      }
+      if (context.signal === "logs" && liveCalls.length === 2) throw new Error("configuration export failed")
+      accepted.push(context)
+    })
+    const agent = defineAgent({
+      capabilities: [liveCapability(telemetry)],
+      driver: {
+        async run(context) {
+          for (let index = 0; index < 510; index += 1) {
+            await context.traceLog?.append({ name: `application.progress.${index}`, type: "run" })
+          }
+          return "ok"
         },
-      })
+      },
+    })
 
-      const active = runAgentWithContext(agent, {
-        memo: vi.fn(),
-        run: { runId: "run-terminal-configuration-fallback" },
-        runtime: "unknown",
-        waitUntil(task) { tasks.push(Promise.resolve(task)) },
-      }, {})
-      await exportStarted
-      await active
-      releaseExport()
-      await Promise.all(tasks)
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-terminal-configuration-fallback" } }), {})
+    await exportStarted.promise
+    await active
+    exportGate.resolve()
+    await host.settle()
 
-      expect(accepted.filter(exported => exported.signal === "logs")
-        .map(exported => exported.records.length)).toEqual([512])
-      const traceEvents = accepted.filter(exported => exported.signal === "traces")
-        .flatMap(exported => exported.spans)
-        .flatMap(span => span.events || [])
-      expect(traceEvents).toEqual([expect.objectContaining({ name: "vitehub.agent.configured" })])
-      expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ phase: "terminal" }))
-    }
-    finally {
-      consoleError.mockRestore()
-    }
+    expect(accepted.filter(exported => exported.signal === "logs")
+      .map(exported => exported.records.length)).toEqual([512])
+    const traceEvents = accepted.filter(exported => exported.signal === "traces")
+      .flatMap(exported => exported.spans)
+      .flatMap(span => span.events || [])
+    expect(traceEvents).toEqual([expect.objectContaining({ name: "vitehub.agent.configured" })])
+    expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ phase: "terminal" }))
   })
 
   it("waits for every live exporter to settle before starting the terminal export", async () => {
     vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
-    try {
-      let releaseDriver!: () => void
-      let releaseExport!: () => void
-      let runtimeTraceLog: { append(event: { name: string, type: "run" }): unknown } | undefined
-      const driverGate = new Promise<void>(resolve => { releaseDriver = resolve })
-      const exportGate = new Promise<void>(resolve => { releaseExport = resolve })
-      const tasks: Promise<unknown>[] = []
-      const failing = vi.fn(async () => { throw new Error("receiver failed") })
-      const blocked = vi.fn(async () => {
-        if (blocked.mock.calls.length === 1) {
-          await exportGate
-          throw new Error("slow receiver failed")
-        }
-        throw new Error("receiver failed")
-      })
-      const agent = defineAgent({
-        capabilities: [
-          defineCapability({ id: "failing", telemetry: { exporter: failing, live: true } }),
-          defineCapability({ id: "blocked", telemetry: { exporter: blocked, live: true } }),
-        ],
-        driver: {
-          async run(context) {
-            runtimeTraceLog = context.traceLog
-            await driverGate
-            return "ok"
-          },
-        },
-      })
+    const consoleError = mutedConsoleError()
+    const gated = blockedDriver()
+    const exportGate = deferred()
+    const host = hostRuntime()
+    const failing = vi.fn(async () => { throw new Error("receiver failed") })
+    const blocked = vi.fn(async () => {
+      if (blocked.mock.calls.length === 1) {
+        await exportGate.promise
+        throw new Error("slow receiver failed")
+      }
+      throw new Error("receiver failed")
+    })
+    const agent = defineAgent({
+      capabilities: [
+        defineCapability({ id: "failing", telemetry: { exporter: failing, live: true } }),
+        defineCapability({ id: "blocked", telemetry: { exporter: blocked, live: true } }),
+      ],
+      driver: { run: gated.run },
+    })
 
-      const active = runAgentWithContext(agent, {
-        memo: vi.fn(),
-        run: { runId: "run-multiple-exporters" },
-        runtime: "unknown",
-        waitUntil(task) { tasks.push(Promise.resolve(task)) },
-      }, {})
-      await vi.waitFor(() => expect(runtimeTraceLog).toBeDefined())
-      await Promise.resolve(runtimeTraceLog!.append({ name: "application.progress", type: "run" }))
-      await vi.advanceTimersByTimeAsync(5_000)
-      await vi.waitFor(() => expect(blocked).toHaveBeenCalledTimes(1))
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-multiple-exporters" } }), {})
+    await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
+    await gated.append("application.progress")
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(blocked).toHaveBeenCalledTimes(1))
 
-      releaseDriver()
-      await active
-      await vi.advanceTimersByTimeAsync(10_000)
-      expect(failing).toHaveBeenCalledTimes(1)
-      expect(blocked).toHaveBeenCalledTimes(1)
+    gated.release()
+    await active
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(failing).toHaveBeenCalledTimes(1)
+    expect(blocked).toHaveBeenCalledTimes(1)
 
-      releaseExport()
-      await vi.waitFor(() => expect(blocked).toHaveBeenCalledTimes(3))
-      await Promise.all(tasks)
-      expect(failing).toHaveBeenCalledTimes(3)
-      expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ capability_ids: expect.arrayContaining(["blocked"]), phase: "live" }))
-      expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ capability_ids: expect.arrayContaining(["blocked"]), phase: "terminal" }))
-    }
-    finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    exportGate.resolve()
+    await vi.waitFor(() => expect(blocked).toHaveBeenCalledTimes(3))
+    await host.settle()
+    expect(failing).toHaveBeenCalledTimes(3)
+    expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ capability_ids: expect.arrayContaining(["blocked"]), phase: "live" }))
+    expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ capability_ids: expect.arrayContaining(["blocked"]), phase: "terminal" }))
   })
 
   it("exports separate spans when invocations reuse a host trace and log", async () => {
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const telemetry = vi.fn()
     const traceLog = createTraceEventLog()
-    const runtime = {
-      capabilities: {},
-      memo: vi.fn(),
-      runtime: "unknown" as const,
-      trace: { id: "host-trace" },
-      traceLog,
-      waitUntil(task: PromiseLike<unknown>) { tasks.push(Promise.resolve(task)) },
-    }
+    const runtime = host.context({ capabilities: {}, trace: { id: "host-trace" }, traceLog })
     const agent = defineAgent({ capabilities: [telemetryCapability(telemetry)], driver: { run: () => "ok" } })
 
     await runAgentWithContext(agent, runtime, {})
     await runAgentWithContext(agent, runtime, {})
-    await Promise.all(tasks)
+    await host.settle()
 
     expect(telemetry).toHaveBeenCalledTimes(2)
     const [first, second] = telemetry.mock.calls.map(call => call[0].spans[0])
@@ -1711,7 +1393,7 @@ describe("Agent telemetry", () => {
   })
 
   it("exports Capability setup failures without replacing the original error", async () => {
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const telemetry = vi.fn()
     const agent = defineAgent({
       capabilities: [
@@ -1721,13 +1403,8 @@ describe("Agent telemetry", () => {
       driver: { run: () => "unreachable" },
     })
 
-    await expect(runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-setup-failure" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})).rejects.toThrow("Capability setup failed")
-    await Promise.all(tasks)
+    await expect(runAgentWithContext(agent, host.context({ run: { runId: "run-setup-failure" } }), {})).rejects.toThrow("Capability setup failed")
+    await host.settle()
 
     expect(telemetry).toHaveBeenCalledTimes(1)
     expect(telemetry.mock.calls[0]![0].spans[0]).toMatchObject({
@@ -1756,20 +1433,15 @@ describe("Agent telemetry", () => {
   })
 
   it("exports Driver resolution failures", async () => {
-    const tasks: Promise<unknown>[] = []
+    const host = hostRuntime()
     const telemetry = vi.fn()
     const agent = defineAgent({
       capabilities: [telemetryCapability(telemetry)],
       driver: { model: () => { throw new Error("Model resolution failed") } },
     })
 
-    await expect(runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-driver-failure" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})).rejects.toThrow("Model resolution failed")
-    await Promise.all(tasks)
+    await expect(runAgentWithContext(agent, host.context({ run: { runId: "run-driver-failure" } }), {})).rejects.toThrow("Model resolution failed")
+    await host.settle()
 
     expect(telemetry).toHaveBeenCalledWith(expect.objectContaining({
       spans: [expect.objectContaining({ status: { code: "ERROR", message: "Model resolution failed" } })],
@@ -1777,58 +1449,46 @@ describe("Agent telemetry", () => {
   })
 
   it("exports capacity admission failures after closing the prepared invocation", async () => {
-    let release!: () => void
-    let markStarted!: () => void
-    const gate = new Promise<void>(resolve => { release = resolve })
-    const started = new Promise<void>(resolve => { markStarted = resolve })
-    const tasks: Promise<unknown>[] = []
+    const gate = deferred()
+    const started = deferred()
+    const host = hostRuntime()
     const telemetry = vi.fn()
     const agent = defineAgent({
       capabilities: [telemetryCapability(telemetry)],
       driver: {
         capacity: { concurrency: 1 },
         async run() {
-          markStarted()
-          await gate
+          started.resolve()
+          await gate.promise
           return "ok"
         },
       },
     })
-    const runtime = (runId: string) => ({
-      memo: vi.fn(),
-      run: { runId },
-      runtime: "unknown" as const,
-      waitUntil(task: PromiseLike<unknown>) { tasks.push(Promise.resolve(task)) },
-    })
+    const runtime = (runId: string) => host.context({ run: { runId } })
 
     const active = runAgentWithContext(agent, runtime("run-active"), {})
-    await started
+    await started.promise
     await expect(runAgentWithContext(agent, runtime("run-rejected"), {})).rejects.toMatchObject({ code: "AGENT_CAPACITY_QUEUE_FULL" })
     await vi.waitFor(() => expect(telemetry).toHaveBeenCalledWith(expect.objectContaining({
       run: { runId: "run-rejected" },
       spans: [expect.objectContaining({ status: expect.objectContaining({ code: "ERROR" }) })],
     })))
 
-    release()
+    gate.resolve()
     await active
-    await Promise.all(tasks)
+    await host.settle()
   })
 
   it("does not let telemetry failures change Agent output", async () => {
-    const tasks: Promise<unknown>[] = []
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const host = hostRuntime()
+    const error = mutedConsoleError()
     const agent = defineAgent({
       capabilities: [telemetryCapability(() => { throw new Error("Console unavailable") })],
       driver: { run: () => "ok" },
     })
 
-    await expect(runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-export-failure" },
-      runtime: "unknown",
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})).resolves.toBe("ok")
-    await Promise.all(tasks)
+    await expect(runAgentWithContext(agent, host.context({ run: { runId: "run-export-failure" } }), {})).resolves.toBe("ok")
+    await host.settle()
 
     expect(error).toHaveBeenCalledWith(expect.objectContaining({
       agent: {},
@@ -1843,12 +1503,11 @@ describe("Agent telemetry", () => {
       run_id: "run-export-failure",
       runtime: "unknown",
     }))
-    error.mockRestore()
   })
 
   it("does not let cyclic telemetry preparation change Agent output", async () => {
-    const tasks: Promise<unknown>[] = []
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const host = hostRuntime()
+    const error = mutedConsoleError()
     const cyclic: Record<string, unknown> = {}
     cyclic.self = cyclic
     const traceLog = createTraceEventLog({ content: "content" })
@@ -1862,16 +1521,9 @@ describe("Agent telemetry", () => {
       },
     })
 
-    await expect(runAgentWithContext(agent, {
-      memo: vi.fn(),
-      run: { runId: "run-cyclic-trace" },
-      runtime: "unknown",
-      traceLog,
-      waitUntil(task) { tasks.push(Promise.resolve(task)) },
-    }, {})).resolves.toBe("ok")
-    await Promise.all(tasks)
+    await expect(runAgentWithContext(agent, host.context({ run: { runId: "run-cyclic-trace" }, traceLog }), {})).resolves.toBe("ok")
+    await host.settle()
     expect(error).not.toHaveBeenCalled()
-    error.mockRestore()
   })
 
   it("does not let waitUntil registration failures change Agent output", async () => {

@@ -1,9 +1,11 @@
+import { isMediaScreens } from "./media/screens.ts"
 import { defu } from "defu"
 import { basename, normalize } from "pathe"
 
 import { readEnv, trimmed } from "@vite-hub/internal/env"
 import { normalizeHosting } from "@vite-hub/internal/hosting"
 import { isPlainObject } from "@vite-hub/internal/object"
+import { isAwsRegionName } from "@vite-hub/internal/runtime/oidc-exchange"
 
 import type {
   BlobOptions,
@@ -70,13 +72,13 @@ const BLOB_DRIVER_OPTIONS: Record<BlobStoreConfig["driver"], BlobDriverOptions> 
   "cloudflare": { ...S3_COMPATIBLE_OPTIONS("R2"), options: ["accountId", "binding", "bucketName", "jurisdiction", "publicBaseUrl"] },
   fs: { options: ["base", "urlBaseUrl"], secrets: {} },
   gcs: {
-    options: ["bucket", "credentials.client_email", "keyFilename", "projectId", "publicBaseUrl"],
+    options: ["binding", "bucket", "credentials.client_email", "keyFilename", "projectId", "publicBaseUrl", "serviceAccount", "workloadIdentityProvider"],
     secrets: { "credentials.private_key": "GCS_PRIVATE_KEY" },
   },
   minio: S3_COMPATIBLE_OPTIONS("MINIO"),
   "netlify-blobs": { options: ["consistency", "name", "siteID"], secrets: { token: "NETLIFY_AUTH_TOKEN" } },
   s3: {
-    options: ["bucket", "endpoint", "publicBaseUrl", "region"],
+    options: ["binding", "bucket", "endpoint", "publicBaseUrl", "region", "roleArn"],
     secrets: { "credentials.accessKeyId": "AWS_ACCESS_KEY_ID", "credentials.secretAccessKey": "AWS_SECRET_ACCESS_KEY", "credentials.sessionToken": "AWS_SESSION_TOKEN" },
   },
   "vercel": { options: ["access", "downloadTimeout"], secrets: { token: "BLOB_READ_WRITE_TOKEN" } },
@@ -341,7 +343,11 @@ function assertKeylessOptions(store: S3BlobStoreConfig | GcsBlobStoreConfig, pat
   if (set.length > 1) throw invalid(`sets both \`${set[0]}\` and \`${set[1]}\`. Use \`binding\` on Cloudflare and \`${set[1]}\` on Vercel.`)
   const conflict = ["credentials", "keyFilename", "endpoint", "forcePathStyle"].find(option => Reflect.get(store, option) !== undefined)
   if (conflict) throw invalid(`sets \`${conflict}\` with \`${set[0]}\`. A store without stored keys reaches the provider host with the OIDC identity only.`)
-  if (store.driver === "s3" && !store.region) throw invalid(`sets \`${set[0]}\` without \`region\`. Set the region of the bucket.`)
+  if (store.driver === "s3") {
+    if (!store.region) throw invalid(`sets \`${set[0]}\` without \`region\`. Set the region of the bucket.`)
+    if (!isAwsRegionName(store.region)) throw invalid("requires an AWS region name.")
+    if (!store.bucket || !/^[a-z0-9.-]+$/.test(store.bucket)) throw invalid("requires an S3 bucket name.")
+  }
   if (store.driver === "s3" && store.roleArn && (store.defaultUrlExpiresIn ?? 0) > KEYLESS_S3_MAX_EXPIRES_IN) {
     throw invalid(`sets \`defaultUrlExpiresIn\` above ${KEYLESS_S3_MAX_EXPIRES_IN} with \`roleArn\`. Temporary AWS credentials sign a URL for at most ${KEYLESS_S3_MAX_EXPIRES_IN} seconds.`)
   }
@@ -476,8 +482,16 @@ function normalizeImagesOptions(value: unknown): ResolvedBlobModuleOptions["imag
   const invalid = (message: string) => blobErrorDiagnostics.BLOB_C0015({ message })
   if (!isPlainObject(value)) throw invalid("`blob.images` must be false or a plain object.")
   // SAFETY: `value` is a plain object, and each field below is checked before it is copied.
-  const { binding, maxPixels, quality, sizes, transformer } = value as BlobImagesOptions
+  const { binding, maxPixels, onUpload, screens, quality, sizes, transformer } = value as BlobImagesOptions
   const images: BlobImagesOptions = {}
+  if (onUpload !== undefined) {
+    if (typeof onUpload !== "boolean") throw invalid("blob.images.onUpload must be true or false.")
+    images.onUpload = onUpload
+  }
+  if (screens !== undefined) {
+    if (!isMediaScreens(screens)) throw invalid("blob.images.screens must have 1 to 8 named, distinct widths from 1 to 10000.")
+    images.screens = screens
+  }
   if (transformer !== undefined) {
     if (!imageTransformers.includes(transformer)) throw invalid(`\`blob.images.transformer\` must be one of ${imageTransformers.join(", ")}.`)
     images.transformer = transformer

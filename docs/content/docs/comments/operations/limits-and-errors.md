@@ -8,14 +8,11 @@ icon: i-lucide-circle-alert
 
 ## Limits
 
+Message, mention, attachment, metadata, and `list` limits match [Comments limits](/docs/comments/limits-and-errors#limits). Operations also apply:
+
 | Limit | Value |
 | --- | --- |
-| Message length | 10,000 characters. |
-| Mentions per message | 20. |
-| Attachments per message | 10. Each file is at most 5 MB of `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `application/pdf`, or `text/plain`. |
-| Thread `metadata` | 50 keys of up to 64 characters. Values are strings of up to 4,000 characters, numbers, booleans, or `null`. |
 | Selector, quote | 2,048 and 2,000 characters. |
-| Threads per `list` | 200 by default, 500 at most. Page with `before`. |
 | Suggestions per `users` | 10, for a query of at least 2 characters. |
 | Page subject id | 500 characters. An app path without `//`, `\`, whitespace, `?`, or `#`. |
 
@@ -55,4 +52,4 @@ A thread, its first message, and the counter step are written together: with `ba
 | `COMMENTS_B0003` | build | The app adds `comments()` next to `vitehub()`. Remove `comments()` and set `vitehub({ comments: true })`, or add `server/comments.ts`. |
 | `COMMENTS_B0004` | build | The `database` option of `defineComments()` is not a string literal, such as a variable or `process.env.NAME`. The build reads it without running the file. |
 
-An input that does not match the schema fails with `INTERNAL_R0022`, which names the fields.
+An input that does not match the schema fails with `WHOCALLS_INVALID_INPUT`, which names the fields.

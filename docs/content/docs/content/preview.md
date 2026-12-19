@@ -84,10 +84,6 @@ Call `content.preview.run(event, callback)` yourself only for requests outside N
 
 A preview frame renders a document's page through your routes with the on-screen fields and body, before anything saves. The side preview in the Content page of the Console uses it. The collection needs a `url` on the app origin, such as `documents({ url: '/blog/:id' })`.
 
-```ts [server/content.ts] fragment
-posts: documents({ path: 'posts/**/*.md', url: '/blog/:id', fields: { title: z.string() } }),
-```
-
 A frame form must come from the origin of the page or from the origin of the Console that your app links to: `vitehub({ console: { url } })`, `VITEHUB_CONSOLE_URL`, or the hosted Console. So a Console on another origin can post the form. To change the trusted origins, pass `trustedFrameOrigins` to `defineContentPreviewPlugin()`: a list of origins, or a function that returns one. An empty list trusts only the page origin. The form still needs a valid frame token. The answer to a trusted origin gets `Content-Security-Policy: frame-ancestors 'self' <origin>`, unless the page sets its own `frame-ancestors` policy or `X-Frame-Options`.
 
 ```ts [server/routes/blog/[...id].get.ts] fragment
@@ -175,13 +171,7 @@ Limits:
 
 ## Signing key
 
-Content signs preview tokens with HMAC-SHA256 and `VITEHUB_CONTENT_KEY`: 32 random bytes as base64 or hex.
-
-```sh
-export VITEHUB_CONTENT_KEY="$(openssl rand -base64 32)"
-```
-
-Content reads it from the process environment, then the Cloudflare Worker environment. Every instance needs the same key.
+Content signs preview tokens with HMAC-SHA256 and `VITEHUB_CONTENT_KEY`: 32 random bytes as base64 or hex (for example, `export VITEHUB_CONTENT_KEY="$(openssl rand -base64 32)"`). Content reads it from the process environment, then the Cloudflare Worker environment. Every instance needs the same key.
 
 | Situation | Behavior |
 | --- | --- |

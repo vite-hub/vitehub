@@ -93,7 +93,7 @@ pnpm dev
 ```
 
 1. Open `http://localhost:3000/api/status` in your browser to see `{"ok":true}`.
-2. In a second terminal, run `pnpm vitehub logs list --json`. Find the event with the message `Status checked`. It has your `message` and `deployment` fields, and the `path` `/api/status`.
+2. In a second terminal, run `pnpm vitehub logs list --json`. In `output`, find the event with the message `Status checked`. It has your `message` and `deployment` fields, and the `path` `/api/status`.
 3. Refresh `/api/status` and run the command again to see the new event.
 
 The Logs section of the [Console](/docs/console) reads the same events with the `logs.list` operation, in its Explorer and Stream views.
@@ -102,22 +102,6 @@ The Logs section of the [Console](/docs/console) reads the same events with the 
 
 ## What happens when you deploy
 
-Local capture works only in development and requires Nitro 3: in Vite, in Nuxt 4.7 with the `nitro` package, or in Nuxt 5. In production, Logs reads your events from the log service that you already use. See [Read an existing backend](/docs/logs/configure#read-an-existing-backend).
+Local capture works only in development on Nitro 3 (see [Hosts](/docs/logs/hosts)). In production, Logs reads your existing log backend through [a `LogSource` module](/docs/logs/configure#read-an-existing-backend).
 
-For a richer example with a checkout request, redacted fields, and a diagnostic, run `playground/logs` in the ViteHub repository and follow its README.
-
-## Next steps
-
-::card-group
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/logs/configure"}
-Pass Evlog options and read logs from your own backend.
-:::
-
-:::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/logs/hosts"}
-See how Logs works on Cloudflare, Vercel, and other hosts.
-:::
-
-:::card{title="Server API" icon="i-lucide-code" to="/docs/logs/server-api"}
-Use the Evlog logger and write your own log source.
-:::
-::
+For a richer example with a checkout request, redacted fields, and a diagnostic, run `playground/logs` in the ViteHub repository and follow its README. Next, read [Configure](/docs/logs/configure), [Hosts](/docs/logs/hosts), and [Server API](/docs/logs/server-api).

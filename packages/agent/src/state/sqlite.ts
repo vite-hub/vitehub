@@ -1,12 +1,6 @@
+import type { LibsqlFile } from "./libsql-file.ts"
 import type { AgentChannelStateWrites } from "../internal/channel-state.ts"
 import type { AgentStateCacheMutation } from "../internal/state-lock.ts"
-import { mkdir, realpath } from "node:fs/promises"
-import { basename, dirname, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
-
-import { createWasmSqliteClient } from "@vite-hub/internal/runtime/sqlite-wasm"
-import { isWebContainer } from "@vite-hub/web-container/env"
-
 import { STATE_DATABASE_NOW as DB_NOW } from "../internal/state-database-clock.ts"
 import { parseAgentStateQueueEntry } from "../internal/state-queue.ts"
 import { parseWebhookQueueDelivery } from "@vite-hub/channels/server/internal"
@@ -15,7 +9,6 @@ import type { WebhookQueueDelivery, WebhookQueueLease, WebhookQueueStateAdapter 
 
 import type { Lock, QueueEntry } from "chat"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { startWalCheckpointer } from "../internal/sqlite-wal-checkpointer.ts"
 
 type MaybePromise<T> = T | Promise<T>
 
@@ -623,7 +616,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         if (queued) {
           for (const mutation of writes.mutations) {
             if (mutation.type === "delete") await this.sql(tx, `DELETE FROM ${this.tables.cache} WHERE key = ?`, [mutation.key])
-            else await this.sql(tx, `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, NULL) ${this.cacheUpsert}`, [mutation.key, JSON.stringify(mutation.value)])
+            else await this.sql(tx, `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, ${mutation.ttlMs ? this.dialect.time : "NULL"}) ${this.cacheUpsert}`, [mutation.key, JSON.stringify(mutation.value), ...(mutation.ttlMs ? [mutation.ttlMs] : [])])
           }
         }
         return queued
@@ -863,7 +856,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       if (held.length === 0) return false
       for (const mutation of mutations) {
         if (mutation.type === "delete") await this.sql(tx, `DELETE FROM ${this.tables.cache} WHERE key = ?`, [mutation.key])
-        else await this.sql(tx, `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, NULL) ${this.cacheUpsert}`, [mutation.key, JSON.stringify(mutation.value)])
+        else await this.sql(tx, `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, ${mutation.ttlMs ? this.dialect.time : "NULL"}) ${this.cacheUpsert}`, [mutation.key, JSON.stringify(mutation.value), ...(mutation.ttlMs ? [mutation.ttlMs] : [])])
       }
       return true
     }))
@@ -1090,15 +1083,6 @@ async function serializeLibsqlWrite<T>(key: string | LibsqlAgentStateClient | un
   }
 }
 
-function libsqlFilePath(url: string | undefined): string | undefined {
-  if (!url || !/^file:/i.test(url)) return
-  const path = /^file:\/\//i.test(url)
-    ? fileURLToPath(url)
-    : decodeURIComponent(url.slice(5).split(/[?#]/, 1)[0]!)
-  if (path === ":memory:" || /[?&]mode=memory(?:&|$)/.test(url)) return
-  return resolve(path)
-}
-
 function libsqlSharedMemoryKey(url: string | undefined): string | undefined {
   if (!url || !/^file:/i.test(url)) return
   const [path, query] = url.slice(5).split("?", 2)
@@ -1116,17 +1100,13 @@ export function createLibsqlAgentState(options: LibsqlAgentStateOptions): ViteHu
   let writeKey: string | LibsqlAgentStateClient | undefined
   let synchronousNormal = false
   let stopCheckpoints: (() => Promise<void>) | undefined
-  const openClient = async () => {
+  const openClient = async (file: LibsqlFile | undefined) => {
     if (options.client) return options.client
-    const filePath = libsqlFilePath(options.url)
-    if (filePath) {
-      const directory = dirname(filePath)
-      if (directory && directory !== ".") await mkdir(directory, { recursive: true })
-    }
-    if (filePath && isWebContainer()) return createWasmSqliteClient({ url: options.url! }) as LibsqlAgentStateClient
+    // SAFETY: The WebAssembly SQLite client implements the same execute, batch and close methods as the libSQL client.
+    if (file?.wasm) return file.wasm() as LibsqlAgentStateClient
     const { createClient } = await import("@libsql/client")
     const opened = createClient({ authToken: options.authToken, url: options.url! }) as LibsqlAgentStateClient
-    if (filePath) {
+    if (file) {
       try {
         const requested = options.journalMode === "delete" ? "delete" : "wal"
         const result = await retrySqliteBusy(async () => await opened.execute(`PRAGMA journal_mode = ${requested.toUpperCase()}`), 30_000)
@@ -1149,13 +1129,12 @@ export function createLibsqlAgentState(options: LibsqlAgentStateOptions): ViteHu
     driver: {
       async connect() {
         writeKey = options.client ?? libsqlSharedMemoryKey(options.url)
-        const path = options.client ? undefined : libsqlFilePath(options.url)
-        if (path) {
-          await mkdir(dirname(path), { recursive: true })
-          writeKey = await realpath(path).catch(async () => join(await realpath(dirname(path)), basename(path)))
-        }
-        client ||= await serializeLibsqlWrite(writeKey, openClient)
-        if (synchronousNormal && typeof writeKey === "string") stopCheckpoints ??= startWalCheckpointer(writeKey)
+        const file = !options.client && options.url && /^file:/i.test(options.url)
+          ? await (await import("./libsql-file.ts")).prepareLibsqlFile(options.url)
+          : undefined
+        if (file) writeKey = file.key
+        client ||= await serializeLibsqlWrite(writeKey, () => openClient(file))
+        if (synchronousNormal && file) stopCheckpoints ??= file.startCheckpoints()
         if (options.url === ":memory:" || /^file:/i.test(options.url || "")) writeKey ??= client
       },
       async disconnect() {

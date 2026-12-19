@@ -36,15 +36,11 @@ To authenticate through a [ViteHub Connection](/docs/connections), pass `{ conne
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `servers` | `Record<string, McpClient \| McpClientConfig \| McpConnectionServerConfig \| Resolver \| false \| null \| undefined>` | required | Named MCP servers exposed to the Agent. Static `McpClient` instances remain open across runs; config and resolver clients close after each Invocation. |
-| `toolOverrides` | `McpToolOverrides` | none | Overrides tool descriptions or object JSON Schema inputs per server and original tool name before the Agent sees them. |
+| `toolOverrides` | `McpToolOverrides` | none | Overrides tool descriptions, object JSON Schema inputs, or the `replay` policy per server and original tool name before the Agent sees them. |
 | `integrity` | `Record<string, McpToolFingerprints>` | none | Approved tool-definition fingerprints keyed by server and tool name; blocks added or changed definitions before the Driver sees them. |
 
 ## Warnings and diagnostics
 
 When an optional or unreachable MCP server produces discovery warnings, call `getMcpWarnings(input)` from `vite-hub/agent/capabilities` inside a Driver or hook to inspect structured `{ phase, server, kind, statusCode, code, message }` entries.
 
-## Related pages
-
-- [MCP capability reference](/docs/agents/capabilities/mcp)
-- [MCP server configuration](/docs/mcp/configure)
-- [MCP server API](/docs/mcp/server-api)
+See the [MCP capability reference](/docs/agents/capabilities/mcp), [MCP server configuration](/docs/mcp/configure), and [MCP server API](/docs/mcp/server-api).

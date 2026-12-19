@@ -53,7 +53,7 @@ const cursor = ref<WorkspaceCursor>({ line: 1, column: 1 });
 
 ### File tree
 
-`WorkspaceFileTree` is a [File tree](/docs/ui/file-tree) with the workspace look: 22px rows, an icon per file type, and an accent line on the open file. Pass the edited paths as `edited`, a list or a set. Each edited file gets a dot at the end of its row.
+`WorkspaceFileTree` is a [File tree](/docs/ui/file-tree) with the workspace look: 22px rows (44px on a touch screen), an icon per file type, and an accent line on the open file. Pass the edited paths as `edited`, a list or a set. Each edited file gets a dot at the end of its row.
 
 ::example{name="WorkspaceFileTreeExample" kit height=18}
 ::
@@ -147,6 +147,4 @@ A template ref exposes `focus()` and `toggleWrap()`.
 
 ## Related
 
-- [File tree](/docs/ui/file-tree) is the tree without the workspace look.
-- [Code view](/docs/ui/code-view) shows a file that the reader does not edit.
-- [Workspace](/docs/ui/workspace) puts these parts together with a runner.
+See [File tree](/docs/ui/file-tree), [Code view](/docs/ui/code-view), and [Workspace](/docs/ui/workspace).

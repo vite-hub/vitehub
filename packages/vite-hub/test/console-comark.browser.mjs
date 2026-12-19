@@ -18,27 +18,27 @@ after(async () => { await browser.close(); });
 
 function saved(page, text) {
   return page.waitForResponse(response => {
-    if (!response.url().endsWith("/_vitehub/rpc")) return false;
-    const input = response.request().postDataJSON().a[0];
+    if (!response.url().endsWith("/_vitehub/rpc/documents.action")) return false;
+    const input = response.request().postDataJSON();
     return input?.action === "save" && input.body.body.includes(text);
   });
 }
 
-async function openDocument(t, markdown, mobile = false) {
+async function openDocument(t, markdown, mobile = false, definition = component) {
   const page = await browser.newPage({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
     hasTouch: mobile,
     isMobile: mobile,
   });
   t.after(() => page.close());
-  const controls = await fixture(page, [{ ...collections[0], components: [component] }]);
+  const controls = await fixture(page, [{ ...collections[0], components: [definition] }]);
   controls.documents[0].body = markdown;
   await page.goto(`${origin}/_vitehub/content/en/weather`);
   return { page, controls };
 }
 
-async function openEditor(t, markdown, mobile = false) {
-  const { page, controls } = await openDocument(t, markdown, mobile);
+async function openEditor(t, markdown, mobile = false, definition = component) {
+  const { page, controls } = await openDocument(t, markdown, mobile, definition);
   const editor = page.locator('.tiptap[contenteditable="true"]');
   const note = editor.locator('[data-component="field-note"]');
   await editor.waitFor();
@@ -51,7 +51,7 @@ test("A shared link definition stays in Source when a component uses it twice", 
   const warning = page.getByText("Read-only here.", { exact: false });
   await warning.waitFor();
   await page.locator('.tiptap[contenteditable="false"]').waitFor();
-  await page.getByRole("tab", { name: "Source" }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
   const source = page.getByRole("textbox", { name: "Markdown body" });
   assert.equal(await source.inputValue(), markdown);
   assert.equal(controls.saves.length, 0);
@@ -61,7 +61,7 @@ test("A shared link definition stays in Source when a component uses it twice", 
   await changed;
   assert.equal(controls.saves.at(-1).body, edited);
   await page.reload();
-  await page.getByRole("tab", { name: "Source" }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
   assert.equal(await source.inputValue(), edited);
 });
 
@@ -84,11 +84,11 @@ test("Console edits rich text inside a component and keeps references and unknow
   await note.getByText("Sunrise", { exact: true }).waitFor();
   await editor.locator('[data-component="local-detail"]').getByText("this", { exact: true }).waitFor();
   await note.getByRole("button", { name: "Edit Field note props" }).click();
-  await page.getByRole("textbox", { name: "tone", exact: true }).fill("soft");
+  await page.getByRole("textbox", { name: "Tone", exact: true }).fill("soft");
   await page.keyboard.press("Escape");
-  await note.getByText("soft", { exact: true }).waitFor();
+  assert.equal(await note.getByText("soft", { exact: true }).count(), 0);
   await capture(page, "component-reloaded");
-  await page.getByRole("tab", { name: "Source" }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
   const source = page.getByRole("textbox", { name: "Markdown body" });
   assert.equal(await source.inputValue(), body.replace("Morning", "Sunrise").replace("plain", "soft"));
 });
@@ -97,7 +97,7 @@ test("Clearing and retyping a literal keeps it literal after a schema switches t
   const original = body.replace(':speaker="authors.0"', 'speaker="Ada"');
   const { page, controls, note } = await openEditor(t, original);
   await note.getByRole("button", { name: "Edit Field note props" }).click();
-  const speaker = page.getByRole("textbox", { name: "speaker", exact: true });
+  const speaker = page.getByRole("textbox", { name: "Speaker", exact: true });
   assert.equal(await speaker.inputValue(), "Ada");
   await speaker.fill("");
   const changed = saved(page, 'speaker="Sam"');
@@ -128,7 +128,7 @@ test("The slash menu inserts a component on a touch screen and keeps its bound d
   await page.reload();
   await note.getByText("Watch the tide.", { exact: true }).waitFor();
   await note.getByRole("button", { name: "Edit Field note props" }).tap();
-  assert.equal(await page.getByRole("textbox", { name: ":speaker" }).inputValue(), "authors.0");
+  assert.equal(await page.getByRole("textbox", { name: "Speaker reference", exact: true }).inputValue(), "authors.0");
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await capture(page, "component-props-mobile");
   await page.keyboard.press("Escape");
@@ -138,6 +138,31 @@ test("The slash menu inserts a component on a touch screen and keeps its bound d
   await editor.locator(":scope > :first-child").getByText("Watch the tide.", { exact: true }).waitFor();
   await moved;
   assert.equal(controls.saves.at(-1).body, '::field-note{tone="plain" :speaker="authors.0"}\nWatch the tide.\n::\n\nStart.\n');
+});
+
+test("A registered block inserts its Markdown and offers the declared prop choices", async (t) => {
+  const { page, editor, note, controls } = await openEditor(t, "Start.\n", false, {
+    ...component,
+    template: "## Plan the walk\n\n- Pack water\n- Check the tide",
+    props: { tone: { type: "string", options: ["plain", "strong"], default: "plain", description: "How the note looks." } },
+  });
+  await editor.getByText("Start.").click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/field");
+  await page.getByRole("option", { name: /Field note/ }).click();
+  await note.getByRole("heading", { name: "Plan the walk" }).waitFor();
+  assert.equal(await note.getByRole("listitem").count(), 2);
+  await note.getByRole("button", { name: "Edit Field note props" }).click();
+  await page.getByText("How the note looks.").waitFor();
+  await page.getByRole("combobox", { name: "Tone" }).click();
+  const changed = saved(page, 'tone="strong"');
+  await page.getByRole("option", { name: "strong" }).click();
+  await changed;
+  assert.equal(controls.saves.at(-1).body, 'Start.\n\n::field-note{tone="strong"}\n## Plan the walk\n\n- Pack water\n- Check the tide\n::\n');
+  await page.reload();
+  await note.getByText("Check the tide").waitFor();
+  assert.equal(await note.count(), 1);
 });
 
 test("Pasting Markdown inserts one editable component and supports undo and plain text", { timeout: 120_000 }, async (t) => {
@@ -165,6 +190,16 @@ test("Pasting Markdown inserts one editable component and supports undo and plai
   assert.equal(await editor.getByRole("heading").count(), 0);
 });
 
+test("The plus beside a component opens the insert menu without a focused caret", async (t) => {
+  const { page, note } = await openEditor(t, body);
+  await note.getByText("Morning").hover();
+  await page.getByRole("button", { name: "Insert block below" }).click();
+  const menu = page.getByRole("listbox", { name: "Insert block" });
+  await menu.getByRole("option", { name: "Heading 2", exact: false }).click();
+  await page.keyboard.insertText("Next section");
+  await note.locator("xpath=following-sibling::*[1]").filter({ hasText: "Next section" }).waitFor();
+});
+
 test("The image command keeps an image and its alt text inside the component after reload", { timeout: 120_000 }, async (t) => {
   const { page, controls, note } = await openEditor(t, body);
   await page.route("**/media/trail.svg", route => route.fulfill({
@@ -188,6 +223,13 @@ test("The image command keeps an image and its alt text inside the component aft
   await image.waitFor();
   await image.evaluate(element => element.decode());
   await capture(page, "component-image");
+  await image.click();
+  await dialog.getByRole("textbox", { name: /Blob path or URL/ }).fill("/media/new.svg");
+  await dialog.getByRole("textbox", { name: "Alt text" }).fill("New map");
+  const replaced = saved(page, "new.svg");
+  await dialog.getByRole("button", { name: "Insert", exact: true }).click();
+  await replaced;
+  assert.equal(controls.saves.at(-1).body, body.replace("slowly**.", "slowly**.\n\n![New map](/media/new.svg)"));
 });
 
 test("Delete follows the component when another edit moves it while the menu is open", { timeout: 120_000 }, async (t) => {

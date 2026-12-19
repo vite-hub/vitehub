@@ -43,13 +43,7 @@ a resource name does not migrate its data.
 
 ## Workers Logs
 
-Cloudflare keeps no Worker logs unless `wrangler.json` turns on
-`observability`. ViteHub turns it on in the generated `wrangler.json`, so
-`console.log` output and request logs show in the Cloudflare dashboard after
-the first deploy.
-
-To turn it off, or to set a sampling rate, put your own `observability` in
-the project `wrangler.json`. ViteHub then leaves the key as you wrote it.
+Cloudflare keeps no Worker logs unless `wrangler.json` turns on `observability`. ViteHub enables it in the generated `wrangler.json`, so `console.log` output and request logs appear in the Cloudflare dashboard after the first deploy. To turn it off or set a sampling rate, add `observability` to your project `wrangler.json`; ViteHub leaves your key unchanged:
 
 ```json [wrangler.json]
 { "observability": { "enabled": false } }
@@ -131,7 +125,7 @@ Browser Definitions need `browser: { remote: true }` in Miniflare. To use local 
 
 workerd does not get the variables of your shell. It reads the Wrangler `vars` and the `.dev.vars` or `.env` files. ViteHub adds each `VITEHUB_*` shell variable, such as `VITEHUB_AGENT_STATE_URL`, to the Wrangler `vars` in development, so the server reads it in `process.env` and `env`. If Nitro selects an environment defined in inline Wrangler config, ViteHub adds the values to that environment's `vars`. A value in `.dev.vars` or `.env` wins. Put other variables in those files.
 
-A Database Definition that names no D1 database uses the D1 database `<app name>-db`. `vitehub deploy` creates it before the first build. To use another D1 database, set it in the Definition, because a Vite app can have several Named Databases.
+A Database Definition that names no D1 database uses `<app name>-db`, which `vitehub deploy` creates before the first build. To target another D1 database, set `cloudflare` in the Definition (see [D1 with Drizzle](/docs/database/cloudflare-d1#select-cloudflare-and-identify-the-database)):
 
 ```ts [src/database.ts] fragment
 import { defineDatabase } from 'vite-hub/database'
@@ -147,32 +141,23 @@ export default defineDatabase({
 })
 ```
 
-The Nuxt-only `database.driver: 'cloudflare'` option sets up one host resource for Nuxt Content and Nitro. It is not a shortcut for a Vite Database Definition.
+The Nuxt-only `database.driver: 'cloudflare'` option sets up one host resource for Nuxt Content and Nitro, not a Vite Database Definition.
 
 With the Console and Agents on, a Cloudflare build stores the Console run journal in this D1 binding. The journal creates its `vitehub_agent_invocations` table on first use. See [Cloudflare journal](/docs/console/agents#which-journal-the-console-reads).
 
 ## Provision boundary
 
-Provision shows a dry-run plan before it applies changes. A successful apply writes non-secret ids to `.vitehub/provision.json`. Secrets stay in environment variables or provider env stores.
+Pass `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, with `--dry-run` to preview the plan first. A successful apply writes non-secret ids to `.vitehub/provision.json`. Secrets stay in environment variables or provider env stores. See [Provisioning](/docs/development/provisioning#preview-the-plan).
 
 ```bash [Terminal]
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... pnpm vitehub provision run --host cloudflare --dry-run
-CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... pnpm vitehub provision run --host cloudflare
 ```
 
 ## Generated output
 
 `.output/server` can hold Worker bundles, `wrangler.json`, D1 bindings, queue consumers, the Rate Limit Durable Object, cron triggers, and package runtime imports.
 
-In Nuxt, the host turns on Nitro's `cloudflare.deployConfig` by default, so a
-local production build writes `.output/server/wrangler.json`.
-`nitro.cloudflare.deployConfig: false` turns that file off.
-
-```bash [Terminal]
-pnpm build
-test -f .output/server/wrangler.json
-find .output -maxdepth 4 -type f | sort
-```
+In Nuxt, the host turns on Nitro's `cloudflare.deployConfig` by default, so a production build writes `.output/server/wrangler.json` (`nitro.cloudflare.deployConfig: false` turns that file off). Run `pnpm build` and `pnpm vitehub inspect output` to inspect generated files.
 
 The Worker gets ViteHub's tested `compatibility_date`, `2026-04-20`, not the day of the build, because Wrangler refuses a date newer than its own workerd. To use another date, set `nitro({ compatibilityDate: '2026-11-01' })` in Vite, or `nitro: { compatibilityDate: '2026-11-01' }` in `nuxt.config.ts`. You can also set `compatibility_date` in a project Wrangler config or set `COMPATIBILITY_DATE` in the build environment or the project's `.env` file.
 
@@ -254,13 +239,7 @@ With Nitro's `cloudflare.nodeCompat`, which the Nuxt `cloudflare` preset turns o
 
 An explicit `no_nodejs_compat` in either configuration disables Nitro's `cloudflare.nodeCompat`, preserving the app's full Node.js compatibility opt-out.
 
-Check the output before you deploy. `wrangler deploy --dry-run` validates the config. `wrangler dev` starts the Worker and catches a Node module that the date and flags leave out:
-
-```bash [Terminal]
-pnpm build
-pnpm wrangler deploy --dry-run
-pnpm wrangler dev
-```
+Check the output before you deploy: run `pnpm build`, `pnpm wrangler deploy --dry-run` to validate the config, and `pnpm wrangler dev` to catch any Node module that the date and flags leave out.
 
 Agent routes come from Provider Output. Raw Worker fetch handlers are not a public Agent API.
 
@@ -340,6 +319,7 @@ With `EXECUTOR_URL=https://executor.example.com` and `LABELLER_DRY_RUN=false` in
 - A name read by a secret declaration is not copied to `vars`, even if another declaration also reads it. Set secrets with `wrangler secret put` or [upload them with the version](#upload-secrets-with-the-version).
 - A missing or empty value, a default, a literal, and a provider source stay out. The default applies at runtime.
 - A var that your Wrangler config already sets keeps its value. Named Wrangler environments get the same vars, since they do not inherit them.
+- Each `previews` block gets the same vars in `previews.vars`, since `wrangler preview` reads no other vars.
 
 ::warning
 Build where the deployment values are set, such as Workers Builds. A build that reads a `.env` made for local testing sends those values to the Worker.
@@ -349,27 +329,19 @@ Build where the deployment values are set, such as Workers Builds. A build that 
 
 With deploy config generation on (the default), ViteHub writes `npx wrangler deploy --config ./server/wrangler.json` to `.output/nitro.json`. It works from a copy of `.output` alone and inside a workspace with its own Wrangler config. `vitehub deploy` supports this command shape, including the generated D1 migration steps and gradual Container rollout flag. It does not run arbitrary `nitro.commands.deploy` overrides or Nitro's default Wrangler command, which ViteHub keeps when `nitro.cloudflare.deployConfig` is `false`.
 
-Workers Builds runs the deploy command set on the Worker. `nitro deploy --prebuilt` uses `commands.deploy` from the loaded Nitro config, which defaults to the preset's command, not the saved `commands.deploy` in `.output/nitro.json`. With deploy config generation on, use the generated command as the Workers Builds deploy command, with paths from the project root:
+Workers Builds runs the deploy command set on the Worker. `nitro deploy --prebuilt` uses `commands.deploy` from the loaded Nitro config, which defaults to the preset's command, not the saved `commands.deploy` in `.output/nitro.json`. With deploy config generation on, run `npx wrangler deploy --config .output/server/wrangler.json` from the project root.
 
-```bash [Deploy command]
-npx wrangler deploy --config .output/server/wrangler.json
-```
-
-With `database: { migrateOnDeploy: true }`, apply the pending D1 migrations first, once for each D1 binding. When a migration fails, `&&` stops the command and the Worker does not deploy. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
-
-Create each D1 database before the first deploy and give the Workers Builds API token D1 Write access (D1 Edit in the dashboard). For a named Wrangler environment, pass the same `--env` value to every migration command and to `wrangler deploy`.
+With `database: { migrateOnDeploy: true }`, create each D1 database before the first deploy, give the Workers Builds API token D1 Write access (D1 Edit in the dashboard), and apply pending D1 migrations for each binding before deploying (use the same `--env` value on every command for a named Wrangler environment). When a migration fails, `&&` stops the deploy. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
 
 ```bash [Deploy command]
 npx wrangler d1 migrations apply DB --remote --config .output/server/wrangler.json && npx wrangler deploy --config .output/server/wrangler.json
 ```
 
-With Sandbox, add `--containers-rollout=gradual` to `wrangler deploy`, as `nitro.json` does.
+With Sandbox and config generation on, `.output/nitro.json` adds `--containers-rollout=gradual` to `wrangler deploy` so the Worker and its Container application deploy together; add the same flag in Workers Builds.
 
 ::warning
 The default Workers Builds and Nitro prebuilt deploy commands do not apply D1 migrations or warn about pending ones. Apply the migrations first so the new code has the tables and columns it needs.
 ::
-
-With config generation and Sandbox on, ViteHub writes an explicit gradual Container rollout to `.output/nitro.json`, so the Worker and its Container application deploy together.
 
 ::warning
 A direct Wrangler command with `--containers-rollout=none` skips ViteHub's deploy command. It can leave a new Sandbox binding without a Container application to run.
@@ -398,98 +370,15 @@ To trade exact counts for no Durable Object request, set `rateLimit: { driver: '
 Give each Worker and environment its own app name. ViteHub uses it as the namespace, and Cloudflare shares counters across all Workers in an account that use the same namespace id.
 ::
 
-Workspace adds an Artifacts binding when its Store selects Cloudflare Artifacts:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'cloudflare',
-    workspace: {
-      store: {
-        driver: 'cloudflare',
-        binding: 'WORKSPACE_ARTIFACTS',
-        namespace: 'vitehub',
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare',
-      workspace: {
-        store: {
-          driver: 'cloudflare',
-          binding: 'WORKSPACE_ARTIFACTS',
-          namespace: 'vitehub',
-        },
-      },
-    }),
-  ],
-})
-```
-:::
-::
-
-Check the `artifacts` entry in `wrangler.json` before you deploy. Workspace keeps your other Artifacts bindings. Cloudflare still defaults to the ephemeral `memory` Store, because Artifacts needs beta access.
+Workspace defaults to the ephemeral `memory` Store on Cloudflare because Artifacts needs beta access. Configure `workspace.store` with `driver: 'cloudflare'` as shown in [Cloudflare Artifacts](/docs/workspace/hosts#cloudflare-artifacts), and check the `artifacts` entry in `wrangler.json` before you deploy; Workspace keeps your other Artifacts bindings.
 
 ### Browser Run bindings
 
-Register the Browser integration when trusted server code needs Browser Run sessions.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'cloudflare',
-    browser: true,
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare',
-      browser: true,
-    }),
-  ],
-})
-```
-:::
-::
-
-ViteHub writes the `browser` binding, a compatible default `compatibility_date`, and the `nodejs_compat` flag. Browser Definitions import helpers from `vite-hub/browser`. Do not import provider modules or the generated `wrangler.json`.
-
-`wrangler dev` can run Browser Run against a local browser. Set `browser: { remote: true }` to run Worker code locally with the Browser binding on Cloudflare, for example to test the hosted service.
+Set `browser: true` (or `browser: { remote: true }` to use hosted Browser Run during local `wrangler dev`) on the `cloudflare` host to write the `browser` binding, a compatible default `compatibility_date`, and `nodejs_compat`. Browser Definitions import from `vite-hub/browser`, not provider modules or `wrangler.json`. See [Browser on Cloudflare](/docs/browser/hosts#cloudflare) and [Cloudflare Browser Run](/docs/browser/cloudflare-browser).
 
 ## Read a binding
 
-Use a ViteHub primitive when one covers the feature. For a Cloudflare feature that no primitive covers, such as a
-Range request on an R2 bucket or a `send_email` binding, read the raw binding with `getHostBinding()` from
-`vite-hub/runtime`. Declare the binding in the project `wrangler.json`, and run `wrangler types` so that the result
-has the type of the binding.
-
-This route uses the `VIDEOS` R2 binding and the generated `Cloudflare.Env` types.
+For a Cloudflare feature that no primitive covers, such as a Range request on R2 or a `send_email` binding, declare the binding in the project `wrangler.json`, run `wrangler types` for `Cloudflare.Env` types, and read it with `getHostBinding()` from `vite-hub/runtime`:
 
 ```ts [server/routes/videos/[file].ts] fragment
 import { defineEventHandler, getRouterParam } from "vite-hub/server";
@@ -503,17 +392,7 @@ export default defineEventHandler(async (event) => {
 });
 ```
 
-`getHostBinding()` also works in Schedules, Queues, and Workflows, which have no request event. Call it without
-`event` there. It returns an error instead of throwing, so the same code can use another source in `vite dev` on Node.
-
-### RUNTIME_HOST_BINDINGS_UNAVAILABLE
-
-The code runs without host bindings, for example on Node, Vercel, or Netlify. Only Cloudflare Workers give bindings.
-Build with the `cloudflare` preset, or handle the error.
-
-### RUNTIME_HOST_BINDING_NOT_FOUND
-
-The Worker has no binding with this name. Add it to the Wrangler config of the project, then run `wrangler types`.
+Call `getHostBinding()` without `event` in Schedules, Queues, and Workflows. It returns `RUNTIME_HOST_BINDINGS_UNAVAILABLE` off Cloudflare Workers and `RUNTIME_HOST_BINDING_NOT_FOUND` when the binding is missing, so code can fall back in `vite dev` on Node. See [Host bindings](/docs/reference/runtime-server-api#host-bindings).
 
 ## Production notes
 
@@ -527,20 +406,8 @@ Agent Definitions run on Cloudflare through generated output when the Agent inte
 
 ### Console on Workers
 
-Cloudflare can send two requests from one browser to different Workers. The [Console](/docs/console) sends each operation as one stateless `POST /_vitehub/rpc`, so it needs no session affinity or memory state. Agent runs started from the Console pass background work to the Worker's `waitUntil`. Configure a durable hosted run journal, as the [Console guide](/docs/console) describes.
+Cloudflare can send two requests from one browser to different Workers. The [Console](/docs/console) sends each operation as one stateless `POST /_vitehub/rpc/<operation>`, so it needs no session affinity or memory state. Agent runs started from the Console pass background work to the Worker's `waitUntil`. Configure a durable hosted run journal, as the [Console guide](/docs/console) describes.
 
 To open the Worker in the Console, set `console: true`, link the Worker URL in the Console, and set the `VITEHUB_CONSOLE_KEY_<NAME>` line that it shows with `wrangler secret put`. See [Protect the Console route](/docs/console/access#who-can-call-the-endpoint).
 
-## Next steps
-
-- Use [Runtime and host support](/docs/hosts/support-matrix) for exact package and proof coverage.
-- Use [Provisioning](/docs/development/provisioning) for resource creation.
-- Use [Provider output](/docs/reference/provider-output) for generated artifact families.
-- Use [Verification](/docs/development/verification) for Cloudflare proof tiers.
-
-## Related guides
-
-For worked tasks, see [Deploy an Agent](/docs/guides/deploy-agent-cloudflare-vercel),
-[D1 with Drizzle](/docs/database/cloudflare-d1),
-[R2 file storage](/docs/blob/cloudflare-r2), or
-[Browser Run](/docs/browser/cloudflare-browser).
+See [Runtime and host support](/docs/hosts/support-matrix), [Provisioning](/docs/development/provisioning), [Provider output](/docs/reference/provider-output), and [Verification](/docs/development/verification) for contracts and checks, or follow [Deploy an Agent](/docs/guides/deploy-agent-cloudflare-vercel), [D1 with Drizzle](/docs/database/cloudflare-d1), [R2 file storage](/docs/blob/cloudflare-r2), or [Browser Run](/docs/browser/cloudflare-browser).

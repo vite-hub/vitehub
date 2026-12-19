@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest"
 import { vitehub } from "vite-hub"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { productionConsole } from "./support/console-authorize.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const ci = await consoleTestKey("CI")
 const link = await consoleTestKey("CONSOLE_01234567")
@@ -110,13 +110,13 @@ describe("Plugin order with the Nitro Vite plugin", () => {
         expect(target.pathname).toBe("/open")
         expect(Object.fromEntries(target.searchParams)).toEqual({ path: "/agents", project: publicUrl })
         const signed = await signedRpcRequest({ key: ci.key, url: `${publicUrl}/_vitehub/rpc` })
-        const rpc = await fetchServer("/_vitehub/rpc", { body: await signed.text(), headers: signed.headers, method: "POST" })
+        const rpc = await fetchServer(new URL(signed.url).pathname, { body: await signed.text(), headers: signed.headers, method: "POST" })
         expect(rpc.status, await rpc.clone().text()).toBe(200)
         expect(await operationRpcResponseResult(rpc)).toMatchObject({ ok: true })
         const { framework } = JSON.parse(await readFile(join(root, ".output/nitro.json"), "utf8"))
         expect(framework).toEqual({ name: "nitro", version: nitroPosition === "before" ? "3.0.0-test-builder" : expect.any(String) })
         const info = await signedRpcRequest({ key: ci.key, operation: "project.get", url: `${publicUrl}/_vitehub/rpc` })
-        const response = await fetchServer("/_vitehub/rpc", { body: await info.text(), headers: info.headers, method: "POST" })
+        const response = await fetchServer(new URL(info.url).pathname, { body: await info.text(), headers: info.headers, method: "POST" })
         expect(await operationRpcResponseResult(response)).toMatchObject({ ok: true, value: { build: { framework } } })
       })
     }

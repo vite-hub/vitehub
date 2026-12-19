@@ -25,7 +25,7 @@ import {
   withAgentChannelDelivery,
   withAgentChannelDeliveryOwnershipVerifier,
 } from "../internal/channel-delivery.ts"
-import { agentWorkflowExecutionContextKey } from "../internal/workflow-execution.ts"
+import { agentWorkflowExecutionContextKey, agentWorkflowLastAttemptContextKey } from "../internal/workflow-execution.ts"
 import { markParsedAgentWorkflowInput } from "../internal/workflow-parsed-input.ts"
 import { agentWorkflowRetryRegistrar } from "../internal/workflow-retry.ts"
 
@@ -82,7 +82,9 @@ export interface AgentWorkflowTurn<CALL_OPTIONS = unknown> {
   name: string
   payload: AgentWorkflowInvocationPayload<CALL_OPTIONS> | undefined
   /** The driver of the run. Defaults to the configured driver. */
-  driver?: WorkflowDriver
+  driver?: WorkflowDriver | "netlify"
+  /** No attempt follows this one, so an interrupted turn must end here. */
+  lastAttempt?: boolean
   /** Invocation recovery needs it to check the run and to sleep between checks. */
   step?: Pick<WorkflowStep, "do" | "sleep">
 }
@@ -137,7 +139,7 @@ export type AgentWorkflowRunner<TRuntimeConfig extends AgentRuntimeConfig = Agen
   input: AgentRunInput<CALL_OPTIONS>,
 ) => Promise<Response | AgentRunResult | unknown>
 
-function agentRuntimeFromWorkflowProvider(provider: WorkflowDriver): AgentRuntimeName {
+function agentRuntimeFromWorkflowProvider(provider: WorkflowDriver | "netlify"): AgentRuntimeName {
   if (provider === "cloudflare") return "cloudflare-agents"
   if (provider === "vercel") return "vercel"
   return "unknown"
@@ -367,6 +369,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
     enumerable: true,
     value: true,
   })
+  if (turn.lastAttempt) Object.defineProperty(runtimeContext, agentWorkflowLastAttemptContextKey, { enumerable: true, value: true })
   Object.defineProperty(runtimeContext, agentWorkflowRetryRegistrar, {
     enumerable: false,
     value(promise: Promise<unknown>) {

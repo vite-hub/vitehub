@@ -5,7 +5,7 @@ import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagno
 import runtime from "#vitehub/realtime/availability"
 
 import { cloudflareCapabilities, memoryCapabilities, postgresCapabilities, redisCapabilities } from "./capabilities.ts"
-import { readRoomPeople, refreshRooms } from "./room-calls.ts"
+import { closeRoomSockets, countRoomConnections, readRoomPeople, refreshRooms } from "./room-calls.ts"
 import { defaultRequestTimeout, defaultRequestWait, notifyRooms, requestRooms, roomsBinding } from "./request.ts"
 
 import type { Result } from "@vite-hub/runtime"
@@ -64,6 +64,19 @@ export interface RealtimeServerRoom<TSchema extends RealtimeSchema = RealtimeSch
   refresh(): Promise<Result<{ reseeded: boolean }, RealtimeRoomErrorCode>>
   /** The people in the room, from the awareness that the server holds. */
   people(): Promise<Result<RealtimePerson[], RealtimeRoomErrorCode>>
+  /**
+   * How many WebSockets are open to the room now, notice-only clients included. A socket counts only if it sent a
+   * keepalive ping or a message in the last 45 seconds. On Cloudflare it counts the sockets that stayed open while the
+   * Durable Object hibernated. With Redis or Postgres it counts this instance only.
+   */
+  connections(): Promise<Result<number, RealtimeRoomErrorCode>>
+  /**
+   * Closes every WebSocket open to the room, such as when the person's access ended, with close code 4401. The
+   * client may connect again, and its definition decides again whether to let it in. `options.users` closes the room
+   * of each person in the list, for a Definition with `scope: "user"`. On such a Definition, a room without a `user` and
+   * without `options.users` closes nothing. With Redis or Postgres it closes the sockets of this instance only.
+   */
+  close(options?: RealtimeRoomNotifyOptions): Promise<Result<{ closed: number }, RealtimeRoomErrorCode>>
 }
 
 /** The server handle of one Realtime Definition, from `useRealtime(name)`. */
@@ -131,6 +144,8 @@ export function useRealtime(name: string): RealtimeHandle {
         },
         refresh: () => refreshRooms(name, id),
         people: () => readRoomPeople(name, id, user),
+        connections: () => countRoomConnections(name, id, user),
+        close: (close = {}) => closeRoomSockets(name, id, close.users ?? user),
       }
     },
   }

@@ -1,7 +1,7 @@
 import { readElicitation, toElicitation } from "@vite-hub/forms"
-import { mcpArgumentsInvalid, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
+import { mcpArgumentsInvalid, mcpElicitationMissing, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
-import { standardJsonSchema } from "@vite-hub/internal/standard-schema"
+import { standardIssueText, standardJsonSchema } from "@vite-hub/internal/standard-schema"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
@@ -34,6 +34,8 @@ export interface McpHandlerOptions {
   serverInfo?: McpServerInfoOptions
   /** The default export of `server/mcp.ts`. */
   hooks?: McpHooks<unknown>
+  /** Origins besides the origin of the request whose browser requests the server answers. `mcp.allowedOrigins` sets it. */
+  allowedOrigins?: readonly string[]
   /** Checks the access token of a request. Present when `mcpOAuth()` protects the server. */
   verify?: (request: Request) => Promise<McpVerifyResult>
   /**
@@ -46,6 +48,12 @@ export interface McpHandlerOptions {
    * resources with `access: "public"`. `mcp.auth: "optional"` sets it.
    */
   optional?: boolean
+  /**
+   * How long MCP `2026-07-28` clients may keep `server/discover`, the lists, and `resources/read`, in milliseconds.
+   * A route without `verify` marks the results public, so shared caches may keep them; a route with `verify` keeps them
+   * private. `mcp.cache.ttlMs` sets it. Defaults to `0`.
+   */
+  cacheTtlMs?: number
 }
 
 const defaultInstructions = "This is the MCP server of the app. Each tool says what it does. A failed call says what went wrong."
@@ -112,10 +120,7 @@ function failure(name: string, error: unknown): McpToolResult {
 }
 
 function issueLines(issues: ReadonlyArray<{ message: string, path?: ReadonlyArray<PropertyKey | { key: PropertyKey }> }>): string {
-  return issues.slice(0, 5).map((issue) => {
-    const path = (issue.path ?? []).map(segment => String(isRecord(segment) ? segment.key : segment)).join(".")
-    return path ? `${path}: ${issue.message}` : issue.message
-  }).join("; ")
+  return issues.slice(0, 5).map(standardIssueText).join("; ")
 }
 
 function issuesText(name: string, issues: Parameters<typeof issueLines>[0]): string {
@@ -152,7 +157,7 @@ interface McpRequestScope {
 
 function elicitFor(name: string, call: McpToolCallContext, unsupportedHost: string | undefined): McpToolHandlerContext["elicit"] {
   return async (form, { message }) => {
-    if (unsupportedHost) throw mcpErrorDiagnostics.MCP_ELICITATION_HOST_UNSUPPORTED({ host: unsupportedHost, tool: name })
+    if (unsupportedHost && !call.anyInstance) throw mcpErrorDiagnostics.MCP_ELICITATION_HOST_UNSUPPORTED({ host: unsupportedHost, tool: name })
     if (!call.canElicit) throw mcpErrorDiagnostics.MCP_ELICITATION_CLIENT_UNSUPPORTED({ tool: name })
     return await readElicitation(form, await call.elicit(toElicitation(form, { message })))
   }
@@ -174,6 +179,7 @@ async function runTool(name: string, definition: McpToolDefinition, input: unkno
     return { caller, durationMs: performance.now() - started, result }
   }
   catch (error) {
+    if (call.inputRequired()) throw error
     const message = inHandler ? mcpToolErrorMessage(error) : undefined
     const result = message === undefined ? failure(name, error) : toolError(message)
     return { caller, durationMs: performance.now() - started, error: { value: error }, result }
@@ -204,6 +210,7 @@ function toMcpTool(listed: Omit<McpTool, "handler">, definition: McpToolDefiniti
     async handler(_input, toolCall) {
       if (validationFailure) return failure(name, validationFailure.error)
       const call = await runTool(name, definition, input, scope, toolCall)
+      if (toolCall.inputRequired()) return call.result
       if (scope.hooks?.onToolCall) {
         try {
           await scope.hooks.onToolCall({
@@ -221,6 +228,8 @@ function toMcpTool(listed: Omit<McpTool, "handler">, definition: McpToolDefiniti
           console.error(`[vitehub] onToolCall failed for MCP tool ${name}:`, error)
         }
       }
+      const thrown = call.error?.value
+      if (toolCall.stateless && thrown instanceof Error && thrown.name === "MCP_ELICITATION_CLIENT_UNSUPPORTED") throw mcpElicitationMissing(`${thrown.name}: ${thrown.message}`)
       return call.result
     },
   }
@@ -432,6 +441,8 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const prompts = Object.entries(options.prompts ?? {}).map(([name, definition]) => ({ definition, listed: listedPrompt(name, definition) }))
   const resources = Object.entries(options.resources ?? {}).map(([name, definition]) => ({ definition, name }))
   const declaredScopes = [...new Set(tools.flatMap(tool => tool.definition.scopes ?? []))]
+  const perRequest = options.verify || options.hooks?.resolveTools || options.hooks?.resolveCaller
+  const cache = options.cacheTtlMs ? { cacheScope: perRequest ? "private" as const : "public" as const, ttlMs: options.cacheTtlMs } : undefined
   const serve = async (event: H3Event, inProcess?: McpServeAs): Promise<Response> => {
     const request = event.req
     const hooks = options.hooks
@@ -487,12 +498,15 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
     const onRequest = hooks?.onRequest?.bind(hooks)
     return serveMcp(request, {
       instructions,
+      ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
       ...(onRequest ? { observe: (observed: McpObservedRequest) => onRequest({ ...observed, event, caller: hooks?.resolveCaller ? resolved?.caller : caller }) } : {}),
       serverInfo: resolveServerInfo(serverInfo, request),
+      ...(cache ? { cache } : {}),
       tools: requestTools,
       ...(caller ? { principal: JSON.stringify([caller.user.id, caller.clientId]) } : {}),
       prompts: visible(prompts).map(prompt => toMcpPrompt(prompt.listed, prompt.definition, scope)),
       resources: visible(resources).map(({ name, definition }) => toMcpResource(name, definition, scope)),
+      ...(hooks?.skills ? { skills: hooks.skills } : {}),
       ...(caller && !optional && !inProcess ? { scopes: caller.scopes, challenge: async (missing: readonly string[]) => scopeChallenge(request, options.route, `Sign in again and approve ${missing.join(" ")}.`, missing) } : {}),
     })
   }

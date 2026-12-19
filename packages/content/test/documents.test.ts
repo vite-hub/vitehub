@@ -895,7 +895,7 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(await guarded.can({ user: { role: "editor" }, collection: "posts", action: "write", id: "hello" })).toBe(true)
     expect(await guarded.can({ user: { role: "editor" }, collection: "posts", action: "publish" })).toBe(false)
     expect(await guarded.can({ user: null, collection: "posts", action: "read-draft" })).toBe(false)
-    expect(policy).toHaveBeenCalledWith({ user: { role: "editor" }, collection: "posts", action: "write", id: "hello" })
+    expect(policy).toHaveBeenCalledWith({ user: { role: "editor" }, collection: "posts", action: "write", id: "hello", tenant: null })
     // @ts-expect-error unknown collection
     await expect(guarded.can({ user: null, collection: "pages", action: "read-draft" })).rejects.toMatchObject({ code: "CONTENT_COLLECTION_UNKNOWN" })
   })
@@ -905,9 +905,9 @@ describe("document collections", { timeout: 30_000 }, () => {
     const { content } = await setup({ authorize: policy })
     const actor = { id: "agent:writer", kind: "agent", meta: { authUserId: "u1" } }
     expect(await content.can({ actor, collection: "posts", action: "read-draft" })).toBe(true)
-    expect(policy).toHaveBeenLastCalledWith({ user: null, actor, collection: "posts", action: "read-draft" })
+    expect(policy).toHaveBeenLastCalledWith({ user: null, actor, collection: "posts", action: "read-draft", tenant: null })
     expect(await content.can({ user: { role: "editor" }, actor, collection: "posts", action: "publish", id: "hello" })).toBe(true)
-    expect(policy).toHaveBeenLastCalledWith({ user: { role: "editor" }, actor, collection: "posts", action: "publish", id: "hello" })
+    expect(policy).toHaveBeenLastCalledWith({ user: { role: "editor" }, actor, collection: "posts", action: "publish", id: "hello", tenant: null })
     expect(await content.can({ actor, collection: "posts", action: "write" })).toBe(false)
     await expect(content.can({ actor: { kind: "agent" } as never, collection: "posts", action: "read-draft" })).rejects.toMatchObject({ code: "CONTENT_CAN_INPUT_INVALID" })
     await expect(content.can({ user: "editor" as never, collection: "posts", action: "read-draft" })).rejects.toMatchObject({ code: "CONTENT_CAN_INPUT_INVALID" })
@@ -950,6 +950,8 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(() => documents({ path: "posts/**", fields })).toThrow("must end with one extension")
     expect(() => documents({ path: "posts/{a,b}/*.md", fields })).toThrow("only *, **, and ?")
     expect(() => documents({ path: "posts/*.md", fields: { title: "string" as never } })).toThrow("Standard Schema")
+    expect(() => documents({ path: "posts/*.md", fields, components: { note: { content: { title: { from: "heading", index: -1 } } } } })).toThrow("note.content.title.index")
+    expect(() => documents({ path: "posts/*.md", fields, components: { note: { props: { tone: { type: "string", options: [1 as never] } } } } })).toThrow("note.props.tone.options.0")
     expect(() => documents({ path: "posts/*.md", fields, components: { Alert: {} } })).toThrow("lowercase Comark tag")
     expect(() => documents({ path: "posts/*.md", fields, components: { alert: { kind: "section" as never } } })).toThrow("'block' or 'inline'")
     expect(() => documents({ path: "posts/*.md", fields, components: { alert: { props: { type: { type: "enum" as never } } } } })).toThrow("string, number, boolean, json, image, or file")
@@ -998,6 +1000,22 @@ describe("document collections", { timeout: 30_000 }, () => {
       badge: { kind: "inline", label: "Badge" },
     })
     expect(content.collection("notes").components).toEqual({})
+  })
+
+  it("declares the Comark components of a singleton page", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({
+      workspace,
+      collections: {
+        home: singleton({ path: "pages/home.md", fields: { title: z.string() }, components: { hero: { label: "Hero", props: { typing: { type: "boolean" } } } } }),
+        settings: singleton({ path: "settings.json", fields: { name: z.string() } }),
+      },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    expect(content.collection("home").components).toEqual({ hero: { kind: "block", label: "Hero", props: { typing: { type: "boolean" } } } })
+    expect(content.collection("settings").components).toEqual({})
+    expect(() => singleton({ path: "pages/home.md", fields: { title: z.string() }, components: [] as never })).toThrow("singleton(\"pages/home.md\") components must be a record")
   })
 
   it("declares image and file props that keep a picked Media file as a string attribute", async () => {

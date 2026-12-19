@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { createClient } from "@libsql/client"
+import { defineBlocks } from "comark-blocks"
+import * as m from "markshape"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -11,7 +13,7 @@ import { z } from "zod"
 import * as v from "valibot"
 
 import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
-import { createOperationRegistry, operationExpectedRootsHeader, projectRootHash, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationExpectedRootsHeader, projectRootHash } from "@vite-hub/internal/operations"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
@@ -21,7 +23,7 @@ import { documents, singleton } from "../src/collections.ts"
 import { contentSource, defineContent } from "../src/index.ts"
 import { contentOperations } from "../src/operations.ts"
 import { hubContent } from "../src/vite.ts"
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcRequest, operationRpcResponse, operationRpcStatus } from "../../internal/test-utils/operation-rpc.ts"
 
 import type { ContentCliOptions } from "../src/cli.ts"
 
@@ -93,10 +95,10 @@ function devServer(content: unknown) {
   const registry = createOperationRegistry([{ operations: contentOperations }])
   Reflect.set(globalThis, Symbol.for("vitehub.content.module"), content === undefined ? undefined : async () => ({ default: content }))
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-  return vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-    const { input, operation } = operationRpcRequest(init?.body)
-    const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null })
-    return operationRpcResponse(init?.body, result)
+  return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const { input, operation } = operationRpcRequest(url, init?.body)
+    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
+    return operationRpcResponse(url, result)
   })
 }
 
@@ -118,18 +120,18 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     const { content, posts } = await setup(() => true)
     devServer(content)
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const context = { access: { mode: "local", sections: "all" }, development: true, surface: "mcp", user: null } as const
+    const context = { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "mcp" } as const
     const input = { collection: "posts", id: "hello", text: "---\ntitle: Changed\n---\nUpdated\n" }
     const first = await posts.save("hello", hello, { ifDigest: null })
-    const save = (value: unknown) => runOperation(registry, "content.save", value, context)
+    const save = (value: unknown) => registry.call("content.save", value, context)
 
-    await expect(save(input)).resolves.toMatchObject({ ok: false, status: 400, code: "CONTENT_R0009", message: expect.stringContaining("content.save requires ifDigest") })
+    await expect(save(input)).resolves.toMatchObject({ failure: { status: 400, code: "CONTENT_R0009", why: expect.stringContaining("content.save requires ifDigest") }, ok: false })
     expect((await posts.raw("hello", { ref: "draft" }))?.digest).toBe(first.digest)
-    await expect(save({ ...input, ifDigest: null })).resolves.toMatchObject({ ok: false, status: 409 })
+    await expect(save({ ...input, ifDigest: null })).resolves.toMatchObject({ failure: { status: 409 }, ok: false })
     await expect(save({ ...input, ifDigest: first.digest })).resolves.toMatchObject({ ok: true })
-    await expect(save({ ...input, ifDigest: first.digest })).resolves.toMatchObject({ ok: false, status: 409 })
+    await expect(save({ ...input, ifDigest: first.digest })).resolves.toMatchObject({ failure: { status: 409 }, ok: false })
     await expect(save({ ...input, id: "new", ifDigest: null })).resolves.toMatchObject({ ok: true })
-    await expect(runOperation(registry, "content.save", input, { ...context, surface: "cli" })).resolves.toMatchObject({ ok: true })
+    await expect(registry.call("content.save", input, { ...context, app: { ...context.app, surface: "cli" as const }, caller: "http" as const })).resolves.toMatchObject({ ok: true })
   })
 
   it.each([
@@ -144,8 +146,8 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       await writeFile(file, "---\ntitle: Fresh\n---\n")
     })
     const { run } = cli(content, { editor })
-    const template = await runOperation(createOperationRegistry([{ operations: contentOperations }]), "content.show", { collection: "pages", id, create: true }, { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null })
-    expect(template).toMatchObject({ ok: true, value: { path, digest: null, ref: "draft" } })
+    const template = await createOperationRegistry([{ operations: contentOperations }]).call("content.show", { collection: "pages", id, create: true }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
+    expect(template).toMatchObject({ ok: true, output: { path, digest: null, ref: "draft" } })
     expect((await run("edit", "pages", id)).code).toBe(0)
     expect(editor).toHaveBeenCalledOnce()
     expect(await content.collection("pages").raw(id, { ref: "draft" })).toMatchObject({ path, text: "---\ntitle: Fresh\n---\n" })
@@ -246,15 +248,31 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect((await run("schema", "posts", "--url", "https://app.example.com")).code).toBe(0)
   })
 
-  it("shows Comark tags and their props from the collection in text and JSON", async () => {
+  it("shows the Comark pattern and prop choices to a schema reader", async () => {
+    const route = m.block("route", { fragments: { body: m.richText() } })
+    const note = {
+      label: "Note",
+      description: "Start with a heading.",
+      template: "## **New** routes",
+      slots: { headline: "Route name" },
+    }
+    const schema = m.block("field-note", {
+      props: {
+        tone: m.optional(m.picklist(["info", "quiet"]), "info"),
+        href: m.optional(m.pipe(m.string(), m.url())),
+      },
+      fragments: { headline: m.heading(), routes: m.optional(m.array(route)), body: m.richText() },
+    })
+    const notes = defineBlocks({ "field-note": { ...note, schema, props: { tone: { description: "Emphasis" } } } })
     const content = defineContent({
+      markdown: { plugins: [notes.plugin] },
       workspace: await historyWorkspace(),
       collections: {
         posts: documents({
           path: "posts/*.md",
           fields: { title: z.string() },
           components: {
-            "field-note": { label: "Note", description: "Start with a heading.", props: { tone: { type: "string", default: "info" } } },
+            ...notes.componentInfo,
             badge: { kind: "inline" },
           },
         }),
@@ -262,14 +280,36 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       logger: false,
     })
     cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    const body = await notes.create("field-note")
+    await posts.save("routes", { data: { title: "Routes" }, body })
+    const draft = await posts.get("routes", { ref: "draft" })
+    expect(draft?.body.trim()).toBe(body)
+    expect(draft?.nodes?.find(node => Array.isArray(node) && node[0] === "field-note")).toMatchObject({
+      1: { tone: "info" },
+      2: ["template", { name: "headline" }, ["strong", {}, "New"], " routes"],
+    })
     const { run } = cli(content)
     expect((await run("schema", "posts")).stdout).toContain([
       "Comark components",
       "::field-note  Note  Start with a heading.",
       '  tone  string, default "info"',
+      "  href  string",
       ":badge",
     ].join("\n"))
-    expect(JSON.parse((await run("schema", "posts", "--json")).stdout).components).toEqual(content.collection("posts").components)
+    expect(JSON.parse((await run("schema", "posts", "--json")).stdout).components).toEqual({
+      "field-note": {
+        kind: "block",
+        ...note,
+        content: { headline: { from: "heading", required: true, unwrap: true } },
+        children: { route: { required: false } },
+        props: {
+          tone: { type: "string", description: "Emphasis", options: ["info", "quiet"], default: "info" },
+          href: { type: "string", format: "url" },
+        },
+      },
+      badge: { kind: "inline" },
+    })
   })
 
   it("prints unions in text and JSON field summaries", async () => {
@@ -677,7 +717,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     await content.sessions.acquire("posts", "hello", { session: "tab-ana-0001", user: { id: "ana", name: "Ana" } })
     devServer(content)
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const context = { access: { mode: "open" as const, sections: "all" as const }, surface, user: null }
+    const context = { app: { access: { mode: "open" as const, sections: "all" as const }, user: null }, caller: surface }
     const text = "---\ntitle: From a model\ntags: []\n---\n"
 
     for (const [operation, input] of [
@@ -685,7 +725,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       ["content.remove", { collection: "posts", id: "hello", ifDigest: saved.digest, lease: "override" }],
       ["content.restore", { collection: "posts", id: "hello", revision: first!.id, lease: "override" }],
     ] as const) {
-      expect(await runOperation(registry, operation, input, context)).toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN", status: 403 })
+      expect(await registry.call(operation, input, context)).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", status: 403 }, ok: false })
     }
     for (const overrideLeases of [false, true]) {
       for (const [operation, input] of [
@@ -693,14 +733,14 @@ describe("vitehub content", { timeout: 30_000 }, () => {
         ["content.remove", { collection: "posts", id: "hello", ifDigest: saved.digest }],
         ["content.restore", { collection: "posts", id: "hello", revision: first!.id }],
       ] as const) {
-        const held = await runOperation(registry, operation, input, { ...context, overrideLeases })
-        expect(held).toMatchObject({ ok: false, code: "CONTENT_LEASE_HELD", status: 409, message: "Ana is editing Content document \"posts/hello\". Nothing was saved.", details: { holder: { user: { name: "Ana" } } } })
+        const held = await registry.call(operation, input, { ...context, app: { ...context.app, overrideLeases } })
+        expect(held).toMatchObject({ failure: { code: "CONTENT_LEASE_HELD", status: 409, why: "Ana is editing Content document \"posts/hello\". Nothing was saved.", details: { holder: { user: { name: "Ana" } } } }, ok: false })
         expect(JSON.stringify(held)).not.toContain("override")
       }
     }
     expect(await posts.get("hello", { ref: "draft" })).toMatchObject({ data: { title: "Hello" } })
 
-    expect(await runOperation(registry, "content.save", { collection: "posts", id: "hello", text, ifDigest: saved.digest, lease: "override" }, { ...context, overrideLeases: true })).toMatchObject({ ok: true })
+    expect(await registry.call("content.save", { collection: "posts", id: "hello", text, ifDigest: saved.digest, lease: "override" }, { ...context, app: { ...context.app, overrideLeases: true } })).toMatchObject({ ok: true })
   })
 
   it("deletes through the operation only with the draft digest that the caller read", async () => {
@@ -708,10 +748,10 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     const saved = await posts.save("hello", hello)
     devServer(content)
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const context = { access: { mode: "open" as const, sections: "all" as const }, surface: "mcp" as const, user: null }
-    expect(await runOperation(registry, "content.remove", { collection: "posts", id: "hello" }, context)).toMatchObject({ ok: false, status: 400 })
-    expect(await runOperation(registry, "content.remove", { collection: "posts", id: "hello", ifDigest: "stale" }, context)).toMatchObject({ ok: false, code: "WORKSPACE_CONFLICT", status: 409 })
-    expect(await runOperation(registry, "content.remove", { collection: "posts", id: "hello", ifDigest: saved.digest }, context)).toMatchObject({ ok: true, value: { collection: "posts", id: "hello" } })
+    const context = { app: { access: { mode: "open" as const, sections: "all" as const }, user: null }, caller: "mcp" as const }
+    expect(await registry.call("content.remove", { collection: "posts", id: "hello" }, context)).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
+    expect(await registry.call("content.remove", { collection: "posts", id: "hello", ifDigest: "stale" }, context)).toMatchObject({ failure: { code: "WORKSPACE_CONFLICT", status: 409 }, ok: false })
+    expect(await registry.call("content.remove", { collection: "posts", id: "hello", ifDigest: saved.digest }, context)).toMatchObject({ ok: true, output: { collection: "posts", id: "hello" } })
     expect(await posts.get("hello", { ref: "draft" })).toBeNull()
   })
 
@@ -910,15 +950,15 @@ describe("Content operations", () => {
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const context = { access: { mode: "open", sections: "all" as const }, surface: "console" as const, user: null }
-    const list = (input: unknown) => runOperation(registry, "content.schedules", input, context)
+    const context = { app: { access: { mode: "open", sections: "all" as const }, user: null }, caller: "http" as const }
+    const list = (input: unknown) => registry.call("content.schedules", input, context)
     for (const input of [{}, { collection: "posts" }, { collection: "posts", id: "hello" }]) {
-      expect(await list(input)).toMatchObject({ ok: true, value: { schedules: [] } })
+      expect(await list(input)).toMatchObject({ ok: true, output: { schedules: [] } })
     }
     collectionReadable = true
-    expect(await list({})).toMatchObject({ ok: true, value: { schedules: [{ id: schedule.id }] } })
+    expect(await list({})).toMatchObject({ ok: true, output: { schedules: [{ id: schedule.id }] } })
     documentReadable = false
-    expect(await list({})).toMatchObject({ ok: true, value: { schedules: [] } })
+    expect(await list({})).toMatchObject({ ok: true, output: { schedules: [] } })
   })
 
   it("filters document policy before pagination and sitemap output", async () => {
@@ -936,15 +976,15 @@ describe("Content operations", () => {
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const context = { access: { mode: "open", sections: "all" as const }, surface: "console" as const, user: null }
-    const first = await runOperation(registry, "content.list", { collection: "posts", limit: 1 }, context)
-    expect(first).toMatchObject({ ok: true, value: { items: [{ id: "visible-a" }], total: 2, cursor: expect.any(String) } })
-    if (!first.ok) throw new Error(first.message)
-    const page = v.parse(v.object({ cursor: v.string() }), first.value)
-    expect(await runOperation(registry, "content.list", { collection: "posts", limit: 1, cursor: page.cursor }, context))
-      .toMatchObject({ ok: true, value: { items: [{ id: "visible-b" }], total: 2 } })
-    const sitemap = await runOperation(registry, "content.sitemap", {}, context)
-    expect(sitemap).toMatchObject({ ok: true, value: { entries: [{ id: "visible-a" }, { id: "visible-b" }, { collection: "guides", id: "guides/start" }] } })
+    const context = { app: { access: { mode: "open", sections: "all" as const }, user: null }, caller: "http" as const }
+    const first = await registry.call("content.list", { collection: "posts", limit: 1 }, context)
+    expect(first).toMatchObject({ ok: true, output: { items: [{ id: "visible-a" }], total: 2, cursor: expect.any(String) } })
+    if (!first.ok) throw new Error(first.failure.why)
+    const page = v.parse(v.object({ cursor: v.string() }), first.output)
+    expect(await registry.call("content.list", { collection: "posts", limit: 1, cursor: page.cursor }, context))
+      .toMatchObject({ ok: true, output: { items: [{ id: "visible-b" }], total: 2 } })
+    const sitemap = await registry.call("content.sitemap", {}, context)
+    expect(sitemap).toMatchObject({ ok: true, output: { entries: [{ id: "visible-a" }, { id: "visible-b" }, { collection: "guides", id: "guides/start" }] } })
   })
 
   it("shares a draft with the same access as other draft reads and keeps the request mount", async () => {
@@ -960,17 +1000,14 @@ describe("Content operations", () => {
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const share = (id: string, surface: "agent" | "cli" | "console" | "mcp", mount = "") => runOperation(registry, "content.share", { collection: "posts", id }, {
-      access: { mode: "open", sections: "all" }, surface, user: { id: "editor" },
-      ...(surface === "agent" ? {} : { request: new Request(`https://app.example.com${mount}/_vitehub/rpc`, { method: "POST" }) }),
-    })
+    const share = (id: string, surface: "agent" | "cli" | "http" | "mcp", mount = "") => registry.call("content.share", { collection: "posts", id }, { app: { access: { mode: "open", sections: "all" }, user: { id: "editor" }, ...(surface === "agent" ? {} : { request: new Request(`https://app.example.com${mount}/_vitehub/rpc/content.share`, { method: "POST" }) }) }, caller: surface })
     expect(registry.get("content.share")).toMatchObject({ kind: "read" })
-    expect(await share("visible", "mcp")).toEqual({ ok: true, value: { url: "https://app.example.com/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } })
-    expect(await share("visible", "console")).toEqual({ ok: true, value: { url: "https://app.example.com/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } })
-    expect(await share("visible", "cli", "/portal")).toEqual({ ok: true, value: { url: "https://app.example.com/portal/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } })
-    expect(await share("visible", "mcp", "/blog")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } })
-    expect(await share("hidden", "mcp")).toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN", status: 403 })
-    expect(await share("visible", "agent")).toMatchObject({ ok: false, code: "CONTENT_PAGE_URL_MISSING", status: 409, message: expect.stringContaining("\"/blog/visible\"") })
+    expect(await share("visible", "mcp")).toEqual(expect.objectContaining({ ok: true, output: { url: "https://app.example.com/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } }))
+    expect(await share("visible", "http")).toEqual(expect.objectContaining({ ok: true, output: { url: "https://app.example.com/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } }))
+    expect(await share("visible", "cli", "/portal")).toEqual(expect.objectContaining({ ok: true, output: { url: "https://app.example.com/portal/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } }))
+    expect(await share("visible", "mcp", "/blog")).toEqual(expect.objectContaining({ ok: true, output: { url: "https://app.example.com/blog/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } }))
+    expect(await share("hidden", "mcp")).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", status: 403 }, ok: false })
+    expect(await share("visible", "agent")).toMatchObject({ failure: { code: "CONTENT_PAGE_URL_MISSING", status: 409, why: expect.stringContaining("\"/blog/visible\"") }, ok: false })
   })
 
   it("links unpublished and moved drafts like any other draft", async () => {
@@ -991,12 +1028,9 @@ describe("Content operations", () => {
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
     for (const id of ["unpublished", "moved"]) {
-      const result = await runOperation(registry, "content.share", { collection: "posts", id }, {
-        access: { mode: "open", sections: "all" }, surface: "mcp", user: { id: "editor" },
-        request: new Request("https://app.example.com/portal/_vitehub/rpc", { method: "POST" }),
-      })
-      if (!result.ok) throw new Error(result.message)
-      const { url } = v.parse(v.object({ url: v.string() }), result.value)
+      const result = await registry.call("content.share", { collection: "posts", id }, { app: { access: { mode: "open", sections: "all" }, user: { id: "editor" }, request: new Request("https://app.example.com/portal/_vitehub/rpc/content.share", { method: "POST" }) }, caller: "mcp" })
+      if (!result.ok) throw new Error(result.failure.why)
+      const { url } = v.parse(v.object({ url: v.string() }), result.output)
       expect(url).toBe(`https://app.example.com/portal/_vitehub/site?kind=preview&section=content&collection=posts&id=${id}`)
     }
   })
@@ -1007,15 +1041,13 @@ describe("Content operations", () => {
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     vi.stubEnv("NODE_ENV", "development")
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    expect(await runOperation(registry, "content.list", { collection: "posts" }, {
-      access: { mode: "open", sections: "all" }, surface: "cli", user: null,
-    })).toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN" })
+    expect(await registry.call("content.list", { collection: "posts" }, { app: { access: { mode: "open", sections: "all" }, user: null, surface: "cli" }, caller: "http" })).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" }, ok: false })
   })
 
   it("rejects a publish that does not pin the digests of a dry run", async () => {
     const { content } = await setup()
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const run = (input: unknown) => runOperation(registry, "content.publish", input, { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null })
+    const run = (input: unknown) => registry.call("content.publish", input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     for (const input of [
@@ -1027,7 +1059,8 @@ describe("Content operations", () => {
       { dryRun: true, expect: [{ collection: "posts", digest: null, id: "hello" }] },
     ]) {
       const result = await run(input)
-      expect(result, JSON.stringify(input)).toMatchObject({ ok: false, status: 400 })
+      expect(result, JSON.stringify(input)).toMatchObject({ ok: false })
+      expect(operationRpcStatus(result), JSON.stringify(input)).toBe(400)
     }
   })
 
@@ -1050,12 +1083,12 @@ describe("Content operations", () => {
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => runOperation(registry, "content.resolve", { path }, { access: { mode: "open", sections: "all" }, surface: "console", user: null })
-    expect(await resolve("/blog/hello%20world")).toEqual({ ok: true, value: { collection: "posts", id: "hello world" } })
-    expect(await resolve("/blog/hello%20world/")).toMatchObject({ value: { id: "hello world" } })
-    expect(await resolve("/about?ref=1")).toEqual({ ok: true, value: { collection: "pages", id: "about" } })
-    expect(await resolve("/secret")).toEqual({ ok: true, value: null })
-    expect(await resolve("/nowhere")).toEqual({ ok: true, value: null })
+    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    expect(await resolve("/blog/hello%20world")).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello world" } }))
+    expect(await resolve("/blog/hello%20world/")).toMatchObject({ output: { id: "hello world" } })
+    expect(await resolve("/about?ref=1")).toEqual(expect.objectContaining({ ok: true, output: { collection: "pages", id: "about" } }))
+    expect(await resolve("/secret")).toEqual(expect.objectContaining({ ok: true, output: null }))
+    expect(await resolve("/nowhere")).toEqual(expect.objectContaining({ ok: true, output: null }))
   })
 
   it("resolves published URLs while a draft changes or deletes the page", async () => {
@@ -1073,17 +1106,17 @@ describe("Content operations", () => {
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => runOperation(registry, "content.resolve", { path }, { access: { mode: "open", sections: "all" }, surface: "console", user: null })
-    const found = { ok: true, value: { collection: "posts", id: "hello" } }
+    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    const found = expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } })
     await posts.save("hello", { data: { title: "draft" } })
-    expect(await resolve("/blog/draft")).toEqual({ ok: true, value: null })
+    expect(await resolve("/blog/draft")).toEqual(expect.objectContaining({ ok: true, output: null }))
     expect(await resolve("/blog/published")).toEqual(found)
     await posts.remove("hello")
     await posts.remove("secret")
     expect(await resolve("/blog/published")).toEqual(found)
-    expect(await resolve("/blog/secret")).toEqual({ ok: true, value: null })
+    expect(await resolve("/blog/secret")).toEqual(expect.objectContaining({ ok: true, output: null }))
     await content.publish()
-    expect(await resolve("/blog/published")).toEqual({ ok: true, value: null })
+    expect(await resolve("/blog/published")).toEqual(expect.objectContaining({ ok: true, output: null }))
   })
 
   it("resolves the document served by the current published or preview ref when URLs collide", async () => {
@@ -1103,18 +1136,18 @@ describe("Content operations", () => {
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => runOperation(registry, "content.resolve", { path }, { access: { mode: "open", sections: "all" }, surface: "console", user: null })
-    expect(await resolve("/about")).toEqual({ ok: true, value: { collection: "pages", id: "live" } })
-    expect(await resolve("/moved")).toEqual({ ok: true, value: null })
+    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    expect(await resolve("/about")).toEqual(expect.objectContaining({ ok: true, output: { collection: "pages", id: "live" } }))
+    expect(await resolve("/moved")).toEqual(expect.objectContaining({ ok: true, output: null }))
     const { setCookie } = await content.preview.enable(new Request("https://site.test/_vitehub"))
     const request = new Request("https://site.test/about", { headers: { cookie: setCookie.split(";", 1)[0]! } })
     await content.preview.run(request, async () => {
-      expect(await resolve("/about")).toEqual({ ok: true, value: { collection: "pages", id: "unpublished" } })
-      expect(await resolve("/moved")).toEqual({ ok: true, value: { collection: "pages", id: "live" } })
+      expect(await resolve("/about")).toEqual(expect.objectContaining({ ok: true, output: { collection: "pages", id: "unpublished" } }))
+      expect(await resolve("/moved")).toEqual(expect.objectContaining({ ok: true, output: { collection: "pages", id: "live" } }))
       await pages.remove("unpublished")
-      expect(await resolve("/about")).toEqual({ ok: true, value: null })
+      expect(await resolve("/about")).toEqual(expect.objectContaining({ ok: true, output: null }))
     })
-    expect(await resolve("/about")).toEqual({ ok: true, value: { collection: "pages", id: "live" } })
+    expect(await resolve("/about")).toEqual(expect.objectContaining({ ok: true, output: { collection: "pages", id: "live" } }))
   }, 15_000)
 
   it("resolves a readable document even when collection enumeration is denied", async () => {
@@ -1131,9 +1164,9 @@ describe("Content operations", () => {
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => runOperation(registry, "content.resolve", { path }, { access: { mode: "open", sections: "all" }, surface: "console", user: null })
-    expect(await resolve("/blog/hello")).toEqual({ ok: true, value: { collection: "posts", id: "hello" } })
-    expect(await resolve("/blog/secret")).toEqual({ ok: true, value: null })
+    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    expect(await resolve("/blog/hello")).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } }))
+    expect(await resolve("/blog/secret")).toEqual(expect.objectContaining({ ok: true, output: null }))
   })
 
   it.each([
@@ -1155,7 +1188,7 @@ describe("Content operations", () => {
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
     for (const path of [target, `${target}/`, `${target}/?ref=1#top`]) {
-      expect(await runOperation(registry, "content.resolve", { path }, { access: { mode: "open", sections: "all" }, surface: "console", user: null })).toEqual({ ok: true, value: { collection: "posts", id: "hello" } })
+      expect(await registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } }))
     }
   })
 
@@ -1181,20 +1214,20 @@ describe("Content operations", () => {
     const postList = vi.spyOn(posts, "list")
     const pageList = vi.spyOn(pages, "list")
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => runOperation(registry, "content.resolve", { path }, { access: { mode: "open", sections: "all" }, surface: "console", user: null })
+    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
 
-    expect(await resolve("/blog/hello")).toEqual({ ok: true, value: { collection: "posts", id: "hello" } })
-    expect(await resolve("/blog/hello")).toEqual({ ok: true, value: { collection: "posts", id: "hello" } })
+    expect(await resolve("/blog/hello")).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } }))
+    expect(await resolve("/blog/hello")).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } }))
     expect(postList).toHaveBeenCalledTimes(1)
-    expect(await resolve("/about")).toEqual({ ok: true, value: { collection: "pages", id: "about" } })
-    expect(await resolve("/nowhere")).toEqual({ ok: true, value: null })
+    expect(await resolve("/about")).toEqual(expect.objectContaining({ ok: true, output: { collection: "pages", id: "about" } }))
+    expect(await resolve("/nowhere")).toEqual(expect.objectContaining({ ok: true, output: null }))
     expect([postList.mock.calls.length, pageList.mock.calls.length]).toEqual([1, 1])
-    expect(await resolve("/blog")).toEqual({ ok: true, value: null })
+    expect(await resolve("/blog")).toEqual(expect.objectContaining({ ok: true, output: null }))
     await posts.save("second", { data: { title: "Second" } })
-    expect(await resolve("/blog/second")).toEqual({ ok: true, value: null })
+    expect(await resolve("/blog/second")).toEqual(expect.objectContaining({ ok: true, output: null }))
     expect(postList).toHaveBeenCalledTimes(1)
     await content.publish()
-    expect(await resolve("/blog/second")).toEqual({ ok: true, value: { collection: "posts", id: "second" } })
+    expect(await resolve("/blog/second")).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "second" } }))
     expect(postList).toHaveBeenCalledTimes(2)
     expect(postList.mock.calls[0]![0]).toMatchObject({ limit: 1_000, ref: "published" })
   })
@@ -1226,10 +1259,10 @@ describe("Content operations", () => {
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: runtime }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => runOperation(registry, "content.resolve", { path }, { access: { mode: "open", sections: "all" }, surface: "console", user: null })
-    expect(await resolve("/d/d4999")).toEqual({ ok: true, value: { collection: "docs", id: "d4999" } })
+    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    expect(await resolve("/d/d4999")).toEqual(expect.objectContaining({ ok: true, output: { collection: "docs", id: "d4999" } }))
     expect(collection.list).toHaveBeenCalledTimes(5)
-    expect(await resolve("/d/d2500")).toMatchObject({ value: { id: "d2500" } })
+    expect(await resolve("/d/d2500")).toMatchObject({ output: { id: "d2500" } })
     expect(collection.list).toHaveBeenCalledTimes(5)
   })
 
@@ -1246,11 +1279,11 @@ describe("Content operations", () => {
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
     const text = "---\ntitle: Hello\n---\n\nHi\n"
-    const as = (id: string | undefined) => ({ access: { mode: "open", sections: "all" as const }, surface: "console" as const, user: id ? { id } : null })
-    expect(await runOperation(registry, "content.save", { collection: "posts", id: "hello", ifDigest: null, text }, as("reader"))).toMatchObject({ code: "CONTENT_FORBIDDEN", fix: expect.stringContaining("authorize"), ok: false, status: 403 })
-    expect(await runOperation(registry, "content.save", { collection: "posts", id: "hello", ifDigest: null, text }, as("editor"))).toMatchObject({ ok: true })
-    expect(await runOperation(registry, "content.list", { collection: "posts" }, as(undefined))).toMatchObject({ ok: true, value: { items: [{ id: "hello" }] } })
-    expect(await runOperation(registry, "content.publish", { dryRun: true }, as(undefined))).toMatchObject({ ok: true })
+    const as = (id: string | undefined) => ({ app: { access: { mode: "open", sections: "all" as const }, user: id ? { id } : null }, caller: "http" as const })
+    expect(await registry.call("content.save", { collection: "posts", id: "hello", ifDigest: null, text }, as("reader"))).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", fix: expect.stringContaining("authorize"), status: 403 }, ok: false })
+    expect(await registry.call("content.save", { collection: "posts", id: "hello", ifDigest: null, text }, as("editor"))).toMatchObject({ ok: true })
+    expect(await registry.call("content.list", { collection: "posts" }, as(undefined))).toMatchObject({ ok: true, output: { items: [{ id: "hello" }] } })
+    expect(await registry.call("content.publish", { dryRun: true }, as(undefined))).toMatchObject({ ok: true })
   })
 })
 
@@ -1310,9 +1343,9 @@ describe("hubContent", () => {
     const generated = await import(pathToFileURL(entry!.module).href) as { contentOperations: typeof contentOperations }
     const registry = createOperationRegistry([{ operations: generated.contentOperations }])
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const context = { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null } as const
-    expect(await runOperation(registry, "content.collections", {}, context)).toMatchObject({ ok: true, value: { collections: [] } })
-    expect(await runOperation(registry, "content.sitemap", {}, context)).toMatchObject({ ok: true, value: { entries: [{ collection: "guides", id: "guides/start" }] } })
+    const context = { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" } as const
+    expect(await registry.call("content.collections", {}, context)).toMatchObject({ ok: true, output: { collections: [] } })
+    expect(await registry.call("content.sitemap", {}, context)).toMatchObject({ ok: true, output: { entries: [{ collection: "guides", id: "guides/start" }] } })
   })
 
   it.each([
@@ -1361,7 +1394,7 @@ describe("Content operations in a development server and for Agents", () => {
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    return (name: string, input: unknown, context: Parameters<typeof runOperation>[3]) => runOperation(registry, name, input, context)
+    return (name: string, input: unknown, context: Parameters<typeof registry.call>[2]) => registry.call(name, input, context)
   }
 
   async function policed() {
@@ -1377,7 +1410,7 @@ describe("Content operations in a development server and for Agents", () => {
   }
 
   const text = "---\ntitle: Hello\n---\n\nHi\n"
-  const cli = (mode: string, development = false) => ({ access: { mode, sections: "all" as const }, development, surface: "cli" as const, user: null })
+  const cli = (mode: string, development = false) => ({ app: { access: { mode, sections: "all" as const }, development, user: null, surface: "cli" as const }, caller: "http" as const })
 
   it("trusts the CLI without a user only in a development server, with local or open access", async () => {
     const run = await operationsOn(await policed())
@@ -1386,21 +1419,21 @@ describe("Content operations in a development server and for Agents", () => {
       vi.stubEnv("NODE_ENV", "development")
       expect(await run("content.list", list, cli(mode, true)), mode).toMatchObject({ ok: true })
       vi.stubEnv("NODE_ENV", "production")
-      expect(await run("content.list", list, cli(mode)), mode).toMatchObject({ code: "CONTENT_FORBIDDEN", ok: false, status: 403 })
+      expect(await run("content.list", list, cli(mode)), mode).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", status: 403 }, ok: false })
     }
     vi.stubEnv("NODE_ENV", "development")
-    expect(await run("content.list", list, cli("auth", true))).toMatchObject({ code: "CONTENT_FORBIDDEN" })
-    expect(await run("content.list", list, { access: { mode: "local", sections: "all" }, development: true, surface: "console", user: null })).toMatchObject({ code: "CONTENT_FORBIDDEN" })
+    expect(await run("content.list", list, cli("auth", true))).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" } })
+    expect(await run("content.list", list, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "http" })).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" } })
   })
 
   it("rejects lease override from an Agent unless the developer allowed it", async () => {
     const run = await operationsOn(await policed())
     const input = { collection: "posts", id: "hello", ifDigest: null, lease: "override", text }
-    const agent = { access: { mode: "agent", sections: "all" as const }, actor: { id: "agent_1" }, surface: "agent" as const, user: { id: "editor" } }
-    expect(await run("content.save", input, agent)).toMatchObject({ code: "CONTENT_FORBIDDEN", fix: expect.stringContaining("overrideLeases"), ok: false, status: 403 })
-    expect(await run("content.save", input, { ...agent, overrideLeases: true })).toMatchObject({ ok: true })
+    const agent = { app: { access: { mode: "agent", sections: "all" as const }, actor: { id: "agent_1" }, user: { id: "editor" } }, caller: "agent" as const }
+    expect(await run("content.save", input, agent)).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", fix: expect.stringContaining("overrideLeases"), status: 403 }, ok: false })
+    expect(await run("content.save", input, { ...agent, app: { ...agent.app, overrideLeases: true } })).toMatchObject({ ok: true })
     expect(await run("content.save", { ...input, ifDigest: undefined, lease: undefined }, agent)).toMatchObject({ ok: true })
-    expect(await run("content.save", { ...input, ifDigest: undefined }, { access: { mode: "open", sections: "all" }, surface: "console", user: { id: "editor" } })).toMatchObject({ ok: true })
+    expect(await run("content.save", { ...input, ifDigest: undefined }, { app: { access: { mode: "open", sections: "all" }, user: { id: "editor" } }, caller: "http" })).toMatchObject({ ok: true })
   })
 
   it("marks a publish dry run as read only", () => {

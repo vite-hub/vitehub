@@ -40,14 +40,15 @@ function fieldsOf(schema: Record<string, unknown>): ContentDevSchemaField[] {
 }
 
 export const schemaOperation = defineOperation({
-  cli: { command: "schema", positional: ["collection"] },
+  cli: { positional: ["collection"] },
   description: "Show a collection's fields, paths, format, frontmatter JSON Schema, and available Comark components with their props.",
   input: v.strictObject({ collection: text }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.schema",
-  run: async (input, context): Promise<ContentDevSchemaResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevSchemaResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const collection = content.collection(input.collection)
     await access.allow("read-draft", collection.name)
     if (collection.kind === "singleton") await access.allow("read-draft", collection.name, collection.id)
@@ -62,7 +63,7 @@ export const schemaOperation = defineOperation({
       schema: collection.schema,
     }
     if (collection.titleField) result.titleField = collection.titleField
-    if (collection.kind === "documents" && Object.keys(collection.components).length) result.components = collection.components
+    if (Object.keys(collection.components).length) result.components = collection.components
     if (collection.kind === "documents" && collection.sort) result.sort = { ...collection.sort }
     if (collection.urlPattern) result.url = collection.urlPattern
     if (collection.locales) result.locales = [...collection.locales]

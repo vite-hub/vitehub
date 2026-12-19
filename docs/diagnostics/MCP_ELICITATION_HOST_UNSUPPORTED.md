@@ -7,15 +7,17 @@ seo.title: "MCP_ELICITATION_HOST_UNSUPPORTED"
 
 ## Why it happens
 
-The MCP client answers `elicitation/create` with a new HTTP request. The tool call waits for that answer in the memory of the server process. One Node, Bun, or Deno server process gets both requests, so the answer always finds the call. Cloudflare Workers, Vercel, Netlify, Deno Deploy, and `node-cluster` run many instances, and the answer can reach an instance that does not have the call.
+With an MCP revision older than `2026-07-28`, the MCP client answers `elicitation/create` with a new HTTP request. The tool call waits for that answer in the memory of the server process. One Node, Bun, or Deno server process gets both requests, so the answer always finds the call. Cloudflare Workers, Vercel, Netlify, Deno Deploy, and `node-cluster` run many instances, and the answer can reach an instance that does not have the call.
 
-The build reads the host from the Nitro preset. These presets support `elicit()`: `node-server`, `node-middleware`, `bun`, and `deno-server`. The dev server always does.
+The build reads the host from the Nitro preset. These presets support `elicit()` for every client: `node-server`, `node-middleware`, `bun`, and `deno-server`. The dev server always does.
+
+On `2026-07-28`, no call waits: the client calls the tool again with the answer and a signed state. Other instances can check that state only when all of them have the same `VITEHUB_SECRET`. Without it, `elicit()` throws this error for these clients too.
 
 ## Fix it
 
-Deploy the MCP server as one server process, such as the default `node-server` preset.
+Set `VITEHUB_SECRET` to the same value on each instance. Then `elicit()` works for clients with MCP `2026-07-28`.
 
-On a host with many instances, take the values as tool arguments, and let the Agent ask the person in the chat:
+For older clients, deploy the MCP server as one server process, such as the default `node-server` preset. Or take the values as tool arguments, and let the Agent ask the person in the chat:
 
 ```ts [server/mcp/tools/share_drop.ts]
 import { defineMcpTool } from 'vite-hub/mcp'

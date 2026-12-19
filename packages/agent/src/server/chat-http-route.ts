@@ -22,7 +22,8 @@ import { parseStandardSchema } from "@vite-hub/internal/http-request"
 import { streamAgentTrigger } from "../index.ts"
 import { chatMessageHookArgs, createChatMessageTriggerInput, resolveChatSessionBaseId, resolveChatSessionId } from "../chat-message-input.ts"
 import { createAgentInvocationContextStore } from "../invocation-context.ts"
-import { agentInvocationId } from "../invocations.ts"
+import { canonicalJson } from "../internal/canonical.ts"
+import { agentInvocationId, boundedIdentity, sharedChatInvocation } from "../invocations.ts"
 import { isResponseLike, isRuntimeRecord } from "../internal/runtime-type.ts"
 import { resolveAgentInvoker, withResolvedAgentInvokerInput } from "../invoker.ts"
 import { createAgentUIMessageStreamResponse, isUIMessageStreamResponse, uiMessageStreamFromResponse } from "../stream-output.ts"
@@ -580,6 +581,11 @@ export function createChannelChatRouteHandler(
           ? { meta: invokerInput.context.channel.meta }
           : {}),
       } as never, invoker) as AgentChatMessageTriggerInput, invoker)
+      if (resumableClaim?.sharedId && triggerInput.run) {
+        const runId = await boundedIdentity(canonicalJson([resumableClaim.sharedId, invoker.id, JSON.parse(parsed.rawBody)]))
+        triggerInput.run = { ...triggerInput.run, runId, annotations: { "vitehub.sharedChat": true, ...triggerInput.run.annotations } }
+        Object.assign(context, { [sharedChatInvocation]: true })
+      }
       const sessionId = triggerInput.run?.threadId ?? triggerInput.run?.runId
       let selectedSessionId = resolveChatSessionId(triggerInput.messages, chatOptions.sessions, triggerInput.session)
       const registration = {
@@ -638,7 +644,7 @@ export function createChannelChatRouteHandler(
           })
         : undefined
       if (approvalCustody) {
-        const authorized = await approvalCustody.authorize(triggerInput.messages)
+        const authorized = await approvalCustody.authorize(triggerInput.messages, resumableClaim?.sharedId ? triggerInput.run?.runId : undefined)
         context = withAgentChatApprovalGrant(context, authorized.grant)
         triggerInput = { ...triggerInput, messages: authorized.messages }
       }

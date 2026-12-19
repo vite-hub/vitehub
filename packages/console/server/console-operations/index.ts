@@ -1,7 +1,10 @@
-import { consoleOperationConfirmKey, findConsoleOperation } from "@vite-hub/internal/console-operations"
-import { parseOperationInput } from "@vite-hub/internal/operations"
+import { consoleOperationConfirmKey, consoleOperations, findConsoleOperation } from "@vite-hub/internal/console-operations"
+import { operationErrorOf } from "@vite-hub/internal/operations"
+import { createRegistry } from "whocalls"
+import { createHttpHandler, failureStatus } from "whocalls/http"
 
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
+import { consoleHandledOperation } from "../../src/operation-registry.ts"
 import { accessHandlers } from "./access.ts"
 import { accountHandlers } from "./account.ts"
 import { appEnvHandlers } from "./app-env.ts"
@@ -10,7 +13,11 @@ import { ConsoleOperationProblem, consoleOperationMember } from "./context.ts"
 import { keysHandlers } from "./keys.ts"
 import { membersHandlers } from "./members.ts"
 import { teamsHandlers } from "./teams.ts"
+import { trashHandlers } from "./trash.ts"
 
+import type { ConsoleOperationName, ConsoleOperationOf } from "@vite-hub/internal/console-operations"
+import type { OperationCaller } from "@vite-hub/internal/operations"
+import type { HttpHandler } from "whocalls/http"
 import type { ConsoleOperationCall, ConsoleOperationContext, ConsoleOperationHandlers } from "./context.ts"
 
 export { ConsoleOperationProblem, answerOf, consoleOperationMember, problemOf } from "./context.ts"
@@ -20,23 +27,60 @@ const handlers: ConsoleOperationHandlers = {
   ...accountHandlers,
   ...appsHandlers,
   ...teamsHandlers,
+  ...trashHandlers,
   ...membersHandlers,
   ...keysHandlers,
   ...appEnvHandlers,
   ...accessHandlers,
 }
 
-export async function runConsoleOperation(name: string, input: unknown, call: ConsoleOperationCall): Promise<unknown> {
-  const operation = findConsoleOperation(name)
-  if (!operation) throw ConsoleOperationProblem.of(404, consoleErrorDiagnostics.CONSOLE_OPERATION_NOT_FOUND({ name }))
-  const parsed = await parseOperationInput(operation, input).catch((error: unknown) => {
-    throw new ConsoleOperationProblem(400, "CONSOLE_OPERATION_INVALID_INPUT", error instanceof Error ? error.message : String(error))
-  })
+const callers = { cli: "http", console: "ui", mcp: "mcp" } as const satisfies Record<ConsoleOperationCall["surface"], OperationCaller>
+
+export const consoleRegistry = createRegistry(
+  consoleOperations.map(operation => consoleHandledOperation<ConsoleOperationCall>(operation, (input, app) => runHandler(operation, input, app))),
+  {
+    callers: ["cli", ...Object.values(callers)],
+    name: "vitehub-console",
+    onCall: ({ error, result }) => {
+      if (error !== undefined) console.error(`[vitehub] The Console operation ${result.operation} failed.`, error)
+    },
+    version: "0.0.0",
+  },
+)
+
+function assertConsoleOperationConfirmed(operation: ConsoleOperationOf<ConsoleOperationName>, input: unknown): void {
   const confirm = consoleOperationConfirmKey(operation)
-  if (confirm && Reflect.get(Object(parsed), confirm) !== true) throw ConsoleOperationProblem.of(409, consoleErrorDiagnostics.CONSOLE_OPERATION_UNCONFIRMED({ key: confirm, name }))
-  const team: unknown = Reflect.get(Object(parsed), "team")
-  const context: ConsoleOperationContext = { ...call, origin: new URL(call.request.url).origin, member: () => consoleOperationMember(call.identity, typeof team === "string" ? team : undefined) }
-  // SAFETY: The handler has the name of the operation, and its input passed the schema of that operation.
-  const handler = handlers[operation.name] as (input: unknown, context: ConsoleOperationContext) => Promise<unknown>
-  return handler(parsed, context)
+  if (confirm && Reflect.get(Object(input), confirm) !== true) throw ConsoleOperationProblem.of(409, consoleErrorDiagnostics.CONSOLE_OPERATION_UNCONFIRMED({ key: confirm, name: operation.name }))
+}
+
+async function runHandler(operation: ConsoleOperationOf<ConsoleOperationName>, input: unknown, app: ConsoleOperationCall): Promise<unknown> {
+  try {
+    assertConsoleOperationConfirmed(operation, input)
+    const team: unknown = Reflect.get(Object(input), "team")
+    const context: ConsoleOperationContext = { ...app, origin: new URL(app.request.url).origin, member: () => consoleOperationMember(app.identity, typeof team === "string" ? team : undefined) }
+    // SAFETY: The handler has the name of the operation, and its input passed the schema of that operation.
+    const handler = handlers[operation.name] as (input: unknown, context: ConsoleOperationContext) => Promise<unknown>
+    return await handler(input, context)
+  }
+  catch (error) {
+    throw error instanceof ConsoleOperationProblem ? operationErrorOf(error) : error
+  }
+}
+
+export async function runConsoleOperation(name: string, input: unknown, call: ConsoleOperationCall): Promise<unknown> {
+  if (!findConsoleOperation(name)) throw ConsoleOperationProblem.of(404, consoleErrorDiagnostics.CONSOLE_OPERATION_NOT_FOUND({ name }))
+  const result = await consoleRegistry.call(name, input, { app: call, caller: callers[call.surface] })
+  if (result.ok) return result.output
+  const { failure } = result
+  throw new ConsoleOperationProblem(failure.status ?? failureStatus(failure.code), failure.code, failure.why, failure.fix)
+}
+
+export function consoleOperationHandler(app: ConsoleOperationCall, origin: string): HttpHandler {
+  return createHttpHandler(consoleRegistry, { base: "/api/operations", caller: () => callers[app.surface], context: () => ({ app }), origins: [origin] })
+}
+
+export async function serveConsoleOperation(call: ConsoleOperationCall, origin: string): Promise<Response> {
+  const response = await consoleOperationHandler(call, origin).fetch(call.request)
+  response.headers.set("cache-control", "no-store")
+  return response
 }

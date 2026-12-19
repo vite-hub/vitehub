@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { runInNewContext } from "node:vm"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { agentInvocationId, defineAgent, defineCapability } from "../src/index.ts"
 import { runAgentInline, runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
@@ -16,6 +16,7 @@ import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { defaultAgentInvocationsMetadataContent } from "../src/invocations/default-core.ts"
 
+import type { AgentRunDriver } from "../src/index.ts"
 import type { AgentInvocationListOptions } from "../src/invocations.ts"
 import type { AgentInvocationStore } from "../src/server.ts"
 import type { Client } from "@libsql/client"
@@ -31,6 +32,80 @@ function runtime(runId: string, annotations?: Record<string, boolean | number | 
     runtime: "unknown" as const,
     waitUntil: vi.fn(),
   }
+}
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+type TraceLog = ReturnType<typeof createTraceEventLog>
+
+function appendRun(log: TraceLog | undefined, name: string, attributes?: Parameters<TraceLog["append"]>[0]["attributes"], type: "error" | "run" = "run") {
+  return log?.append(attributes ? { attributes, name, type } : { name, type })
+}
+
+async function appendOrdinary(log: TraceLog | undefined, count: number) {
+  for (let index = 0; index < count; index++) {
+    await appendRun(log, `ordinary-${index}`)
+  }
+}
+
+function trackedRuntime(runId: string, tasks: Array<Promise<unknown>>) {
+  return { ...runtime(runId), waitUntil: (task: Promise<unknown>) => { tasks.push(task) } }
+}
+
+async function requireJournal(...args: Parameters<typeof bindAgentInvocations>) {
+  const journal = await bindAgentInvocations(...args)
+  if (!journal) throw new Error("Expected the invocation journal to be configured.")
+  return journal
+}
+
+function createRecord(store: AgentInvocationStore, id: string, status: invocationModule.AgentInvocationRecord["status"], at: string) {
+  return store.create({ createdAt: at, id, observations: [], status, traceId: `${id}-trace`, updatedAt: at })
+}
+
+type Invocations = ReturnType<typeof defineAgentInvocations>
+type Observations = invocationModule.AgentInvocationRecord["observations"]
+
+function memoryInvocations(options: Omit<Parameters<typeof defineAgentInvocations>[0], "store"> = {}) {
+  return defineAgentInvocations({ ...options, store: createMemoryAgentInvocationStore() })
+}
+
+function messageText(observations: Observations | undefined) {
+  return observations?.filter(entry => entry.name === "agent.message.delta").map(entry => entry.attributes?.["message.content"]).join("")
+}
+
+async function findObservation(invocations: Invocations, runId: string, name: string) {
+  return (await invocations.getByRunId(runId))?.observations.find(entry => entry.name === name)
+}
+
+function updateMaterialized(store: AgentInvocationStore, id: string, value: unknown, timestamp: string) {
+  return store.update(id, {
+    observation: { name: "workspace.materialized", payload: { value, visibility: "public" }, sequence: 1, timestamp, type: "lifecycle" },
+    timestamp,
+  })
+}
+
+function inlineAgent(invocations: Invocations, run: AgentRunDriver["run"]) {
+  return defineAgent({ driver: { run }, invocations, runtime: false })
+}
+
+async function sqliteUrl(prefix: string) {
+  const directory = await mkdtemp(join(tmpdir(), prefix))
+  onTestFinished(() => rm(directory, { force: true, recursive: true }))
+  return `file:${join(directory, "invocations.sqlite")}`
+}
+
+function openClient(url: string) {
+  const client = createClient({ url })
+  onTestFinished(() => client.close())
+  return client
+}
+
+async function sqliteClient(prefix: string) {
+  return openClient(await sqliteUrl(prefix))
 }
 
 function inspectableToolCapability() {
@@ -52,38 +127,47 @@ function inspectableToolCapability() {
 }
 
 describe("Agent Invocations", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("keeps local libSQL journals off the turn queue for both clients and URLs", async () => {
+    const client = createClient({ url: ":memory:" })
+    onTestFinished(() => client.close())
+    for (const options of [{ client }, { url: ":memory:" }, { url: "file:journal.db" }]) {
+      const journal = defineAgentInvocations({ store: createLibsqlAgentInvocationStore(options) })
+      expect(await invocationModule.agentInvocationsAreInstanceLocal(journal)).toBe(true)
+    }
+    const remote = createLibsqlAgentInvocationStore({ url: "libsql://db.example.com" })
+    expect(await invocationModule.agentInvocationsAreInstanceLocal(defineAgentInvocations({ store: remote }))).toBe(false)
+  })
+
   it.each(["memory", "sqlite"] as const)("preserves and clears pending dispatch verification in the %s store", async backend => {
     const client = backend === "sqlite" ? createClient({ url: ":memory:" }) : undefined
     const store = client ? createLibsqlAgentInvocationStore({ client }) : createMemoryAgentInvocationStore()
     const timestamp = new Date().toISOString()
     const id = `pending-dispatch-${backend}`
-    try {
-      await store.create({ cancelWarningOwnerId: "original-owner", cancelWarningPending: true, createdAt: timestamp, id, observations: [], status: "pending", traceId: id, updatedAt: timestamp })
-      await store.update(id, { cancelRequestedAt: timestamp, timestamp })
-      expect(await store.getSummary(id)).toMatchObject({ cancelRequestedAt: timestamp, cancelWarningOwnerId: "original-owner", cancelWarningPending: true })
-      expect(await store.claim(id, "owner", 30_000)).toBe(true)
-      await store.update(id, { cancelWarningOwnerId: "replacement-owner", cancelWarningPending: true, timestamp }, "owner")
-      expect(await store.getSummary(id)).toMatchObject({ cancelWarningOwnerId: "replacement-owner", cancelWarningPending: true })
-      await store.update(id, { cancelNotEnforcedBy: "run", cancelWarningPending: false, status: "running", timestamp }, "owner")
-      expect(await store.getSummary(id)).toMatchObject({ cancelNotEnforcedBy: "run", status: "running" })
-      expect(await store.getSummary(id)).not.toHaveProperty("cancelWarningPending")
-      expect(await store.getSummary(id)).not.toHaveProperty("cancelWarningOwnerId")
-    }
-    finally { client?.close() }
+    onTestFinished(() => client?.close())
+    await store.create({ cancelWarningOwnerId: "original-owner", cancelWarningPending: true, createdAt: timestamp, id, observations: [], status: "pending", traceId: id, updatedAt: timestamp })
+    await store.update(id, { cancelRequestedAt: timestamp, timestamp })
+    expect(await store.getSummary(id)).toMatchObject({ cancelRequestedAt: timestamp, cancelWarningOwnerId: "original-owner", cancelWarningPending: true })
+    expect(await store.claim(id, "owner", 30_000)).toBe(true)
+    await store.update(id, { cancelWarningOwnerId: "replacement-owner", cancelWarningPending: true, timestamp }, "owner")
+    expect(await store.getSummary(id)).toMatchObject({ cancelWarningOwnerId: "replacement-owner", cancelWarningPending: true })
+    await store.update(id, { cancelNotEnforcedBy: "run", cancelWarningPending: false, status: "running", timestamp }, "owner")
+    expect(await store.getSummary(id)).toMatchObject({ cancelNotEnforcedBy: "run", status: "running" })
+    expect(await store.getSummary(id)).not.toHaveProperty("cancelWarningPending")
+    expect(await store.getSummary(id)).not.toHaveProperty("cancelWarningOwnerId")
   })
 
   it("preserves direct libSQL list diagnostic codes", async () => {
     const client = createClient({ url: "file::memory:" })
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
-    try {
-      await expect(store.list({ limit: 0 })).rejects.toMatchObject({ code: "AGENT_R0629" })
-      await expect(store.list({ search: 1 } as unknown as AgentInvocationListOptions)).rejects.toMatchObject({ code: "AGENT_R0630" })
-      await expect(store.list({ search: "x".repeat(257) })).rejects.toMatchObject({ code: "AGENT_R0631" })
-      await expect(store.list({ cursor: "01" })).rejects.toMatchObject({ code: "AGENT_R0635" })
-    }
-    finally {
-      client.close()
-    }
+    onTestFinished(() => client.close())
+    await expect(store.list({ limit: 0 })).rejects.toMatchObject({ code: "AGENT_R0629" })
+    await expect(store.list({ search: 1 } as unknown as AgentInvocationListOptions)).rejects.toMatchObject({ code: "AGENT_R0630" })
+    await expect(store.list({ search: "x".repeat(257) })).rejects.toMatchObject({ code: "AGENT_R0631" })
+    await expect(store.list({ cursor: "01" })).rejects.toMatchObject({ code: "AGENT_R0635" })
   })
 
   it("retains terminal usage totals when raw and call evidence exceeds the byte budget", () => {
@@ -149,15 +233,14 @@ describe("Agent Invocations", () => {
   })
 
   it.each(["https://example.com", "postgres://alice:hunter2@db.example"])("retains safe URI evidence across intervening events: %s", async (uri) => {
-    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("uri-event-boundary"))
-    if (!journal) throw new Error("Expected an invocation journal")
+    const invocations = memoryInvocations({ content: "content" })
+    const journal = await requireJournal(invocations, runtime("uri-event-boundary"))
     await journal.context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "answer", "message.content": `See ${uri}` } })
     await journal.context.traceLog?.append({ name: "tool.call", type: "run", attributes: {} })
     await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run", attributes: {} })
     await journal.finish("completed")
     const record = await invocations.getByRunId("uri-event-boundary")
-    expect(record?.observations.filter(entry => entry.name === "agent.message.delta").map(entry => entry.attributes?.["message.content"]).join("")).toBe(`See ${uri.replace("alice:hunter2", "[REDACTED]")}`)
+    expect(messageText(record?.observations)).toBe(`See ${uri.replace("alice:hunter2", "[REDACTED]")}`)
   })
 
   it.each([
@@ -167,30 +250,25 @@ describe("Agent Invocations", () => {
     ["bearer of", " good news", "bearer of good news"],
     ["postgres://alice", ":hunter2@db.example/path", "postgres://[REDACTED]@db.example/path"],
   ])("retains ambiguous text across event boundaries: %s", async (prefix, suffix, expected) => {
-    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("ambiguous-event-boundary"))
-    if (!journal) throw new Error("Expected an invocation journal")
+    const invocations = memoryInvocations({ content: "content" })
+    const journal = await requireJournal(invocations, runtime("ambiguous-event-boundary"))
     await journal.context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "answer", "message.content": prefix } })
     await journal.context.traceLog?.append({ name: "tool.call", type: "run", attributes: {} })
     await journal.context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "answer", "message.content": suffix } })
     await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run", attributes: {} })
     await journal.finish("completed")
     const record = await invocations.getByRunId("ambiguous-event-boundary")
-    expect(record?.observations.filter(entry => entry.name === "agent.message.delta").map(entry => entry.attributes?.["message.content"]).join("")).toBe(expected)
+    expect(messageText(record?.observations)).toBe(expected)
   })
 
   it("flushes interleaved message identities and safe text before tool events", async () => {
-    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const [id, text] of [["a", "A1"], ["b", "B1"], ["a", "A2"], ["c", "This is a"]]) {
-          await context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": id, "message.content": text } })
-        }
-        await context.traceLog?.append({ name: "tool.call", type: "run", attributes: {} })
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content: "content" })
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const [id, text] of [["a", "A1"], ["b", "B1"], ["a", "A2"], ["c", "This is a"]]) {
+        await context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": id, "message.content": text } })
+      }
+      await context.traceLog?.append({ name: "tool.call", type: "run", attributes: {} })
+      return "done"
     })
     await runAgentWithContext(agent, runtime("interleaved-messages"), {})
     const observations = (await invocations.getByRunId("interleaved-messages"))!.observations
@@ -210,71 +288,55 @@ describe("Agent Invocations", () => {
     ["Proxy-Authorization: Digest ", 'username="private", realm="hidden", response="sensitive"', ";status=ok"],
     ['{"authorization":"', "Custom-Auth sensitive-value", '", "status":"ok"}'],
   ])("redacts bounded custom authorization headers: %s", async (prefix, credential, suffix) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxCount: 1024 },
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ content: "content", observations: { maxCount: 1024 } })
     const padding = ".".repeat(512)
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const character of [padding, ...(prefix + credential + suffix)]) {
-          await context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "custom-auth", "message.content": character } })
-          await context.traceLog?.append({ name: "tool.call", type: "run", attributes: {} })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const character of [padding, ...(prefix + credential + suffix)]) {
+        await context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "custom-auth", "message.content": character } })
+        await context.traceLog?.append({ name: "tool.call", type: "run", attributes: {} })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("custom-authorization"), {})
     const observations = (await invocations.getByRunId("custom-authorization"))!.observations
-    const content = observations.filter(entry => entry.name === "agent.message.delta").map(entry => entry.attributes?.["message.content"]).join("")
+    const content = messageText(observations)
     expect(content).toBe(padding + prefix + "[REDACTED]" + suffix)
   })
 
   it.each(["password", "secret"].flatMap(key => ["characters", "events"].map(boundary => ({ key, boundary }))))("redacts YAML list $key after a $boundary flush", async ({ key, boundary }) => {
-    const invocations = defineAgentInvocations({ content: "content", observations: { maxStringLength: 128 }, store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
     const prefix = `${boundary === "characters" ? ".".repeat(512) + "\n" : ""}config:\n  - `
-    const agent = defineAgent({
-      driver: { async run(context) {
-        const chunks = [
-          ...(boundary === "events" ? Array.from({ length: 31 }, () => "") : []),
-          prefix,
-          `${key}: "sensitive-value"\n    status: ok\n`,
-        ]
-        for (const chunk of chunks) {
-          await context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "yaml-list", "message.content": chunk } })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      const chunks = [
+        ...(boundary === "events" ? Array.from({ length: 31 }, () => "") : []),
+        prefix,
+        `${key}: "sensitive-value"\n    status: ok\n`,
+      ]
+      for (const chunk of chunks) {
+        await context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "yaml-list", "message.content": chunk } })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("yaml-list"), {})
     const observations = (await invocations.getByRunId("yaml-list"))!.observations
-    const content = observations.filter(entry => entry.name === "agent.message.delta").map(entry => entry.attributes?.["message.content"]).join("")
+    const content = messageText(observations)
     expect(content).toBe(`${prefix}${key}: "[REDACTED]"\n    status: ok\n`)
     expect(JSON.stringify(observations)).not.toContain("sensitive-value")
   })
 
   it.each(["api_token", "password", "secret"].flatMap(key => ["|", ">-", "|2-", "&credential |", "!!str >-", "&credential !!str |2-", "!<tag:yaml.org,2002:str> &credential >"].map(indicator => ({ key, indicator }))))("redacts YAML $key scalar $indicator across forced message flushes", async ({ key, indicator }) => {
-    const invocations = defineAgentInvocations({ content: "content", observations: { maxCount: 1024 }, store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations({ content: "content", observations: { maxCount: 1024 } })
     const text = `config:\n  ${key}: ${indicator}\n    sensitive-value\n    more-secret\n  status: ok\n`
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const character of text) {
-          await context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "yaml", "message.content": character } })
-          await context.traceLog?.append({ name: "tool.call", type: "run", attributes: {} })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const character of text) {
+        await context.traceLog?.append({ name: "agent.message.delta", type: "run", attributes: { "message.id": "yaml", "message.content": character } })
+        await context.traceLog?.append({ name: "tool.call", type: "run", attributes: {} })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("yaml-scalar"), {})
     const observations = (await invocations.getByRunId("yaml-scalar"))!.observations
-    const content = observations.filter(entry => entry.name === "agent.message.delta").map(entry => entry.attributes?.["message.content"]).join("")
+    const content = messageText(observations)
     expect(content).toBe(`config:\n  ${key}:[REDACTED]\n  status: ok\n`)
   })
 
@@ -727,62 +789,45 @@ describe("Agent Invocations", () => {
   })
 
   it("preserves observation identities through attribute bounds in memory and SQLite stores", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-observation-identity-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-observation-identity-")
     const stores = [createMemoryAgentInvocationStore(), createLibsqlAgentInvocationStore({ client })]
     const createdAt = "2026-02-02T02:02:02.000Z"
-    try {
-      for (const [index, store] of stores.entries()) {
-        const id = `bounded-identity-${index}`
-        const observation = {
-          attributes: {
-            ...Object.fromEntries(Array.from({ length: 32 }, (_, attribute) => [`attribute-${attribute}`, attribute])),
-            "vitehub.observation.id": "journal:1",
-          },
-          name: "agent.channel.delivery.effect",
-          sequence: 1,
-          timestamp: createdAt,
-          type: "run" as const,
-        }
-        await store.create({
-          createdAt,
-          id,
-          observations: [],
-          status: "running",
-          traceId: id,
-          updatedAt: createdAt,
-        })
-        await store.update(id, { observation, timestamp: createdAt })
-        await store.update(id, { observation, timestamp: createdAt })
-
-        const record = await store.get(id)
-        expect(record?.observations).toHaveLength(1)
-        expect(record?.observations[0]?.attributes).toMatchObject({ "vitehub.observation.id": "journal:1" })
+    for (const [index, store] of stores.entries()) {
+      const id = `bounded-identity-${index}`
+      const observation = {
+        attributes: {
+          ...Object.fromEntries(Array.from({ length: 32 }, (_, attribute) => [`attribute-${attribute}`, attribute])),
+          "vitehub.observation.id": "journal:1",
+        },
+        name: "agent.channel.delivery.effect",
+        sequence: 1,
+        timestamp: createdAt,
+        type: "run" as const,
       }
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
+      await store.create({
+        createdAt,
+        id,
+        observations: [],
+        status: "running",
+        traceId: id,
+        updatedAt: createdAt,
+      })
+      await store.update(id, { observation, timestamp: createdAt })
+      await store.update(id, { observation, timestamp: createdAt })
+
+      const record = await store.get(id)
+      expect(record?.observations).toHaveLength(1)
+      expect(record?.observations[0]?.attributes).toMatchObject({ "vitehub.observation.id": "journal:1" })
     }
   })
 
   it("rejects reserved trace attributes in metadataContent", () => {
-    expect(() => defineAgentInvocations({
-      metadataContent: ["vitehub.payload.value"],
-      store: createMemoryAgentInvocationStore(),
-    })).toThrow("metadataContent cannot include reserved trace attributes")
+    expect(() => memoryInvocations({ metadataContent: ["vitehub.payload.value"] })).toThrow("metadataContent cannot include reserved trace attributes")
   })
 
   it("excludes generated cursors from memory-store search", async () => {
     const store = createMemoryAgentInvocationStore()
-    await store.create({
-      createdAt: "2026-02-02T02:02:02.000Z",
-      id: "alpha",
-      observations: [],
-      status: "pending",
-      traceId: "alpha-trace",
-      updatedAt: "2026-02-02T02:02:02.000Z",
-    })
+    await createRecord(store, "alpha", "pending", "2026-02-02T02:02:02.000Z")
 
     expect(store.list({ search: "1" })).toEqual({ invocations: [] })
   })
@@ -807,82 +852,61 @@ describe("Agent Invocations", () => {
   })
 
   it("filters invocation stores by the exact capability that was used", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-capability-filter-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-capability-filter-")
     const stores = [createMemoryAgentInvocationStore(), createLibsqlAgentInvocationStore({ client })]
     const timestamp = new Date().toISOString()
-    try {
-      for (const [storeIndex, store] of stores.entries()) {
-        for (const [recordIndex, capabilityId] of ["papercuts", "usage", undefined].entries()) {
-          await store.create({
-            agentName: "chat",
-            createdAt: timestamp,
-            id: `${storeIndex}-${recordIndex}`,
-            observations: capabilityId
-              ? [{
-                  attributes: { "capability.id": capabilityId },
-                  name: "agent.tool.finish",
-                  sequence: 1,
-                  timestamp,
-                  type: "run",
-                }]
-              : [],
-            status: "completed",
-            traceId: `${storeIndex}-${recordIndex}-trace`,
-            updatedAt: timestamp,
-          })
-        }
-
-        await expect(Promise.resolve(store.list({ capabilityId: "papercuts" }))).resolves.toMatchObject({
-          invocations: [{ id: `${storeIndex}-0` }],
+    for (const [storeIndex, store] of stores.entries()) {
+      for (const [recordIndex, capabilityId] of ["papercuts", "usage", undefined].entries()) {
+        await store.create({
+          agentName: "chat",
+          createdAt: timestamp,
+          id: `${storeIndex}-${recordIndex}`,
+          observations: capabilityId
+            ? [{
+                attributes: { "capability.id": capabilityId },
+                name: "agent.tool.finish",
+                sequence: 1,
+                timestamp,
+                type: "run",
+              }]
+            : [],
+          status: "completed",
+          traceId: `${storeIndex}-${recordIndex}-trace`,
+          updatedAt: timestamp,
         })
-        await expect(defineAgentInvocations({ store }).listCapabilityIds("chat"))
-          .resolves.toEqual(["papercuts", "usage"])
       }
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
+
+      await expect(Promise.resolve(store.list({ capabilityId: "papercuts" }))).resolves.toMatchObject({
+        invocations: [{ id: `${storeIndex}-0` }],
+      })
+      await expect(defineAgentInvocations({ store }).listCapabilityIds("chat"))
+        .resolves.toEqual(["papercuts", "usage"])
     }
   })
 
   it("keeps Capability use queryable after the observation journal is truncated", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-truncated-capability-filter-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-truncated-capability-filter-")
     const stores = [createMemoryAgentInvocationStore(), createLibsqlAgentInvocationStore({ client })]
-    try {
-      for (const [index, store] of stores.entries()) {
-        const runId = `truncated-capability-${index}`
-        const invocations = defineAgentInvocations({ observations: { maxCount: 4 }, store })
-        const journal = await bindAgentInvocations(invocations, runtime(runId))
-        if (!journal) throw new Error("Expected the invocation journal to be configured.")
-        await journal.running()
-        for (let observation = 0; observation < 4; observation++) {
-          await journal.context.traceLog?.append({ name: `ordinary-${observation}`, type: "run" })
-        }
-        await journal.context.traceLog?.append({
-          attributes: { "capability.id": "late-capability" },
-          name: "agent.tool.start",
-          type: "run",
-        })
+    for (const [index, store] of stores.entries()) {
+      const runId = `truncated-capability-${index}`
+      const invocations = defineAgentInvocations({ observations: { maxCount: 4 }, store })
+      const journal = await requireJournal(invocations, runtime(runId))
+      await journal.running()
+      await appendOrdinary(journal.context.traceLog, 4)
+      await appendRun(journal.context.traceLog, "agent.tool.start", { "capability.id": "late-capability" })
 
-        await vi.waitFor(async () => {
-          await expect(invocations.list({ capabilityId: "late-capability" })).resolves.toMatchObject({
-            invocations: [{ capabilityIds: ["late-capability"], id: expect.any(String) }],
-          })
-          await expect(invocations.listCapabilityIds()).resolves.toEqual(["late-capability"])
+      await vi.waitFor(async () => {
+        await expect(invocations.list({ capabilityId: "late-capability" })).resolves.toMatchObject({
+          invocations: [{ capabilityIds: ["late-capability"], id: expect.any(String) }],
         })
-        const record = await invocations.getByRunId(runId)
-        expect(record).toMatchObject({ observationsTruncated: true })
-        expect(record?.observations).toHaveLength(4)
-        expect(record?.observations.some(observation => observation.attributes?.["capability.id"] === "late-capability"))
-          .toBe(false)
-        await journal.finish("completed")
-      }
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
+        await expect(invocations.listCapabilityIds()).resolves.toEqual(["late-capability"])
+      })
+      const record = await invocations.getByRunId(runId)
+      expect(record).toMatchObject({ observationsTruncated: true })
+      expect(record?.observations).toHaveLength(4)
+      expect(record?.observations.some(observation => observation.attributes?.["capability.id"] === "late-capability"))
+        .toBe(false)
+      await journal.finish("completed")
     }
   })
 
@@ -899,8 +923,7 @@ describe("Agent Invocations", () => {
         const terminalObservationWriteReleased = new Promise<void>((resolve) => {
           releaseTerminalObservationWrite = resolve
         })
-        let reportCapabilityWriteStarted!: () => void
-        const capabilityWriteStarted = new Promise<void>((resolve) => { reportCapabilityWriteStarted = resolve })
+        const { promise: capabilityWriteStarted, resolve: reportCapabilityWriteStarted } = deferred()
         let reportTerminalObservationWriteStarted!: () => void
         const terminalObservationWriteStarted = new Promise<void>((resolve) => {
           reportTerminalObservationWriteStarted = resolve
@@ -927,20 +950,13 @@ describe("Agent Invocations", () => {
           },
         })
         const runId = `stalled-capability-${status}`
-        const journal = await bindAgentInvocations(invocations, runtime(runId))
-        if (!journal) throw new Error("Expected the invocation journal to be configured.")
+        const journal = await requireJournal(invocations, runtime(runId))
         await journal.running()
-        for (let observation = 0; observation < 256; observation++) {
-          await journal.context.traceLog?.append({ name: `ordinary-${observation}`, type: "run" })
-        }
+        await appendOrdinary(journal.context.traceLog, 256)
         await vi.waitFor(async () => {
           expect((await invocations.getByRunId(runId))?.observations).toHaveLength(256)
         })
-        await journal.context.traceLog?.append({
-          attributes: { "capability.id": "late-capability" },
-          name: "agent.tool.start",
-          type: "run",
-        })
+        await appendRun(journal.context.traceLog, "agent.tool.start", { "capability.id": "late-capability" })
         await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
         await Promise.all([capabilityWriteStarted, terminalObservationWriteStarted])
 
@@ -964,39 +980,31 @@ describe("Agent Invocations", () => {
       finally {
         releaseCapabilityWrite?.()
         releaseTerminalObservationWrite?.()
-        vi.useRealTimers()
       }
     },
   )
 
   it("lists distinct Agent names without paging through invocation summaries", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-names-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-names-")
     const stores = [createMemoryAgentInvocationStore(), createLibsqlAgentInvocationStore({ client })]
     const timestamp = new Date().toISOString()
-    try {
-      for (const [index, store] of stores.entries()) {
-        for (const [record, agentName] of ["review", "support", "review", "triage"].entries()) {
-          await store.create({
-            agentName,
-            createdAt: timestamp,
-            id: `${index}-${record}`,
-            observations: [],
-            status: "completed",
-            traceId: `${index}-${record}-trace`,
-            updatedAt: timestamp,
-          })
-        }
-        await expect(defineAgentInvocations({ store }).listAgentNames()).resolves.toEqual([
-          "review",
-          "support",
-          "triage",
-        ])
+    for (const [index, store] of stores.entries()) {
+      for (const [record, agentName] of ["review", "support", "review", "triage"].entries()) {
+        await store.create({
+          agentName,
+          createdAt: timestamp,
+          id: `${index}-${record}`,
+          observations: [],
+          status: "completed",
+          traceId: `${index}-${record}-trace`,
+          updatedAt: timestamp,
+        })
       }
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
+      await expect(defineAgentInvocations({ store }).listAgentNames()).resolves.toEqual([
+        "review",
+        "support",
+        "triage",
+      ])
     }
   })
 
@@ -1048,7 +1056,7 @@ describe("Agent Invocations", () => {
     })
     const run = vi.fn(() => "done")
 
-    const invocation = runAgentWithContext(defineAgent({ driver: { run }, invocations, runtime: false }), runtime("stalled-store"), {})
+    const invocation = runAgentWithContext(inlineAgent(invocations, run), runtime("stalled-store"), {})
 
     await expect(invocation).rejects.toMatchObject({ code: "AGENT_R0973" })
     expect(run).not.toHaveBeenCalled()
@@ -1090,15 +1098,11 @@ describe("Agent Invocations", () => {
       },
     })
     let appendDuration = Number.POSITIVE_INFINITY
-    const agent = defineAgent({
-      driver: { async run(context) {
-        const startedAt = Date.now()
-        await context.traceLog?.append({ name: "custom", type: "run" })
-        appendDuration = Date.now() - startedAt
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      const startedAt = Date.now()
+      await context.traceLog?.append({ name: "custom", type: "run" })
+      appendDuration = Date.now() - startedAt
+      return "done"
     })
 
     await expect(runAgentWithContext(agent, runtime("stalled-observation"), {})).resolves.toBe("done")
@@ -1107,16 +1111,11 @@ describe("Agent Invocations", () => {
   }, 5_000)
 
   it("persists delivery observations emitted after terminal finalization", async () => {
-    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("late-delivery-observation"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations({ content: "content" })
+    const journal = await requireJournal(invocations, runtime("late-delivery-observation"))
     await journal.finish("completed")
 
-    await journal.context.traceLog?.append({
-      attributes: { "channel.effect.content": "Streamed reply" },
-      name: "agent.channel.delivery.effect",
-      type: "run",
-    })
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Streamed reply" })
 
     await vi.waitFor(async () => {
       const record = await invocations.getByRunId("late-delivery-observation")
@@ -1132,61 +1131,55 @@ describe("Agent Invocations", () => {
 
   it("redacts streamed, terminal, late, and appended observations and the stored error", async () => {
     vi.useFakeTimers()
-    try {
-      const redact = vi.fn((observation: invocationModule.AgentInvocationRecord["observations"][number]) => {
-        if (observation.name === "agent.tool.call") return undefined
-        if (observation.attributes?.["channel.effect.content"] === "throw") throw new Error("redaction failed")
-        return { ...observation, attributes: { ...observation.attributes, "channel.effect.content": "[redacted]" } }
-      })
-      const memory = createMemoryAgentInvocationStore()
-      let observationWrites = 0
-      const invocations = defineAgentInvocations({
-        content: "content",
-        redact,
-        redactError: error => ({ message: `Agent failed: ${error.message.length} characters hidden` }),
-        store: {
-          ...memory,
-          update(id, input, claimId) {
-            if (input.observation?.attributes?.["late"] === true && observationWrites++ === 0) return undefined
-            return memory.update(id, input, claimId)
-          },
+    const redact = vi.fn((observation: invocationModule.AgentInvocationRecord["observations"][number]) => {
+      if (observation.name === "agent.tool.call") return undefined
+      if (observation.attributes?.["channel.effect.content"] === "throw") throw new Error("redaction failed")
+      return { ...observation, attributes: { ...observation.attributes, "channel.effect.content": "[redacted]" } }
+    })
+    const memory = createMemoryAgentInvocationStore()
+    let observationWrites = 0
+    const invocations = defineAgentInvocations({
+      content: "content",
+      redact,
+      redactError: error => ({ message: `Agent failed: ${error.message.length} characters hidden` }),
+      store: {
+        ...memory,
+        update(id, input, claimId) {
+          if (input.observation?.attributes?.["late"] === true && observationWrites++ === 0) return undefined
+          return memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("redacted-journal"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ attributes: { "tool.input": "secret tool input" }, name: "agent.tool.call", type: "run" })
-      await journal.context.traceLog?.append({ attributes: { "channel.effect.content": "secret streamed" }, name: "agent.channel.delivery.effect", type: "run" })
-      await journal.context.traceLog?.append({ attributes: { "channel.effect.content": "throw" }, name: "agent.channel.delivery.effect", type: "run" })
-      await journal.finish("failed", new Error("secret failure"))
-      await journal.context.traceLog?.append({ attributes: { "channel.effect.content": "secret late", late: true }, name: "agent.channel.delivery.effect", type: "run" })
-      await vi.advanceTimersByTimeAsync(1_000)
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("redacted-journal"))
+    await journal.running()
+    await journal.context.traceLog?.append({ attributes: { "tool.input": "secret tool input" }, name: "agent.tool.call", type: "run" })
+    await journal.context.traceLog?.append({ attributes: { "channel.effect.content": "secret streamed" }, name: "agent.channel.delivery.effect", type: "run" })
+    await journal.context.traceLog?.append({ attributes: { "channel.effect.content": "throw" }, name: "agent.channel.delivery.effect", type: "run" })
+    await journal.finish("failed", new Error("secret failure"))
+    await journal.context.traceLog?.append({ attributes: { "channel.effect.content": "secret late", late: true }, name: "agent.channel.delivery.effect", type: "run" })
+    await vi.advanceTimersByTimeAsync(1_000)
 
-      const record = await invocations.getByRunId("redacted-journal")
-      if (!record) throw new Error("Expected the invocation record.")
-      expect(observationWrites).toBe(2)
-      const appended = await invocations.appendObservation(record.id, {
-        attributes: { "channel.effect.content": "secret appended" },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      }, { id: "appended" })
-      expect(await invocations.appendObservation(record.id, { name: "agent.tool.call", type: "run" }, { id: "dropped" })).toEqual(appended)
+    const record = await invocations.getByRunId("redacted-journal")
+    if (!record) throw new Error("Expected the invocation record.")
+    expect(observationWrites).toBe(2)
+    const appended = await invocations.appendObservation(record.id, {
+      attributes: { "channel.effect.content": "secret appended" },
+      name: "agent.channel.delivery.effect",
+      type: "run",
+    }, { id: "appended" })
+    expect(await invocations.appendObservation(record.id, { name: "agent.tool.call", type: "run" }, { id: "dropped" })).toEqual(appended)
 
-      const stored = await invocations.get(record.id)
-      expect(JSON.stringify(stored)).not.toContain("secret")
-      expect(stored?.error).toEqual({ message: "Agent failed: 14 characters hidden" })
-      expect(stored?.observations.map(observation => observation.name)).toEqual([
-        "agent.channel.delivery.effect",
-        "agent.channel.delivery.effect",
-        "agent.channel.delivery.effect",
-      ])
-      expect(stored?.observations.map(observation => observation.attributes?.["channel.effect.content"])).toEqual(["[redacted]", "[redacted]", "[redacted]"])
-      expect(stored?.observations.at(-1)?.attributes?.["vitehub.observation.id"]).toBe("appended")
-      expect(redact.mock.calls.filter(([observation]) => observation.attributes?.late === true)).toHaveLength(1)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const stored = await invocations.get(record.id)
+    expect(JSON.stringify(stored)).not.toContain("secret")
+    expect(stored?.error).toEqual({ message: "Agent failed: 14 characters hidden" })
+    expect(stored?.observations.map(observation => observation.name)).toEqual([
+      "agent.channel.delivery.effect",
+      "agent.channel.delivery.effect",
+      "agent.channel.delivery.effect",
+    ])
+    expect(stored?.observations.map(observation => observation.attributes?.["channel.effect.content"])).toEqual(["[redacted]", "[redacted]", "[redacted]"])
+    expect(stored?.observations.at(-1)?.attributes?.["vitehub.observation.id"]).toBe("appended")
+    expect(redact.mock.calls.filter(([observation]) => observation.attributes?.late === true)).toHaveLength(1)
   })
 
   it("rewrites appended observation traces to the stored invocation trace", async () => {
@@ -1201,7 +1194,7 @@ describe("Agent Invocations", () => {
   })
 
   it("reports the stored trace id on finish and error hook events", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const finish = vi.fn()
     const error = vi.fn()
     const agent = (fail: boolean) => defineAgent({
@@ -1222,7 +1215,7 @@ describe("Agent Invocations", () => {
   })
 
   it("reuses the stored trace id for duplicate invocation observations", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const first = await bindAgentInvocations(invocations, {
       ...runtime("duplicate-trace"), trace: { id: "first-trace" },
     }, { agentName: "duplicate-agent", deferClaim: true })
@@ -1246,8 +1239,7 @@ describe("Agent Invocations", () => {
     const memory = createMemoryAgentInvocationStore()
     const context = { ...runtime("late-duplicate-trace"), trace: { id: "first-trace" } }
     const first = await bindAgentInvocations(defineAgentInvocations({ store: memory }), context, { deferClaim: true })
-    let releaseCreate!: () => void
-    const createGate = new Promise<void>((resolve) => { releaseCreate = resolve })
+    const { promise: createGate, resolve: releaseCreate } = deferred()
     const invocations = defineAgentInvocations({ store: {
       ...memory,
       async create(input) {
@@ -1273,12 +1265,9 @@ describe("Agent Invocations", () => {
   it.each([false, true])("rejects unpersisted duplicate startup before lifecycle hooks, driver failure: %s", async (fail) => {
     const memory = createMemoryAgentInvocationStore()
     const context = { ...runtime(`late-duplicate-hook-${fail}`), trace: { id: "first-trace" } }
-    const first = await bindAgentInvocations(defineAgentInvocations({ store: memory }), context, { deferClaim: true })
-    if (!first) throw new Error("Expected invocation journal.")
-    let releaseCreate!: () => void
-    const createGate = new Promise<void>((resolve) => { releaseCreate = resolve })
-    let resolveCreate!: () => void
-    const created = new Promise<void>((resolve) => { resolveCreate = resolve })
+    const first = await requireJournal(defineAgentInvocations({ store: memory }), context, { deferClaim: true })
+    const { promise: createGate, resolve: releaseCreate } = deferred()
+    const { promise: created, resolve: resolveCreate } = deferred()
     const invocations = defineAgentInvocations({ enforcement: "strict", store: {
       ...memory,
       async create(input) {
@@ -1319,7 +1308,7 @@ describe("Agent Invocations", () => {
   }, 5_000)
 
   it.each([false, true])("reuses the stored trace id on duplicate invocation hooks, failure: %s", async (fail) => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const finish = vi.fn()
     const error = vi.fn()
     const agent = defineAgent({
@@ -1352,224 +1341,169 @@ describe("Agent Invocations", () => {
 
   it("retries late delivery observations after a transient store failure", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let observationAttempts = 0
-      const invocations = defineAgentInvocations({
-        content: "content",
-        store: {
-          ...memory,
-          update(id, input, claimId) {
-            if (input.observation && observationAttempts++ === 0) return undefined
-            return memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    let observationAttempts = 0
+    const invocations = defineAgentInvocations({
+      content: "content",
+      store: {
+        ...memory,
+        update(id, input, claimId) {
+          if (input.observation && observationAttempts++ === 0) return undefined
+          return memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("retry-late-delivery"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.finish("completed")
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("retry-late-delivery"))
+    await journal.finish("completed")
 
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": "Late reply" },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      })
-      await vi.advanceTimersByTimeAsync(1_000)
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Late reply" })
+    await vi.advanceTimersByTimeAsync(1_000)
 
-      const record = await invocations.getByRunId("retry-late-delivery")
-      expect(observationAttempts).toBe(2)
-      expect(record?.observations).toContainEqual(expect.objectContaining({
-        attributes: expect.objectContaining({ "channel.effect.content": "Late reply" }),
-        name: "agent.channel.delivery.effect",
-      }))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("retry-late-delivery")
+    expect(observationAttempts).toBe(2)
+    expect(record?.observations).toContainEqual(expect.objectContaining({
+      attributes: expect.objectContaining({ "channel.effect.content": "Late reply" }),
+      name: "agent.channel.delivery.effect",
+    }))
   })
 
   it("does not duplicate a late delivery when the store commits before timing out", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      const invocations = defineAgentInvocations({
-        content: "content",
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            const updated = await memory.update(id, input, claimId)
-            if (input.observation) await new Promise(resolve => setTimeout(resolve, 1_500))
-            return updated
-          },
+    const memory = createMemoryAgentInvocationStore()
+    const invocations = defineAgentInvocations({
+      content: "content",
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          const updated = await memory.update(id, input, claimId)
+          if (input.observation) await new Promise(resolve => setTimeout(resolve, 1_500))
+          return updated
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("slow-late-delivery"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.finish("completed")
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("slow-late-delivery"))
+    await journal.finish("completed")
 
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": "Late reply" },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      })
-      await vi.advanceTimersByTimeAsync(1_500)
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Late reply" })
+    await vi.advanceTimersByTimeAsync(1_500)
 
-      const record = await invocations.getByRunId("slow-late-delivery")
-      expect(record?.observations.filter(observation =>
-        observation.name === "agent.channel.delivery.effect"
-        && observation.attributes?.["channel.effect.content"] === "Late reply",
-      )).toHaveLength(1)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("slow-late-delivery")
+    expect(record?.observations.filter(observation =>
+      observation.name === "agent.channel.delivery.effect"
+      && observation.attributes?.["channel.effect.content"] === "Late reply",
+    )).toHaveLength(1)
   })
 
   it.each(["memory", "sqlite"] as const)("fences the losing outcome between two finalizers on %s", async (backend) => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-finalizer-race-"))
-    const client = backend === "sqlite" ? createClient({ url: `file:${join(directory, "invocations.sqlite")}` }) : undefined
+    const client = backend === "sqlite" ? openClient(await sqliteUrl("vitehub-finalizer-race-")) : undefined
     vi.useFakeTimers()
-    try {
-      const backing = client ? createLibsqlAgentInvocationStore({ client }) : createMemoryAgentInvocationStore()
-      let rejectFailed = true
-      let started!: () => void
-      const active = new Promise<void>(resolve => started = resolve)
-      const recoveryTasks: Array<Promise<unknown>> = []
-      const invocations = defineAgentInvocations({
-        content: "content",
-        store: {
-          ...backing,
-          async update(id, input, claimId) {
-            if (input.observation?.name === "blocked-ordinary") {
-              started()
-              return await new Promise(() => {})
-            }
-            if (rejectFailed && input.status === "failed") return undefined
-            return await backing.update(id, input, claimId)
-          },
+    const backing = client ? createLibsqlAgentInvocationStore({ client }) : createMemoryAgentInvocationStore()
+    let rejectFailed = true
+    const { promise: active, resolve: started } = deferred()
+    const recoveryTasks: Array<Promise<unknown>> = []
+    const invocations = defineAgentInvocations({
+      content: "content",
+      store: {
+        ...backing,
+        async update(id, input, claimId) {
+          if (input.observation?.name === "blocked-ordinary") {
+            started()
+            return await new Promise(() => {})
+          }
+          if (rejectFailed && input.status === "failed") return undefined
+          return await backing.update(id, input, claimId)
         },
-      })
-      const loser = await bindAgentInvocations(invocations, { ...runtime(`finalizer-race-${backend}`), waitUntil: task => recoveryTasks.push(task) })
-      if (!loser) throw new Error("Expected a journal")
-      await loser.running()
-      await loser.context.traceLog?.append({ name: "blocked-ordinary", type: "run" })
-      await active
-      await loser.context.traceLog?.append({ attributes: { "channel.effect.content": "Losing finalizer outcome" }, name: "agent.channel.delivery.effect", type: "run" })
-      const finishing = loser.finish("failed", new Error("Losing finalizer error"))
-      await vi.advanceTimersByTimeAsync(3_000)
-      await finishing
-      const winner = await bindAgentInvocations(invocations, runtime(`finalizer-race-${backend}`), { terminalTakeover: true })
-      if (!winner) throw new Error("Expected a competing journal")
-      await winner.finish("completed")
-      const completed = await invocations.getByRunId(`finalizer-race-${backend}`)
-      expect(completed?.status).toBe("completed")
-      rejectFailed = false
-      await vi.advanceTimersByTimeAsync(60_000)
-      await Promise.all(recoveryTasks)
-      const settled = await invocations.getByRunId(`finalizer-race-${backend}`)
-      expect(settled?.status).toBe("completed")
-      expect(settled?.error).toBeUndefined()
-      expect(settled?.observations).toEqual(completed?.observations)
-      expect(settled?.completedAt).toBe(completed?.completedAt)
-    }
-    finally {
-      vi.useRealTimers()
-      client?.close()
-      await rm(directory, { recursive: true, force: true })
-    }
+      },
+    })
+    const loser = await requireJournal(invocations, trackedRuntime(`finalizer-race-${backend}`, recoveryTasks))
+    await loser.running()
+    await loser.context.traceLog?.append({ name: "blocked-ordinary", type: "run" })
+    await active
+    await loser.context.traceLog?.append({ attributes: { "channel.effect.content": "Losing finalizer outcome" }, name: "agent.channel.delivery.effect", type: "run" })
+    const finishing = loser.finish("failed", new Error("Losing finalizer error"))
+    await vi.advanceTimersByTimeAsync(3_000)
+    await finishing
+    const winner = await requireJournal(invocations, runtime(`finalizer-race-${backend}`), { terminalTakeover: true })
+    await winner.finish("completed")
+    const completed = await invocations.getByRunId(`finalizer-race-${backend}`)
+    expect(completed?.status).toBe("completed")
+    rejectFailed = false
+    await vi.advanceTimersByTimeAsync(60_000)
+    await Promise.all(recoveryTasks)
+    const settled = await invocations.getByRunId(`finalizer-race-${backend}`)
+    expect(settled?.status).toBe("completed")
+    expect(settled?.error).toBeUndefined()
+    expect(settled?.observations).toEqual(completed?.observations)
+    expect(settled?.completedAt).toBe(completed?.completedAt)
   })
 
   it("persists delivery observations emitted while terminal finalization retries", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let terminalAttempts = 0
-      const invocations = defineAgentInvocations({
-        content: "content",
-        store: {
-          ...memory,
-          update(id, input, claimId) {
-            if (input.status === "completed" && terminalAttempts++ === 0) return undefined
-            return memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    let terminalAttempts = 0
+    const invocations = defineAgentInvocations({
+      content: "content",
+      store: {
+        ...memory,
+        update(id, input, claimId) {
+          if (input.status === "completed" && terminalAttempts++ === 0) return undefined
+          return memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("retrying-terminal-delivery"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.finish("completed")
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("retrying-terminal-delivery"))
+    await journal.finish("completed")
 
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": "Reply delivered during retry" },
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Reply delivered during retry" })
+    await vi.advanceTimersByTimeAsync(1_000)
+
+    await vi.waitFor(async () => {
+      const record = await invocations.getByRunId("retrying-terminal-delivery")
+      expect(record).toMatchObject({ status: "completed" })
+      expect(record?.observations).toContainEqual(expect.objectContaining({
+        attributes: expect.objectContaining({ "channel.effect.content": "Reply delivered during retry" }),
         name: "agent.channel.delivery.effect",
-        type: "run",
-      })
-      await vi.advanceTimersByTimeAsync(1_000)
-
-      await vi.waitFor(async () => {
-        const record = await invocations.getByRunId("retrying-terminal-delivery")
-        expect(record).toMatchObject({ status: "completed" })
-        expect(record?.observations).toContainEqual(expect.objectContaining({
-          attributes: expect.objectContaining({ "channel.effect.content": "Reply delivered during retry" }),
-          name: "agent.channel.delivery.effect",
-        }))
-        expect(Date.parse(record!.updatedAt)).toBeGreaterThanOrEqual(Date.parse(record!.completedAt!))
-      })
-    }
-    finally {
-      vi.useRealTimers()
-    }
+      }))
+      expect(Date.parse(record!.updatedAt)).toBeGreaterThanOrEqual(Date.parse(record!.completedAt!))
+    })
   })
 
   it("keeps retry-exhaustion delivery persistence under runtime custody", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let releaseObservation!: () => void
-      const observationBlocked = new Promise<void>(resolve => releaseObservation = resolve)
-      const waitUntilTasks: Array<Promise<unknown>> = []
-      const invocations = defineAgentInvocations({
-        content: "content",
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            if (input.status === "completed") return undefined
-            if (input.observation) await observationBlocked
-            return memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    const { promise: observationBlocked, resolve: releaseObservation } = deferred()
+    const waitUntilTasks: Array<Promise<unknown>> = []
+    const invocations = defineAgentInvocations({
+      content: "content",
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (input.status === "completed") return undefined
+          if (input.observation) await observationBlocked
+          return memory.update(id, input, claimId)
         },
-      })
-      const context = {
-        ...runtime("exhausted-terminal-delivery"),
-        waitUntil: (task: Promise<unknown>) => { waitUntilTasks.push(task) },
-      }
-      const journal = await bindAgentInvocations(invocations, context)
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.finish("completed")
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": "Reply during exhausted retry" },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      })
+      },
+    })
+    const context = trackedRuntime("exhausted-terminal-delivery", waitUntilTasks)
+    const journal = await requireJournal(invocations, context)
+    await journal.finish("completed")
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Reply during exhausted retry" })
 
-      await vi.advanceTimersByTimeAsync(60_000)
-      expect(waitUntilTasks).toHaveLength(1)
-      let recoverySettled = false
-      void waitUntilTasks[0]!.then(() => recoverySettled = true)
-      await Promise.resolve()
-      expect(recoverySettled).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(waitUntilTasks).toHaveLength(1)
+    let recoverySettled = false
+    void waitUntilTasks[0]!.then(() => recoverySettled = true)
+    await Promise.resolve()
+    expect(recoverySettled).toBe(false)
 
-      releaseObservation()
-      await vi.advanceTimersByTimeAsync(0)
-      await Promise.all(waitUntilTasks)
-      const record = await invocations.getByRunId("exhausted-terminal-delivery")
-      expect(record?.observations).toContainEqual(expect.objectContaining({
-        attributes: expect.objectContaining({ "channel.effect.content": "Reply during exhausted retry" }),
-        name: "agent.channel.delivery.effect",
-      }))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    releaseObservation()
+    await vi.advanceTimersByTimeAsync(0)
+    await Promise.all(waitUntilTasks)
+    const record = await invocations.getByRunId("exhausted-terminal-delivery")
+    expect(record?.observations).toContainEqual(expect.objectContaining({
+      attributes: expect.objectContaining({ "channel.effect.content": "Reply during exhausted retry" }),
+      name: "agent.channel.delivery.effect",
+    }))
   })
 
   it("recovers a delivery after its ordinary write and retry both fail", async () => {
@@ -1586,17 +1520,9 @@ describe("Agent Invocations", () => {
         },
       },
     })
-    const journal = await bindAgentInvocations(invocations, {
-      ...runtime("twice-failed-delivery"),
-      waitUntil: (task: Promise<unknown>) => { waitUntilTasks.push(task) },
-    })
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const journal = await requireJournal(invocations, trackedRuntime("twice-failed-delivery", waitUntilTasks))
     await journal.running()
-    await journal.context.traceLog?.append({
-      attributes: { "channel.effect.content": "Reply recovered after retry" },
-      name: "agent.channel.delivery.effect",
-      type: "run",
-    })
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Reply recovered after retry" })
     await vi.waitFor(() => expect(deliveryAttempts).toBe(2))
 
     await journal.finish("completed")
@@ -1612,70 +1538,50 @@ describe("Agent Invocations", () => {
 
   it("recovers a delivery after its ordinary write and retry both time out", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      const waitUntilTasks: Array<Promise<unknown>> = []
-      let deliveryAttempts = 0
-      const invocations = defineAgentInvocations({
-        content: "content",
-        store: {
-          ...memory,
-          update(id, input, claimId) {
-            if (input.observation?.name === "agent.channel.delivery.effect" && deliveryAttempts++ < 2) {
-              return new Promise(() => {})
-            }
-            return memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    const waitUntilTasks: Array<Promise<unknown>> = []
+    let deliveryAttempts = 0
+    const invocations = defineAgentInvocations({
+      content: "content",
+      store: {
+        ...memory,
+        update(id, input, claimId) {
+          if (input.observation?.name === "agent.channel.delivery.effect" && deliveryAttempts++ < 2) {
+            return new Promise(() => {})
+          }
+          return memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, {
-        ...runtime("twice-timed-out-delivery"),
-        waitUntil: (task: Promise<unknown>) => { waitUntilTasks.push(task) },
-      })
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": "Reply recovered after timeouts" },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      })
+      },
+    })
+    const journal = await requireJournal(invocations, trackedRuntime("twice-timed-out-delivery", waitUntilTasks))
+    await journal.running()
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Reply recovered after timeouts" })
 
-      await vi.advanceTimersByTimeAsync(1_000)
-      await vi.advanceTimersByTimeAsync(1_000)
-      expect(deliveryAttempts).toBe(2)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(deliveryAttempts).toBe(2)
 
-      await journal.finish("completed")
-      await vi.runAllTimersAsync()
-      await Promise.all(waitUntilTasks)
+    await journal.finish("completed")
+    await vi.runAllTimersAsync()
+    await Promise.all(waitUntilTasks)
 
-      const record = await invocations.getByRunId("twice-timed-out-delivery")
-      expect(record).toMatchObject({ observationsTruncated: true, status: "completed" })
-      expect(record?.observations).toContainEqual(expect.objectContaining({
-        attributes: expect.objectContaining({ "channel.effect.content": "Reply recovered after timeouts" }),
-        name: "agent.channel.delivery.effect",
-      }))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("twice-timed-out-delivery")
+    expect(record).toMatchObject({ observationsTruncated: true, status: "completed" })
+    expect(record?.observations).toContainEqual(expect.objectContaining({
+      attributes: expect.objectContaining({ "channel.effect.content": "Reply recovered after timeouts" }),
+      name: "agent.channel.delivery.effect",
+    }))
   })
 
   it("retains late delivery outcomes when a completed journal is at capacity", async () => {
-    const invocations = defineAgentInvocations({ observations: { maxCount: 256 }, content: "content", store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("late-delivery-at-capacity"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
-    for (let index = 0; index < 255; index++) {
-      await journal.context.traceLog?.append({ name: `ordinary-${index}`, type: "run" })
-    }
+    const invocations = memoryInvocations({ observations: { maxCount: 256 }, content: "content" })
+    const journal = await requireJournal(invocations, runtime("late-delivery-at-capacity"))
+    await appendOrdinary(journal.context.traceLog, 255)
     await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
     await journal.finish("completed")
 
     for (const content of ["First streamed reply", "Second streamed reply"]) {
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": content },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      })
+      await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": content })
     }
 
     await vi.waitFor(async () => {
@@ -1697,18 +1603,11 @@ describe("Agent Invocations", () => {
   })
 
   it("retains delivery outcomes when a running journal is at capacity", async () => {
-    const invocations = defineAgentInvocations({ observations: { maxCount: 256 }, content: "content", store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("running-delivery-at-capacity"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations({ observations: { maxCount: 256 }, content: "content" })
+    const journal = await requireJournal(invocations, runtime("running-delivery-at-capacity"))
     await journal.running()
-    for (let index = 0; index < 256; index++) {
-      await journal.context.traceLog?.append({ name: `ordinary-${index}`, type: "run" })
-    }
-    await journal.context.traceLog?.append({
-      attributes: { "channel.effect.content": "Reply before finalization" },
-      name: "agent.channel.delivery.effect",
-      type: "run",
-    })
+    await appendOrdinary(journal.context.traceLog, 256)
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Reply before finalization" })
 
     await vi.waitFor(async () => {
       const record = await invocations.getByRunId("running-delivery-at-capacity")
@@ -1722,13 +1621,10 @@ describe("Agent Invocations", () => {
   })
 
   it("persists truncation when a running invocation reaches observation capacity", async () => {
-    const invocations = defineAgentInvocations({ observations: { maxCount: 256 }, store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("running-observation-capacity"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations({ observations: { maxCount: 256 } })
+    const journal = await requireJournal(invocations, runtime("running-observation-capacity"))
     await journal.running()
-    for (let index = 0; index < 257; index++) {
-      await journal.context.traceLog?.append({ name: `ordinary-${index}`, type: "run" })
-    }
+    await appendOrdinary(journal.context.traceLog, 257)
 
     await vi.waitFor(async () => {
       const record = await invocations.getByRunId("running-observation-capacity")
@@ -1752,8 +1648,7 @@ describe("Agent Invocations", () => {
         },
       },
     })
-    const journal = await bindAgentInvocations(invocations, runtime("synchronous-observation-failure"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const journal = await requireJournal(invocations, runtime("synchronous-observation-failure"))
     await journal.running()
     await journal.context.traceLog?.append({ name: "ordinary", type: "run" })
 
@@ -1764,18 +1659,14 @@ describe("Agent Invocations", () => {
   })
 
   it("does not let malformed custom trace entries fail Agent execution", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const traceLog = {
       append: vi.fn(async (event: Record<string, unknown>) => ({ ...event, timestamp: new Date(Number.NaN) })),
       entries: () => [],
     }
-    const agent = defineAgent({
-      driver: { async run(context) {
-        await context.traceLog?.append({ name: "malformed", type: "run" })
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      await context.traceLog?.append({ name: "malformed", type: "run" })
+      return "done"
     })
 
     await expect(runAgentWithContext(agent, { ...runtime("malformed-trace"), traceLog } as never, {})).resolves.toBe("done")
@@ -1783,8 +1674,7 @@ describe("Agent Invocations", () => {
   })
 
   it("handles journal normalization rejection while the wrapped trace log is pending", async () => {
-    let releaseAppend!: () => void
-    const appendPending = new Promise<void>(resolve => { releaseAppend = resolve })
+    const { promise: appendPending, resolve: releaseAppend } = deferred()
     const traceLog = {
       append: vi.fn(async (event: Record<string, unknown>) => {
         await appendPending
@@ -1792,9 +1682,8 @@ describe("Agent Invocations", () => {
       }),
       entries: () => [],
     }
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, { ...runtime("pending-malformed-trace"), traceLog } as never)
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, { ...runtime("pending-malformed-trace"), traceLog } as never)
     const unhandled = vi.fn()
     process.on("unhandledRejection", unhandled)
 
@@ -1816,18 +1705,14 @@ describe("Agent Invocations", () => {
   })
 
   it("isolates invocation persistence from a rejecting caller trace log", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const traceLog = {
       append: vi.fn(async () => { throw new Error("trace sink unavailable") }),
       entries: () => [],
     }
-    const agent = defineAgent({
-      driver: { async run(context) {
-        await context.traceLog?.append({ name: "resolved.configuration", type: "run" })
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      await context.traceLog?.append({ name: "resolved.configuration", type: "run" })
+      return "done"
     })
 
     await expect(runAgentWithContext(agent, { ...runtime("rejecting-trace"), traceLog } as never, {})).resolves.toBe("done")
@@ -1841,14 +1726,10 @@ describe("Agent Invocations", () => {
   })
 
   it("guards metadata content inspection for custom trace attributes", async () => {
-    const invocations = defineAgentInvocations({
-      metadataContent: ["message.content"],
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ metadataContent: ["message.content"] })
     const traceLog = createTraceEventLog({ content: "content" })
     const append = vi.spyOn(traceLog, "append")
-    const journal = await bindAgentInvocations(invocations, { ...runtime("hostile-metadata-content"), traceLog })
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const journal = await requireJournal(invocations, { ...runtime("hostile-metadata-content"), traceLog })
     const attributes = new Proxy({ "message.content": "persisted" }, {
       has() {
         throw new Error("membership unavailable")
@@ -1859,18 +1740,13 @@ describe("Agent Invocations", () => {
     await journal.finish("completed")
 
     expect(append).toHaveBeenCalledWith(expect.objectContaining({ name: "custom" }))
-    const observation = (await invocations.getByRunId("hostile-metadata-content"))?.observations
-      .find(entry => entry.name === "custom")
+    const observation = await findObservation(invocations, "hostile-metadata-content", "custom")
     expect(observation?.attributes?.["message.content"]).toBe("persisted")
   })
 
   it("keeps omission markers when selected metadata content cannot be captured", async () => {
-    const invocations = defineAgentInvocations({
-      metadataContent: ["message.content"],
-      store: createMemoryAgentInvocationStore(),
-    })
-    const journal = await bindAgentInvocations(invocations, runtime("uncaptured-metadata-content"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations({ metadataContent: ["message.content"] })
+    const journal = await requireJournal(invocations, runtime("uncaptured-metadata-content"))
     const accessorAttributes: Record<string, unknown> = {}
     Object.defineProperty(accessorAttributes, "message.content", {
       enumerable: true,
@@ -1878,16 +1754,8 @@ describe("Agent Invocations", () => {
     })
 
     await journal.context.traceLog?.append({ attributes: accessorAttributes, name: "accessor", type: "run" })
-    await journal.context.traceLog?.append({
-      attributes: { "message.content": () => "uncloneable content" },
-      name: "uncloneable",
-      type: "run",
-    })
-    await journal.context.traceLog?.append({
-      attributes: { "message.content": undefined },
-      name: "undefined",
-      type: "run",
-    })
+    await appendRun(journal.context.traceLog, "uncloneable", { "message.content": () => "uncloneable content" })
+    await appendRun(journal.context.traceLog, "undefined", { "message.content": undefined })
     await journal.finish("completed")
 
     const observations = (await invocations.getByRunId("uncaptured-metadata-content"))?.observations
@@ -1899,9 +1767,8 @@ describe("Agent Invocations", () => {
   })
 
   it("retains a full multi-capability tool catalog within the configuration budget", async () => {
-    const invocations = defineAgentInvocations({ configuration: "content", observations: { maxStringLength: 1024 * 1024 }, store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("large-tool-catalog"))
-    if (!journal) throw new Error("Expected the invocation journal.")
+    const invocations = memoryInvocations({ configuration: "content", observations: { maxStringLength: 1024 * 1024 } })
+    const journal = await requireJournal(invocations, runtime("large-tool-catalog"))
     const nestedSchema = Array.from({ length: 20 }).reduce<Record<string, unknown>>(
       child => ({ type: "object", properties: { child } }), { type: "string" },
     )
@@ -1910,62 +1777,53 @@ describe("Agent Invocations", () => {
       inputSchema: { type: "object", properties: { path: { type: "string", description: "Relative path", enum: Array.from({ length: 600 }, (_, index) => `path_${index}`) } }, required: ["path"] },
       outputSchema: { type: "object", properties: { content: nestedSchema } },
     }))
-    await journal.context.traceLog?.append({ name: "vitehub.agent.configured", type: "run", attributes: {
-      "vitehub.agent.configuration": { tools },
-    } })
+    await appendRun(journal.context.traceLog, "vitehub.agent.configured", {
+    "vitehub.agent.configuration": { tools },
+  })
     await journal.finish("completed")
-    const event = (await invocations.getByRunId("large-tool-catalog"))?.observations.find(entry => entry.name === "vitehub.agent.configured")
+    const event = await findObservation(invocations, "large-tool-catalog", "vitehub.agent.configured")
     expect(event?.attributes?.["vitehub.agent.configuration"]).toEqual({ tools })
     expect(event?.attributes).not.toHaveProperty("vitehub.agent.configurationTruncated")
   })
 
   it("retains individual configuration strings above the default limit when explicitly allowed", async () => {
     const instructions = ["x".repeat(100 * 1024)]
-    const invocations = defineAgentInvocations({ configuration: "content", observations: { maxStringLength: 1024 * 1024 }, store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("long-configuration-string"))
-    if (!journal) throw new Error("Expected the invocation journal.")
-    await journal.context.traceLog?.append({ name: "vitehub.agent.configured", type: "run", attributes: {
-      "vitehub.agent.configuration": { instructions },
-    } })
+    const invocations = memoryInvocations({ configuration: "content", observations: { maxStringLength: 1024 * 1024 } })
+    const journal = await requireJournal(invocations, runtime("long-configuration-string"))
+    await appendRun(journal.context.traceLog, "vitehub.agent.configured", {
+    "vitehub.agent.configuration": { instructions },
+  })
     await journal.finish("completed")
-    const event = (await invocations.getByRunId("long-configuration-string"))?.observations.find(entry => entry.name === "vitehub.agent.configured")
+    const event = await findObservation(invocations, "long-configuration-string", "vitehub.agent.configured")
     expect(event?.attributes?.["vitehub.agent.configuration"]).toEqual({ instructions })
     expect(event?.attributes).not.toHaveProperty("vitehub.agent.configurationTruncated")
   })
 
   it("constrains retained configuration to an explicit string budget", async () => {
-    const invocations = defineAgentInvocations({ configuration: "content", observations: { maxStringLength: 4096 }, store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("limited-configuration"))
-    if (!journal) throw new Error("Expected the invocation journal.")
-    await journal.context.traceLog?.append({ name: "vitehub.agent.configured", type: "run", attributes: {
-      "vitehub.agent.configuration": { instructions: ["x".repeat(5000), "y".repeat(5000)] },
-    } })
+    const invocations = memoryInvocations({ configuration: "content", observations: { maxStringLength: 4096 } })
+    const journal = await requireJournal(invocations, runtime("limited-configuration"))
+    await appendRun(journal.context.traceLog, "vitehub.agent.configured", {
+    "vitehub.agent.configuration": { instructions: ["x".repeat(5000), "y".repeat(5000)] },
+  })
     await journal.finish("completed")
-    const event = (await invocations.getByRunId("limited-configuration"))?.observations.find(entry => entry.name === "vitehub.agent.configured")
+    const event = await findObservation(invocations, "limited-configuration", "vitehub.agent.configured")
     expect(event?.attributes?.["vitehub.agent.configuration"]).toEqual({ instructions: ["x".repeat(4096), "[truncated]"] })
     expect(event?.attributes?.["vitehub.agent.configurationTruncated"]).toBe(true)
   })
 
   it("marks bounded Agent configuration as truncated", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("bounded-configuration"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
-    await journal.context.traceLog?.append({
-      attributes: { "vitehub.agent.configuration": { instructions: ["x".repeat(100_000)] } },
-      name: "vitehub.agent.configured",
-      type: "run",
-    })
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("bounded-configuration"))
+    await appendRun(journal.context.traceLog, "vitehub.agent.configured", { "vitehub.agent.configuration": { instructions: ["x".repeat(100_000)] } })
     await journal.finish("completed")
 
-    const configured = (await invocations.getByRunId("bounded-configuration"))?.observations
-      .find(entry => entry.name === "vitehub.agent.configured")
+    const configured = await findObservation(invocations, "bounded-configuration", "vitehub.agent.configured")
     expect(configured?.attributes?.["vitehub.agent.configurationTruncated"]).toBe(true)
   })
 
   it("retains realistic Agent tool configuration without marking setup as truncated", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("tool-configuration"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("tool-configuration"))
     const tools = Array.from({ length: 40 }, (_, index) => ({
       description: `Inspect support resource ${index}`,
       name: `support_resource_${index}`,
@@ -1976,15 +1834,10 @@ describe("Agent Invocations", () => {
         type: "object",
       },
     }))
-    await journal.context.traceLog?.append({
-      attributes: { "vitehub.agent.configuration": { capabilities: [{ id: "support", tools }] } },
-      name: "vitehub.agent.configured",
-      type: "run",
-    })
+    await appendRun(journal.context.traceLog, "vitehub.agent.configured", { "vitehub.agent.configuration": { capabilities: [{ id: "support", tools }] } })
     await journal.finish("completed")
 
-    const configured = (await invocations.getByRunId("tool-configuration"))?.observations
-      .find(entry => entry.name === "vitehub.agent.configured")
+    const configured = await findObservation(invocations, "tool-configuration", "vitehub.agent.configured")
     expect(configured?.attributes).not.toHaveProperty("vitehub.agent.configurationTruncated")
     expect(configured?.attributes?.["vitehub.agent.configuration"]).toMatchObject({
       capabilities: [{ tools }],
@@ -1992,25 +1845,20 @@ describe("Agent Invocations", () => {
   })
 
   it("preserves sanitized Agent configuration depth and indexes its resolved model", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const saturatedAnnotations = Object.fromEntries(
       Array.from({ length: 32 }, (_, index) => [`custom.${index}`, index]),
     )
-    const journal = await bindAgentInvocations(
+    const journal = await requireJournal(
       invocations,
       runtime("nested-configuration", saturatedAnnotations),
     )
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
-    await journal.context.traceLog?.append({
-      attributes: {
-        "vitehub.agent.configuration": {
-          capabilities: [{ id: "otlp", metadata: { signals: ["traces"] } }],
-          driver: { kind: "provider", model: { id: "gpt-5.6-sol", provider: "codex" } },
-          runtime: { name: "ViteHub" },
-        },
+    await appendRun(journal.context.traceLog, "vitehub.agent.configured", {
+      "vitehub.agent.configuration": {
+        capabilities: [{ id: "otlp", metadata: { signals: ["traces"] } }],
+        driver: { kind: "provider", model: { id: "gpt-5.6-sol", provider: "codex" } },
+        runtime: { name: "ViteHub" },
       },
-      name: "vitehub.agent.configured",
-      type: "run",
     })
     await journal.finish("completed")
 
@@ -2034,9 +1882,8 @@ describe("Agent Invocations", () => {
   })
 
   it.each(["input.messages", "input.prompt"])("keeps newer %s messages whole when an older message exceeds the string limit", async (key) => {
-    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime(`large-${key}`))
-    if (!journal) throw new Error("Expected the invocation journal.")
+    const invocations = memoryInvocations({ content: "content" })
+    const journal = await requireJournal(invocations, runtime(`large-${key}`))
     const messages = [
       { id: "first", parts: [{ text: "x".repeat(100_000), type: "text" }], role: "user" },
       { content: "second message", role: "assistant", id: "second" },
@@ -2045,7 +1892,7 @@ describe("Agent Invocations", () => {
     await journal.context.traceLog?.append({ attributes: { [key]: messages }, name: "agent.input", type: "run" })
     await journal.finish("completed")
 
-    const observation = (await invocations.getByRunId(`large-${key}`))?.observations.find(entry => entry.name === "agent.input")
+    const observation = await findObservation(invocations, `large-${key}`, "agent.input")
     expect(observation?.attributes?.[key]).toEqual([
       { id: "first", parts: [{ text: expect.stringMatching(/^x{65536}$/), type: "text" }], role: "user" },
       { content: "second message", role: "assistant", id: "second" },
@@ -2076,13 +1923,12 @@ describe("Agent Invocations", () => {
     })
 
     it("keeps every part of a message that fits the budget, in the history and the trigger", async () => {
-      const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
+      const invocations = memoryInvocations({ content: "content" })
       const message = { id: "msg-1", parts: Array.from({ length: 40 }, (_, index) => ({ id: `text-${index}`, text: `part ${index}`, type: "text" })), role: "user" }
-      const journal = await bindAgentInvocations(invocations, runtime("many-parts"))
-      if (!journal) throw new Error("Expected the invocation journal.")
+      const journal = await requireJournal(invocations, runtime("many-parts"))
       await journal.context.traceLog?.append({ attributes: { "input.messages": [message], "input.trigger.message": message }, name: "agent.input", type: "run" })
       await journal.finish("completed")
-      const observation = (await invocations.getByRunId("many-parts"))?.observations.find(entry => entry.name === "agent.input")
+      const observation = await findObservation(invocations, "many-parts", "agent.input")
       expect(observation?.attributes?.["input.messages"]).toEqual([message])
       expect(observation?.attributes?.["input.trigger.message"]).toEqual(message)
       expect(observation?.attributes).not.toHaveProperty("vitehub.observation.truncated")
@@ -2092,14 +1938,14 @@ describe("Agent Invocations", () => {
       ["item count", (index: number) => teamsMessage(index, `Message ${index}: why does b11b lead time change?`, 33)],
       ["string length", (index: number) => teamsMessage(index, `Message ${index}: ${"forecast ".repeat(1_000)}`)],
     ])("keeps the newest messages and the whole trigger under %s pressure", async (_pressure, create) => {
-      const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore(), metadataContent: defaultAgentInvocationsMetadataContent })
+      const invocations = memoryInvocations({ metadataContent: defaultAgentInvocationsMetadataContent })
       const messages = Array.from({ length: 50 }, (_, index) => create(index + 1))
       messages[49]!.role = "user"
-      const agent = defineAgent({ driver: { run: () => "done" }, invocations, runtime: false })
+      const agent = inlineAgent(invocations, () => "done")
       const runId = `teams-history-${_pressure}`
       await runAgentWithContext(agent, { ...runtime(runId), run: { messageId: "msg-50", runId } }, { messages: messages as never })
 
-      const start = (await invocations.getByRunId(runId))?.observations.find(entry => entry.name === "agent.invocation.start")
+      const start = await findObservation(invocations, runId, "agent.invocation.start")
       const kept = start?.attributes?.["input.messages"]
       if (!Array.isArray(kept)) throw new Error("Expected the input messages.")
       const omitted = start?.attributes?.["input.messages.omitted"]
@@ -2116,37 +1962,29 @@ describe("Agent Invocations", () => {
   })
 
   it.each(["input.messages", "input.prompt"])("retains short %s messages unchanged", async (key) => {
-    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime(`short-${key}`))
-    if (!journal) throw new Error("Expected the invocation journal.")
+    const invocations = memoryInvocations({ content: "content" })
+    const journal = await requireJournal(invocations, runtime(`short-${key}`))
     const messages = [{ content: "Hello", role: "user", id: "first" }]
     await journal.context.traceLog?.append({ attributes: { [key]: messages }, name: "agent.input", type: "run" })
     await journal.finish("completed")
-    const observation = (await invocations.getByRunId(`short-${key}`))?.observations.find(entry => entry.name === "agent.input")
+    const observation = await findObservation(invocations, `short-${key}`, "agent.input")
     expect(observation?.attributes?.[key]).toEqual(messages)
     expect(observation?.attributes).not.toHaveProperty("vitehub.observation.truncated")
   })
 
   it("marks bounded ordinary observations as truncated", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("bounded-ordinary-observation"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
-    await journal.context.traceLog?.append({
-      attributes: { metadata: "x".repeat(10_000) },
-      name: "tool.finish",
-      type: "run",
-    })
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("bounded-ordinary-observation"))
+    await appendRun(journal.context.traceLog, "tool.finish", { metadata: "x".repeat(10_000) })
     await journal.finish("completed")
 
-    const observation = (await invocations.getByRunId("bounded-ordinary-observation"))?.observations
-      .find(entry => entry.name === "tool.finish")
+    const observation = await findObservation(invocations, "bounded-ordinary-observation", "tool.finish")
     expect(observation?.attributes?.["vitehub.observation.truncated"]).toBe(true)
   })
 
   it("keeps long run IDs and names the shortened attributes", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("named-truncated-attributes"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("named-truncated-attributes"))
     const runId = JSON.stringify(["owner:chat:bot:teams:inline-steer:" + "t".repeat(400), "teams:" + "t".repeat(400), "message"])
     await journal.context.traceLog?.append({ attributes: { "agent.run.id": runId, "message.content": "Done" }, name: "agent.message.delta", type: "run" })
     await journal.context.traceLog?.append({ attributes: { "agent.run.id": runId, metadata: "x".repeat(10_000) }, name: "tool.finish", type: "run" })
@@ -2162,9 +2000,8 @@ describe("Agent Invocations", () => {
   })
 
   it.each(["input.messages", "input.prompt"])("names hidden input parts apart from message text in %s", async (key) => {
-    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("hidden-input-parts"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations({ content: "content" })
+    const journal = await requireJournal(invocations, runtime("hidden-input-parts"))
     let data: Record<string, unknown> = { leaf: true }
     for (let depth = 0; depth < 40; depth++) data = { data }
     const hidden = [{ id: "m1", parts: [{ data, type: "data-header" }, { text: "even more", type: "text" }], role: "user" }]
@@ -2186,30 +2023,23 @@ describe("Agent Invocations", () => {
   })
 
   it("omits nested optional metadata without reporting content truncation", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("optional-observation-metadata"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
-    await journal.context.traceLog?.append({
-      attributes: {
-        "usage.record": {
-          usage: { inputTokens: undefined, outputTokens: undefined, totalTokens: 42 },
-        },
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("optional-observation-metadata"))
+    await appendRun(journal.context.traceLog, "agent.invocation.finish", {
+      "usage.record": {
+        usage: { inputTokens: undefined, outputTokens: undefined, totalTokens: 42 },
       },
-      name: "agent.invocation.finish",
-      type: "run",
     })
     await journal.finish("completed")
 
-    const observation = (await invocations.getByRunId("optional-observation-metadata"))?.observations
-      .find(entry => entry.name === "agent.invocation.finish")
+    const observation = await findObservation(invocations, "optional-observation-metadata", "agent.invocation.finish")
     expect(observation?.attributes?.["usage.record"]).toEqual({ usage: { totalTokens: 42 } })
     expect(observation?.attributes).not.toHaveProperty("vitehub.observation.truncated")
   })
 
   it("preserves multi-response usage and nested cache evidence in the journal", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("response-usage-evidence"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("response-usage-evidence"))
     const usage = {
       model: "gpt-6-astra",
       cost: { usd: "0.4", estimated: true, source: "models.dev" },
@@ -2220,15 +2050,14 @@ describe("Agent Invocations", () => {
     }
     await journal.context.traceLog?.append({ attributes: { "usage.record": usage }, name: "agent.invocation.finish", type: "run" })
     await journal.finish("completed")
-    const observation = (await invocations.getByRunId("response-usage-evidence"))?.observations.find(entry => entry.name === "agent.invocation.finish")
+    const observation = await findObservation(invocations, "response-usage-evidence", "agent.invocation.finish")
     expect(observation?.attributes?.["usage.record"]).toEqual(usage)
     expect(observation?.attributes).not.toHaveProperty("vitehub.observation.truncated")
   })
 
   it("reserves the observation attribute limit for the truncation marker", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("bounded-attribute-count"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("bounded-attribute-count"))
     const attributes = Object.fromEntries(Array.from({ length: 33 }, (_, index) => [`key-${index}`, index]))
     await journal.context.traceLog?.append({ attributes, name: "tool.finish", type: "run" })
     const exactLimitAttributes = Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`exact-${index}`, index]))
@@ -2244,9 +2073,8 @@ describe("Agent Invocations", () => {
   })
 
   it("bounds public trace payloads before persisting invocation observations", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("bounded-public-payload"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("bounded-public-payload"))
     await journal.context.traceLog?.append({
       name: "workspace.materialized",
       payload: { value: { files: "x".repeat(100_000) }, visibility: "public" },
@@ -2254,16 +2082,14 @@ describe("Agent Invocations", () => {
     })
     await journal.finish("completed")
 
-    const observation = (await invocations.getByRunId("bounded-public-payload"))?.observations
-      .find(entry => entry.name === "workspace.materialized")
+    const observation = await findObservation(invocations, "bounded-public-payload", "workspace.materialized")
     expect(observation?.attributes?.["vitehub.observation.truncated"]).toBe(true)
     expect(JSON.stringify(observation?.payload).length).toBeLessThan(100_000)
   })
 
   it("serializes structured public payload values before persisting invocation observations", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("structured-public-payload"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("structured-public-payload"))
     await journal.context.traceLog?.append({
       name: "workspace.materialized",
       payload: {
@@ -2282,8 +2108,7 @@ describe("Agent Invocations", () => {
     })
     await journal.finish("completed")
 
-    const observation = (await invocations.getByRunId("structured-public-payload"))?.observations
-      .find(entry => entry.name === "workspace.materialized")
+    const observation = await findObservation(invocations, "structured-public-payload", "workspace.materialized")
     expect(observation?.attributes?.["vitehub.observation.truncated"]).toBe(true)
     expect(observation?.payload).toEqual({
       value: {
@@ -2301,29 +2126,13 @@ describe("Agent Invocations", () => {
 
   it("retains RegExp state and Error details when bounding invocation observations", async () => {
     const store = createMemoryAgentInvocationStore()
-    await store.create({
-      createdAt: "2026-08-27T00:00:00.000Z",
-      id: "built-in-details",
-      observations: [],
-      status: "running",
-      traceId: "built-in-details-trace",
-      updatedAt: "2026-08-27T00:00:00.000Z",
-    })
+    await createRecord(store, "built-in-details", "running", "2026-08-27T00:00:00.000Z")
     const pattern = /vitehub/gi
     pattern.lastIndex = 3
     const error = new AggregateError([new Error("first")], "outer", { cause: { code: "inner" } })
     Object.assign(error, { code: "E_OUTER" })
 
-    await store.update("built-in-details", {
-      observation: {
-        name: "workspace.materialized",
-        payload: { value: { error, pattern }, visibility: "public" },
-        sequence: 1,
-        timestamp: "2026-08-27T00:00:00.000Z",
-        type: "lifecycle",
-      },
-      timestamp: "2026-08-27T00:00:00.000Z",
-    })
+    await updateMaterialized(store, "built-in-details", { error, pattern }, "2026-08-27T00:00:00.000Z")
 
     expect((await store.get("built-in-details"))?.observations[0]?.payload).toEqual({
       value: {
@@ -2342,26 +2151,10 @@ describe("Agent Invocations", () => {
 
   it("serializes foreign-realm Error details when bounding invocation observations", async () => {
     const store = createMemoryAgentInvocationStore()
-    await store.create({
-      createdAt: "2026-08-27T00:00:00.000Z",
-      id: "foreign-error-details",
-      observations: [],
-      status: "running",
-      traceId: "foreign-error-details-trace",
-      updatedAt: "2026-08-27T00:00:00.000Z",
-    })
+    await createRecord(store, "foreign-error-details", "running", "2026-08-27T00:00:00.000Z")
     const error = runInNewContext('Object.assign(new AggregateError([new Error("first")], "outer", { cause: "inner" }), { code: "E_OUTER" })')
 
-    await store.update("foreign-error-details", {
-      observation: {
-        name: "workspace.materialized",
-        payload: { value: { error }, visibility: "public" },
-        sequence: 1,
-        timestamp: "2026-08-27T00:00:00.000Z",
-        type: "lifecycle",
-      },
-      timestamp: "2026-08-27T00:00:00.000Z",
-    })
+    await updateMaterialized(store, "foreign-error-details", { error }, "2026-08-27T00:00:00.000Z")
 
     expect((await store.get("foreign-error-details"))?.observations[0]?.payload).toEqual({
       value: {
@@ -2379,26 +2172,10 @@ describe("Agent Invocations", () => {
 
   it("keeps the children of a foreign AggregateError subclass with its own name", async () => {
     const store = createMemoryAgentInvocationStore()
-    await store.create({
-      createdAt: "2026-08-27T00:00:00.000Z",
-      id: "foreign-aggregate-subclass",
-      observations: [],
-      status: "running",
-      traceId: "foreign-aggregate-subclass-trace",
-      updatedAt: "2026-08-27T00:00:00.000Z",
-    })
+    await createRecord(store, "foreign-aggregate-subclass", "running", "2026-08-27T00:00:00.000Z")
     const error = runInNewContext('new (class ValidationError extends AggregateError { name = "ValidationError" })([new Error("field invalid")], "validation failed")')
 
-    await store.update("foreign-aggregate-subclass", {
-      observation: {
-        name: "workspace.materialized",
-        payload: { value: { error }, visibility: "public" },
-        sequence: 1,
-        timestamp: "2026-08-27T00:00:00.000Z",
-        type: "lifecycle",
-      },
-      timestamp: "2026-08-27T00:00:00.000Z",
-    })
+    await updateMaterialized(store, "foreign-aggregate-subclass", { error }, "2026-08-27T00:00:00.000Z")
 
     expect((await store.get("foreign-aggregate-subclass"))?.observations[0]?.payload).toEqual({
       value: {
@@ -2412,88 +2189,30 @@ describe("Agent Invocations", () => {
     })
   })
 
-  it("recognizes foreign errors when stack formatting returns a non-string", async () => {
+  it.each(Object.entries({
+    "returns a non-string": { code: "E_CUSTOM_STACK", id: "foreign-error-custom-stack", prepare: "() => undefined" },
+    "throws": { code: "E_THROWING_STACK", id: "foreign-error-throwing-stack", prepare: '() => { throw new Error("stack failure") }' },
+  }))("recognizes foreign errors when stack formatting %s", async (_title, { code, id, prepare }) => {
     const store = createMemoryAgentInvocationStore()
-    await store.create({
-      createdAt: "2026-08-27T00:00:00.000Z",
-      id: "foreign-error-custom-stack",
-      observations: [],
-      status: "running",
-      traceId: "foreign-error-custom-stack-trace",
-      updatedAt: "2026-08-27T00:00:00.000Z",
-    })
-    const error = runInNewContext('Error.prepareStackTrace = () => undefined; Object.assign(new Error("message"), { code: "E_CUSTOM_STACK" })')
+    await createRecord(store, id, "running", "2026-08-27T00:00:00.000Z")
+    const error = runInNewContext(`Error.prepareStackTrace = ${prepare}; Object.assign(new Error("message"), { code: "${code}" })`)
 
-    await store.update("foreign-error-custom-stack", {
-      observation: {
-        name: "workspace.materialized",
-        payload: { value: { error }, visibility: "public" },
-        sequence: 1,
-        timestamp: "2026-08-27T00:00:00.000Z",
-        type: "lifecycle",
-      },
-      timestamp: "2026-08-27T00:00:00.000Z",
-    })
+    await updateMaterialized(store, id, { error }, "2026-08-27T00:00:00.000Z")
 
-    expect((await store.get("foreign-error-custom-stack"))?.observations[0]?.payload).toEqual({
-      value: { error: { code: "E_CUSTOM_STACK", message: "message", name: "Error" } },
-      visibility: "public",
-    })
-  })
-
-  it("recognizes foreign errors when stack formatting throws", async () => {
-    const store = createMemoryAgentInvocationStore()
-    await store.create({
-      createdAt: "2026-08-27T00:00:00.000Z",
-      id: "foreign-error-throwing-stack",
-      observations: [],
-      status: "running",
-      traceId: "foreign-error-throwing-stack-trace",
-      updatedAt: "2026-08-27T00:00:00.000Z",
-    })
-    const error = runInNewContext('Error.prepareStackTrace = () => { throw new Error("stack failure") }; Object.assign(new Error("message"), { code: "E_THROWING_STACK" })')
-
-    await store.update("foreign-error-throwing-stack", {
-      observation: {
-        name: "workspace.materialized",
-        payload: { value: { error }, visibility: "public" },
-        sequence: 1,
-        timestamp: "2026-08-27T00:00:00.000Z",
-        type: "lifecycle",
-      },
-      timestamp: "2026-08-27T00:00:00.000Z",
-    })
-
-    expect((await store.get("foreign-error-throwing-stack"))?.observations[0]?.payload).toEqual({
-      value: { error: { code: "E_THROWING_STACK", message: "message", name: "Error" } },
+    expect((await store.get(id))?.observations[0]?.payload).toEqual({
+      value: { error: { code, message: "message", name: "Error" } },
       visibility: "public",
     })
   })
 
   it("does not treat an Error subclass named AggregateError as aggregate", async () => {
     const store = createMemoryAgentInvocationStore()
-    await store.create({
-      createdAt: "2026-08-27T00:00:00.000Z",
-      id: "spoofed-aggregate-error",
-      observations: [],
-      status: "running",
-      traceId: "spoofed-aggregate-error-trace",
-      updatedAt: "2026-08-27T00:00:00.000Z",
-    })
+    await createRecord(store, "spoofed-aggregate-error", "running", "2026-08-27T00:00:00.000Z")
     class SpoofedAggregateError extends Error {}
     Object.defineProperty(SpoofedAggregateError.prototype, "name", { value: "AggregateError" })
     const error = new SpoofedAggregateError("message")
 
-    await store.update("spoofed-aggregate-error", {
-      observation: {
-        name: "workspace.materialized",
-        payload: { value: { error }, visibility: "public" },
-        sequence: 1,
-        timestamp: "2026-08-27T00:00:00.000Z",
-        type: "lifecycle",
-      },
-      timestamp: "2026-08-27T00:00:00.000Z",
-    })
+    await updateMaterialized(store, "spoofed-aggregate-error", { error }, "2026-08-27T00:00:00.000Z")
 
     expect((await store.get("spoofed-aggregate-error"))?.observations[0]?.payload).toEqual({
       value: { error: { message: "message", name: "AggregateError" } },
@@ -2503,14 +2222,7 @@ describe("Agent Invocations", () => {
 
   it("does not treat a prototype-shaped object as an Error", async () => {
     const store = createMemoryAgentInvocationStore()
-    await store.create({
-      createdAt: "2026-08-27T00:00:00.000Z",
-      id: "spoofed-error",
-      observations: [],
-      status: "running",
-      traceId: "spoofed-error-trace",
-      updatedAt: "2026-08-27T00:00:00.000Z",
-    })
+    await createRecord(store, "spoofed-error", "running", "2026-08-27T00:00:00.000Z")
     const prototype = { name: "Error", message: "spoofed" } as { name: string; message: string; constructor?: Function }
     function constructor() {}
     Object.defineProperty(constructor, "name", { value: "Error" })
@@ -2519,16 +2231,7 @@ describe("Agent Invocations", () => {
     const error = Object.create(prototype)
     error.detail = "value"
 
-    await store.update("spoofed-error", {
-      observation: {
-        name: "workspace.materialized",
-        payload: { value: { error }, visibility: "public" },
-        sequence: 1,
-        timestamp: "2026-08-27T00:00:00.000Z",
-        type: "lifecycle",
-      },
-      timestamp: "2026-08-27T00:00:00.000Z",
-    })
+    await updateMaterialized(store, "spoofed-error", { error }, "2026-08-27T00:00:00.000Z")
 
     expect((await store.get("spoofed-error"))?.observations[0]?.payload).toEqual({
       value: { error: "[unsupported Object]" },
@@ -2559,14 +2262,7 @@ describe("Agent Invocations", () => {
     const valueOf = vi.fn(() => { throw new Error("Custom valueOf must not run") })
     Object.defineProperty(value, "valueOf", { value: valueOf })
     const store = createMemoryAgentInvocationStore()
-    await store.create({
-      createdAt: "2026-08-27T00:00:00.000Z",
-      id: "boxed-primitive",
-      observations: [],
-      status: "running",
-      traceId: "boxed-primitive-trace",
-      updatedAt: "2026-08-27T00:00:00.000Z",
-    })
+    await createRecord(store, "boxed-primitive", "running", "2026-08-27T00:00:00.000Z")
     const invocations = defineAgentInvocations({
       store,
       redact: observation => ({ ...observation, payload: { value, visibility: "public" } }),
@@ -2582,9 +2278,8 @@ describe("Agent Invocations", () => {
   })
 
   it.skipIf(nodeMajor < 24)("serializes public Blob, File, and boxed primitive payload values before persistence", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("remaining-structured-public-payload"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("remaining-structured-public-payload"))
     await journal.context.traceLog?.append({
       name: "workspace.materialized",
       payload: {
@@ -2602,8 +2297,7 @@ describe("Agent Invocations", () => {
     })
     await journal.finish("completed")
 
-    const observation = (await invocations.getByRunId("remaining-structured-public-payload"))?.observations
-      .find(entry => entry.name === "workspace.materialized")
+    const observation = await findObservation(invocations, "remaining-structured-public-payload", "workspace.materialized")
     expect(observation?.attributes?.["vitehub.observation.truncated"]).toBe(true)
     expect(observation?.payload).toEqual({
       value: {
@@ -2629,9 +2323,8 @@ describe("Agent Invocations", () => {
   })
 
   it("marks undefined public payload values as truncated and preserves their positions", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("undefined-public-payload"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("undefined-public-payload"))
     await journal.context.traceLog?.append({
       name: "workspace.materialized",
       payload: {
@@ -2691,9 +2384,8 @@ describe("Agent Invocations", () => {
   })
 
   it("marks each lossy public payload scalar as truncated", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("lossy-public-payload-scalars"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("lossy-public-payload-scalars"))
     await journal.context.traceLog?.append({
       name: "workspace.bigint",
       payload: { value: 1n, visibility: "public" },
@@ -2735,9 +2427,8 @@ describe("Agent Invocations", () => {
       await entryReleased
     })
     const traceLog = createTraceEventLog({ onEntry })
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, { ...runtime("payload-snapshot"), traceLog })
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, { ...runtime("payload-snapshot"), traceLog })
     const value = { message: "original" }
 
     const appended = journal.context.traceLog?.append({
@@ -2751,20 +2442,18 @@ describe("Agent Invocations", () => {
     await appended
     await journal.finish("completed")
 
-    const observation = (await invocations.getByRunId("payload-snapshot"))?.observations
-      .find(entry => entry.name === "workspace.snapshot")
+    const observation = await findObservation(invocations, "payload-snapshot", "workspace.snapshot")
     expect(observation?.payload).toEqual({ value: { message: "original" }, visibility: "public" })
   })
 
   it("uses the wrapped trace log timestamp for the persisted observation", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const wrappedTimestamp = "2000-01-01T00:00:00.000Z"
     const traceLog = {
       append: vi.fn(async event => ({ ...event, sequence: 1, timestamp: wrappedTimestamp })),
       entries: () => [],
     }
-    const journal = await bindAgentInvocations(invocations, { ...runtime("wrapped-timestamp"), traceLog })
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const journal = await requireJournal(invocations, { ...runtime("wrapped-timestamp"), traceLog })
 
     const entry = await journal.context.traceLog?.append({ name: "custom.event", type: "run" })
 
@@ -2777,9 +2466,8 @@ describe("Agent Invocations", () => {
   })
 
   it("bounds large structured public payload values before persistence", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("bounded-structured-public-payload"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("bounded-structured-public-payload"))
     await journal.context.traceLog?.append({
       name: "workspace.materialized",
       payload: {
@@ -2795,16 +2483,14 @@ describe("Agent Invocations", () => {
     })
     await journal.finish("completed")
 
-    const observation = (await invocations.getByRunId("bounded-structured-public-payload"))?.observations
-      .find(entry => entry.name === "workspace.materialized")
+    const observation = await findObservation(invocations, "bounded-structured-public-payload", "workspace.materialized")
     expect(observation?.attributes?.["vitehub.observation.truncated"]).toBe(true)
     expect(JSON.stringify(observation?.payload).length).toBeLessThan(70_000)
   })
 
   it("preserves canonical trace attributes when bounding invocation observations", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const journal = await bindAgentInvocations(invocations, runtime("bounded-trace-attributes"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const invocations = memoryInvocations()
+    const journal = await requireJournal(invocations, runtime("bounded-trace-attributes"))
     await journal.context.traceLog?.append({
       activity: { owner: "vitehub", phase: "setup" },
       attributes: Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`ordinary.${index}`, index])),
@@ -2814,8 +2500,7 @@ describe("Agent Invocations", () => {
     })
     await journal.finish("completed")
 
-    const observation = (await invocations.getByRunId("bounded-trace-attributes"))?.observations
-      .find(entry => entry.name === "workspace.materialized")
+    const observation = await findObservation(invocations, "bounded-trace-attributes", "workspace.materialized")
     expect(observation?.attributes).toMatchObject({
       "vitehub.activity.owner": "vitehub",
       "vitehub.activity.phase": "setup",
@@ -2827,7 +2512,7 @@ describe("Agent Invocations", () => {
 
   it("keeps resolved instructions out of metadata-only invocation journals", async () => {
     const { MockLanguageModelV3 } = await import("ai/test")
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const agent = defineAgent({
       capabilities: [inspectableToolCapability()],
       channels: { reviews: { kind: "github" } },
@@ -2873,7 +2558,7 @@ describe("Agent Invocations", () => {
   })
 
   it("retains configuration explicitly without retaining arbitrary trace content", async () => {
-    const invocations = defineAgentInvocations({ configuration: "content", store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations({ configuration: "content" })
     const agent = defineAgent({
       invocations,
       capabilities: [inspectableToolCapability()],
@@ -2892,10 +2577,7 @@ describe("Agent Invocations", () => {
 
   it("persists resolved instructions when invocation content is enabled", async () => {
     const { MockLanguageModelV3 } = await import("ai/test")
-    const invocations = defineAgentInvocations({
-      content: "content",
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ content: "content" })
     const agent = defineAgent({
       capabilities: [inspectableToolCapability()],
       driver: {
@@ -2936,10 +2618,7 @@ describe("Agent Invocations", () => {
 
   it("persists exact tool descriptions for content-enabled Console inspection", async () => {
     const { MockLanguageModelV3 } = await import("ai/test")
-    const invocations = defineAgentInvocations({
-      content: "content",
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ content: "content" })
     const agent = defineAgent({
       capabilities: [defineCapability({
         id: "lookup",
@@ -2984,13 +2663,9 @@ describe("Agent Invocations", () => {
     const claim = vi.fn(memory.claim)
     const invocations = defineAgentInvocations({ store: { ...memory, claim } })
     let appendTrace: ((event: { name: string, type: "run" }) => unknown) | undefined
-    const agent = defineAgent({
-      driver: { run(context) {
-        appendTrace = context.traceLog?.append.bind(context.traceLog)
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, (context) => {
+      appendTrace = context.traceLog?.append.bind(context.traceLog)
+      return "done"
     })
 
     await expect(runAgentWithContext(agent, runtime("late-observation"), {})).resolves.toBe("done")
@@ -3004,24 +2679,18 @@ describe("Agent Invocations", () => {
 
   it("keeps claim ownership for long-running invocations", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      const claim = vi.fn(memory.claim)
-      const invocations = defineAgentInvocations({ store: { ...memory, claim } })
-      const journal = await bindAgentInvocations(invocations, runtime("long-running"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
+    const memory = createMemoryAgentInvocationStore()
+    const claim = vi.fn(memory.claim)
+    const invocations = defineAgentInvocations({ store: { ...memory, claim } })
+    const journal = await requireJournal(invocations, runtime("long-running"))
+    await journal.running()
 
-      await vi.advanceTimersByTimeAsync(60 * 60_000 + 30_000)
-      const claimsAfterFirstHour = claim.mock.calls.length
-      await vi.advanceTimersByTimeAsync(30_000)
+    await vi.advanceTimersByTimeAsync(60 * 60_000 + 30_000)
+    const claimsAfterFirstHour = claim.mock.calls.length
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      expect(claim.mock.calls.length).toBeGreaterThan(claimsAfterFirstHour)
-      await journal.finish("completed")
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    expect(claim.mock.calls.length).toBeGreaterThan(claimsAfterFirstHour)
+    await journal.finish("completed")
   })
 
   it.each((["memory", "sqlite"] as const).flatMap(backend =>
@@ -3029,112 +2698,88 @@ describe("Agent Invocations", () => {
   ))("keeps a newer Workflow handoff claim after a timed-out heartbeat $settlement on $backend", async ({ backend, settlement }) => {
     const client = backend === "sqlite" ? createClient({ url: ":memory:" }) : undefined
     vi.useFakeTimers()
-    try {
-      const memory = client ? createLibsqlAgentInvocationStore({ client }) : createMemoryAgentInvocationStore()
-      let releaseResponse!: () => void
-      const claim = vi.fn(async (...args: Parameters<typeof memory.claim>) => {
-        const delayed = claim.mock.calls.length === 3
-        if (delayed && settlement === "commit") await new Promise<void>(resolve => { releaseResponse = resolve })
-        const owned = await memory.claim(...args)
-        if (delayed && settlement === "response") await new Promise<void>(resolve => { releaseResponse = resolve })
-        return owned
-      })
-      const invocations = defineAgentInvocations({ store: { ...memory, claim } })
-      const journal = await bindAgentInvocations(invocations, runtime("late-heartbeat-handoff"))
-      if (!journal) throw new Error("Expected the invocation journal.")
-      await journal.running()
-      await vi.advanceTimersByTimeAsync(11_000)
-      expect(journal.claimStatus).toBe("unavailable")
-      const token = await journal.handoffClaim()
-      expect(token).toEqual(expect.any(String))
-      const record = (await invocations.getByRunId("late-heartbeat-handoff"))!
-      releaseResponse()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(await memory.getClaimToken(record.id)).toBe(token)
-      const duplicate = await bindAgentInvocations(invocations, runtime("late-heartbeat-handoff"))
-      expect(duplicate?.claimStatus).toBe("conflict")
-      const worker = await bindAgentInvocations(invocations, runtime("late-heartbeat-handoff"), { replaceClaimToken: token })
-      expect(worker?.claimStatus).toBe("owned")
-      await worker?.finish("completed")
-    }
-    finally { vi.useRealTimers(); client?.close() }
+    onTestFinished(() => client?.close())
+    const memory = client ? createLibsqlAgentInvocationStore({ client }) : createMemoryAgentInvocationStore()
+    let releaseResponse!: () => void
+    const claim = vi.fn(async (...args: Parameters<typeof memory.claim>) => {
+      const delayed = claim.mock.calls.length === 3
+      if (delayed && settlement === "commit") await new Promise<void>(resolve => { releaseResponse = resolve })
+      const owned = await memory.claim(...args)
+      if (delayed && settlement === "response") await new Promise<void>(resolve => { releaseResponse = resolve })
+      return owned
+    })
+    const invocations = defineAgentInvocations({ store: { ...memory, claim } })
+    const journal = await requireJournal(invocations, runtime("late-heartbeat-handoff"))
+    await journal.running()
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(journal.claimStatus).toBe("unavailable")
+    const token = await journal.handoffClaim()
+    expect(token).toEqual(expect.any(String))
+    const record = (await invocations.getByRunId("late-heartbeat-handoff"))!
+    releaseResponse()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await memory.getClaimToken(record.id)).toBe(token)
+    const duplicate = await bindAgentInvocations(invocations, runtime("late-heartbeat-handoff"))
+    expect(duplicate?.claimStatus).toBe("conflict")
+    const worker = await bindAgentInvocations(invocations, runtime("late-heartbeat-handoff"), { replaceClaimToken: token })
+    expect(worker?.claimStatus).toBe("owned")
+    await worker?.finish("completed")
   })
 
   it.each([false, true])("cleans up an initial timed-out claim with a foreign owner %s", async foreign => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let releaseResponse!: () => void
-      let started!: () => void
-      const entered = new Promise<void>(resolve => { started = resolve })
-      const claim = vi.fn(async (...args: Parameters<typeof memory.claim>) => {
-        const owned = await memory.claim(...args)
-        if (claim.mock.calls.length === 1) {
-          started()
-          await new Promise<void>(resolve => { releaseResponse = resolve })
-        }
-        return owned
-      })
-      const invocations = defineAgentInvocations({ store: { ...memory, claim } })
-      const binding = bindAgentInvocations(invocations, runtime("initial-claim-timeout"))
-      await entered
-      await vi.advanceTimersByTimeAsync(1000)
-      const journal = await binding
-      expect(journal?.claimStatus).toBe("unavailable")
-      const record = (await invocations.getByRunId("initial-claim-timeout"))!
-      if (foreign) {
-        expect(await memory.claim(record.id, "foreign", 30_000, { replaceExisting: true })).toBe(true)
-        expect(await journal?.handoffClaim()).toBeUndefined()
-        expect(journal?.claimStatus).toBe("conflict")
+    const memory = createMemoryAgentInvocationStore()
+    let releaseResponse!: () => void
+    const { promise: entered, resolve: started } = deferred()
+    const claim = vi.fn(async (...args: Parameters<typeof memory.claim>) => {
+      const owned = await memory.claim(...args)
+      if (claim.mock.calls.length === 1) {
+        started()
+        await new Promise<void>(resolve => { releaseResponse = resolve })
       }
-      const foreignToken = foreign ? await memory.getClaimToken(record.id) : undefined
-      releaseResponse()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(await memory.getClaimToken(record.id)).toBe(foreignToken)
-      if (!foreign) {
-        const recovered = await bindAgentInvocations(invocations, runtime("initial-claim-timeout"))
-        expect(recovered?.claimStatus).toBe("owned")
-        await recovered?.releaseClaim()
-      }
+      return owned
+    })
+    const invocations = defineAgentInvocations({ store: { ...memory, claim } })
+    const binding = bindAgentInvocations(invocations, runtime("initial-claim-timeout"))
+    await entered
+    await vi.advanceTimersByTimeAsync(1000)
+    const journal = await binding
+    expect(journal?.claimStatus).toBe("unavailable")
+    const record = (await invocations.getByRunId("initial-claim-timeout"))!
+    if (foreign) {
+      expect(await memory.claim(record.id, "foreign", 30_000, { replaceExisting: true })).toBe(true)
+      expect(await journal?.handoffClaim()).toBeUndefined()
+      expect(journal?.claimStatus).toBe("conflict")
     }
-    finally { vi.useRealTimers() }
+    const foreignToken = foreign ? await memory.getClaimToken(record.id) : undefined
+    releaseResponse()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await memory.getClaimToken(record.id)).toBe(foreignToken)
+    if (!foreign) {
+      const recovered = await bindAgentInvocations(invocations, runtime("initial-claim-timeout"))
+      expect(recovered?.claimStatus).toBe("owned")
+      await recovered?.releaseClaim()
+    }
   })
 
   it("keeps expected claim fencing after the current memory claim expires", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      await memory.create({
-        createdAt: "2026-02-02T02:02:02.000Z",
-        id: "expired-expected-claim",
-        observations: [],
-        status: "pending",
-        traceId: "expired-expected-claim-trace",
-        updatedAt: "2026-02-02T02:02:02.000Z",
-      })
+    const memory = createMemoryAgentInvocationStore()
+    await createRecord(memory, "expired-expected-claim", "pending", "2026-02-02T02:02:02.000Z")
 
-      expect(await memory.claim("expired-expected-claim", "first", 1)).toBe(true)
-      expect(await memory.claim("expired-expected-claim", "second", 1, { expectedClaimIds: ["first"] })).toBe(true)
-      await vi.advanceTimersByTimeAsync(2)
-      expect(await memory.claim("expired-expected-claim", "stale", 30_000, { expectedClaimIds: ["first"] })).toBe(false)
-      expect(await memory.claim("expired-expected-claim", "stale-force", 30_000, {
-        expectedClaimIds: ["first"],
-        replaceExisting: true,
-      })).toBe(false)
-    }
-    finally { vi.useRealTimers() }
+    expect(await memory.claim("expired-expected-claim", "first", 1)).toBe(true)
+    expect(await memory.claim("expired-expected-claim", "second", 1, { expectedClaimIds: ["first"] })).toBe(true)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(await memory.claim("expired-expected-claim", "stale", 30_000, { expectedClaimIds: ["first"] })).toBe(false)
+    expect(await memory.claim("expired-expected-claim", "stale-force", 30_000, {
+      expectedClaimIds: ["first"],
+      replaceExisting: true,
+    })).toBe(false)
   })
 
   it("keeps expected claim fencing when a stale token is also supplied", async () => {
     const memory = createMemoryAgentInvocationStore()
-    await memory.create({
-      createdAt: "2026-02-02T02:02:02.000Z",
-      id: "expected-token-fence",
-      observations: [],
-      status: "pending",
-      traceId: "expected-token-fence-trace",
-      updatedAt: "2026-02-02T02:02:02.000Z",
-    })
+    await createRecord(memory, "expected-token-fence", "pending", "2026-02-02T02:02:02.000Z")
 
     expect(await memory.claim("expected-token-fence", "first", 30_000)).toBe(true)
     const firstToken = await memory.getClaimToken("expected-token-fence")
@@ -3148,748 +2793,533 @@ describe("Agent Invocations", () => {
 
   it("rejects a superseded memory claim after the newer claim expires", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      await memory.create({
-        createdAt: "2026-02-02T02:02:02.000Z",
-        id: "superseded-memory-claim",
-        observations: [],
-        status: "pending",
-        traceId: "superseded-memory-claim-trace",
-        updatedAt: "2026-02-02T02:02:02.000Z",
-      })
+    const memory = createMemoryAgentInvocationStore()
+    await createRecord(memory, "superseded-memory-claim", "pending", "2026-02-02T02:02:02.000Z")
 
-      expect(await memory.claim("superseded-memory-claim", "first", 1)).toBe(true)
-      expect(await memory.claim("superseded-memory-claim", "second", 1, { expectedClaimIds: ["first"] })).toBe(true)
-      await vi.advanceTimersByTimeAsync(2)
-      expect(await memory.claim("superseded-memory-claim", "first", 30_000)).toBe(false)
-      expect(await memory.claim("superseded-memory-claim", "third", 30_000)).toBe(true)
-    }
-    finally { vi.useRealTimers() }
+    expect(await memory.claim("superseded-memory-claim", "first", 1)).toBe(true)
+    expect(await memory.claim("superseded-memory-claim", "second", 1, { expectedClaimIds: ["first"] })).toBe(true)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(await memory.claim("superseded-memory-claim", "first", 30_000)).toBe(false)
+    expect(await memory.claim("superseded-memory-claim", "third", 30_000)).toBe(true)
   })
 
   it("bounds unresolved claim generations and recovers without stale cleanup", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      const responses: Array<() => void> = []
-      let started!: () => void
-      const entered = new Promise<void>(resolve => { started = resolve })
-      const claim = vi.fn(async (...args: Parameters<typeof memory.claim>) => {
-        const owned = await memory.claim(...args)
-        if (claim.mock.calls.length <= 2) {
-          started()
-          await new Promise<void>(resolve => { responses.push(resolve) })
-        }
-        return owned
-      })
-      const invocations = defineAgentInvocations({ store: { ...memory, claim } })
-      const binding = bindAgentInvocations(invocations, runtime("bounded-claim-generations"))
-      await entered
-      await vi.advanceTimersByTimeAsync(1000)
-      const journal = (await binding)!
-      const firstHandoff = journal.handoffClaim()
-      await vi.advanceTimersByTimeAsync(1000)
-      expect(await firstHandoff).toBeUndefined()
-      expect(await journal.handoffClaim()).toBeUndefined()
-      expect(claim).toHaveBeenCalledTimes(2)
-      responses[0]!()
-      await vi.advanceTimersByTimeAsync(0)
-      const token = await journal.handoffClaim()
-      expect(token).toEqual(expect.any(String))
-      responses[1]!()
-      await vi.advanceTimersByTimeAsync(0)
-      const record = (await invocations.getByRunId("bounded-claim-generations"))!
-      expect(await memory.getClaimToken(record.id)).toBe(token)
-      await journal.releaseClaim()
-    }
-    finally { vi.useRealTimers() }
+    const memory = createMemoryAgentInvocationStore()
+    const responses: Array<() => void> = []
+    const { promise: entered, resolve: started } = deferred()
+    const claim = vi.fn(async (...args: Parameters<typeof memory.claim>) => {
+      const owned = await memory.claim(...args)
+      if (claim.mock.calls.length <= 2) {
+        started()
+        await new Promise<void>(resolve => { responses.push(resolve) })
+      }
+      return owned
+    })
+    const invocations = defineAgentInvocations({ store: { ...memory, claim } })
+    const binding = bindAgentInvocations(invocations, runtime("bounded-claim-generations"))
+    await entered
+    await vi.advanceTimersByTimeAsync(1000)
+    const journal = (await binding)!
+    const firstHandoff = journal.handoffClaim()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await firstHandoff).toBeUndefined()
+    expect(await journal.handoffClaim()).toBeUndefined()
+    expect(claim).toHaveBeenCalledTimes(2)
+    responses[0]!()
+    await vi.advanceTimersByTimeAsync(0)
+    const token = await journal.handoffClaim()
+    expect(token).toEqual(expect.any(String))
+    responses[1]!()
+    await vi.advanceTimersByTimeAsync(0)
+    const record = (await invocations.getByRunId("bounded-claim-generations"))!
+    expect(await memory.getClaimToken(record.id)).toBe(token)
+    await journal.releaseClaim()
   })
 
   it("releases a heartbeat claim completed after terminalization", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let releaseClaim: (() => void) | undefined
-      const claim = vi.fn(async (...args: Parameters<typeof memory.claim>) => {
-        if (claim.mock.calls.length === 3) {
-          await new Promise<void>((resolve) => { releaseClaim = resolve })
-        }
-        return memory.claim(...args)
-      })
-      const invocations = defineAgentInvocations({ store: { ...memory, claim } })
-      const journal = await bindAgentInvocations(invocations, runtime("terminal-heartbeat"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
+    const memory = createMemoryAgentInvocationStore()
+    let releaseClaim: (() => void) | undefined
+    const claim = vi.fn(async (...args: Parameters<typeof memory.claim>) => {
+      if (claim.mock.calls.length === 3) {
+        await new Promise<void>((resolve) => { releaseClaim = resolve })
+      }
+      return memory.claim(...args)
+    })
+    const invocations = defineAgentInvocations({ store: { ...memory, claim } })
+    const journal = await requireJournal(invocations, runtime("terminal-heartbeat"))
+    await journal.running()
 
-      await vi.advanceTimersByTimeAsync(10_000)
-      const finishing = journal.finish("completed")
-      await vi.advanceTimersByTimeAsync(1_000)
-      await finishing
-      releaseClaim?.()
-      await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(10_000)
+    const finishing = journal.finish("completed")
+    await vi.advanceTimersByTimeAsync(1_000)
+    await finishing
+    releaseClaim?.()
+    await vi.advanceTimersByTimeAsync(0)
 
-      const record = await invocations.getByRunId("terminal-heartbeat")
-      expect(record && await memory.claim(record.id, "post-terminal", 30_000)).toBe(true)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("terminal-heartbeat")
+    expect(record && await memory.claim(record.id, "post-terminal", 30_000)).toBe(true)
   })
 
   it("does not queue terminal writes behind stalled observations", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      const invocations = defineAgentInvocations({
-        observations: { maxCount: 256 },
-        store: {
-          ...memory,
-          update(id, input, claimId) {
-            if (input.observation) return new Promise(() => {})
-            return memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    const invocations = defineAgentInvocations({
+      observations: { maxCount: 256 },
+      store: {
+        ...memory,
+        update(id, input, claimId) {
+          if (input.observation) return new Promise(() => {})
+          return memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("stalled-observations"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      for (let index = 0; index < 100; index++) {
-        journal.context.traceLog?.append({ name: `event-${index}`, type: "run" })
-      }
-
-      const finishing = journal.finish("completed")
-      await vi.advanceTimersByTimeAsync(1_000)
-      await finishing
-
-      expect((await invocations.getByRunId("stalled-observations"))?.status).toBe("completed")
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("stalled-observations"))
+    await journal.running()
+    for (let index = 0; index < 100; index++) {
+      journal.context.traceLog?.append({ name: `event-${index}`, type: "run" })
     }
-    finally {
-      vi.useRealTimers()
-    }
+
+    const finishing = journal.finish("completed")
+    await vi.advanceTimersByTimeAsync(1_000)
+    await finishing
+
+    expect((await invocations.getByRunId("stalled-observations"))?.status).toBe("completed")
   })
 
   it("prioritizes outcome evidence ahead of a saturated pending observation queue", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let releaseActive!: () => void
-      let reportActiveStarted!: () => void
-      let reportTerminalPersisted!: () => void
-      const activeGate = new Promise<void>((resolve) => { releaseActive = resolve })
-      const activeStarted = new Promise<void>((resolve) => { reportActiveStarted = resolve })
-      const terminalPersisted = new Promise<void>((resolve) => { reportTerminalPersisted = resolve })
-      const invocations = defineAgentInvocations({
-        observations: { maxCount: 256 },
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            if (input.observation?.name === "active") {
-              reportActiveStarted()
-              await activeGate
-            }
-            else if (input.observation
-              && input.observation.name !== "agent.stream.error"
-              && input.observation.name !== "agent.invocation.finish") {
-              return new Promise(() => {})
-            }
-            const updated = await memory.update(id, input, claimId)
-            if (input.observation?.name === "agent.invocation.finish") reportTerminalPersisted()
-            return updated
-          },
+    const memory = createMemoryAgentInvocationStore()
+    const { promise: activeGate, resolve: releaseActive } = deferred()
+    const { promise: activeStarted, resolve: reportActiveStarted } = deferred()
+    const { promise: terminalPersisted, resolve: reportTerminalPersisted } = deferred()
+    const invocations = defineAgentInvocations({
+      observations: { maxCount: 256 },
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (input.observation?.name === "active") {
+            reportActiveStarted()
+            await activeGate
+          }
+          else if (input.observation
+            && input.observation.name !== "agent.stream.error"
+            && input.observation.name !== "agent.invocation.finish") {
+            return new Promise(() => {})
+          }
+          const updated = await memory.update(id, input, claimId)
+          if (input.observation?.name === "agent.invocation.finish") reportTerminalPersisted()
+          return updated
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("prioritized-outcome-observations"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ name: "active", type: "run" })
-      await activeStarted
-      for (let index = 0; index < 255; index++) {
-        await journal.context.traceLog?.append({ name: `ordinary-${index}`, type: "run" })
-      }
-      await journal.context.traceLog?.append({
-        attributes: { "error.message": "provider stream failed" },
-        name: "agent.stream.error",
-        type: "error",
-      })
-      await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("prioritized-outcome-observations"))
+    await journal.running()
+    await journal.context.traceLog?.append({ name: "active", type: "run" })
+    await activeStarted
+    await appendOrdinary(journal.context.traceLog, 255)
+    await appendRun(journal.context.traceLog, "agent.stream.error", { "error.message": "provider stream failed" }, "error")
+    await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
 
-      const finishing = journal.finish("failed", new Error("provider stream failed"))
-      releaseActive()
-      await terminalPersisted
-      await vi.advanceTimersByTimeAsync(1_000)
-      await finishing
+    const finishing = journal.finish("failed", new Error("provider stream failed"))
+    releaseActive()
+    await terminalPersisted
+    await vi.advanceTimersByTimeAsync(1_000)
+    await finishing
 
-      const record = await invocations.getByRunId("prioritized-outcome-observations")
-      expect(record).toMatchObject({ status: "failed" })
-      expect(record?.observations.map(observation => observation.name)).toEqual([
-        "active",
-        "agent.stream.error",
-        "agent.invocation.finish",
-      ])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("prioritized-outcome-observations")
+    expect(record).toMatchObject({ status: "failed" })
+    expect(record?.observations.map(observation => observation.name)).toEqual([
+      "active",
+      "agent.stream.error",
+      "agent.invocation.finish",
+    ])
   })
 
   it("persists queued outcomes when the active observation reaches the finish deadline", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let reportActiveStarted!: () => void
-      const activeStarted = new Promise<void>((resolve) => { reportActiveStarted = resolve })
-      const invocations = defineAgentInvocations({
-        observations: { maxCount: 256 },
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            if (input.observation?.name === "active") {
-              reportActiveStarted()
-              return await new Promise(() => {})
-            }
-            return await memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    const { promise: activeStarted, resolve: reportActiveStarted } = deferred()
+    const invocations = defineAgentInvocations({
+      observations: { maxCount: 256 },
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (input.observation?.name === "active") {
+            reportActiveStarted()
+            return await new Promise(() => {})
+          }
+          return await memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("finish-deadline-outcomes"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ name: "active", type: "run" })
-      await activeStarted
-      await journal.context.traceLog?.append({
-        attributes: { "error.message": "provider stream failed" },
-        name: "agent.stream.error",
-        type: "error",
-      })
-      await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("finish-deadline-outcomes"))
+    await journal.running()
+    await journal.context.traceLog?.append({ name: "active", type: "run" })
+    await activeStarted
+    await appendRun(journal.context.traceLog, "agent.stream.error", { "error.message": "provider stream failed" }, "error")
+    await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
 
-      const finishing = journal.finish("failed", new Error("provider stream failed"))
-      await vi.advanceTimersByTimeAsync(3_000)
-      await finishing
+    const finishing = journal.finish("failed", new Error("provider stream failed"))
+    await vi.advanceTimersByTimeAsync(3_000)
+    await finishing
 
-      const record = await invocations.getByRunId("finish-deadline-outcomes")
-      expect(record).toMatchObject({ status: "failed" })
-      expect(record?.observations).toContainEqual(expect.objectContaining({ name: "agent.stream.error" }))
-      expect(record?.observations.at(-1)).toMatchObject({ name: "agent.invocation.finish" })
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("finish-deadline-outcomes")
+    expect(record).toMatchObject({ status: "failed" })
+    expect(record?.observations).toContainEqual(expect.objectContaining({ name: "agent.stream.error" }))
+    expect(record?.observations.at(-1)).toMatchObject({ name: "agent.invocation.finish" })
   })
 
   it("recovers every identified outcome missed before delivery terminalizes", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let reportActiveStarted!: () => void
-      const activeStarted = new Promise<void>((resolve) => { reportActiveStarted = resolve })
-      const recoveryTasks: Array<Promise<unknown>> = []
-      const attempts = new Map<string, number>()
-      const invocations = defineAgentInvocations({
-        content: "content",
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            const name = input.observation?.name
-            if (name === "active") {
-              reportActiveStarted()
-              return await new Promise(() => {})
-            }
-            if (name) {
-              const attempt = attempts.get(name) || 0
-              attempts.set(name, attempt + 1)
-              if ((name === "run.error" || name === "agent.invocation.finish") && attempt < 2) return
-              if (name === "agent.channel.delivery.effect" && attempt === 0) return await new Promise(() => {})
-            }
-            return await memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    const { promise: activeStarted, resolve: reportActiveStarted } = deferred()
+    const recoveryTasks: Array<Promise<unknown>> = []
+    const attempts = new Map<string, number>()
+    const invocations = defineAgentInvocations({
+      content: "content",
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          const name = input.observation?.name
+          if (name === "active") {
+            reportActiveStarted()
+            return await new Promise(() => {})
+          }
+          if (name) {
+            const attempt = attempts.get(name) || 0
+            attempts.set(name, attempt + 1)
+            if ((name === "run.error" || name === "agent.invocation.finish") && attempt < 2) return
+            if (name === "agent.channel.delivery.effect" && attempt === 0) return await new Promise(() => {})
+          }
+          return await memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, {
-        ...runtime("finish-deadline-mixed-outcomes"),
-        waitUntil: promise => recoveryTasks.push(promise),
-      })
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ name: "active", type: "run" })
-      await activeStarted
-      await journal.context.traceLog?.append({
-        attributes: { "error.message": "provider run failed" },
-        name: "run.error",
-        type: "error",
-      })
-      await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": "Failure notice" },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      })
+      },
+    })
+    const journal = await requireJournal(invocations, trackedRuntime("finish-deadline-mixed-outcomes", recoveryTasks))
+    await journal.running()
+    await journal.context.traceLog?.append({ name: "active", type: "run" })
+    await activeStarted
+    await appendRun(journal.context.traceLog, "run.error", { "error.message": "provider run failed" }, "error")
+    await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Failure notice" })
 
-      const finishing = journal.finish("failed", new Error("provider run failed"))
-      await vi.advanceTimersByTimeAsync(3_000)
-      await finishing
-      await Promise.all(recoveryTasks)
+    const finishing = journal.finish("failed", new Error("provider run failed"))
+    await vi.advanceTimersByTimeAsync(3_000)
+    await finishing
+    await Promise.all(recoveryTasks)
 
-      const record = await invocations.getByRunId("finish-deadline-mixed-outcomes")
-      expect(record).toMatchObject({ status: "failed" })
-      expect(record?.observations).toEqual(expect.arrayContaining([
-        expect.objectContaining({ name: "run.error" }),
-        expect.objectContaining({ name: "agent.invocation.finish" }),
-        expect.objectContaining({ name: "agent.channel.delivery.effect" }),
-      ]))
-      expect(attempts).toEqual(new Map([
-        ["run.error", 3],
-        ["agent.invocation.finish", 3],
-        ["agent.channel.delivery.effect", 2],
-      ]))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("finish-deadline-mixed-outcomes")
+    expect(record).toMatchObject({ status: "failed" })
+    expect(record?.observations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "run.error" }),
+      expect.objectContaining({ name: "agent.invocation.finish" }),
+      expect.objectContaining({ name: "agent.channel.delivery.effect" }),
+    ]))
+    expect(attempts).toEqual(new Map([
+      ["run.error", 3],
+      ["agent.invocation.finish", 3],
+      ["agent.channel.delivery.effect", 2],
+    ]))
   })
 
   it("persists a queued delivery when its first write reaches the finish deadline", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let reportActiveStarted!: () => void
-      let deliveryAttempts = 0
-      const recoveryTasks: Array<Promise<unknown>> = []
-      const activeStarted = new Promise<void>((resolve) => { reportActiveStarted = resolve })
-      const invocations = defineAgentInvocations({
-        content: "content",
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            if (input.observation?.name === "active") {
-              reportActiveStarted()
-              return await new Promise(() => {})
-            }
-            if (input.observation?.name === "agent.channel.delivery.effect" && deliveryAttempts++ === 0) {
-              return await new Promise(() => {})
-            }
-            return await memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    let deliveryAttempts = 0
+    const recoveryTasks: Array<Promise<unknown>> = []
+    const { promise: activeStarted, resolve: reportActiveStarted } = deferred()
+    const invocations = defineAgentInvocations({
+      content: "content",
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (input.observation?.name === "active") {
+            reportActiveStarted()
+            return await new Promise(() => {})
+          }
+          if (input.observation?.name === "agent.channel.delivery.effect" && deliveryAttempts++ === 0) {
+            return await new Promise(() => {})
+          }
+          return await memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, {
-        ...runtime("finish-deadline-delivery"),
-        waitUntil: promise => recoveryTasks.push(promise),
-      })
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ name: "active", type: "run" })
-      await activeStarted
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": "Reply before finalization" },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      })
+      },
+    })
+    const journal = await requireJournal(invocations, trackedRuntime("finish-deadline-delivery", recoveryTasks))
+    await journal.running()
+    await journal.context.traceLog?.append({ name: "active", type: "run" })
+    await activeStarted
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Reply before finalization" })
 
-      const finishing = journal.finish("completed")
-      await vi.advanceTimersByTimeAsync(3_000)
-      await finishing
-      await Promise.all(recoveryTasks)
+    const finishing = journal.finish("completed")
+    await vi.advanceTimersByTimeAsync(3_000)
+    await finishing
+    await Promise.all(recoveryTasks)
 
-      const record = await invocations.getByRunId("finish-deadline-delivery")
-      expect(record).toMatchObject({ observationsTruncated: true, status: "completed" })
-      expect(record?.observations).toContainEqual(expect.objectContaining({
-        attributes: expect.objectContaining({ "channel.effect.content": "Reply before finalization" }),
-        name: "agent.channel.delivery.effect",
-      }))
-      expect(deliveryAttempts).toBe(2)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("finish-deadline-delivery")
+    expect(record).toMatchObject({ observationsTruncated: true, status: "completed" })
+    expect(record?.observations).toContainEqual(expect.objectContaining({
+      attributes: expect.objectContaining({ "channel.effect.content": "Reply before finalization" }),
+      name: "agent.channel.delivery.effect",
+    }))
+    expect(deliveryAttempts).toBe(2)
   })
 
   it.each([false, true])("does not duplicate a delivery committed before a terminal update returns with attribute replacement %s", async (replaceAttributes) => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let reportActiveStarted!: () => void
-      let deliveryUpdates = 0
-      const activeStarted = new Promise<void>((resolve) => { reportActiveStarted = resolve })
-      const recoveryTasks: Array<Promise<unknown>> = []
-      const invocations = defineAgentInvocations({
-        content: "content",
-        redact: replaceAttributes ? observation => ({ ...observation, attributes: { "channel.effect.content": "Safe reply" } }) : undefined,
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            if (input.observation?.name === "active") {
-              reportActiveStarted()
-              return await new Promise(() => {})
-            }
-            const record = await memory.update(id, input, claimId)
-            if (input.observation?.name === "agent.channel.delivery.effect" && deliveryUpdates++ === 0) {
-              await new Promise<void>((resolve) => setTimeout(resolve, 1_500))
-            }
-            return record
-          },
+    const memory = createMemoryAgentInvocationStore()
+    let deliveryUpdates = 0
+    const { promise: activeStarted, resolve: reportActiveStarted } = deferred()
+    const recoveryTasks: Array<Promise<unknown>> = []
+    const invocations = defineAgentInvocations({
+      content: "content",
+      redact: replaceAttributes ? observation => ({ ...observation, attributes: { "channel.effect.content": "Safe reply" } }) : undefined,
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (input.observation?.name === "active") {
+            reportActiveStarted()
+            return await new Promise(() => {})
+          }
+          const record = await memory.update(id, input, claimId)
+          if (input.observation?.name === "agent.channel.delivery.effect" && deliveryUpdates++ === 0) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 1_500))
+          }
+          return record
         },
-      })
-      const journal = await bindAgentInvocations(invocations, {
-        ...runtime("terminal-delivery-ambiguous-success"),
-        waitUntil: promise => recoveryTasks.push(promise),
-      })
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ name: "active", type: "run" })
-      await activeStarted
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": "Committed reply" },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      })
+      },
+    })
+    const journal = await requireJournal(invocations, trackedRuntime("terminal-delivery-ambiguous-success", recoveryTasks))
+    await journal.running()
+    await journal.context.traceLog?.append({ name: "active", type: "run" })
+    await activeStarted
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Committed reply" })
 
-      const finishing = journal.finish("completed")
-      await vi.advanceTimersByTimeAsync(3_000)
-      await finishing
-      await Promise.all(recoveryTasks)
+    const finishing = journal.finish("completed")
+    await vi.advanceTimersByTimeAsync(3_000)
+    await finishing
+    await Promise.all(recoveryTasks)
 
-      const record = await invocations.getByRunId("terminal-delivery-ambiguous-success")
-      expect(record?.observations.filter(observation => observation.name === "agent.channel.delivery.effect")).toHaveLength(1)
-      expect(deliveryUpdates).toBe(2)
-      if (replaceAttributes) {
-        const observation = record?.observations.find(observation => observation.name === "agent.channel.delivery.effect")
-        expect(observation?.attributes?.["vitehub.observation.id"]).toEqual(expect.any(String))
-        expect(observation?.attributes?.["channel.effect.content"]).toBe("Safe reply")
-      }
-    }
-    finally {
-      vi.useRealTimers()
+    const record = await invocations.getByRunId("terminal-delivery-ambiguous-success")
+    expect(record?.observations.filter(observation => observation.name === "agent.channel.delivery.effect")).toHaveLength(1)
+    expect(deliveryUpdates).toBe(2)
+    if (replaceAttributes) {
+      const observation = record?.observations.find(observation => observation.name === "agent.channel.delivery.effect")
+      expect(observation?.attributes?.["vitehub.observation.id"]).toEqual(expect.any(String))
+      expect(observation?.attributes?.["channel.effect.content"]).toBe("Safe reply")
     }
   })
 
   it("retries every queued delivery that misses terminal finalization", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let reportActiveStarted!: () => void
-      let firstDeliveryAttempts = 0
-      const activeStarted = new Promise<void>((resolve) => { reportActiveStarted = resolve })
-      const recoveryTasks: Array<Promise<unknown>> = []
-      const invocations = defineAgentInvocations({
-        content: "content",
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            if (input.observation?.name === "active") {
-              reportActiveStarted()
-              return await new Promise(() => {})
-            }
-            if (input.observation?.attributes?.["channel.effect.content"] === "First reply") {
-              const attempt = firstDeliveryAttempts++
-              if (attempt === 0) return await new Promise(() => {})
-              if (attempt === 1) return undefined
-            }
-            return await memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    let firstDeliveryAttempts = 0
+    const { promise: activeStarted, resolve: reportActiveStarted } = deferred()
+    const recoveryTasks: Array<Promise<unknown>> = []
+    const invocations = defineAgentInvocations({
+      content: "content",
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (input.observation?.name === "active") {
+            reportActiveStarted()
+            return await new Promise(() => {})
+          }
+          if (input.observation?.attributes?.["channel.effect.content"] === "First reply") {
+            const attempt = firstDeliveryAttempts++
+            if (attempt === 0) return await new Promise(() => {})
+            if (attempt === 1) return undefined
+          }
+          return await memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, {
-        ...runtime("finish-deadline-deliveries"),
-        waitUntil: promise => recoveryTasks.push(promise),
-      })
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ name: "active", type: "run" })
-      await activeStarted
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": "First reply" },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      })
-      await journal.context.traceLog?.append({
-        attributes: { "channel.effect.content": "Second reply" },
-        name: "agent.channel.delivery.effect",
-        type: "run",
-      })
+      },
+    })
+    const journal = await requireJournal(invocations, trackedRuntime("finish-deadline-deliveries", recoveryTasks))
+    await journal.running()
+    await journal.context.traceLog?.append({ name: "active", type: "run" })
+    await activeStarted
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "First reply" })
+    await appendRun(journal.context.traceLog, "agent.channel.delivery.effect", { "channel.effect.content": "Second reply" })
 
-      const finishing = journal.finish("completed")
-      await vi.advanceTimersByTimeAsync(3_000)
-      await finishing
-      await Promise.all(recoveryTasks)
+    const finishing = journal.finish("completed")
+    await vi.advanceTimersByTimeAsync(3_000)
+    await finishing
+    await Promise.all(recoveryTasks)
 
-      const record = await invocations.getByRunId("finish-deadline-deliveries")
-      expect(record).toMatchObject({ observationsTruncated: true, status: "completed" })
-      expect(record?.observations).toEqual(expect.arrayContaining([
-        expect.objectContaining({
-          attributes: expect.objectContaining({ "channel.effect.content": "First reply" }),
-          name: "agent.channel.delivery.effect",
-        }),
-        expect.objectContaining({
-          attributes: expect.objectContaining({ "channel.effect.content": "Second reply" }),
-          name: "agent.channel.delivery.effect",
-        }),
-      ]))
-      expect(firstDeliveryAttempts).toBe(3)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("finish-deadline-deliveries")
+    expect(record).toMatchObject({ observationsTruncated: true, status: "completed" })
+    expect(record?.observations).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        attributes: expect.objectContaining({ "channel.effect.content": "First reply" }),
+        name: "agent.channel.delivery.effect",
+      }),
+      expect.objectContaining({
+        attributes: expect.objectContaining({ "channel.effect.content": "Second reply" }),
+        name: "agent.channel.delivery.effect",
+      }),
+    ]))
+    expect(firstDeliveryAttempts).toBe(3)
   })
 
   it("marks truncation when a queued ordinary observation reaches the finish deadline", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let releaseFirst!: () => void
-      let reportFirstStarted!: () => void
-      let reportQueuedStarted!: () => void
-      const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve })
-      const firstStarted = new Promise<void>((resolve) => { reportFirstStarted = resolve })
-      const queuedStarted = new Promise<void>((resolve) => { reportQueuedStarted = resolve })
-      const invocations = defineAgentInvocations({
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            if (input.observation?.name === "first") {
-              reportFirstStarted()
-              await firstGate
-            }
-            if (input.observation?.name === "queued") {
-              reportQueuedStarted()
-              return await new Promise(() => {})
-            }
-            return await memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    const { promise: firstGate, resolve: releaseFirst } = deferred()
+    const { promise: firstStarted, resolve: reportFirstStarted } = deferred()
+    const { promise: queuedStarted, resolve: reportQueuedStarted } = deferred()
+    const invocations = defineAgentInvocations({
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (input.observation?.name === "first") {
+            reportFirstStarted()
+            await firstGate
+          }
+          if (input.observation?.name === "queued") {
+            reportQueuedStarted()
+            return await new Promise(() => {})
+          }
+          return await memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("finish-deadline-queued-ordinary"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ name: "first", type: "run" })
-      await firstStarted
-      await journal.context.traceLog?.append({ name: "queued", type: "run" })
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("finish-deadline-queued-ordinary"))
+    await journal.running()
+    await journal.context.traceLog?.append({ name: "first", type: "run" })
+    await firstStarted
+    await journal.context.traceLog?.append({ name: "queued", type: "run" })
 
-      const finishing = journal.finish("completed")
-      releaseFirst()
-      await queuedStarted
-      await vi.advanceTimersByTimeAsync(3_000)
-      await finishing
+    const finishing = journal.finish("completed")
+    releaseFirst()
+    await queuedStarted
+    await vi.advanceTimersByTimeAsync(3_000)
+    await finishing
 
-      const record = await invocations.getByRunId("finish-deadline-queued-ordinary")
-      expect(record).toMatchObject({ observationsTruncated: true, status: "completed" })
-      expect(record?.observations.map(observation => observation.name)).toEqual(["first"])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("finish-deadline-queued-ordinary")
+    expect(record).toMatchObject({ observationsTruncated: true, status: "completed" })
+    expect(record?.observations.map(observation => observation.name)).toEqual(["first"])
   })
 
   it("does not mark truncation when a late observation persists before terminalization", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let releaseObservation!: () => void
-      let reportObservationStarted!: () => void
-      const observationGate = new Promise<void>((resolve) => { releaseObservation = resolve })
-      const observationStarted = new Promise<void>((resolve) => { reportObservationStarted = resolve })
-      let writes = Promise.resolve()
-      const invocations = defineAgentInvocations({
-        store: {
-          ...memory,
-          update(id, input, claimId) {
-            const update = writes.then(async () => {
-              if (input.observation?.name === "late") {
-                reportObservationStarted()
-                await observationGate
-              }
-              return await memory.update(id, input, claimId)
-            })
-            writes = update.then(() => undefined)
-            return update
-          },
-        },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("finish-deadline-late-success"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ name: "late", type: "run" })
-      await observationStarted
-
-      const finishing = journal.finish("completed")
-      await vi.advanceTimersByTimeAsync(3_000)
-      releaseObservation()
-      await finishing
-
-      const record = await invocations.getByRunId("finish-deadline-late-success")
-      expect(record).toMatchObject({ status: "completed" })
-      expect(record?.observations.map(observation => observation.name)).toEqual(["late"])
-      expect(record?.observationsTruncated).toBeUndefined()
-    }
-    finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it("marks truncation when terminalization overtakes a late observation no-op", async () => {
-    vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let releaseObservation!: () => void
-      let reportObservationStarted!: () => void
-      let reportTerminalPersisted!: () => void
-      const observationGate = new Promise<void>((resolve) => { releaseObservation = resolve })
-      const observationStarted = new Promise<void>((resolve) => { reportObservationStarted = resolve })
-      const terminalPersisted = new Promise<void>((resolve) => { reportTerminalPersisted = resolve })
-      const invocations = defineAgentInvocations({
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
+    const memory = createMemoryAgentInvocationStore()
+    const { promise: observationGate, resolve: releaseObservation } = deferred()
+    const { promise: observationStarted, resolve: reportObservationStarted } = deferred()
+    let writes = Promise.resolve()
+    const invocations = defineAgentInvocations({
+      store: {
+        ...memory,
+        update(id, input, claimId) {
+          const update = writes.then(async () => {
             if (input.observation?.name === "late") {
               reportObservationStarted()
               await observationGate
             }
-            const updated = await memory.update(id, input, claimId)
-            if (input.status === "completed") reportTerminalPersisted()
-            return updated
-          },
+            return await memory.update(id, input, claimId)
+          })
+          writes = update.then(() => undefined)
+          return update
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("finish-overtakes-late-observation"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ name: "late", type: "run" })
-      await observationStarted
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("finish-deadline-late-success"))
+    await journal.running()
+    await journal.context.traceLog?.append({ name: "late", type: "run" })
+    await observationStarted
 
-      const finishing = journal.finish("completed")
-      await vi.advanceTimersByTimeAsync(3_000)
-      await terminalPersisted
-      releaseObservation()
-      await finishing
+    const finishing = journal.finish("completed")
+    await vi.advanceTimersByTimeAsync(3_000)
+    releaseObservation()
+    await finishing
 
-      const record = await invocations.getByRunId("finish-overtakes-late-observation")
-      expect(record).toMatchObject({ observationsTruncated: true, status: "completed" })
-      expect(record?.observations).toEqual([])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("finish-deadline-late-success")
+    expect(record).toMatchObject({ status: "completed" })
+    expect(record?.observations.map(observation => observation.name)).toEqual(["late"])
+    expect(record?.observationsTruncated).toBeUndefined()
+  })
+
+  it("marks truncation when terminalization overtakes a late observation no-op", async () => {
+    vi.useFakeTimers()
+    const memory = createMemoryAgentInvocationStore()
+    const { promise: observationGate, resolve: releaseObservation } = deferred()
+    const { promise: observationStarted, resolve: reportObservationStarted } = deferred()
+    const { promise: terminalPersisted, resolve: reportTerminalPersisted } = deferred()
+    const invocations = defineAgentInvocations({
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (input.observation?.name === "late") {
+            reportObservationStarted()
+            await observationGate
+          }
+          const updated = await memory.update(id, input, claimId)
+          if (input.status === "completed") reportTerminalPersisted()
+          return updated
+        },
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("finish-overtakes-late-observation"))
+    await journal.running()
+    await journal.context.traceLog?.append({ name: "late", type: "run" })
+    await observationStarted
+
+    const finishing = journal.finish("completed")
+    await vi.advanceTimersByTimeAsync(3_000)
+    await terminalPersisted
+    releaseObservation()
+    await finishing
+
+    const record = await invocations.getByRunId("finish-overtakes-late-observation")
+    expect(record).toMatchObject({ observationsTruncated: true, status: "completed" })
+    expect(record?.observations).toEqual([])
   })
 
   it("persists an active fatal observation at the finish deadline", async () => {
     vi.useFakeTimers()
-    try {
-      const memory = createMemoryAgentInvocationStore()
-      let reportFatalStarted!: () => void
-      let stallFatal = true
-      const fatalStarted = new Promise<void>((resolve) => { reportFatalStarted = resolve })
-      const invocations = defineAgentInvocations({
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            if (stallFatal && input.observation?.name === "run.error") {
-              stallFatal = false
-              reportFatalStarted()
-              return await new Promise(() => {})
-            }
-            return await memory.update(id, input, claimId)
-          },
+    const memory = createMemoryAgentInvocationStore()
+    let stallFatal = true
+    const { promise: fatalStarted, resolve: reportFatalStarted } = deferred()
+    const invocations = defineAgentInvocations({
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (stallFatal && input.observation?.name === "run.error") {
+            stallFatal = false
+            reportFatalStarted()
+            return await new Promise(() => {})
+          }
+          return await memory.update(id, input, claimId)
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("finish-deadline-active-fatal"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({
-        attributes: { "error.message": "provider run failed" },
-        name: "run.error",
-        type: "error",
-      })
-      await fatalStarted
-      await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("finish-deadline-active-fatal"))
+    await journal.running()
+    await appendRun(journal.context.traceLog, "run.error", { "error.message": "provider run failed" }, "error")
+    await fatalStarted
+    await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
 
-      const finishing = journal.finish("failed", new Error("provider run failed"))
-      await vi.advanceTimersByTimeAsync(3_000)
-      await finishing
+    const finishing = journal.finish("failed", new Error("provider run failed"))
+    await vi.advanceTimersByTimeAsync(3_000)
+    await finishing
 
-      const record = await invocations.getByRunId("finish-deadline-active-fatal")
-      expect(record).toMatchObject({ status: "failed" })
-      expect(record?.observations).toContainEqual(expect.objectContaining({
-        attributes: expect.objectContaining({ "vitehub.observation.id": expect.any(String) }),
-        name: "run.error",
-      }))
-      expect(record?.observations).toContainEqual(expect.objectContaining({
-        attributes: expect.objectContaining({ "vitehub.observation.id": expect.any(String) }),
-        name: "agent.invocation.finish",
-      }))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("finish-deadline-active-fatal")
+    expect(record).toMatchObject({ status: "failed" })
+    expect(record?.observations).toContainEqual(expect.objectContaining({
+      attributes: expect.objectContaining({ "vitehub.observation.id": expect.any(String) }),
+      name: "run.error",
+    }))
+    expect(record?.observations).toContainEqual(expect.objectContaining({
+      attributes: expect.objectContaining({ "vitehub.observation.id": expect.any(String) }),
+      name: "agent.invocation.finish",
+    }))
   })
 
   it("bounds a saturated pending queue containing only outcome evidence", async () => {
     vi.useFakeTimers()
-    try {
-      let releaseActive!: () => void
-      let reportActiveStarted!: () => void
-      let observationWrites = 0
-      const activeGate = new Promise<void>((resolve) => { releaseActive = resolve })
-      const activeStarted = new Promise<void>((resolve) => { reportActiveStarted = resolve })
-      const memory = createMemoryAgentInvocationStore()
-      const invocations = defineAgentInvocations({
-        observations: { maxCount: 256 },
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            if (input.observation) observationWrites++
-            if (input.observation?.name === "active") {
-              reportActiveStarted()
-              await activeGate
-            }
-            return memory.update(id, input, claimId)
-          },
-        },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("bounded-outcome-observations"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({ name: "active", type: "run" })
-      await activeStarted
-      for (let index = 0; index < 512; index++) {
-        await journal.context.traceLog?.append({
-          attributes: { "error.message": `provider stream failed ${index}` },
-          name: "agent.stream.error",
-          type: "error",
-        })
-      }
-      await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
-
-      const finishing = journal.finish("failed", new Error("provider stream failed"))
-      releaseActive()
-      await finishing
-
-      const record = await invocations.getByRunId("bounded-outcome-observations")
-      expect(observationWrites).toBeLessThanOrEqual(256)
-      expect(record?.observations.length).toBeLessThanOrEqual(256)
-      expect(record?.observations[1]).toMatchObject({
-        attributes: {
-          "error.message": "provider stream failed 258",
-          "vitehub.trace.truncated": true,
-        },
-        name: "agent.stream.error",
-      })
-      expect(record?.observations.at(-1)).toMatchObject({
-        attributes: { "vitehub.trace.truncated": true },
-        name: "agent.invocation.finish",
-      })
-    }
-    finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it("keeps every identified priority outcome that fits before ordinary history", async () => {
-    let releaseActive!: () => void
-    let reportActiveStarted!: () => void
     let observationWrites = 0
-    const activeGate = new Promise<void>((resolve) => { releaseActive = resolve })
-    const activeStarted = new Promise<void>((resolve) => { reportActiveStarted = resolve })
+    const { promise: activeGate, resolve: releaseActive } = deferred()
+    const { promise: activeStarted, resolve: reportActiveStarted } = deferred()
     const memory = createMemoryAgentInvocationStore()
     const invocations = defineAgentInvocations({
       observations: { maxCount: 256 },
@@ -3905,29 +3335,62 @@ describe("Agent Invocations", () => {
         },
       },
     })
-    const journal = await bindAgentInvocations(invocations, runtime("ordered-outcome-observations"))
-    if (!journal) throw new Error("Expected the invocation journal to be configured.")
+    const journal = await requireJournal(invocations, runtime("bounded-outcome-observations"))
     await journal.running()
     await journal.context.traceLog?.append({ name: "active", type: "run" })
     await activeStarted
-    for (let index = 0; index < 255; index++) {
-      await journal.context.traceLog?.append({ name: `ordinary-${index}`, type: "run" })
+    for (let index = 0; index < 512; index++) {
+      await appendRun(journal.context.traceLog, "agent.stream.error", { "error.message": `provider stream failed ${index}` }, "error")
     }
-    await journal.context.traceLog?.append({
-      attributes: { generation: "older" },
+    await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
+
+    const finishing = journal.finish("failed", new Error("provider stream failed"))
+    releaseActive()
+    await finishing
+
+    const record = await invocations.getByRunId("bounded-outcome-observations")
+    expect(observationWrites).toBeLessThanOrEqual(256)
+    expect(record?.observations.length).toBeLessThanOrEqual(256)
+    expect(record?.observations[1]).toMatchObject({
+      attributes: {
+        "error.message": "provider stream failed 258",
+        "vitehub.trace.truncated": true,
+      },
+      name: "agent.stream.error",
+    })
+    expect(record?.observations.at(-1)).toMatchObject({
+      attributes: { "vitehub.trace.truncated": true },
       name: "agent.invocation.finish",
-      type: "run",
     })
-    await journal.context.traceLog?.append({
-      attributes: { "error.message": "fatal run error" },
-      name: "run.error",
-      type: "error",
+  })
+
+  it("keeps every identified priority outcome that fits before ordinary history", async () => {
+    let observationWrites = 0
+    const { promise: activeGate, resolve: releaseActive } = deferred()
+    const { promise: activeStarted, resolve: reportActiveStarted } = deferred()
+    const memory = createMemoryAgentInvocationStore()
+    const invocations = defineAgentInvocations({
+      observations: { maxCount: 256 },
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (input.observation) observationWrites++
+          if (input.observation?.name === "active") {
+            reportActiveStarted()
+            await activeGate
+          }
+          return memory.update(id, input, claimId)
+        },
+      },
     })
-    await journal.context.traceLog?.append({
-      attributes: { generation: "latest" },
-      name: "agent.invocation.finish",
-      type: "run",
-    })
+    const journal = await requireJournal(invocations, runtime("ordered-outcome-observations"))
+    await journal.running()
+    await journal.context.traceLog?.append({ name: "active", type: "run" })
+    await activeStarted
+    await appendOrdinary(journal.context.traceLog, 255)
+    await appendRun(journal.context.traceLog, "agent.invocation.finish", { generation: "older" })
+    await appendRun(journal.context.traceLog, "run.error", { "error.message": "fatal run error" }, "error")
+    await appendRun(journal.context.traceLog, "agent.invocation.finish", { generation: "latest" })
 
     const finishing = journal.finish("failed", new Error("fatal run error"))
     releaseActive()
@@ -3945,139 +3408,101 @@ describe("Agent Invocations", () => {
 
   it("requeues an in-flight earliest fatal observation when its write fails", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
-    try {
-      let releaseFatal!: () => void
-      let reportFatalStarted!: () => void
-      let reportFatalRetried!: () => void
-      let fatalWrites = 0
-      let failFatal = true
-      const fatalGate = new Promise<void>((resolve) => { releaseFatal = resolve })
-      const fatalStarted = new Promise<void>((resolve) => { reportFatalStarted = resolve })
-      const fatalRetried = new Promise<void>((resolve) => { reportFatalRetried = resolve })
-      const memory = createMemoryAgentInvocationStore()
-      const invocations = defineAgentInvocations({
-        observations: { maxCount: 256 },
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            const isEarliestFatal = input.observation?.attributes?.["error.message"] === "earliest fatal"
-            if (isEarliestFatal) fatalWrites++
-            if (failFatal && isEarliestFatal) {
-              reportFatalStarted()
-              await fatalGate
-              failFatal = false
-              return
-            }
-            const updated = await memory.update(id, input, claimId)
-            if (isEarliestFatal) reportFatalRetried()
-            return updated
-          },
+    let fatalWrites = 0
+    let failFatal = true
+    const { promise: fatalGate, resolve: releaseFatal } = deferred()
+    const { promise: fatalStarted, resolve: reportFatalStarted } = deferred()
+    const { promise: fatalRetried, resolve: reportFatalRetried } = deferred()
+    const memory = createMemoryAgentInvocationStore()
+    const invocations = defineAgentInvocations({
+      observations: { maxCount: 256 },
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          const isEarliestFatal = input.observation?.attributes?.["error.message"] === "earliest fatal"
+          if (isEarliestFatal) fatalWrites++
+          if (failFatal && isEarliestFatal) {
+            reportFatalStarted()
+            await fatalGate
+            failFatal = false
+            return
+          }
+          const updated = await memory.update(id, input, claimId)
+          if (isEarliestFatal) reportFatalRetried()
+          return updated
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("retried-earliest-fatal"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({
-        attributes: { "error.message": "earliest fatal" },
-        name: "agent.stream.error",
-        type: "error",
-      })
-      await fatalStarted
-      for (let index = 0; index < 255; index++) {
-        await journal.context.traceLog?.append({ name: `ordinary-${index}`, type: "run" })
-      }
-      await journal.context.traceLog?.append({
-        attributes: { "error.message": "later fatal" },
-        name: "agent.stream.error",
-        type: "error",
-      })
-      await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("retried-earliest-fatal"))
+    await journal.running()
+    await appendRun(journal.context.traceLog, "agent.stream.error", { "error.message": "earliest fatal" }, "error")
+    await fatalStarted
+    await appendOrdinary(journal.context.traceLog, 255)
+    await appendRun(journal.context.traceLog, "agent.stream.error", { "error.message": "later fatal" }, "error")
+    await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
 
-      releaseFatal()
-      await fatalRetried
-      expect(fatalWrites).toBe(2)
-      await journal.finish("failed", new Error("earliest fatal"))
+    releaseFatal()
+    await fatalRetried
+    expect(fatalWrites).toBe(2)
+    await journal.finish("failed", new Error("earliest fatal"))
 
-      const record = await invocations.getByRunId("retried-earliest-fatal")
-      expect(record?.observations).toHaveLength(256)
-      expect(record?.observations.filter(observation => outcomeObservationNames.has(observation.name))).toMatchObject([
-        { attributes: { "error.message": "earliest fatal" }, name: "agent.stream.error" },
-        { attributes: { "error.message": "later fatal" }, name: "agent.stream.error" },
-        { name: "agent.invocation.finish" },
-      ])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("retried-earliest-fatal")
+    expect(record?.observations).toHaveLength(256)
+    expect(record?.observations.filter(observation => outcomeObservationNames.has(observation.name))).toMatchObject([
+      { attributes: { "error.message": "earliest fatal" }, name: "agent.stream.error" },
+      { attributes: { "error.message": "later fatal" }, name: "agent.stream.error" },
+      { name: "agent.invocation.finish" },
+    ])
   })
 
   it("requeues an in-flight earliest fatal observation after its write times out", async () => {
     vi.useFakeTimers()
-    try {
-      let fatalWrites = 0
-      let reportFatalStarted!: () => void
-      let reportTerminalPersisted!: () => void
-      let settleLateFatal!: () => Promise<void>
-      const fatalStarted = new Promise<void>((resolve) => { reportFatalStarted = resolve })
-      const terminalPersisted = new Promise<void>((resolve) => { reportTerminalPersisted = resolve })
-      const memory = createMemoryAgentInvocationStore()
-      const invocations = defineAgentInvocations({
-        store: {
-          ...memory,
-          async update(id, input, claimId) {
-            if (input.observation?.attributes?.["error.message"] === "earliest fatal" && fatalWrites++ === 0) {
-              reportFatalStarted()
-              return new Promise((resolve) => {
-                settleLateFatal = async () => { resolve(await memory.update(id, input, claimId)) }
-              })
-            }
-            const updated = await memory.update(id, input, claimId)
-            if (input.observation?.name === "agent.invocation.finish") reportTerminalPersisted()
-            return updated
-          },
+    let fatalWrites = 0
+    let settleLateFatal!: () => Promise<void>
+    const { promise: fatalStarted, resolve: reportFatalStarted } = deferred()
+    const { promise: terminalPersisted, resolve: reportTerminalPersisted } = deferred()
+    const memory = createMemoryAgentInvocationStore()
+    const invocations = defineAgentInvocations({
+      store: {
+        ...memory,
+        async update(id, input, claimId) {
+          if (input.observation?.attributes?.["error.message"] === "earliest fatal" && fatalWrites++ === 0) {
+            reportFatalStarted()
+            return new Promise((resolve) => {
+              settleLateFatal = async () => { resolve(await memory.update(id, input, claimId)) }
+            })
+          }
+          const updated = await memory.update(id, input, claimId)
+          if (input.observation?.name === "agent.invocation.finish") reportTerminalPersisted()
+          return updated
         },
-      })
-      const journal = await bindAgentInvocations(invocations, runtime("timed-out-earliest-fatal"))
-      if (!journal) throw new Error("Expected the invocation journal to be configured.")
-      await journal.running()
-      await journal.context.traceLog?.append({
-        attributes: { "error.message": "earliest fatal" },
-        name: "agent.stream.error",
-        type: "error",
-      })
-      await fatalStarted
-      for (let index = 0; index < 255; index++) {
-        await journal.context.traceLog?.append({ name: `ordinary-${index}`, type: "run" })
-      }
-      await journal.context.traceLog?.append({
-        attributes: { "error.message": "later fatal" },
-        name: "agent.stream.error",
-        type: "error",
-      })
-      await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
+      },
+    })
+    const journal = await requireJournal(invocations, runtime("timed-out-earliest-fatal"))
+    await journal.running()
+    await appendRun(journal.context.traceLog, "agent.stream.error", { "error.message": "earliest fatal" }, "error")
+    await fatalStarted
+    await appendOrdinary(journal.context.traceLog, 255)
+    await appendRun(journal.context.traceLog, "agent.stream.error", { "error.message": "later fatal" }, "error")
+    await journal.context.traceLog?.append({ name: "agent.invocation.finish", type: "run" })
 
-      await vi.advanceTimersByTimeAsync(1_000)
-      await terminalPersisted
-      await settleLateFatal()
-      await journal.finish("failed", new Error("earliest fatal"))
+    await vi.advanceTimersByTimeAsync(1_000)
+    await terminalPersisted
+    await settleLateFatal()
+    await journal.finish("failed", new Error("earliest fatal"))
 
-      const record = await invocations.getByRunId("timed-out-earliest-fatal")
-      expect(record?.observations).toHaveLength(258)
-      expect(record?.observations.filter(observation => outcomeObservationNames.has(observation.name))).toMatchObject([
-        { attributes: { "error.message": "earliest fatal" }, name: "agent.stream.error" },
-        { attributes: { "error.message": "later fatal" }, name: "agent.stream.error" },
-        { name: "agent.invocation.finish" },
-      ])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const record = await invocations.getByRunId("timed-out-earliest-fatal")
+    expect(record?.observations).toHaveLength(258)
+    expect(record?.observations.filter(observation => outcomeObservationNames.has(observation.name))).toMatchObject([
+      { attributes: { "error.message": "earliest fatal" }, name: "agent.stream.error" },
+      { attributes: { "error.message": "later fatal" }, name: "agent.stream.error" },
+      { name: "agent.invocation.finish" },
+    ])
   })
 
   it("terminalizes failed startup records created after the store timeout", async () => {
     const memory = createMemoryAgentInvocationStore()
-    let releaseCreate!: () => void
-    const createGate = new Promise<void>((resolve) => { releaseCreate = resolve })
+    const { promise: createGate, resolve: releaseCreate } = deferred()
     const invocations = defineAgentInvocations({
       enforcement: "strict",
       store: {
@@ -4089,7 +3514,7 @@ describe("Agent Invocations", () => {
       },
     })
     const run = vi.fn(() => "done")
-    const invocation = runAgentWithContext(defineAgent({ driver: { run }, invocations, runtime: false }), runtime("late-create"), {})
+    const invocation = runAgentWithContext(inlineAgent(invocations, run), runtime("late-create"), {})
 
     await expect(invocation).rejects.toMatchObject({ code: "AGENT_R0973" })
     expect(run).not.toHaveBeenCalled()
@@ -4100,15 +3525,11 @@ describe("Agent Invocations", () => {
   }, 5_000)
 
   it("records safe lifecycle observations while keeping list rows bounded", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     let runtimeTraceId: string | undefined
-    const agent = defineAgent({
-      driver: { run: (context) => {
-        runtimeTraceId = context.trace?.id
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, (context) => {
+      runtimeTraceId = context.trace?.id
+      return "done"
     })
 
     await expect(runAgentWithContext(agent, runtime("run-1", {
@@ -4149,18 +3570,10 @@ describe("Agent Invocations", () => {
 
   it.each(["content", "metadata"] as const)("redacts terminal result credentials under the %s capture policy", async (content) => {
     const answer = 'PASSWORD="sensitive words";status=ok'
-    const invocations = defineAgentInvocations({ content, store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        await context.traceLog?.append({
-          attributes: { "message.content": answer, "message.id": "answer", "message.role": "assistant" },
-          name: "agent.message.delta",
-          type: "run",
-        })
-        return answer
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content })
+    const agent = inlineAgent(invocations, async (context) => {
+      await appendRun(context.traceLog, "agent.message.delta", { "message.content": answer, "message.id": "answer", "message.role": "assistant" })
+      return answer
     })
     await expect(runAgentWithContext(agent, runtime("terminal-credential"), {})).resolves.toBe(answer)
     const observations = (await invocations.getByRunId("terminal-credential"))?.observations ?? []
@@ -4171,27 +3584,15 @@ describe("Agent Invocations", () => {
   })
 
   it("bounds admitted message streams without losing credential boundary state", async () => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxCount: 8 },
-      store: createMemoryAgentInvocationStore(),
-    })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        const delta = (id: string, text: string) => context.traceLog?.append({
-          name: "agent.message.delta",
-          type: "run",
-          attributes: { "message.id": id, "message.content": text },
-        })
-        await delta("answer", "Authorization: Bear")
-        for (let index = 0; index < 100; index++) await delta(`stream-${index}`, "short")
-        await context.traceLog?.append({ name: "checkpoint", type: "run" })
-        await delta("stream-99", "er dropped-secret")
-        await delta("answer", "er retained-secret;status=ok")
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content: "content", observations: { maxCount: 8 } })
+    const agent = inlineAgent(invocations, async (context) => {
+      const delta = (id: string, text: string) => appendRun(context.traceLog, "agent.message.delta", { "message.id": id, "message.content": text })
+      await delta("answer", "Authorization: Bear")
+      for (let index = 0; index < 100; index++) await delta(`stream-${index}`, "short")
+      await context.traceLog?.append({ name: "checkpoint", type: "run" })
+      await delta("stream-99", "er dropped-secret")
+      await delta("answer", "er retained-secret;status=ok")
+      return "done"
     })
     await runAgentWithContext(agent, runtime("bounded-streams"), {})
     const observations = (await invocations.getByRunId("bounded-streams"))?.observations || []
@@ -4207,25 +3608,17 @@ describe("Agent Invocations", () => {
       content: "content" | "metadata",
       traceLog = createTraceEventLog(),
     ) => {
-      const invocations = defineAgentInvocations({ content, store: createMemoryAgentInvocationStore() })
-      const agent = defineAgent({
-        driver: { async run(context) {
-          for (let index = 0; index < 300; index++) {
-            await context.traceLog?.append({
-              attributes: {
-                "message.content": String(index % 10).repeat(2_000),
-                "message.id": "answer",
-                "message.role": "assistant",
-              },
-              name: "agent.message.delta",
-              type: "run",
-            })
-          }
-          await context.traceLog?.append({ name: "after-message", type: "run" })
-          return "done"
-        } },
-        invocations,
-        runtime: false,
+      const invocations = memoryInvocations({ content })
+      const agent = inlineAgent(invocations, async (context) => {
+        for (let index = 0; index < 300; index++) {
+          await appendRun(context.traceLog, "agent.message.delta", {
+            "message.content": String(index % 10).repeat(2_000),
+            "message.id": "answer",
+            "message.role": "assistant",
+          })
+        }
+        await context.traceLog?.append({ name: "after-message", type: "run" })
+        return "done"
       })
 
       await runAgentWithContext(agent, { ...runtime(runId), traceLog }, {})
@@ -4254,26 +3647,18 @@ describe("Agent Invocations", () => {
   })
 
   it.each([true, false])("keeps primary deltas when adjacent title deltas share their message identity (title first: %s)", async (titleFirst) => {
-    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const title of [titleFirst, !titleFirst]) {
-          await context.traceLog?.append({
-            attributes: {
-              "message.content": title ? "Private title" : "Primary response",
-              "message.id": "answer",
-              "message.phase": "final",
-              "message.role": "assistant",
-              ...(title ? { "vitehub.auxiliary.kind": "title" } : {}),
-            },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content: "content" })
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const title of [titleFirst, !titleFirst]) {
+        await appendRun(context.traceLog, "agent.message.delta", {
+          "message.content": title ? "Private title" : "Primary response",
+          "message.id": "answer",
+          "message.phase": "final",
+          "message.role": "assistant",
+          ...(title ? { "vitehub.auxiliary.kind": "title" } : {}),
+        })
+      }
+      return "done"
     })
 
     await runAgentWithContext(agent, runtime("title-delta-isolation"), {})
@@ -4285,29 +3670,21 @@ describe("Agent Invocations", () => {
   })
 
   it.each(["content", "metadata"] as const)("retains title usage and diagnostics with %s capture", async (content) => {
-    const invocations = defineAgentInvocations({
-      content,
-      metadataContent: ["message.content"],
-      store: createMemoryAgentInvocationStore(),
-    })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const event of [
-          { name: "agent.message.delta", attributes: { "message.content": "Private title" } },
-          { name: "vitehub.agent.configured", attributes: { "vitehub.agent.configuration": "Private configuration" } },
-          { name: "agent.usage", attributes: { "usage.total_tokens": 12, "message.content": "Private usage content" } },
-          { name: "agent.provider.error", attributes: { "error.type": "ProviderTimeout", "message.content": "Private diagnostic content" } },
-        ]) {
-          await context.traceLog?.append({
-            ...event,
-            attributes: { ...event.attributes, "vitehub.auxiliary.kind": "title" },
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content, metadataContent: ["message.content"] })
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const event of [
+        { name: "agent.message.delta", attributes: { "message.content": "Private title" } },
+        { name: "vitehub.agent.configured", attributes: { "vitehub.agent.configuration": "Private configuration" } },
+        { name: "agent.usage", attributes: { "usage.total_tokens": 12, "message.content": "Private usage content" } },
+        { name: "agent.provider.error", attributes: { "error.type": "ProviderTimeout", "message.content": "Private diagnostic content" } },
+      ]) {
+        await context.traceLog?.append({
+          ...event,
+          attributes: { ...event.attributes, "vitehub.auxiliary.kind": "title" },
+          type: "run",
+        })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("title-diagnostics"), {})
     const observations = (await invocations.getByRunId("title-diagnostics"))?.observations ?? []
@@ -4323,41 +3700,21 @@ describe("Agent Invocations", () => {
     const secret = `sensitive-${"x".repeat(700)}`
     const deltas = [first, `er ${secret.slice(0, 300)}`, secret.slice(300, 600), secret.slice(600), " complete"]
     const run = async (runId: string, content: "content" | "metadata") => {
-      const invocations = defineAgentInvocations({
-        content,
-        observations: { maxStringLength: 10 },
-        store: createMemoryAgentInvocationStore(),
-      })
-      const agent = defineAgent({
-        driver: { async run(context) {
-          for (const value of deltas) {
-            await context.traceLog?.append({
-              attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-              name: "agent.message.delta",
-              type: "run",
+      const invocations = memoryInvocations({ content, observations: { maxStringLength: 10 } })
+      const agent = inlineAgent(invocations, async (context) => {
+        for (const value of deltas) {
+          await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+          if (value === first) {
+            await appendRun(context.traceLog, "agent.usage", { "usage.total_tokens": 12 })
+            await appendRun(context.traceLog, "agent.message.delta", {
+              "message.content": "Private title",
+              "message.id": "answer",
+              "message.role": "assistant",
+              "vitehub.auxiliary.kind": "title",
             })
-            if (value === first) {
-              await context.traceLog?.append({
-                attributes: { "usage.total_tokens": 12 },
-                name: "agent.usage",
-                type: "run",
-              })
-              await context.traceLog?.append({
-                attributes: {
-                  "message.content": "Private title",
-                  "message.id": "answer",
-                  "message.role": "assistant",
-                  "vitehub.auxiliary.kind": "title",
-                },
-                name: "agent.message.delta",
-                type: "run",
-              })
-            }
           }
-          return "done"
-        } },
-        invocations,
-        runtime: false,
+        }
+        return "done"
       })
       await runAgentWithContext(agent, { ...runtime(runId), traceLog: createTraceEventLog({ content: "content" }) }, {})
       return (await invocations.getByRunId(runId))?.observations || []
@@ -4369,7 +3726,7 @@ describe("Agent Invocations", () => {
 
     const content = await run("exported-coalesced-message", "content")
     expect(content.filter(entry => entry.name === "agent.message.delta").length).toBeGreaterThan(1)
-    expect(content.filter(entry => entry.name === "agent.message.delta").map(entry => entry.attributes?.["message.content"]).join(""))
+    expect(messageText(content))
       .toContain("Authorization: Bearer [REDACTED]")
     expect(JSON.stringify(content)).not.toContain(secret)
     expect(JSON.stringify(content)).not.toContain("Private title")
@@ -4377,11 +3734,7 @@ describe("Agent Invocations", () => {
   })
 
   it.each([true, false])("preserves chunk content and identity with content-first attributes %s", async (contentFirst) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
     const expected = "message text ".repeat(40)
     const identity = {
       "agent.run.id": "budget-order",
@@ -4389,19 +3742,11 @@ describe("Agent Invocations", () => {
       "message.phase": "final",
       "message.role": "assistant",
     }
-    const agent = defineAgent({
-      driver: { async run(context) {
-        await context.traceLog?.append({
-          attributes: contentFirst
-            ? { "message.content": expected, ...identity }
-            : { ...identity, "message.content": expected },
-          name: "agent.message.delta",
-          type: "run",
-        })
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      await appendRun(context.traceLog, "agent.message.delta", contentFirst
+        ? { "message.content": expected, ...identity }
+        : { ...identity, "message.content": expected })
+      return "done"
     })
     await runAgentWithContext(agent, runtime("budget-order"), {})
     const observations = (await invocations.getByRunId("budget-order"))?.observations ?? []
@@ -4429,80 +3774,45 @@ describe("Agent Invocations", () => {
     { head: '{"password":', tail: ' "sensitive-value","status":"ok"}', expected: '{"password":[REDACTED],"status":"ok"}' },
     { head: "password ", tail: '= "correct horse";status=ok', expected: 'password = "[REDACTED]";status=ok' },
   ])("redacts structured credentials after a bounded $head chunk", async ({ head, tail, expected }) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
     const prefix = ".".repeat(512)
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [prefix + head, tail]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [prefix + head, tail]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("structured-credential"), {})
     const observations = (await invocations.getByRunId("structured-credential"))?.observations ?? []
-    expect(observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")).toBe(prefix + expected)
+    expect(messageText(observations)).toBe(prefix + expected)
   })
 
   it.each(["Authorization:", "Authorization: ", "Proxy-Authorization: "])("retains a bounded %s header before its scheme", async (header) => {
-    const invocations = defineAgentInvocations({ content: "content", observations: { maxStringLength: 128 }, store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
     const prefix = ".".repeat(512)
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [prefix + header, " basic c2VjcmV0;status=ok"]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [prefix + header, " basic c2VjcmV0;status=ok"]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("split-authorization-header"), {})
     const observations = (await invocations.getByRunId("split-authorization-header"))?.observations ?? []
-    expect(observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")).toBe(`${prefix}${header} basic [REDACTED];status=ok`)
+    expect(messageText(observations)).toBe(`${prefix}${header} basic [REDACTED];status=ok`)
   })
 
   it("redacts a camel-case credential split at a bounded journal flush", async () => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
     const prefix = ".".repeat(512)
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [`${prefix}apiT`, "oken=sensitive-value;status=ok"]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [`${prefix}apiT`, "oken=sensitive-value;status=ok"]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("split-camel-credential"), {})
     const observations = (await invocations.getByRunId("split-camel-credential"))?.observations ?? []
-    const text = observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).toBe(`${prefix}apiToken=[REDACTED];status=ok`)
   })
 
@@ -4510,254 +3820,138 @@ describe("Agent Invocations", () => {
     { boundary, first: "sshPassp", rest: "hrase" },
     { boundary, first: "apiAu", rest: "th" },
   ]))("redacts $first$rest split at a $boundary journal flush", async ({ boundary, first, rest }) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
     const prefix = boundary === "characters" ? ".".repeat(512) : ""
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [`${prefix}${first}`, `${rest}=sensitive-value;status=ok`]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-          if (boundary === "events") await context.traceLog?.append({ name: "agent.tool.start", type: "run", attributes: { "tool.name": "inspect" } })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [`${prefix}${first}`, `${rest}=sensitive-value;status=ok`]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+        if (boundary === "events") await context.traceLog?.append({ name: "agent.tool.start", type: "run", attributes: { "tool.name": "inspect" } })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("split-passphrase-credential"), {})
     const observations = (await invocations.getByRunId("split-passphrase-credential"))?.observations ?? []
-    const text = observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).toBe(`${prefix}${first}${rest}=[REDACTED];status=ok`)
   })
 
   it("does not detach a closed marker-like credential from its assignment", async () => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
     const prefix = ".".repeat(512)
-    const agent = defineAgent({
-      driver: { async run(context) {
-        await context.traceLog?.append({
-          attributes: { "message.content": `${prefix}PASSWORD="secret"`, "message.id": "answer" },
-          name: "agent.message.delta",
-          type: "run",
-        })
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      await appendRun(context.traceLog, "agent.message.delta", { "message.content": `${prefix}PASSWORD="secret"`, "message.id": "answer" })
+      return "done"
     })
     await runAgentWithContext(agent, runtime("closed-credential"), {})
     const observations = (await invocations.getByRunId("closed-credential"))!.observations
-    const text = observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).toBe(`${prefix}PASSWORD="[REDACTED]"`)
   })
 
   it.each([0, 1, 2])("preserves evidence after a single-quoted backslash at split %s", async (split) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
     const ending = "\\';status=ok"
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [`SECRET='${"private".repeat(100)}${ending.slice(0, split)}`, ending.slice(split)]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [`SECRET='${"private".repeat(100)}${ending.slice(0, split)}`, ending.slice(split)]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("single-quoted-backslash"), {})
     const observations = (await invocations.getByRunId("single-quoted-backslash"))!.observations
-    const text = observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).toBe("SECRET='[REDACTED]';status=ok")
   })
 
   it.each([false, true])("redacts adjacent shell segments across bounded chunks (quoted start: %s)", async (quotedStart) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        const start = quotedStart ? '"' : ""
-        const chunks = [`PASSWORD=${start}${"private".repeat(100)}`, '"', "secret words", '"', "tail", ";status=ok"]
-        if (quotedStart) chunks.splice(1, 0, '"')
-        for (const value of chunks) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
+    const agent = inlineAgent(invocations, async (context) => {
+      const start = quotedStart ? '"' : ""
+      const chunks = [`PASSWORD=${start}${"private".repeat(100)}`, '"', "secret words", '"', "tail", ";status=ok"]
+      if (quotedStart) chunks.splice(1, 0, '"')
+      for (const value of chunks) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("shell-segments"), {})
     const observations = (await invocations.getByRunId("shell-segments"))!.observations
-    const text = observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).toBe(quotedStart ? 'PASSWORD="[REDACTED]";status=ok' : "PASSWORD=[REDACTED];status=ok")
   })
 
   it.each(["PASSWORD=", "Bearer ", "Authorization: basic "].flatMap(prefix => ['"', "'"].map(quote => [prefix, quote])))
   ("redacts quoted credentials across bounded chunks with %s%s", async (credentialPrefix, quote) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [`${credentialPrefix}${quote}${"secret word ".repeat(50)}`, "more private words", `${quote};status=ok`]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [`${credentialPrefix}${quote}${"secret word ".repeat(50)}`, "more private words", `${quote};status=ok`]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("quoted-password"), {})
     const observations = (await invocations.getByRunId("quoted-password"))?.observations ?? []
-    const text = observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).toBe(`${credentialPrefix}${quote}[REDACTED]${quote};status=ok`)
   })
 
   it.each(["PASSWORD=", "Bearer ", "Authorization: basic "].flatMap(prefix => ['"', "'"].map(quote => [prefix, quote])))
   ("redacts a quoted credential when its opening %s%s arrives after a flush", async (credentialPrefix, quote) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
     const prefix = ".".repeat(512)
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [`${prefix}${credentialPrefix}`, quote, "secret", quote, ";status=ok"]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [`${prefix}${credentialPrefix}`, quote, "secret", quote, ";status=ok"]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("split-quoted-password"), {})
     const observations = (await invocations.getByRunId("split-quoted-password"))?.observations ?? []
-    const text = observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).toBe(`${prefix}${credentialPrefix}[REDACTED];status=ok`)
   })
 
   it("redacts multiline YAML plain credentials across journal flushes", async () => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [`password: ${"secret ".repeat(100)}`, "\n", "  battery staple", "\n", "status: ok"]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [`password: ${"secret ".repeat(100)}`, "\n", "  battery staple", "\n", "status: ok"]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("yaml-plain-continuation"), {})
     const observations = (await invocations.getByRunId("yaml-plain-continuation"))!.observations
-    const text = observations.filter(entry => entry.name === "agent.message.delta").map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).toBe("password: [REDACTED]\nstatus: ok")
     expect(JSON.stringify(observations)).not.toContain("battery staple")
   })
 
   it.each(["Bearer", "Basic", "Authorization: basic", "Authorization: BASIC"])("redacts %s credentials after a bounded scheme-only chunk", async (scheme) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 10 },
-      store: createMemoryAgentInvocationStore(),
-    })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [`${".".repeat(512)}${scheme}`, " ", " sensitive-value", " continued"]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 10 } })
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [`${".".repeat(512)}${scheme}`, " ", " sensitive-value", " continued"]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime(`scheme-boundary-${scheme}`), {})
     const observations = (await invocations.getByRunId(`scheme-boundary-${scheme}`))?.observations ?? []
-    const text = observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).not.toContain("sensitive-value")
     expect(text).toContain(" continued")
   })
 
   it.each(["Bearer ", "Basic ", "API_TOKEN=", "password=", "apiToken="])("marks redaction after a bounded separator-only prefix %s", async (prefix) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [`${".".repeat(512)}${prefix}`, "sensitive", "-value", " continued"]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [`${".".repeat(512)}${prefix}`, "sensitive", "-value", " continued"]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("separator-boundary"), {})
     const observations = (await invocations.getByRunId("separator-boundary"))?.observations ?? []
-    const text = observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).toBe(`${".".repeat(512)}${prefix}[REDACTED] continued`)
     expect(JSON.stringify(observations)).not.toContain("sensitive")
   })
@@ -4768,60 +3962,34 @@ describe("Agent Invocations", () => {
     ["pass", "word", "password"],
     ["sec", "tion", "section"],
   ])("retains an unconfirmed bounded marker %s until its continuation arrives", async (prefix, continuation, expected) => {
-    const invocations = defineAgentInvocations({
-      content: "content",
-      observations: { maxStringLength: 128 },
-      store: createMemoryAgentInvocationStore(),
-    })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (const value of [`${".".repeat(512)}${prefix}`, continuation, " complete"]) {
-          await context.traceLog?.append({
-            attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-          await context.traceLog?.append({ name: "checkpoint", type: "run" })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
+    const agent = inlineAgent(invocations, async (context) => {
+      for (const value of [`${".".repeat(512)}${prefix}`, continuation, " complete"]) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+        await context.traceLog?.append({ name: "checkpoint", type: "run" })
+      }
+      return "done"
     })
     await runAgentWithContext(agent, runtime("bounded-marker"), {})
     const observations = (await invocations.getByRunId("bounded-marker"))?.observations ?? []
-    const text = observations.filter(entry => entry.name === "agent.message.delta")
-      .map(entry => entry.attributes?.["message.content"]).join("")
+    const text = messageText(observations)
     expect(text).toBe(`${".".repeat(512)}${expected} complete`)
     expect(JSON.stringify(observations)).not.toContain("sensitive-value")
   })
 
   it.each(["Bearer", "Basic"])("preserves structured suffixes after %s credentials across flush boundaries", async (scheme) => {
     for (const padding of ["", ".".repeat(512)]) {
-      const invocations = defineAgentInvocations({
-        content: "content",
-        observations: { maxStringLength: 128 },
-        store: createMemoryAgentInvocationStore(),
-      })
-      const agent = defineAgent({
-        driver: { async run(context) {
-          for (const value of [padding + '{"authorization":"' + scheme + " sensitive", '-value","status":"ok"}']) {
-            await context.traceLog?.append({
-              attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-              name: "agent.message.delta",
-              type: "run",
-            })
-            await context.traceLog?.append({ name: "checkpoint", type: "run" })
-          }
-          return "done"
-        } },
-        invocations,
-        runtime: false,
+      const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
+      const agent = inlineAgent(invocations, async (context) => {
+        for (const value of [padding + '{"authorization":"' + scheme + " sensitive", '-value","status":"ok"}']) {
+          await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+          await context.traceLog?.append({ name: "checkpoint", type: "run" })
+        }
+        return "done"
       })
       await runAgentWithContext(agent, runtime("structured-credential"), {})
       const observations = (await invocations.getByRunId("structured-credential"))?.observations ?? []
-      const text = observations.filter(entry => entry.name === "agent.message.delta")
-        .map(entry => entry.attributes?.["message.content"]).join("")
+      const text = messageText(observations)
       expect(text).toBe(padding + '{"authorization":"' + scheme + ' [REDACTED]","status":"ok"}')
       expect(JSON.stringify(observations)).not.toContain("sensitive")
     }
@@ -4829,52 +3997,31 @@ describe("Agent Invocations", () => {
 
   it.each(["Bearer ", "Basic ", "API_TOKEN="])("preserves ampersand suffixes after %s credentials across flush boundaries", async (marker) => {
     for (const padding of ["", ".".repeat(512)]) {
-      const invocations = defineAgentInvocations({
-        content: "content",
-        observations: { maxStringLength: 128 },
-        store: createMemoryAgentInvocationStore(),
-      })
-      const agent = defineAgent({
-        driver: { async run(context) {
-          for (const value of [padding + marker + "sensitive", "-value&status=ok"]) {
-            await context.traceLog?.append({
-              attributes: { "message.content": value, "message.id": "answer", "message.role": "assistant" },
-              name: "agent.message.delta",
-              type: "run",
-            })
-            await context.traceLog?.append({ name: "checkpoint", type: "run" })
-          }
-          return "done"
-        } },
-        invocations,
-        runtime: false,
+      const invocations = memoryInvocations({ content: "content", observations: { maxStringLength: 128 } })
+      const agent = inlineAgent(invocations, async (context) => {
+        for (const value of [padding + marker + "sensitive", "-value&status=ok"]) {
+          await appendRun(context.traceLog, "agent.message.delta", { "message.content": value, "message.id": "answer", "message.role": "assistant" })
+          await context.traceLog?.append({ name: "checkpoint", type: "run" })
+        }
+        return "done"
       })
       await runAgentWithContext(agent, runtime("ampersand-credential"), {})
       const observations = (await invocations.getByRunId("ampersand-credential"))?.observations ?? []
-      const text = observations.filter(entry => entry.name === "agent.message.delta")
-        .map(entry => entry.attributes?.["message.content"]).join("")
+      const text = messageText(observations)
       expect(text).toBe(padding + marker + "[REDACTED]&status=ok")
       expect(JSON.stringify(observations)).not.toContain("sensitive")
     }
   })
 
   it.each(["failed", "cancelled"] as const)("retains buffered response evidence when an invocation is %s", async (status) => {
-    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations({ content: "content" })
     const abort = new AbortController()
     const failure = new Error("stopped")
     const runId = `buffered-${status}`
-    const agent = defineAgent({
-      driver: { async run(context) {
-        await context.traceLog?.append({
-          attributes: { "message.content": "Basic", "message.id": "answer", "message.role": "assistant" },
-          name: "agent.message.delta",
-          type: "run",
-        })
-        if (status === "cancelled") abort.abort(failure)
-        throw failure
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      await appendRun(context.traceLog, "agent.message.delta", { "message.content": "Basic", "message.id": "answer", "message.role": "assistant" })
+      if (status === "cancelled") abort.abort(failure)
+      throw failure
     })
 
     await expect(runAgentWithContext(agent, runtime(runId), { abortSignal: abort.signal })).rejects.toThrow("stopped")
@@ -4891,7 +4038,7 @@ describe("Agent Invocations", () => {
   })
 
   it("preserves cancellation after journal finalization rejects", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const abort = new AbortController()
     const failure = new Error("stopped")
     const finishFailure = new Error("journal finish failed")
@@ -4904,52 +4051,36 @@ describe("Agent Invocations", () => {
       journal.finish = vi.fn(originalFinish).mockRejectedValueOnce(finishFailure)
       return journal
     })
-    try {
-      const agent = defineAgent({
-        driver: { run() {
-          abort.abort(failure)
-          throw failure
-        } },
-        invocations,
-        runtime: false,
-      })
-      await expect(runAgentWithContext(agent, { ...runtime("cancelled-finish-error"), traceLog }, {
-        abortSignal: abort.signal,
-      })).rejects.toThrow()
+    onTestFinished(() => bind.mockRestore())
+    const agent = inlineAgent(invocations, () => {
+      abort.abort(failure)
+      throw failure
+    })
+    await expect(runAgentWithContext(agent, { ...runtime("cancelled-finish-error"), traceLog }, {
+      abortSignal: abort.signal,
+    })).rejects.toThrow()
 
-      const terminals = traceLog.entries().filter(entry => [
-        "agent.invocation.cancelled", "agent.invocation.error",
-      ].includes(entry.name ?? ""))
-      const firstCancellation = terminals.findIndex(entry => entry.name === "agent.invocation.cancelled")
-      expect(firstCancellation).toBeGreaterThanOrEqual(0)
-      expect(terminals.slice(firstCancellation + 1).some(entry => entry.name === "agent.invocation.error")).toBe(true)
-      expect(terminals.at(-1)?.name).toBe("agent.invocation.cancelled")
-      expect(deriveTraceRuns(traceLog.entries())).toMatchObject([{ status: "cancelled" }])
-      expect(await invocations.getByRunId("cancelled-finish-error")).toMatchObject({ status: "cancelled" })
-    }
-    finally {
-      bind.mockRestore()
-    }
+    const terminals = traceLog.entries().filter(entry => [
+      "agent.invocation.cancelled", "agent.invocation.error",
+    ].includes(entry.name ?? ""))
+    const firstCancellation = terminals.findIndex(entry => entry.name === "agent.invocation.cancelled")
+    expect(firstCancellation).toBeGreaterThanOrEqual(0)
+    expect(terminals.slice(firstCancellation + 1).some(entry => entry.name === "agent.invocation.error")).toBe(true)
+    expect(terminals.at(-1)?.name).toBe("agent.invocation.cancelled")
+    expect(deriveTraceRuns(traceLog.entries())).toMatchObject([{ status: "cancelled" }])
+    expect(await invocations.getByRunId("cancelled-finish-error")).toMatchObject({ status: "cancelled" })
   })
 
   it("persists bounded message chunks while an invocation is still running", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     let runningObservations: string[] = []
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (let index = 0; index < 32; index++) {
-          await context.traceLog?.append({
-            attributes: { "message.content": "STATUS", "message.id": "answer", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-        }
-        await Promise.resolve()
-        runningObservations = (await invocations.getByRunId("live-deltas"))?.observations.map(entry => entry.name) ?? []
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      for (let index = 0; index < 32; index++) {
+        await appendRun(context.traceLog, "agent.message.delta", { "message.content": "STATUS", "message.id": "answer", "message.role": "assistant" })
+      }
+      await Promise.resolve()
+      runningObservations = (await invocations.getByRunId("live-deltas"))?.observations.map(entry => entry.name) ?? []
+      return "done"
     })
 
     await runAgentWithContext(agent, runtime("live-deltas"), {})
@@ -4958,15 +4089,11 @@ describe("Agent Invocations", () => {
   })
 
   it("preserves message phases and approval inputs through invocation tracing", async () => {
-    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({
-      driver: { async *run() {
-        yield { id: "reply", phase: "commentary" as const, text: "Checking.", type: "text-delta" as const }
-        yield { id: "reply", phase: "final" as const, text: "Done.", type: "text-delta" as const }
-        yield { id: "approval", input: { command: "pnpm test" }, name: "Run command", type: "approval-request" as const }
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations({ content: "content" })
+    const agent = inlineAgent(invocations, async function* () {
+      yield { id: "reply", phase: "commentary" as const, text: "Checking.", type: "text-delta" as const }
+      yield { id: "reply", phase: "final" as const, text: "Done.", type: "text-delta" as const }
+      yield { id: "approval", input: { command: "pnpm test" }, name: "Run command", type: "approval-request" as const }
     })
 
     const stream = await streamAgentInline(agent, {
@@ -4993,17 +4120,9 @@ describe("Agent Invocations", () => {
       },
     }
     const invocations = defineAgentInvocations({ store })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        await context.traceLog?.append({
-          attributes: { finite: 1, nan: Number.NaN, negative: Number.NEGATIVE_INFINITY, positive: Number.POSITIVE_INFINITY },
-          name: "numbers",
-          type: "run",
-        })
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      await appendRun(context.traceLog, "numbers", { finite: 1, nan: Number.NaN, negative: Number.NEGATIVE_INFINITY, positive: Number.POSITIVE_INFINITY })
+      return "done"
     })
 
     await runAgentWithContext(agent, runtime("observation-numbers"), {})
@@ -5016,7 +4135,7 @@ describe("Agent Invocations", () => {
   })
 
   it("normalizes invalid custom trace sequences before journal storage", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const entries: Array<Record<string, unknown>> = []
     const traceLog = {
       append: vi.fn(async (event: Record<string, unknown>) => {
@@ -5027,13 +4146,9 @@ describe("Agent Invocations", () => {
       }),
       entries: () => entries,
     }
-    const agent = defineAgent({
-      driver: { async run(context) {
-        await context.traceLog?.append({ name: "custom", type: "run" })
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      await context.traceLog?.append({ name: "custom", type: "run" })
+      return "done"
     })
 
     await runAgentWithContext(agent, { ...runtime("custom-sequence"), traceLog } as never, {})
@@ -5055,20 +4170,16 @@ describe("Agent Invocations", () => {
       },
     }
     const invocations = defineAgentInvocations({ store })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        await context.traceLog?.append({
-          name: "invalid-timestamp",
-          timestamp: "x".repeat(10_000),
-          type: "run",
-        })
-        for (let index = 0; index < 300; index++) {
-          await context.traceLog?.append({ name: `event-${index}`, type: "run" })
-        }
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const agent = inlineAgent(invocations, async (context) => {
+      await context.traceLog?.append({
+        name: "invalid-timestamp",
+        timestamp: "x".repeat(10_000),
+        type: "run",
+      })
+      for (let index = 0; index < 300; index++) {
+        await context.traceLog?.append({ name: `event-${index}`, type: "run" })
+      }
+      return "done"
     })
 
     await runAgentWithContext(agent, runtime("bounded-observations"), {})
@@ -5086,21 +4197,13 @@ describe("Agent Invocations", () => {
   })
 
   it("retains fatal stream evidence and the lifecycle terminal beyond the durable cap", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({
-      driver: { async run(context) {
-        for (let index = 0; index < 300; index++) {
-          await context.traceLog?.append({ name: `event-${index}`, type: "run" })
-        }
-        await context.traceLog?.append({
-          attributes: { "error.message": "provider stream failed" },
-          name: "agent.stream.error",
-          type: "error",
-        })
-        return "done"
-      } },
-      invocations,
-      runtime: false,
+    const invocations = memoryInvocations()
+    const agent = inlineAgent(invocations, async (context) => {
+      for (let index = 0; index < 300; index++) {
+        await context.traceLog?.append({ name: `event-${index}`, type: "run" })
+      }
+      await appendRun(context.traceLog, "agent.stream.error", { "error.message": "provider stream failed" }, "error")
+      return "done"
     })
 
     await runAgentWithContext(agent, runtime("bounded-fatal-observations"), {})
@@ -5121,9 +4224,8 @@ describe("Agent Invocations", () => {
   })
 
   it("records cancellation while an invocation waits for driver capacity", async () => {
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => { release = resolve })
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const { promise: gate, resolve: release } = deferred()
+    const invocations = memoryInvocations()
     const agent = defineAgent({
       driver: {
         capacity: { concurrency: 1, queue: { maxPending: 1 } },
@@ -5154,7 +4256,7 @@ describe("Agent Invocations", () => {
       id: "broken",
       prepare() { throw failure },
     })
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const agent = defineAgent({
       capabilities: [capability],
       driver: { capacity: { concurrency: 1 }, run: () => "unreachable" },
@@ -5178,11 +4280,7 @@ describe("Agent Invocations", () => {
       release: () => { throw failure },
       update: () => { throw failure },
     }
-    const agent = defineAgent({
-      driver: { run: () => "done" },
-      invocations: defineAgentInvocations({ enforcement: "strict", store }),
-      runtime: false,
-    })
+    const agent = inlineAgent(defineAgentInvocations({ enforcement: "strict", store }), () => "done")
 
     await expect(runAgentWithContext(agent, runtime("run-1"), {})).rejects.toMatchObject({ code: "AGENT_R0973" })
   })
@@ -5194,7 +4292,7 @@ describe("Agent Invocations", () => {
       return backing.update(id, input, claimId)
     } }
     const invocations = defineAgentInvocations({ store })
-    const agent = defineAgent({ driver: { run: () => "done" }, invocations, runtime: false })
+    const agent = inlineAgent(invocations, () => "done")
     await expect(runAgentWithContext(agent, runtime("trace-write-failure"), {})).resolves.toBe("done")
     expect(await invocations.getByRunId("trace-write-failure")).toMatchObject({ status: "completed" })
   })
@@ -5211,10 +4309,7 @@ describe("Agent Invocations", () => {
     }
     const waitUntilTasks: Array<Promise<unknown>> = []
     const invocations = defineAgentInvocations({ store })
-    const journal = await bindAgentInvocations(invocations, {
-      ...runtime("recover-running"),
-      waitUntil: promise => waitUntilTasks.push(promise),
-    })
+    const journal = await bindAgentInvocations(invocations, trackedRuntime("recover-running", waitUntilTasks))
     expect(await journal?.running()).toBe(false)
     await Promise.all(waitUntilTasks)
     await expect(invocations.getByRunId("recover-running")).resolves.toMatchObject({
@@ -5242,10 +4337,7 @@ describe("Agent Invocations", () => {
     const run = vi.fn(() => "done")
     const agent = defineAgent({ driver: { ...(capacity ? { capacity: { concurrency: 1 } } : {}), run }, invocations, runtime: false })
 
-    await expect(runAgentWithContext(agent, {
-      ...runtime("fast-running-recovery"),
-      waitUntil: promise => recoveryTasks.push(promise),
-    }, {})).rejects.toThrow("Could not persist the Invocation running state.")
+    await expect(runAgentWithContext(agent, trackedRuntime("fast-running-recovery", recoveryTasks), {})).rejects.toThrow("Could not persist the Invocation running state.")
     await Promise.all(recoveryTasks)
     const record = await invocations.getByRunId("fast-running-recovery")
     expect(record).toMatchObject({
@@ -5267,7 +4359,7 @@ describe("Agent Invocations", () => {
     const run = vi.fn(() => "done")
     const invocations = defineAgentInvocations({ store, storeTimeoutMs: 10_000 })
 
-    await expect(runAgentWithContext(defineAgent({ driver: { run }, invocations, runtime: false }), runtime("slow-running-write"), {})).resolves.toBe("done")
+    await expect(runAgentWithContext(inlineAgent(invocations, run), runtime("slow-running-write"), {})).resolves.toBe("done")
     expect(run).toHaveBeenCalledOnce()
     await expect(invocations.getByRunId("slow-running-write")).resolves.toMatchObject({ status: "completed" })
   })
@@ -5284,35 +4376,29 @@ describe("Agent Invocations", () => {
 
     await expect(invocations.list()).rejects.toThrow("first open failed")
     await expect(Promise.all([invocations.list(), invocations.getByRunId("missing")])).resolves.toMatchObject([{ invocations: [] }, undefined])
-    await expect(runAgentWithContext(defineAgent({ driver: { run: () => "done" }, invocations, runtime: false }), runtime("after-open"), {})).resolves.toBe("done")
+    await expect(runAgentWithContext(inlineAgent(invocations, () => "done"), runtime("after-open"), {})).resolves.toBe("done")
     await expect(invocations.getByRunId("after-open")).resolves.toMatchObject({ status: "completed" })
     expect(open).toHaveBeenCalledTimes(2)
   })
 
   it("shares an unfinished open after its wait times out", async () => {
     vi.useFakeTimers()
-    try {
-      let resolveOpen!: () => void
-      const pending = new Promise<void>(resolve => { resolveOpen = resolve })
-      const open = vi.fn(() => pending)
-      const invocations = defineAgentInvocations({ store: { ...createMemoryAgentInvocationStore(), open } })
-      const stalled = expect(invocations.list()).rejects.toThrow("store open timed out after 10000 ms")
-      await vi.advanceTimersByTimeAsync(10_000)
-      await stalled
-      const next = invocations.list()
-      await vi.advanceTimersByTimeAsync(1)
-      expect(open).toHaveBeenCalledOnce()
-      resolveOpen()
-      await expect(next).resolves.toMatchObject({ invocations: [] })
-      expect(open).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const { promise: pending, resolve: resolveOpen } = deferred()
+    const open = vi.fn(() => pending)
+    const invocations = defineAgentInvocations({ store: { ...createMemoryAgentInvocationStore(), open } })
+    const stalled = expect(invocations.list()).rejects.toThrow("store open timed out after 10000 ms")
+    await vi.advanceTimersByTimeAsync(10_000)
+    await stalled
+    const next = invocations.list()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(open).toHaveBeenCalledOnce()
+    resolveOpen()
+    await expect(next).resolves.toMatchObject({ invocations: [] })
+    expect(open).toHaveBeenCalledOnce()
   })
 
   it.each([0, 1.5, 60_001])("rejects storeTimeoutMs %s", (storeTimeoutMs) => {
-    expect(() => defineAgentInvocations({ store: createMemoryAgentInvocationStore(), storeTimeoutMs }))
+    expect(() => memoryInvocations({ storeTimeoutMs }))
       .toThrow("storeTimeoutMs must be an integer between 1 and 60000")
   })
 
@@ -5367,24 +4453,20 @@ describe("Agent Invocations", () => {
       updatedAt: timestamp,
     })
     const clone = vi.spyOn(globalThis, "structuredClone")
-    try {
-      const summary = await store.getSummary("summary-copy")
-      const page = await store.list()
-      expect(clone).not.toHaveBeenCalled()
-      expect(summary).not.toHaveProperty("observations")
-      expect(page.invocations).toEqual([summary])
-      expect(summary?.annotations).not.toBe(page.invocations[0]?.annotations)
-      expect(summary?.capabilityIds).not.toBe(page.invocations[0]?.capabilityIds)
-      summary!.annotations!.project = "changed"
-      expect((await store.getSummary("summary-copy"))?.annotations).toEqual({ project: "original" })
-      expect((await store.get("summary-copy"))?.observations[0]?.payload).toEqual({
-        value: "large observation payload".repeat(1000),
-        visibility: "public",
-      })
-    }
-    finally {
-      clone.mockRestore()
-    }
+    onTestFinished(() => clone.mockRestore())
+    const summary = await store.getSummary("summary-copy")
+    const page = await store.list()
+    expect(clone).not.toHaveBeenCalled()
+    expect(summary).not.toHaveProperty("observations")
+    expect(page.invocations).toEqual([summary])
+    expect(summary?.annotations).not.toBe(page.invocations[0]?.annotations)
+    expect(summary?.capabilityIds).not.toBe(page.invocations[0]?.capabilityIds)
+    summary!.annotations!.project = "changed"
+    expect((await store.getSummary("summary-copy"))?.annotations).toEqual({ project: "original" })
+    expect((await store.get("summary-copy"))?.observations[0]?.payload).toEqual({
+      value: "large observation payload".repeat(1000),
+      visibility: "public",
+    })
   })
 
   it("reads invocation metadata through the store summary method", async () => {
@@ -5417,9 +4499,9 @@ describe("Agent Invocations", () => {
   })
 
   it("keeps terminal records immutable when an invocation id is reused", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const completed = defineAgent({ driver: { run: () => "done" }, invocations, runtime: false })
-    const failed = defineAgent({ driver: { run: () => { throw new Error("retry failed") } }, invocations, runtime: false })
+    const invocations = memoryInvocations()
+    const completed = inlineAgent(invocations, () => "done")
+    const failed = inlineAgent(invocations, () => { throw new Error("retry failed") })
 
     await runAgentWithContext(completed, runtime("delivery-1"), {})
     const original = await invocations.getByRunId("delivery-1")
@@ -5428,21 +4510,14 @@ describe("Agent Invocations", () => {
   })
 
   it("keeps concurrent reuse from sharing one active journal", async () => {
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => { release = resolve })
+    const { promise: gate, resolve: release } = deferred()
     let calls = 0
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({
-      driver: {
-        async run() {
-          calls++
-          if (calls === 1) await gate
-          return "done"
-        },
-      },
-      invocations,
-      runtime: false,
-    })
+    const invocations = memoryInvocations()
+    const agent = inlineAgent(invocations, async () => {
+        calls++
+        if (calls === 1) await gate
+        return "done"
+      })
 
     const first = runAgentWithContext(agent, runtime("delivery-1"), {})
     await vi.waitFor(async () => expect((await invocations.getByRunId("delivery-1"))?.status).toBe("running"))
@@ -5459,7 +4534,7 @@ describe("Agent Invocations", () => {
   })
 
   it("uses the Agent Definition name when the host has no identity", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const agent = defineAgent({ name: "support", driver: { run: () => "done" }, invocations, runtime: false })
 
     await runAgentWithContext(agent, runtime("run-1"), {})
@@ -5468,7 +4543,7 @@ describe("Agent Invocations", () => {
   })
 
   it("uses the Agent Definition name instead of a different host identity", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const agent = defineAgent({ name: "support", driver: { run: () => "done" }, invocations, runtime: false })
 
     await runAgentWithContext(agent, { ...runtime("aliased-run"), agentIdentity: { name: "host-alias" } }, {})
@@ -5478,7 +4553,7 @@ describe("Agent Invocations", () => {
   })
 
   it("isolates matching source run IDs by Agent Definition", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const support = defineAgent({ name: "support", driver: { run: () => "support" }, invocations, runtime: false })
     const review = defineAgent({ name: "review", driver: { run: () => "review" }, invocations, runtime: false })
 
@@ -5493,7 +4568,7 @@ describe("Agent Invocations", () => {
   })
 
   it("resolves the public invocation ID from a run and Agent Definition", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const agent = defineAgent({ name: "support", driver: { run: () => "done" }, invocations, runtime: false })
 
     await runAgentWithContext(agent, runtime("linked-run"), {})
@@ -5504,7 +4579,7 @@ describe("Agent Invocations", () => {
   })
 
   it("encodes Agent Definition and run identities without delimiter collisions", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const invocations = memoryInvocations()
     const first = defineAgent({ name: "a\0b", driver: { run: () => "first" }, invocations, runtime: false })
     const second = defineAgent({ name: "a", driver: { run: () => "second" }, invocations, runtime: false })
 
@@ -5520,8 +4595,8 @@ describe("Agent Invocations", () => {
 
   it("bounds dynamic summary metadata without truncating invocation identity", async () => {
     const oversized = "x".repeat(700)
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({ driver: { run: () => { throw new Error(oversized) } }, invocations, runtime: false })
+    const invocations = memoryInvocations()
+    const agent = inlineAgent(invocations, () => { throw new Error(oversized) })
     const context = {
       ...runtime(oversized),
       run: { channelId: oversized, origin: oversized, runId: oversized, threadId: oversized },
@@ -5544,8 +4619,8 @@ describe("Agent Invocations", () => {
     }), { status: 128 })
     const restore = new Error("Excluded state restoration failed")
     const failure = new AggregateError([checkout, restore], "Workspace Session setup and restoration failed")
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({ driver: { run: () => { throw failure } }, invocations, runtime: false })
+    const invocations = memoryInvocations()
+    const agent = inlineAgent(invocations, () => { throw failure })
 
     await expect(runAgentWithContext(agent, runtime("aggregate-failure"), {})).rejects.toBe(failure)
 
@@ -5572,8 +4647,8 @@ describe("Agent Invocations", () => {
     const oversized = "x".repeat(700)
     const oversizedDigest = `sha256_${[...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(oversized)))]
       .map(byte => byte.toString(16).padStart(2, "0")).join("")}`
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({ driver: { run: ({ input }) => input.prompt }, invocations, runtime: false })
+    const invocations = memoryInvocations()
+    const agent = inlineAgent(invocations, ({ input }) => input.prompt)
 
     await runAgentWithContext(agent, runtime(oversized), { prompt: "oversized" })
     await runAgentWithContext(agent, runtime(oversizedDigest), { prompt: "digest-shaped" })
@@ -5587,215 +4662,188 @@ describe("Agent Invocations", () => {
   })
 
   it("persists records through the libSQL SQLite adapter", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-"))
-    const url = `file:${join(directory, "invocations.sqlite")}`
-    const writerClient = createClient({ url })
-    const readerClient = createClient({ url })
-    try {
-      const invocations = defineAgentInvocations({
-        store: createLibsqlAgentInvocationStore({ client: writerClient }),
+    const url = await sqliteUrl("vitehub-agent-invocations-")
+    const writerClient = openClient(url)
+    const readerClient = openClient(url)
+    const invocations = defineAgentInvocations({
+      store: createLibsqlAgentInvocationStore({ client: writerClient }),
+    })
+    await expect(invocations.list({ status: [] })).resolves.toEqual({ invocations: [] })
+    const agent = inlineAgent(invocations, async (context) => {
+      await context.traceLog?.append({ attributes: { nan: Number.NaN }, name: "numbers", type: "run" })
+      await context.traceLog?.append({
+        name: "negative-zero",
+        payload: { value: -0, visibility: "public" },
+        type: "run",
       })
-      await expect(invocations.list({ status: [] })).resolves.toEqual({ invocations: [] })
-      const agent = defineAgent({
-        driver: { async run(context) {
-          await context.traceLog?.append({ attributes: { nan: Number.NaN }, name: "numbers", type: "run" })
-          await context.traceLog?.append({
-            name: "negative-zero",
-            payload: { value: -0, visibility: "public" },
-            type: "run",
-          })
-          return "persisted"
-        } },
+      return "persisted"
+    })
+    await runAgentWithContext(agent, runtime("durable-run", { "github.repository": "vite-hub/vitehub" }), {})
+    await runAgentWithContext(agent, runtime("unicode-search", { "github.repository": "Éclair" }), {})
+    await runAgentWithContext(
+      defineAgent({
+        driver: { run: () => "reviewed" },
         invocations,
+        name: "review",
         runtime: false,
-      })
-      await runAgentWithContext(agent, runtime("durable-run", { "github.repository": "vite-hub/vitehub" }), {})
-      await runAgentWithContext(agent, runtime("unicode-search", { "github.repository": "Éclair" }), {})
-      await runAgentWithContext(
-        defineAgent({
-          driver: { run: () => "reviewed" },
-          invocations,
-          name: "review",
-          runtime: false,
-        }),
-        runtime("named-review"),
-        {},
-      )
+      }),
+      runtime("named-review"),
+      {},
+    )
 
-      const restored = defineAgentInvocations({
-        store: createLibsqlAgentInvocationStore({ client: readerClient }),
-      })
-      expect(await restored.getByRunId("durable-run")).toMatchObject({
-        id: expect.stringMatching(/^sha256_[\da-f]{64}$/),
-        status: "completed",
-      })
-      expect((await restored.getByRunId("durable-run"))?.observations.map(event => event.name)).toEqual([
-        "vitehub.agent.configured",
-        "agent.invocation.start",
-        "numbers",
-        "negative-zero",
-        "agent.invocation.finish",
-      ])
-      expect((await restored.getByRunId("durable-run"))?.observations[2]?.attributes).toMatchObject({ nan: null })
-      expect((await restored.getByRunId("durable-run"))?.observations[3]).toMatchObject({
-        attributes: { "vitehub.observation.truncated": true },
-        payload: { value: 0, visibility: "public" },
-      })
-      await expect(restored.list({ search: "VITE-HUB/VITEHUB" })).resolves.toMatchObject({
+    const restored = defineAgentInvocations({
+      store: createLibsqlAgentInvocationStore({ client: readerClient }),
+    })
+    expect(await restored.getByRunId("durable-run")).toMatchObject({
+      id: expect.stringMatching(/^sha256_[\da-f]{64}$/),
+      status: "completed",
+    })
+    expect((await restored.getByRunId("durable-run"))?.observations.map(event => event.name)).toEqual([
+      "vitehub.agent.configured",
+      "agent.invocation.start",
+      "numbers",
+      "negative-zero",
+      "agent.invocation.finish",
+    ])
+    expect((await restored.getByRunId("durable-run"))?.observations[2]?.attributes).toMatchObject({ nan: null })
+    expect((await restored.getByRunId("durable-run"))?.observations[3]).toMatchObject({
+      attributes: { "vitehub.observation.truncated": true },
+      payload: { value: 0, visibility: "public" },
+    })
+    await expect(restored.list({ search: "VITE-HUB/VITEHUB" })).resolves.toMatchObject({
+      invocations: [expect.objectContaining({ status: "completed" })],
+    })
+    await expect(restored.list({ search: "éclair" })).resolves.toMatchObject({
+      invocations: [expect.objectContaining({ status: "completed" })],
+    })
+    await expect(restored.list({ agentName: "review" })).resolves.toMatchObject({
+      invocations: [expect.objectContaining({ agentName: "review" })],
+    })
+    await expect(restored.list({ agentName: "review-assistant" })).resolves.toEqual({
+      invocations: [],
+    })
+    const agentQueryPlan = await readerClient.execute({
+      args: ["review"],
+      sql: "EXPLAIN QUERY PLAN SELECT sequence, record FROM vitehub_agent_invocations WHERE agent_name = ? ORDER BY sequence DESC LIMIT 51",
+    })
+    expect(agentQueryPlan.rows.map(row => String(row.detail))).toContainEqual(
+      expect.stringContaining("vitehub_agent_invocations_agent_name_sequence"),
+    )
+    const localeLowercase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (this: string) {
+      return String(this).replaceAll("I", "ı").toLowerCase()
+    })
+    try {
+      await runAgentWithContext(agent, runtime("locale-search", { "github.repository": "INDIGO" }), {})
+      await expect(restored.list({ search: "indigo" })).resolves.toMatchObject({
         invocations: [expect.objectContaining({ status: "completed" })],
       })
-      await expect(restored.list({ search: "éclair" })).resolves.toMatchObject({
-        invocations: [expect.objectContaining({ status: "completed" })],
-      })
-      await expect(restored.list({ agentName: "review" })).resolves.toMatchObject({
-        invocations: [expect.objectContaining({ agentName: "review" })],
-      })
-      await expect(restored.list({ agentName: "review-assistant" })).resolves.toEqual({
-        invocations: [],
-      })
-      const agentQueryPlan = await readerClient.execute({
-        args: ["review"],
-        sql: "EXPLAIN QUERY PLAN SELECT sequence, record FROM vitehub_agent_invocations WHERE agent_name = ? ORDER BY sequence DESC LIMIT 51",
-      })
-      expect(agentQueryPlan.rows.map(row => String(row.detail))).toContainEqual(
-        expect.stringContaining("vitehub_agent_invocations_agent_name_sequence"),
-      )
-      const localeLowercase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (this: string) {
-        return String(this).replaceAll("I", "ı").toLowerCase()
-      })
-      try {
-        await runAgentWithContext(agent, runtime("locale-search", { "github.repository": "INDIGO" }), {})
-        await expect(restored.list({ search: "indigo" })).resolves.toMatchObject({
-          invocations: [expect.objectContaining({ status: "completed" })],
-        })
-      }
-      finally {
-        localeLowercase.mockRestore()
-      }
-      await expect(restored.list({ search: "missing repository" })).resolves.toEqual({ invocations: [] })
-      for (const cursor of ["invalid", "01", "1.0", " 1", String(Number.MAX_SAFE_INTEGER + 1)]) {
-        await expect(restored.list({ cursor })).rejects.toThrow("cursor is invalid")
-      }
     }
     finally {
-      writerClient.close()
-      readerClient.close()
-      await rm(directory, { force: true, recursive: true })
+      localeLowercase.mockRestore()
+    }
+    await expect(restored.list({ search: "missing repository" })).resolves.toEqual({ invocations: [] })
+    for (const cursor of ["invalid", "01", "1.0", " 1", String(Number.MAX_SAFE_INTEGER + 1)]) {
+      await expect(restored.list({ cursor })).rejects.toThrow("cursor is invalid")
     }
   })
 
   it("stores a compact searchable SQLite projection without raw tool payloads", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocation-search-projection-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocation-search-projection-")
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     const timestamp = "2026-01-01T00:00:00.000Z"
     const bulkyToolPayload = `raw-tool-payload-${"x".repeat(512 * 1024)}`
-    try {
-      await store.create({
-        agentName: "babysitter",
-        annotations: { "github.repository": "vite-hub/vitehub" },
-        createdAt: timestamp,
-        id: "compact-search",
-        observations: [{
-          attributes: {
-            "input.messages": [{ content: "Investigate the slow session picker", role: "user" }],
-            "message.content": "The selected session now opens quickly.",
-            "tool.name": "shell",
-            "tool.output": { content: bulkyToolPayload },
-            "vitehub.activity.body": bulkyToolPayload,
-          },
-          name: "agent.message",
-          sequence: 1,
-          timestamp,
-          type: "run",
-        }],
-        status: "completed",
-        traceId: "compact-search-trace",
-        updatedAt: timestamp,
-      })
+    await store.create({
+      agentName: "babysitter",
+      annotations: { "github.repository": "vite-hub/vitehub" },
+      createdAt: timestamp,
+      id: "compact-search",
+      observations: [{
+        attributes: {
+          "input.messages": [{ content: "Investigate the slow session picker", role: "user" }],
+          "message.content": "The selected session now opens quickly.",
+          "tool.name": "shell",
+          "tool.output": { content: bulkyToolPayload },
+          "vitehub.activity.body": bulkyToolPayload,
+        },
+        name: "agent.message",
+        sequence: 1,
+        timestamp,
+        type: "run",
+      }],
+      status: "completed",
+      traceId: "compact-search-trace",
+      updatedAt: timestamp,
+    })
 
-      await expect(store.list({ search: "selected session now opens" })).resolves.toMatchObject({
-        invocations: [expect.objectContaining({ id: "compact-search" })],
-      })
-      await expect(store.list({ search: "slow session picker" })).resolves.toMatchObject({
-        invocations: [expect.objectContaining({ id: "compact-search" })],
-      })
-      await expect(store.list({ search: "raw-tool-payload" })).resolves.toEqual({ invocations: [] })
-      await expect(store.list({ search: "vite-hub/vitehub" })).resolves.toMatchObject({
-        invocations: [expect.objectContaining({ id: "compact-search" })],
-      })
-      const indexed = await client.execute(`SELECT length(record) AS record_bytes,
+    await expect(store.list({ search: "selected session now opens" })).resolves.toMatchObject({
+      invocations: [expect.objectContaining({ id: "compact-search" })],
+    })
+    await expect(store.list({ search: "slow session picker" })).resolves.toMatchObject({
+      invocations: [expect.objectContaining({ id: "compact-search" })],
+    })
+    await expect(store.list({ search: "raw-tool-payload" })).resolves.toEqual({ invocations: [] })
+    await expect(store.list({ search: "vite-hub/vitehub" })).resolves.toMatchObject({
+      invocations: [expect.objectContaining({ id: "compact-search" })],
+    })
+    const indexed = await client.execute(`SELECT length(record) AS record_bytes,
         length(search) AS search_bytes, search, search_version
         FROM vitehub_agent_invocations WHERE id = 'compact-search'`)
-      expect(Number(indexed.rows[0]?.search_version)).toBe(3)
-      expect(Number(indexed.rows[0]?.search_bytes)).toBeLessThan(Number(indexed.rows[0]?.record_bytes) / 100)
-      expect(String(indexed.rows[0]?.search)).not.toContain("raw-tool-payload")
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    expect(Number(indexed.rows[0]?.search_version)).toBe(3)
+    expect(Number(indexed.rows[0]?.search_bytes)).toBeLessThan(Number(indexed.rows[0]?.record_bytes) / 100)
+    expect(String(indexed.rows[0]?.search)).not.toContain("raw-tool-payload")
   })
 
   it("persists compact SQLite invocation summaries apart from observation records", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocation-summary-projection-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocation-summary-projection-")
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     const timestamp = "2026-01-01T00:00:00.000Z"
-    try {
-      await store.create({
-        agentName: "babysitter",
-        createdAt: timestamp,
-        id: "compact-summary",
-        observations: [{
-          attributes: { payload: "x".repeat(512 * 1024) },
-          name: "large-observation",
-          sequence: 1,
-          timestamp,
-          type: "run",
-        }],
-        status: "running",
-        traceId: "compact-summary-trace",
-        updatedAt: timestamp,
-      })
+    await store.create({
+      agentName: "babysitter",
+      createdAt: timestamp,
+      id: "compact-summary",
+      observations: [{
+        attributes: { payload: "x".repeat(512 * 1024) },
+        name: "large-observation",
+        sequence: 1,
+        timestamp,
+        type: "run",
+      }],
+      status: "running",
+      traceId: "compact-summary-trace",
+      updatedAt: timestamp,
+    })
 
-      const stored = await client.execute(`SELECT length(record) AS record_bytes,
+    const stored = await client.execute(`SELECT length(record) AS record_bytes,
         length(summary) AS summary_bytes, summary
         FROM vitehub_agent_invocations WHERE id = 'compact-summary'`)
-      expect(Number(stored.rows[0]?.summary_bytes)).toBeLessThan(Number(stored.rows[0]?.record_bytes) / 100)
-      expect(JSON.parse(String(stored.rows[0]?.summary))).toMatchObject({
-        id: "compact-summary",
-        status: "running",
-      })
-      expect(JSON.parse(String(stored.rows[0]?.summary))).not.toHaveProperty("observations")
-      await expect(store.getSummary("compact-summary")).resolves.toMatchObject({
-        id: "compact-summary",
-        status: "running",
-      })
-      await expect(store.getSummary("compact-summary")).resolves.not.toHaveProperty("observations")
+    expect(Number(stored.rows[0]?.summary_bytes)).toBeLessThan(Number(stored.rows[0]?.record_bytes) / 100)
+    expect(JSON.parse(String(stored.rows[0]?.summary))).toMatchObject({
+      id: "compact-summary",
+      status: "running",
+    })
+    expect(JSON.parse(String(stored.rows[0]?.summary))).not.toHaveProperty("observations")
+    await expect(store.getSummary("compact-summary")).resolves.toMatchObject({
+      id: "compact-summary",
+      status: "running",
+    })
+    await expect(store.getSummary("compact-summary")).resolves.not.toHaveProperty("observations")
 
-      await store.update("compact-summary", {
-        status: "completed",
-        timestamp: "2026-01-01T00:01:00.000Z",
-      })
-      const updated = await client.execute(
-        "SELECT summary FROM vitehub_agent_invocations WHERE id = 'compact-summary'",
-      )
-      expect(JSON.parse(String(updated.rows[0]?.summary))).toMatchObject({
-        completedAt: "2026-01-01T00:01:00.000Z",
-        status: "completed",
-        updatedAt: "2026-01-01T00:01:00.000Z",
-      })
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    await store.update("compact-summary", {
+      status: "completed",
+      timestamp: "2026-01-01T00:01:00.000Z",
+    })
+    const updated = await client.execute(
+      "SELECT summary FROM vitehub_agent_invocations WHERE id = 'compact-summary'",
+    )
+    expect(JSON.parse(String(updated.rows[0]?.summary))).toMatchObject({
+      completedAt: "2026-01-01T00:01:00.000Z",
+      status: "completed",
+      updatedAt: "2026-01-01T00:01:00.000Z",
+    })
   })
 
   it("omits SQLite observation payloads before reading list rows", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocation-summaries-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocation-summaries-")
     let listedRecord: unknown
     let listedSummary: unknown
     const observingClient = new Proxy(client, {
@@ -5815,67 +4863,53 @@ describe("Agent Invocations", () => {
     }) as Client
     const store = createLibsqlAgentInvocationStore({ client: observingClient, maxAge: false, maxRecords: false })
     const timestamp = "2026-01-01T00:00:00.000Z"
-    try {
-      await store.create({
-        createdAt: timestamp,
-        id: "bounded-summary",
-        observations: [{
-          attributes: { payload: "x".repeat(64 * 1024) },
-          name: "large-observation",
-          sequence: 0,
-          timestamp,
-          type: "run",
-        }],
-        status: "completed",
-        traceId: "trace",
-        updatedAt: timestamp,
-      })
+    await store.create({
+      createdAt: timestamp,
+      id: "bounded-summary",
+      observations: [{
+        attributes: { payload: "x".repeat(64 * 1024) },
+        name: "large-observation",
+        sequence: 0,
+        timestamp,
+        type: "run",
+      }],
+      status: "completed",
+      traceId: "trace",
+      updatedAt: timestamp,
+    })
 
-      await expect(store.list()).resolves.toMatchObject({
-        invocations: [expect.not.objectContaining({ observations: expect.anything() })],
-      })
-      expect(listedRecord).toBeUndefined()
-      expect(listedSummary).toEqual(expect.any(String))
-      expect(JSON.parse(String(listedSummary))).not.toHaveProperty("observations")
-      await expect(store.get("bounded-summary")).resolves.toMatchObject({
-        observations: [expect.objectContaining({ name: "large-observation" })],
-      })
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    await expect(store.list()).resolves.toMatchObject({
+      invocations: [expect.not.objectContaining({ observations: expect.anything() })],
+    })
+    expect(listedRecord).toBeUndefined()
+    expect(listedSummary).toEqual(expect.any(String))
+    expect(JSON.parse(String(listedSummary))).not.toHaveProperty("observations")
+    await expect(store.get("bounded-summary")).resolves.toMatchObject({
+      observations: [expect.objectContaining({ name: "large-observation" })],
+    })
   })
 
   it("serializes concurrent writes through one SQLite invocation store", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-concurrent-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocations-concurrent-")
     const store = createLibsqlAgentInvocationStore({ client })
     const createdAt = new Date().toISOString()
     const ids = Array.from({ length: 12 }, (_, index) => `invocation-${index}`)
-    try {
-      await Promise.all(ids.map(id => store.create({
-        createdAt,
-        id,
-        observations: [],
-        status: "pending",
-        traceId: id,
-        updatedAt: createdAt,
-      })))
-      await Promise.all(ids.map(id => store.update(id, { status: "completed", timestamp: createdAt })))
+    await Promise.all(ids.map(id => store.create({
+      createdAt,
+      id,
+      observations: [],
+      status: "pending",
+      traceId: id,
+      updatedAt: createdAt,
+    })))
+    await Promise.all(ids.map(id => store.update(id, { status: "completed", timestamp: createdAt })))
 
-      const records = await Promise.all(ids.map(id => store.get(id)))
-      expect(records.every(record => record?.status === "completed")).toBe(true)
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    const records = await Promise.all(ids.map(id => store.get(id)))
+    expect(records.every(record => record?.status === "completed")).toBe(true)
   })
 
   it("bounds terminal SQLite invocation records by age and count", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-retention-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocations-retention-")
     const unboundedStore = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     const store = createLibsqlAgentInvocationStore({ client, maxAge: 60_000, maxRecords: 2 })
     const recent = new Date().toISOString()
@@ -5888,36 +4922,29 @@ describe("Agent Invocations", () => {
       traceId: `${id}-trace`,
       updatedAt,
     })
-    try {
-      await unboundedStore.create(record("expired", "completed", expired))
-      await store.create(record("active", "running", expired))
-      await store.create(record("first", "completed"))
-      await expect(store.claim("first", "first-claim", 30_000)).resolves.toBe(true)
-      await store.create(record("second", "completed"))
-      await store.create(record("third", "completed"))
+    await unboundedStore.create(record("expired", "completed", expired))
+    await store.create(record("active", "running", expired))
+    await store.create(record("first", "completed"))
+    await expect(store.claim("first", "first-claim", 30_000)).resolves.toBe(true)
+    await store.create(record("second", "completed"))
+    await store.create(record("third", "completed"))
 
-      await expect(store.get("expired")).resolves.toBeUndefined()
-      await expect(store.get("first")).resolves.toBeUndefined()
-      await expect(store.get("active")).resolves.toMatchObject({ status: "running" })
-      await expect(store.list({ limit: 10 })).resolves.toMatchObject({
-        invocations: [
-          expect.objectContaining({ id: "third" }),
-          expect.objectContaining({ id: "second" }),
-          expect.objectContaining({ id: "active" }),
-        ],
-      })
-      const orphanedClaims = await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations_claims")
-      expect(Number(orphanedClaims.rows[0]?.count)).toBe(0)
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    await expect(store.get("expired")).resolves.toBeUndefined()
+    await expect(store.get("first")).resolves.toBeUndefined()
+    await expect(store.get("active")).resolves.toMatchObject({ status: "running" })
+    await expect(store.list({ limit: 10 })).resolves.toMatchObject({
+      invocations: [
+        expect.objectContaining({ id: "third" }),
+        expect.objectContaining({ id: "second" }),
+        expect.objectContaining({ id: "active" }),
+      ],
+    })
+    const orphanedClaims = await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations_claims")
+    expect(Number(orphanedClaims.rows[0]?.count)).toBe(0)
   })
 
   it("prunes SQLite retention when an invocation becomes terminal", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-terminal-retention-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocations-terminal-retention-")
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: 1 })
     const timestamp = new Date().toISOString()
     const pending = (id: string) => ({
@@ -5928,136 +4955,106 @@ describe("Agent Invocations", () => {
       traceId: `${id}-trace`,
       updatedAt: timestamp,
     })
-    try {
-      await store.create(pending("first"))
-      await store.update("first", { status: "completed", timestamp })
-      await store.create(pending("second"))
-      await store.update("second", { status: "completed", timestamp })
+    await store.create(pending("first"))
+    await store.update("first", { status: "completed", timestamp })
+    await store.create(pending("second"))
+    await store.update("second", { status: "completed", timestamp })
 
-      await expect(store.get("first")).resolves.toBeUndefined()
-      await expect(store.get("second")).resolves.toMatchObject({ status: "completed" })
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    await expect(store.get("first")).resolves.toBeUndefined()
+    await expect(store.get("second")).resolves.toMatchObject({ status: "completed" })
   })
 
   it("applies the SQLite count limit only on sampled prunes", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-sampled-retention-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = openClient(await sqliteUrl("vitehub-agent-invocations-sampled-retention-"))
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: 200 })
     const timestamp = new Date().toISOString()
     const terminalCount = async () => Number((await client.execute(`SELECT count(*) AS count FROM vitehub_agent_invocations
       WHERE status IN ('completed', 'failed', 'cancelled')`)).rows[0]?.count)
     const random = vi.spyOn(Math, "random")
-    try {
-      await store.list()
-      await client.execute({
-        args: [timestamp],
-        sql: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201)
+    onTestFinished(() => random.mockRestore())
+    await store.list()
+    await client.execute({
+      args: [timestamp],
+      sql: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201)
           INSERT INTO vitehub_agent_invocations (id, status, agent_name, search, summary, updated_at, record)
           SELECT 'seed-' || i, CASE i % 3 WHEN 0 THEN 'completed' WHEN 1 THEN 'failed' ELSE 'cancelled' END, 'seed', '', '{}', ?, '{}' FROM n`,
-      })
-      const pending = (id: string) => ({ createdAt: timestamp, id, observations: [], status: "pending" as const, traceId: `${id}-trace`, updatedAt: timestamp })
+    })
+    const pending = (id: string) => ({ createdAt: timestamp, id, observations: [], status: "pending" as const, traceId: `${id}-trace`, updatedAt: timestamp })
 
-      random.mockReturnValue(0.99)
-      await store.create(pending("unsampled"))
-      await store.update("unsampled", { status: "completed", timestamp })
-      expect(await terminalCount()).toBe(202)
+    random.mockReturnValue(0.99)
+    await store.create(pending("unsampled"))
+    await store.update("unsampled", { status: "completed", timestamp })
+    expect(await terminalCount()).toBe(202)
 
-      random.mockReturnValue(0.4)
-      await store.create(pending("sampled"))
-      expect(await terminalCount()).toBe(200)
-      await expect(store.get("unsampled")).resolves.toMatchObject({ status: "completed" })
-      const oldest = await client.execute("SELECT id FROM vitehub_agent_invocations WHERE id IN ('seed-1', 'seed-2', 'seed-3')")
-      expect(oldest.rows.map(row => row.id)).toEqual(["seed-3"])
-    }
-    finally {
-      random.mockRestore()
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    random.mockReturnValue(0.4)
+    await store.create(pending("sampled"))
+    expect(await terminalCount()).toBe(200)
+    await expect(store.get("unsampled")).resolves.toMatchObject({ status: "completed" })
+    const oldest = await client.execute("SELECT id FROM vitehub_agent_invocations WHERE id IN ('seed-1', 'seed-2', 'seed-3')")
+    expect(oldest.rows.map(row => row.id)).toEqual(["seed-3"])
   })
 
   it("recreates a duplicate SQLite invocation when retention prunes the old record", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-duplicate-retention-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocations-duplicate-retention-")
     const unboundedStore = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     const store = createLibsqlAgentInvocationStore({ client, maxAge: 1_000, maxRecords: false })
     const expired = new Date(Date.now() - 2_000).toISOString()
     const current = new Date().toISOString()
-    try {
-      await unboundedStore.create({
-        createdAt: expired,
-        id: "retry",
-        observations: [],
-        status: "completed",
-        traceId: "old-trace",
-        updatedAt: expired,
-      })
+    await unboundedStore.create({
+      createdAt: expired,
+      id: "retry",
+      observations: [],
+      status: "completed",
+      traceId: "old-trace",
+      updatedAt: expired,
+    })
 
-      await expect(store.create({
-        createdAt: current,
-        id: "retry",
-        observations: [],
-        status: "pending",
-        traceId: "new-trace",
-        updatedAt: current,
-      })).resolves.toMatchObject({
-        created: true,
-        record: { id: "retry", status: "pending", traceId: "new-trace" },
-      })
-      await expect(store.get("retry")).resolves.toMatchObject({ status: "pending", traceId: "new-trace" })
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    await expect(store.create({
+      createdAt: current,
+      id: "retry",
+      observations: [],
+      status: "pending",
+      traceId: "new-trace",
+      updatedAt: current,
+    })).resolves.toMatchObject({
+      created: true,
+      record: { id: "retry", status: "pending", traceId: "new-trace" },
+    })
+    await expect(store.get("retry")).resolves.toMatchObject({ status: "pending", traceId: "new-trace" })
   })
 
   it("returns the current SQLite invocation when stores concurrently recreate a pruned duplicate", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-concurrent-duplicate-retention-"))
-    const clients = [
-      createClient({ url: `file:${join(directory, "invocations.sqlite")}` }),
-      createClient({ url: `file:${join(directory, "invocations.sqlite")}` }),
-    ]
+    const url = await sqliteUrl("vitehub-agent-invocations-concurrent-duplicate-retention-")
+    const clients = [openClient(url), openClient(url)]
     const unboundedStore = createLibsqlAgentInvocationStore({ client: clients[0], maxAge: false, maxRecords: false })
     const stores = clients.map(client => createLibsqlAgentInvocationStore({ client, maxAge: 1_000, maxRecords: false }))
     const expired = new Date(Date.now() - 2_000).toISOString()
     const current = new Date().toISOString()
-    try {
-      await unboundedStore.create({
-        createdAt: expired,
-        id: "retry",
-        observations: [],
-        status: "completed",
-        traceId: "old-trace",
-        updatedAt: expired,
-      })
+    await unboundedStore.create({
+      createdAt: expired,
+      id: "retry",
+      observations: [],
+      status: "completed",
+      traceId: "old-trace",
+      updatedAt: expired,
+    })
 
-      const results = await Promise.all(stores.map((store, index) => store.create({
-        createdAt: current,
-        id: "retry",
-        observations: [],
-        status: "pending",
-        traceId: `new-trace-${index}`,
-        updatedAt: current,
-      })))
+    const results = await Promise.all(stores.map((store, index) => store.create({
+      createdAt: current,
+      id: "retry",
+      observations: [],
+      status: "pending",
+      traceId: `new-trace-${index}`,
+      updatedAt: current,
+    })))
 
-      expect(results.filter(result => result.created)).toHaveLength(1)
-      expect(results[0]!.record).toEqual(results[1]!.record)
-      await expect(stores[0]!.get("retry")).resolves.toEqual(results[0]!.record)
-    }
-    finally {
-      clients.forEach(client => client.close())
-      await rm(directory, { force: true, recursive: true })
-    }
+    expect(results.filter(result => result.created)).toHaveLength(1)
+    expect(results[0]!.record).toEqual(results[1]!.record)
+    await expect(stores[0]!.get("retry")).resolves.toEqual(results[0]!.record)
   })
 
   it("prunes a recreated terminal SQLite duplicate before create returns", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-terminal-duplicate-retention-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocations-terminal-duplicate-retention-")
     const unboundedStore = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: 1 })
     const timestamp = new Date().toISOString()
@@ -6069,93 +5066,66 @@ describe("Agent Invocations", () => {
       traceId,
       updatedAt: timestamp,
     })
-    try {
-      await unboundedStore.create(terminal("retry", "old-trace"))
-      await unboundedStore.create(terminal("newer"))
+    await unboundedStore.create(terminal("retry", "old-trace"))
+    await unboundedStore.create(terminal("newer"))
 
-      await expect(store.create(terminal("retry", "replacement-trace"))).resolves.toMatchObject({
-        created: true,
-        record: { id: "retry", traceId: "replacement-trace" },
-      })
-      await expect(store.list({ limit: 10 })).resolves.toMatchObject({ invocations: [{ id: "retry" }] })
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    await expect(store.create(terminal("retry", "replacement-trace"))).resolves.toMatchObject({
+      created: true,
+      record: { id: "retry", traceId: "replacement-trace" },
+    })
+    await expect(store.list({ limit: 10 })).resolves.toMatchObject({ invocations: [{ id: "retry" }] })
   })
 
   it("uses one age cutoff while creating a terminal SQLite duplicate", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-terminal-duplicate-cutoff-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = openClient(await sqliteUrl("vitehub-agent-invocations-terminal-duplicate-cutoff-"))
     const unboundedStore = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     const store = createLibsqlAgentInvocationStore({ client, maxAge: 60_000, maxRecords: false })
     const now = Date.now()
     const timestamp = new Date(now).toISOString()
-    try {
-      await unboundedStore.create({
-        createdAt: timestamp,
-        id: "retry",
-        observations: [],
-        status: "completed",
-        traceId: "old-trace",
-        updatedAt: timestamp,
-      })
-      await store.get("retry")
-      const batch = vi.spyOn(client, "batch")
-      let tick = now
-      const clock = vi.spyOn(Date, "now").mockImplementation(() => tick++)
+    onTestFinished(() => { vi.restoreAllMocks() })
+    await unboundedStore.create({
+      createdAt: timestamp,
+      id: "retry",
+      observations: [],
+      status: "completed",
+      traceId: "old-trace",
+      updatedAt: timestamp,
+    })
+    await store.get("retry")
+    const batch = vi.spyOn(client, "batch")
+    let tick = now
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => tick++)
 
-      const duplicate = await store.create({
-        createdAt: timestamp,
-        id: "retry",
-        observations: [],
-        status: "completed",
-        traceId: "replacement-trace",
-        updatedAt: timestamp,
-      })
-      clock.mockRestore()
+    const duplicate = await store.create({
+      createdAt: timestamp,
+      id: "retry",
+      observations: [],
+      status: "completed",
+      traceId: "replacement-trace",
+      updatedAt: timestamp,
+    })
+    clock.mockRestore()
 
-      const cutoffs = batch.mock.calls.flatMap(([statements]) => statements.flatMap((statement) => {
-        if (typeof statement === "string") return []
-        const [sql, args] = Array.isArray(statement) ? statement : [statement.sql, statement.args]
-        return sql.startsWith("DELETE FROM ") && sql.endsWith("updated_at < ?") ? [args] : []
-      }))
-      expect(cutoffs).toHaveLength(2)
-      expect(cutoffs[0]).toEqual(cutoffs[1])
-      expect(duplicate).toMatchObject({
-        created: false,
-        record: { id: "retry", traceId: "old-trace" },
-      })
-      await expect(store.get("retry")).resolves.toMatchObject({ traceId: "old-trace" })
-    }
-    finally {
-      vi.restoreAllMocks()
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    const cutoffs = batch.mock.calls.flatMap(([statements]) => statements.flatMap((statement) => {
+      if (typeof statement === "string") return []
+      const [sql, args] = Array.isArray(statement) ? statement : [statement.sql, statement.args]
+      return sql.startsWith("DELETE FROM ") && sql.endsWith("updated_at < ?") ? [args] : []
+    }))
+    expect(cutoffs).toHaveLength(2)
+    expect(cutoffs[0]).toEqual(cutoffs[1])
+    expect(duplicate).toMatchObject({
+      created: false,
+      record: { id: "retry", traceId: "old-trace" },
+    })
+    await expect(store.get("retry")).resolves.toMatchObject({ traceId: "old-trace" })
   })
 
   it("rejects an age-expired terminal SQLite create that retention removes", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-expired-create-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocations-expired-create-")
     const store = createLibsqlAgentInvocationStore({ client, maxAge: 1_000, maxRecords: false })
     const expired = new Date(Date.now() - 2_000).toISOString()
-    try {
-      await expect(store.create({
-        createdAt: expired,
-        id: "expired",
-        observations: [],
-        status: "completed",
-        traceId: "expired-trace",
-        updatedAt: expired,
-      })).rejects.toThrow("removed by retention")
-      await expect(store.get("expired")).resolves.toBeUndefined()
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    await expect(createRecord(store, "expired", "completed", expired)).rejects.toThrow("removed by retention")
+    await expect(store.get("expired")).resolves.toBeUndefined()
   })
 
   it("validates and disables SQLite invocation retention limits", async () => {
@@ -6166,142 +5136,120 @@ describe("Agent Invocations", () => {
     expect(() => createLibsqlAgentInvocationStore({ client: {} as Client, maxAge: Number.MAX_SAFE_INTEGER })).toThrow("maxAge must be a positive duration")
     expect(() => createLibsqlAgentInvocationStore({ client: {} as Client, maxRecords: Number.MAX_SAFE_INTEGER })).not.toThrow()
 
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-unbounded-retention-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocations-unbounded-retention-")
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
-    try {
-      const expired = "2020-01-01T00:00:00.000Z"
-      for (const id of ["first", "second", "third"]) {
-        await store.create({ createdAt: expired, id, observations: [], status: "completed", traceId: `${id}-trace`, updatedAt: expired })
-      }
-      await expect(store.list({ limit: 10 })).resolves.toMatchObject({ invocations: [{ id: "third" }, { id: "second" }, { id: "first" }] })
+    const expired = "2020-01-01T00:00:00.000Z"
+    for (const id of ["first", "second", "third"]) {
+      await createRecord(store, id, "completed", expired)
     }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    await expect(store.list({ limit: 10 })).resolves.toMatchObject({ invocations: [{ id: "third" }, { id: "second" }, { id: "first" }] })
   })
 
   it("backfills libSQL search in retryable bounded pages", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-paged-search-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
-    try {
-      await createLibsqlAgentInvocationStore({ client }).list()
-      const timestamp = "2026-01-01T00:00:00.000Z"
-      await client.batch(Array.from({ length: 205 }, (_, index) => {
-        const summary = {
-          annotations: { repository: `repository-${index}` },
-          createdAt: timestamp,
-          id: `unindexed-${index}`,
-          status: "completed",
-          traceId: `trace-${index}`,
-          updatedAt: timestamp,
-        }
-        return {
-          args: [summary.id, JSON.stringify(summary), timestamp, JSON.stringify({ ...summary, observations: [] })],
-          sql: "INSERT INTO vitehub_agent_invocations (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, 'completed', '', NULL, 0, ?, ?, ?)",
-        }
-      }), "write")
+    const client = await sqliteClient("vitehub-agent-invocations-paged-search-")
+    await createLibsqlAgentInvocationStore({ client }).list()
+    const timestamp = "2026-01-01T00:00:00.000Z"
+    await client.batch(Array.from({ length: 205 }, (_, index) => {
+      const summary = {
+        annotations: { repository: `repository-${index}` },
+        createdAt: timestamp,
+        id: `unindexed-${index}`,
+        status: "completed",
+        traceId: `trace-${index}`,
+        updatedAt: timestamp,
+      }
+      return {
+        args: [summary.id, JSON.stringify(summary), timestamp, JSON.stringify({ ...summary, observations: [] })],
+        sql: "INSERT INTO vitehub_agent_invocations (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, 'completed', '', NULL, 0, ?, ?, ?)",
+      }
+    }), "write")
 
-      const pageSizes: number[] = []
-      let failPage = 2
-      const flakyClient = new Proxy(client, {
-        get(target, property) {
-          if (property === "batch") {
-            return async (...args: Parameters<Client["batch"]>) => {
-              const searchUpdates = args[0].filter(statement =>
-                typeof statement === "object" && "sql" in statement && statement.sql.includes("SET search ="),
-              )
-              if (searchUpdates.length) {
-                pageSizes.push(searchUpdates.length)
-                if (--failPage === 0) throw new Error("migration interrupted")
-              }
-              return target.batch(...args)
+    const pageSizes: number[] = []
+    let failPage = 2
+    const flakyClient = new Proxy(client, {
+      get(target, property) {
+        if (property === "batch") {
+          return async (...args: Parameters<Client["batch"]>) => {
+            const searchUpdates = args[0].filter(statement =>
+              typeof statement === "object" && "sql" in statement && statement.sql.includes("SET search ="),
+            )
+            if (searchUpdates.length) {
+              pageSizes.push(searchUpdates.length)
+              if (--failPage === 0) throw new Error("migration interrupted")
             }
+            return target.batch(...args)
           }
-          const value = Reflect.get(target, property)
-          return typeof value === "function" ? value.bind(target) : value
-        },
-      })
-      const store = createLibsqlAgentInvocationStore({ client: flakyClient })
+        }
+        const value = Reflect.get(target, property)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const store = createLibsqlAgentInvocationStore({ client: flakyClient })
 
-      await expect(store.list({ search: "repository-204" })).rejects.toThrow("migration interrupted")
-      const committed = await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations WHERE search IS NOT NULL")
-      expect(Number(committed.rows[0]?.count)).toBe(100)
+    await expect(store.list({ search: "repository-204" })).rejects.toThrow("migration interrupted")
+    const committed = await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations WHERE search IS NOT NULL")
+    expect(Number(committed.rows[0]?.count)).toBe(100)
 
-      failPage = -1
-      await expect(store.list({ search: "repository-204" })).resolves.toMatchObject({
-        invocations: [expect.objectContaining({ id: "unindexed-204" })],
-      })
-      expect(pageSizes).toEqual([100, 100, 100, 5])
-      const remaining = await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations WHERE search IS NULL")
-      expect(Number(remaining.rows[0]?.count)).toBe(0)
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    failPage = -1
+    await expect(store.list({ search: "repository-204" })).resolves.toMatchObject({
+      invocations: [expect.objectContaining({ id: "unindexed-204" })],
+    })
+    expect(pageSizes).toEqual([100, 100, 100, 5])
+    const remaining = await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations WHERE search IS NULL")
+    expect(Number(remaining.rows[0]?.count)).toBe(0)
   })
 
   it("recovers expired libSQL writer leases and fences previous writers", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocation-lease-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocation-lease-")
     const store = createLibsqlAgentInvocationStore({ client })
     const createdAt = new Date().toISOString()
-    try {
-      await store.create({
-        createdAt,
-        id: "invocation-1",
-        observations: [],
-        status: "pending",
-        traceId: "trace-1",
-        updatedAt: createdAt,
-      })
-      await expect(store.claim("invocation-1", "first", 30_000)).resolves.toBe(true)
-      await client.execute({
-        args: ["invocation-1"],
-        sql: "UPDATE vitehub_agent_invocations_claims SET claim_token = '' WHERE id = ?",
-      })
-      await expect(store.claim("invocation-1", "second", 30_000)).resolves.toBe(false)
-      await expect(store.claim("invocation-1", "first", 30_000)).resolves.toBe(true)
-      const firstClaimToken = await store.getClaimToken("invocation-1")
-      expect(firstClaimToken).toEqual(expect.any(String))
-      await expect(store.claim("invocation-1", "second", 30_000, { replaceClaimToken: "not-first" })).resolves.toBe(false)
-      await expect(store.claim("invocation-1", "second", 30_000, { replaceClaimToken: firstClaimToken })).resolves.toBe(true)
-      await expect(store.getClaimToken("invocation-1")).resolves.not.toBe(firstClaimToken)
-      await store.release("invocation-1", "second")
-      await expect(store.claim("invocation-1", "first", 30_000)).resolves.toBe(false)
-      await expect(store.claim("invocation-1", "second", 30_000)).resolves.toBe(true)
-      const localNow = Date.now()
-      const clock = vi.spyOn(Date, "now").mockReturnValue(localNow + 60_000)
-      await expect(store.claim("invocation-1", "third", 30_000)).resolves.toBe(false)
-      clock.mockRestore()
-      await client.execute({
-        args: ["invocation-1"],
-        sql: "UPDATE vitehub_agent_invocations_claims SET expires_at = 0 WHERE id = ?",
-      })
-      await expect(store.claim("invocation-1", "third", 30_000)).resolves.toBe(true)
-      await expect(store.update("invocation-1", {
-        status: "failed",
-        timestamp: new Date().toISOString(),
-      }, "second")).resolves.toBeUndefined()
-      await expect(store.update("invocation-1", {
-        status: "running",
-        timestamp: new Date().toISOString(),
-      }, "third")).resolves.toMatchObject({ status: "running" })
-      await store.release("invocation-1", "third")
-      await expect(store.claim("invocation-1", "second", 30_000)).resolves.toBe(false)
-      await expect(store.claim("invocation-1", "fourth", 30_000)).resolves.toBe(true)
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    await store.create({
+      createdAt,
+      id: "invocation-1",
+      observations: [],
+      status: "pending",
+      traceId: "trace-1",
+      updatedAt: createdAt,
+    })
+    await expect(store.claim("invocation-1", "first", 30_000)).resolves.toBe(true)
+    await client.execute({
+      args: ["invocation-1"],
+      sql: "UPDATE vitehub_agent_invocations_claims SET claim_token = '' WHERE id = ?",
+    })
+    await expect(store.claim("invocation-1", "second", 30_000)).resolves.toBe(false)
+    await expect(store.claim("invocation-1", "first", 30_000)).resolves.toBe(true)
+    const firstClaimToken = await store.getClaimToken("invocation-1")
+    expect(firstClaimToken).toEqual(expect.any(String))
+    await expect(store.claim("invocation-1", "second", 30_000, { replaceClaimToken: "not-first" })).resolves.toBe(false)
+    await expect(store.claim("invocation-1", "second", 30_000, { replaceClaimToken: firstClaimToken })).resolves.toBe(true)
+    await expect(store.getClaimToken("invocation-1")).resolves.not.toBe(firstClaimToken)
+    await store.release("invocation-1", "second")
+    await expect(store.claim("invocation-1", "first", 30_000)).resolves.toBe(false)
+    await expect(store.claim("invocation-1", "second", 30_000)).resolves.toBe(true)
+    const localNow = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(localNow + 60_000)
+    await expect(store.claim("invocation-1", "third", 30_000)).resolves.toBe(false)
+    clock.mockRestore()
+    await client.execute({
+      args: ["invocation-1"],
+      sql: "UPDATE vitehub_agent_invocations_claims SET expires_at = 0 WHERE id = ?",
+    })
+    await expect(store.claim("invocation-1", "third", 30_000)).resolves.toBe(true)
+    await expect(store.update("invocation-1", {
+      status: "failed",
+      timestamp: new Date().toISOString(),
+    }, "second")).resolves.toBeUndefined()
+    await expect(store.update("invocation-1", {
+      status: "running",
+      timestamp: new Date().toISOString(),
+    }, "third")).resolves.toMatchObject({ status: "running" })
+    await store.release("invocation-1", "third")
+    await expect(store.claim("invocation-1", "second", 30_000)).resolves.toBe(false)
+    await expect(store.claim("invocation-1", "fourth", 30_000)).resolves.toBe(true)
   })
 
   it("retries libSQL initialization after a transient failure", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-retry-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+    const client = await sqliteClient("vitehub-agent-invocations-retry-")
     let fail = true
     const flakyClient = new Proxy(client, {
       get(target, property) {
@@ -6321,14 +5269,8 @@ describe("Agent Invocations", () => {
     const invocations = defineAgentInvocations({
       store: createLibsqlAgentInvocationStore({ client: flakyClient }),
     })
-    try {
-      await expect(invocations.getByRunId("run-1")).rejects.toThrow("temporarily unavailable")
-      await expect(invocations.getByRunId("run-1")).resolves.toBeUndefined()
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
+    await expect(invocations.getByRunId("run-1")).rejects.toThrow("temporarily unavailable")
+    await expect(invocations.getByRunId("run-1")).resolves.toBeUndefined()
   })
 })
 
@@ -6371,25 +5313,19 @@ it("retains the physical Workflow ID when clearing dispatch-pending metadata fai
 })
 
 it("persists physical Workflow identity and dispatch intent across independent libSQL stores", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-workflow-binding-"))
-  const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
+  const client = await sqliteClient("vitehub-workflow-binding-")
   const writer = createLibsqlAgentInvocationStore({ client })
   const reader = createLibsqlAgentInvocationStore({ client })
   const invocations = defineAgentInvocations({ store: writer })
-  try {
-    const journal = await bindAgentInvocations(invocations, runtime("logical-libsql", invocationModule.pendingAgentInvocationAnnotations({})))
-    const intent = { name: "native", provider: "vercel" }
-    expect(await journal?.prepareWorkflowDispatch(intent)).toBe(true)
-    const record = await invocations.getByRunId("logical-libsql")
-    expect((await reader.getSummary(record!.id))?.workflow).toEqual(intent)
-    const token = await journal?.handoffClaim()
-    expect(await journal?.confirmWorkflowDispatch({ ...intent, id: "provider-libsql" })).toBe(true)
-    expect((await reader.getSummary(record!.id))?.workflow).toEqual({ ...intent, id: "provider-libsql" })
-    const worker = await bindAgentInvocations(defineAgentInvocations({ store: reader }), runtime("logical-libsql"), { replaceClaimToken: token })
-    expect(worker?.claimStatus).toBe("owned")
-    await worker?.finish("completed")
-  } finally {
-    client.close()
-    await rm(directory, { force: true, recursive: true })
-  }
+  const journal = await bindAgentInvocations(invocations, runtime("logical-libsql", invocationModule.pendingAgentInvocationAnnotations({})))
+  const intent = { name: "native", provider: "vercel" }
+  expect(await journal?.prepareWorkflowDispatch(intent)).toBe(true)
+  const record = await invocations.getByRunId("logical-libsql")
+  expect((await reader.getSummary(record!.id))?.workflow).toEqual(intent)
+  const token = await journal?.handoffClaim()
+  expect(await journal?.confirmWorkflowDispatch({ ...intent, id: "provider-libsql" })).toBe(true)
+  expect((await reader.getSummary(record!.id))?.workflow).toEqual({ ...intent, id: "provider-libsql" })
+  const worker = await bindAgentInvocations(defineAgentInvocations({ store: reader }), runtime("logical-libsql"), { replaceClaimToken: token })
+  expect(worker?.claimStatus).toBe("owned")
+  await worker?.finish("completed")
 })

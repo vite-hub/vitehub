@@ -3,10 +3,10 @@ import * as v from "valibot"
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { FormSource, FormSubmitError } from "@vite-hub/forms"
-import type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
+import type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpSkills, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
 import type { H3Event } from "h3"
 
-export type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
+export type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpSkills, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
 
 declare global {
   namespace ViteHub {
@@ -80,12 +80,14 @@ export interface McpToolHandlerContext extends McpToolContext {
   meta?: McpMeta
   /**
    * Asks the person for the fields of a form in the middle of the call, through the MCP client (MCP elicitation). The
-   * form is a `defineForm()` form or a Standard Schema of a flat object. The answer to the `tools/call` becomes an SSE
-   * stream until the call ends. The person has 10 minutes to answer, then the answer is `cancel`.
+   * form is a `defineForm()` form or a Standard Schema of a flat object. The person has 10 minutes to answer.
+   *
+   * Call it before side effects. On MCP `2026-07-28`, it throws to end the call with the question, and the handler runs
+   * again from the start with the answer. On older revisions, it waits, and the answer to the `tools/call` is an SSE stream.
    *
    * It throws `MCP_ELICITATION_CLIENT_UNSUPPORTED` when the client did not declare the elicitation capability, and
    * `MCP_ELICITATION_HOST_UNSUPPORTED` in a build for a host where the answer can reach another server instance, such as
-   * Cloudflare Workers or Vercel. Do not ask for passwords, API keys, or payment details.
+   * Cloudflare Workers or Vercel, unless `VITEHUB_SECRET` is set and the client uses `2026-07-28`. Do not ask for passwords, API keys, or payment details.
    */
   elicit: <TSchema extends StandardSchemaV1>(form: FormSource<TSchema>, options: { message: string }) => Promise<McpElicitResult<TSchema>>
 }
@@ -324,17 +326,24 @@ export interface McpHooks<TCaller = McpToolCaller | undefined> {
   /** Runs after each tool call whose arguments passed the input schema, such as to log the call. Its errors are logged. */
   onToolCall?(call: McpToolCall<TCaller>): void | Promise<void>
   /**
-   * Runs once for each JSON-RPC request that the server answered, with the answer: `initialize`, `ping`, `tools/list`,
-   * `tools/call`, prompts, resources, and unknown methods, also the requests of `appMcp()`. It does not run for
+   * Runs once for each JSON-RPC request that the server answered, with the answer: `server/discover`, `initialize`, `ping`,
+   * `tools/list`, `tools/call`, prompts, resources, and unknown methods, also the requests of `appMcp()`. It does not run for
    * notifications, for the answers of the client to an elicitation, for a body that is not a JSON-RPC request, or for a
    * request that failed authentication. It never calls `resolveCaller` or `resolveTools`. Its errors are logged and do
    * not change the answer.
    *
    * A failed tool is a `result` with `isError: true`. Arguments that fail `input` are such a result on protocol
-   * `2025-11-25`, and an `error` with code `-32602` on older revisions. `result` is the object that the server sends, not
+   * `2025-11-25` and newer, and an `error` with code `-32602` on older revisions. `result` is the object that the server sends, not
    * a copy. Use `onRequest` to count requests and `onToolCall` for the typed view of one validated tool call.
    */
   onRequest?(request: McpRequest<TCaller>): void | Promise<void>
+  /**
+   * The Agent Skills of the server, as `skillsMcp(skills)` of `vite-hub/skills` gives them. The server then answers
+   * `skills/list` and `skills/get` of the MCP Skills extension, lists each skill file in `resources/list`, reads it with
+   * `resources/read`, and announces `io.modelcontextprotocol/skills` in its capabilities. Every route serves them, also
+   * to a request without a token on `auth: "optional"`.
+   */
+  skills?: McpSkills
 }
 
 /**
@@ -495,4 +504,17 @@ export interface McpOptions {
   instructions?: string
   /** The name, title, version, description, website, and icons that MCP clients show. */
   serverInfo?: McpServerInfoOptions
+  /**
+   * Other origins that may call the server from a browser, such as `["https://app.example.com"]`. The server always
+   * answers its own origin. A request whose `Origin` header names any other origin gets HTTP 403. Requests without
+   * `Origin`, as most MCP clients send them, are not checked.
+   */
+  allowedOrigins?: string[]
+  /**
+   * Let MCP `2026-07-28` clients keep `server/discover`, the lists, and `resources/read` for `ttlMs` milliseconds. A route
+   * that needs no sign-in (`auth: false`, or `publicRoute`) marks them public, so shared caches may keep them. A route
+   * that checks tokens or has a `resolveCaller` or `resolveTools` hook marks them private. Set it only when the lists
+   * and resources are the same for each request. Defaults to no caching.
+   */
+  cache?: { ttlMs: number }
 }

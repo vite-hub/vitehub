@@ -13,6 +13,11 @@
       "import": "./dist/abort.js",
       "default": "./dist/abort.js"
     },
+    "./agent-plugins": {
+      "types": "./dist/agent-plugins/index.d.ts",
+      "import": "./dist/agent-plugins/index.js",
+      "default": "./dist/agent-plugins/index.js"
+    },
     "./browser-environment": {
       "types": "./dist/browser-environment.d.ts",
       "import": "./dist/browser-environment.js",
@@ -593,7 +598,7 @@
   "scripts": {
     "build": "vp pack",
     "test": "vp run --cache -t @vite-hub/internal#build && vp run --cache -t @vite-hub/markdown-template#build && vp test --exclude test/vite-e2e-output.test.ts && vp test test/vite-e2e-output.test.ts && vp test --config vitest.workerd.config.ts",
-    "test:browser": "node --test test/page-pill-ring.browser.mjs",
+    "test:browser": "node --test test/page-pill-ring.browser.mjs test/page-pill-contrast.browser.mjs",
     "typecheck": "vp run --cache -t @vite-hub/internal#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.browser.json"
   },
   "dependencies": {
@@ -602,17 +607,18 @@
     "@standard-schema/spec": "catalog:runtime",
     "@types/node": "catalog:tooling",
     "@vercel/nft": "catalog:vercel",
-    "birpc": "catalog:runtime",
     "h3": "catalog:unjs",
     "magic-string": "^1.4.5",
     "minimatch": "catalog:workspace",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs",
     "resolve-pkg-maps": "^1.0.0",
-    "semver": "^7.8.6"
+    "semver": "^7.8.6",
+    "whocalls": "catalog:runtime"
   },
   "devDependencies": {
     "@babel/types": "^8.1.3",
+    "@cfworker/json-schema": "4.1.6",
     "@cloudflare/vitest-plugin": "catalog:",
     "@types/semver": "^7.8.0",
     "@valibot/to-json-schema": "catalog:runtime",

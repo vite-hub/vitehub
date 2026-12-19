@@ -1,7 +1,7 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm"
 
 import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
-import { operationInputJsonSchema, parseOperationInput, toOperationFailure } from "@vite-hub/internal/operations"
+import { failureStatus, operationErrorOf, operationInputJsonSchema } from "@vite-hub/internal/operations"
 import { getCloudflareEnv, runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { siteAccessRoles } from "@vite-hub/internal/site-token"
 import { authSqliteSchema } from "vite-hub/auth/schema"
@@ -9,6 +9,7 @@ import { commentsRoleAllows, defineComments } from "vite-hub/comments"
 import { createCommentsHandler } from "vite-hub/comments/runtime"
 import { commentActions, commentsOperations, hostedCommentNoticeRoom, hostedCommentsChangeNotice, hostedCommentsEndedNotice, hostedCommentsNoticeDefinition, installComments } from "vite-hub/comments/server"
 import { isRealtimeAvailable, useRealtime } from "vite-hub/realtime/server"
+import { createRegistry } from "whocalls"
 
 import { consoleErrorDiagnostics } from "./error-diagnostics.ts"
 import { renderHostedCommentsSignIn } from "./hosted-comments-page.ts"
@@ -25,7 +26,8 @@ import {
   redeemHostedCommentsCode,
 } from "./hosted-comments-session.ts"
 import { consoleMemberApps, memberAppColumns, memberPolicyFor, memberReaches, memberSectionMode, sectionModeIn } from "./member-apps.ts"
-import { consoleProjects } from "./projects.ts"
+import { consoleHandledOperation } from "./operation-registry.ts"
+import { consoleProjects, projectNotInTrash } from "./projects.ts"
 import { consoleSiteGrants, createConsoleSiteStore, siteMemberAccess, sitePassCookie, sitePassSetCookie } from "./site-access.ts"
 
 import type { Diagnostic } from "nostics"
@@ -124,7 +126,7 @@ const notFound = () => problem(404, consoleErrorDiagnostics.CONSOLE_HOSTED_COMME
 
 async function projectOf(db: ConsoleDatabase, id: string): Promise<HostedProject | undefined> {
   const [project] = await db.select({ id: consoleProjects.id, url: consoleProjects.url, teamId: consoleProjects.teamId })
-    .from(consoleProjects).where(eq(consoleProjects.id, id)).limit(1)
+    .from(consoleProjects).where(and(eq(consoleProjects.id, id), projectNotInTrash)).limit(1)
   return project
 }
 
@@ -369,22 +371,31 @@ async function runSiteOperation(name: string, input: unknown, who: CommentsCalle
     return commentActions.get(input as Parameters<typeof commentActions.get>[0], who)
   }
   if (name === "comments.threads") {
-    // SAFETY: parseOperationInput checked the input with the schema of comments.threads.
+    // SAFETY: The registry checked the input with the schema of comments.threads.
     return commentActions.threads(input as Parameters<typeof commentActions.threads>[0], who)
   }
   if (name === "comments.reply") {
-    // SAFETY: parseOperationInput checked the input with the schema of comments.reply.
+    // SAFETY: The registry checked the input with the schema of comments.reply.
     return (await commentActions.reply(input as Parameters<typeof commentActions.reply>[0], who, { allowResolved: true })).thread
   }
   if (name === "comments.resolve") {
-    // SAFETY: parseOperationInput checked the input with the schema of comments.resolve.
+    // SAFETY: The registry checked the input with the schema of comments.resolve.
     const resolve = input as ResolveEntry | { threads: ResolveEntry[] }
     if ("threads" in resolve) return commentActions.resolveThreads(resolve.threads, who)
     return (await commentActions.resolveThreads([resolve], who))[0]
   }
-  // SAFETY: parseOperationInput checked the input with the schema of comments.reopen.
+  // SAFETY: The registry checked the input with the schema of comments.reopen.
   return commentActions.setStatus(input as Parameters<typeof commentActions.setStatus>[0], who, "open")
 }
+
+const siteRegistry = createRegistry([...siteOperations.values()].map(operation => consoleHandledOperation<CommentsCaller>(operation, async (input, who) => {
+  try {
+    return await runSiteOperation(operation.name, input, who)
+  }
+  catch (error) {
+    throw operationErrorOf(error)
+  }
+})), { callers: ["mcp", "ui"], name: "vitehub-console", version: "0.0.0" })
 
 /**
  * Run an operation of a site project for a member of its team, on the comments that the Console keeps for the site.
@@ -405,18 +416,15 @@ export async function runHostedCommentsOperation(db: ConsoleDatabase, project: H
     return failure(404, consoleErrorDiagnostics.CONSOLE_SITE_OPERATION_UNSUPPORTED({ operation: input.operation, operations: ["project.get", ...siteOperations.keys()].join(", ") }))
   }
   if (readsOnly && operation.kind !== "read") {
-    return { error: { code: "CONSOLE_ACCESS_DENIED", message: `${operation.name} is a ${operation.kind} operation, and this caller may only read.` }, ok: false, status: 403 }
+    return { error: { code: "WHOCALLS_READ_ONLY", message: `${operation.name} is a ${operation.kind} operation and this call is read-only.` }, ok: false, status: 403 }
   }
   const member = await hostedMember(db, project, input.userId)
   if (!member) return failure(403, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_ACCESS_ENDED())
   const who: CommentsCaller = { runtime: hostedComments(db, project).runtime, user: userOf(member), gate: {}, console: true }
-  try {
-    return { ok: true, status: 200, value: await runSiteOperation(operation.name, await parseOperationInput(operation, input.input), who) ?? null }
-  }
-  catch (error) {
-    const { code, fix, message, status } = toOperationFailure(error)
-    return { error: { code, message, ...(fix ? { fix } : {}) }, ok: false, status }
-  }
+  const result = await siteRegistry.call(operation.name, input.input ?? {}, { app: who, caller: input.reference ? "mcp" : "ui" })
+  if (result.ok) return { ok: true, status: 200, value: result.output ?? null }
+  const { code, fix, status, why } = result.failure
+  return { error: { code, message: why, ...(fix ? { fix } : {}) }, ok: false, status: status ?? failureStatus(code) }
 }
 
 function roomProjectId(documentId: string | null): string | undefined {
@@ -450,7 +458,7 @@ function hostedNoticeSessions(db: ConsoleDatabase, projectId: string) {
     role: member.role,
     ...memberAppColumns,
   }).from(session)
-    .innerJoin(consoleProjects, eq(consoleProjects.id, session.projectId))
+    .innerJoin(consoleProjects, and(eq(consoleProjects.id, session.projectId), projectNotInTrash))
     .leftJoin(grant, and(eq(grant.id, session.grantId), eq(grant.projectId, session.projectId), eq(grant.kind, "comments"), isNull(grant.revokedAt)))
     .leftJoin(member, and(eq(member.organizationId, consoleProjects.teamId), eq(member.userId, accessUser), memberReaches(consoleProjects.id)))
     .leftJoin(user, eq(user.id, member.userId))

@@ -1,7 +1,7 @@
 import { createConsoleKeyPair, signConsoleRequest } from "@vite-hub/internal/console-signature"
 
 import { consoleRpcHeader } from "../../src/console/runtime/rpc.ts"
-import { operationRpcBody } from "../../../internal/test-utils/operation-rpc.ts"
+import { operationRpcUrl } from "./operation-rpc.ts"
 
 import type { ConsoleCaller, ConsoleCallerUser, ConsoleSigningKey } from "@vite-hub/internal/console-signature"
 
@@ -20,8 +20,8 @@ export async function signedRpcRequest(options: {
   operation?: string
   url?: string
 }): Promise<Request> {
-  const url = options.url ?? "https://app.example.com/_vitehub/rpc"
-  const body = options.body ?? operationRpcBody(options.operation ?? "sections.list", options.input ?? {})
+  const url = operationRpcUrl(options.url ?? "https://app.example.com/_vitehub/rpc", options.operation ?? "sections.list")
+  const body = options.body ?? JSON.stringify(options.input ?? {})
   const signed = await signConsoleRequest({ body, caller: options.caller ?? { via: "cli" }, key: options.key, method: "POST", url, ...(options.now === undefined ? {} : { now: options.now }) })
   return new Request(url, {
     body,

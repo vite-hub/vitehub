@@ -30,18 +30,7 @@ This table lists what each host supports. `useQueue(name).capabilities` reports 
 
 ::tabs
 :::tabs-item{label="Cloudflare"}
-The build writes one consumer per queue in `wrangler.json`.
-
-| Option | Consumer key |
-| --- | --- |
-| `maxBatchSize` | `max_batch_size`, from 1 to 100. |
-| `maxBatchTimeout` | `max_batch_timeout`, from `"0s"` to `"60s"`. |
-| `deadLetter` | `dead_letter_queue`. The value is the name of another Queue Definition. |
-| `retries.limit` | `max_retries`. |
-| `retries.delay` | `retry_delay`, at most `"12h"`. |
-| `concurrency` | `max_concurrency`. |
-
-`job.enqueuedAt` is the time that Cloudflare gives the message.
+The build writes one consumer per queue in `wrangler.json`, mapping `maxBatchSize`, `maxBatchTimeout`, `deadLetter`, `retries.limit`, `retries.delay`, and `concurrency` to consumer keys. See [Queue Definition options](/docs/queue/configure#queue-definition-options). `job.enqueuedAt` is the time that Cloudflare gives the message.
 :::
 
 :::tabs-item{label="Netlify"}
@@ -79,7 +68,7 @@ pnpm vitehub queue jobs clear --state dead --yes
 - `queue jobs retry` runs a job now. A dead job gets new attempts. With `--queue <name> --state dead`, it retries every dead job of that queue in batches of 500. It skips a dead job when a live job, or a newer dead job, holds its `idempotencyKey`, and prints the skipped message IDs.
 - `queue jobs clear` removes pending and dead jobs. It asks to confirm on a terminal and needs `--yes` elsewhere.
 
-Each command takes `--json`, and `--url` for a deployed app. The Console and agents run the same `queue.jobs-*` operations.
+Each command takes `--json`, which prints the [result document](/docs/cli/inspect#result-document), and `--url` for a deployed app. The Console and agents run the same `queue.jobs-*` operations.
 
 With `host: 'node'` and no Postgres Database, the built server also uses the local provider, in Docker and in a StackBlitz WebContainer too. Jobs survive a restart on the same disk. In Docker, mount `.vitehub/data` as a volume, or a new container loses them. Run one server process per folder. [Local delivery](/docs/queue/limits-and-errors#local-delivery) lists the retry and dead-job rules.
 
@@ -91,21 +80,7 @@ Set `QUEUE_WORKERS=false` on web servers to stop them from running jobs while st
 
 `vitehub queue list` shows `driver: "postgres"`, the table and its database without the password, `durability: "shared"`, and `workers`, which is `false` on a server with `QUEUE_WORKERS=false`. The `queue jobs` commands and the Console read and change the jobs in Postgres, so any instance shows the jobs of all instances.
 
-For Cloudflare, Netlify, or Vercel, build to check the Nitro output. A plain Node process, such as a `tsx` script, skips Vite discovery and the generated registry, so `useQueue(name).send()` finds no queue files there.
-
-```bash [Terminal]
-pnpm add vite-hub @vite-hub/queue
-pnpm vite build
-pnpm vitehub inspect definitions --kind queue
-```
-
-The build writes `.vitehub/queue/registry.mjs`. `vitehub inspect definitions` lists the queues that ViteHub found. Then check the Nitro output of your driver.
-
-| Provider | Output to inspect |
-| --- | --- |
-| Cloudflare | `.output/server/wrangler.json` queue producers and consumers. |
-| Netlify | `.netlify/v1/vitehub-queue/vitehub-queue--<hex>.mjs`, one Async Workloads function per queue, and `build.functions` in `.netlify/v1/config.json`. |
-| Vercel | `.vercel/output/functions/api/vitehub/queues/vercel/<name>.func/.vc-config.json` queue triggers. |
+For Cloudflare, Netlify, or Vercel, run `pnpm build` and `pnpm vitehub inspect definitions --kind queue` (as in [Build and run on Node](/docs/queue/get-started#build-and-run-on-node)) to verify `.vitehub/queue/registry.mjs` and the [Host output](#host-output) of your driver. A plain Node process, such as a `tsx` script, skips Vite discovery and the generated registry, so `useQueue(name).send()` finds no queue files there.
 
 To typecheck generated Queue files on Vercel, set `lib: ['DOM', 'ESNext']` and `types: ['node']` in `tsconfig.json`.
 
@@ -163,9 +138,9 @@ Nitro is the only host output. The Queue package finds your queues, generates a 
 
 | Provider | Output |
 | --- | --- |
-| Cloudflare | `wrangler.json` queue producers and consumers. Nitro's `cloudflare:queue` hook runs the consumer. |
-| Netlify | One Async Workloads function per queue in `.netlify/v1/vitehub-queue/`, and the Nitro route `/api/vitehub/queues/netlify`. Each function sends its event to that route, which runs your queue file in the Nitro server. |
-| Vercel | One Nitro route per queue under `/api/vitehub/queues/vercel/`. `vercel.functionRules` gives each route its queue trigger, so Nitro writes one function per queue. |
+| Cloudflare | `.output/server/wrangler.json` queue producers and consumers. Nitro's `cloudflare:queue` hook runs the consumer. |
+| Netlify | One Async Workloads function per queue in `.netlify/v1/vitehub-queue/vitehub-queue--<hex>.mjs`, `build.functions` in `.netlify/v1/config.json`, and the Nitro route `/api/vitehub/queues/netlify`. Each function sends its event to that route, which runs your queue file in the Nitro server. |
+| Vercel | One Nitro route per queue under `/api/vitehub/queues/vercel/`. `vercel.functionRules` gives each route its queue trigger in `.vercel/output/functions/api/vitehub/queues/vercel/<name>.func/.vc-config.json`, so Nitro writes one function per queue. |
 | Local | The Queue Nitro plugin. It reads `.vitehub/data/queue` at server start and runs due jobs. `pnpm dev` uses it for every provider. The build keeps the output above. |
 | Postgres | The Queue Nitro plugin. It creates the jobs table at server start, takes due jobs, and drains running jobs when Nitro closes. |
 

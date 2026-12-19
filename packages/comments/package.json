@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/comments",
-  "version": "0.14.0",
+  "version": "0.16.0",
   "description": "Comments and in-place edits on live ViteHub sites, with presence and Content drafts.",
   "keywords": [
     "annotations",
@@ -122,7 +122,6 @@
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/runtime": "workspace:*",
-    "birpc": "catalog:runtime",
     "confbox": "^0.3.2",
     "h3": "catalog:unjs"
   },

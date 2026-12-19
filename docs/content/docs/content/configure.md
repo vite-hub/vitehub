@@ -18,7 +18,8 @@ icon: i-lucide-sliders-horizontal
 | `seed` | `Record<string, string>` | Initial published files for a new store. See [Start with published documents](#start-with-published-documents). |
 | `store` | `{ database?, blob?, workspace?, type?, repo?, branch?, draftBranch?, root?, publish? }` | Names the resources of the default store, or picks the GitHub store. Plain literal values only. See [CMS options](/docs/cms/configure#options). Not with `workspace`. |
 | `workspace` | `string` | Your own Workspace for `collections`. Without it, `collections` use the default store. It needs retained history. Not with `store`. |
-| `authorize` | `'console'` or `({ user, actor?, collection, action, id? }) => boolean \| Promise<boolean>` | Access policy that every Content reader and surfaces check with `content.can()`. See [Access](#access). |
+| `authorize` | `'console'` or `({ user, actor?, collection, action, id?, tenant }) => boolean \| Promise<boolean>` | Access policy that every Content reader and surfaces check with `content.can()`. See [Access](#access). |
+| `tenants` | `true` or `{ resolve? }` | Separate content for each tenant, in one Blob + Database store. `resolve({ request })` returns the tenant id of a request, or `null` for the base content. See [Tenants](/docs/cms/configure#tenants). |
 | `route` | `boolean` | The `/api/content/**` route. `true` (default) serves it. `false` serves no `/api/content/**`. |
 | `access` | `'public'` | Serves `/api/content/**` and every other reader to everyone without asking `authorize` for `read`. `authorize` still decides writes and publishing. See [Public access](#public-access). |
 | `live` | `'auto' \| false` | Live co-editing of Markdown. `auto` (default) turns it on when Realtime is on and the host has a room driver. See [Live editing](/docs/content/editing-together#live-editing). |
@@ -118,7 +119,7 @@ export default defineContent({
 | `titleField` | `string` | The string field that names a document in lists, search, and the editor title. Defaults to the first string field among `title`, `name`, `label`, and `heading`, then the first required string field. |
 | `sort` | `{ field, direction? }` | The order of `list()` and the Console list when the call gives no `sort`, such as `{ field: 'date', direction: 'desc' }`. `field` must name one of `fields`, or `documents()` throws `CONTENT_DOCUMENTS_SORT_INVALID`. `direction` is `asc` (default) or `desc`. `vitehub content schema` and the Console Fields list show it as "Sorted by". Defaults to id order. |
 | `search` | `string[]` | Fields that `list({ search })` matches. Defaults to all string fields plus the body. |
-| `components` | `Record<string, DocumentComponent>` | Comark components that bodies can use, keyed by tag, such as `alert` for `::alert`. The Console editor offers them in its `/` menu. Each takes `kind` (`block` or `inline`, default `block`), `label`, `description`, and `props` as `{ type: 'string' \| 'number' \| 'boolean' \| 'json' \| 'image' \| 'file', default? }`. An `image` or `file` prop opens the Media picker of `image()` and `file()` fields, limited to `store` when set. It stores the file as a string: its served URL, or its Blob pathname if the store is not served. Content stores the Markdown as written and does not check component use. |
+| `components` | `Record<string, DocumentComponent>` | Comark components that bodies can use, keyed by tag, such as `alert` for `::alert`. The Console editor offers them in its `/` menu. A [Markdown component](/docs/cms/markdown-components) can share its `template`, `content` rules, `slots` and prop choices with Agents. Each takes `kind` (`block` or `inline`, default `block`), `label`, `description`, and `props` as `{ type: 'string' \| 'number' \| 'boolean' \| 'json' \| 'image' \| 'file', default? }`. An `image` or `file` prop opens the Media picker of `image()` and `file()` fields, limited to `store` when set. It stores the file as a string: its served URL, or its Blob pathname if the store is not served. Content stores the Markdown as written and does not check component use. |
 | `url` | `string \| ({ id, data }) => string \| null` | Each document's public URL, such as `'/blog/:id'`. Reads return it as `document.url`. Sitemaps and canonical links use it, and [`content.resolve(path)`](#find-the-document-of-a-page) maps a page back to its document. See [Document URLs](/docs/content/seo#document-urls). |
 | `markdown` | `(page) => string \| { markdown, footer } \| null` | The [Markdown copy](/docs/content/seo#markdown-for-agents) of each page for agents, when the page needs more than its body. Needs `url`. |
 | `editing` | `{ lease?: boolean }` | `lease: false` lets several sessions edit a document at once. By default, one session at a time holds the edit lease. See [Editing together](/docs/content/editing-together#opt-out-per-collection). |
@@ -311,6 +312,7 @@ ViteHub has no settings schema. These fields are an example. Define the ones you
 | `path` | `string` | Workspace path of one file, such as `settings.json`, `config/site.yaml`, or `pages/home.md`, without wildcards. The extension sets the [format](#data-files). |
 | `fields` | `Record<string, StandardSchema>` | One validator per field, as in `documents()`. |
 | `url` | `string \| ({ id, data }) => string \| null` | The document's public URL, such as `'/'`. Omit it for data without a page, such as settings. |
+| `components` | `Record<string, DocumentComponent>` | As in `documents()`, for a Markdown singleton such as a home page. |
 | `editing` | `{ lease?: boolean }` | As in `documents()`. |
 
 The id is the file name without extension: `settings.json` is `settings`. You rarely need it, because singleton methods work without an id.
@@ -451,6 +453,7 @@ export default defineContent({
 | `action` | `read` for a request to a Content reader, such as `/api/content/**` or `/llms-full.txt`, `read-draft` to open a collection and its drafts, `write` for save, remove, and restore, or `publish`. |
 | `collection` | The collection name. `undefined` for `read`, because one request can read every Source and collection. |
 | `id` | The document, if the action targets one. |
+| `tenant` | The tenant of `content.tenant(id)` or of the request, or `null` for the base content. See [Tenants](/docs/cms/configure#tenants). |
 
 One policy covers people and Agents. Check `actor` to give Agents less than their user:
 

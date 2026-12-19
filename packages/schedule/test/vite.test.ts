@@ -4,12 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { afterAll, describe, expect, it, vi } from "vitest"
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest"
 import { createServer } from "vite"
 
 import { contributeProviderDeploymentOutput, createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot, createDefaultVercelOutputRoot, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { defineSchedule } from "../src/definition.ts"
 import { executeCloudflareStaticSchedules } from "../src/runtime/static.ts"
 import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
@@ -103,29 +103,25 @@ describe("Vite schedule integration", () => {
       root,
       server: { middlewareMode: true, watch: null },
     })
-    try {
-      const { scheduleOperations } = await server.ssrLoadModule(ownRuntime("operations")) as typeof import("../src/operations.ts")
-      const state = await server.ssrLoadModule(ownRuntime("runtime/state")) as typeof import("../src/runtime/state.ts")
-      const { default: registry } = await server.ssrLoadModule("#vitehub/schedule/registry") as typeof import("#vitehub/schedule/registry")
-      state.setHostScheduleInventory({ registry, timings: {} })
-      const operations = createOperationRegistry([{ operations: scheduleOperations }])
-      const run = (name: string) => runOperation(operations, "schedule.run", { name }, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
-      const disabled = { code: "SCHEDULE_MANUAL_RUN_DISABLED", fix: expect.stringContaining("manual: false"), ok: false, status: 403 }
-      const notFound = { code: "SCHEDULE_DEFINITION_NOT_FOUND", ok: false, status: 404 }
+    onTestFinished(() => server.close())
+    const { scheduleOperations } = await server.ssrLoadModule(ownRuntime("operations")) as typeof import("../src/operations.ts")
+    const state = await server.ssrLoadModule(ownRuntime("runtime/state")) as typeof import("../src/runtime/state.ts")
+    const { default: registry } = await server.ssrLoadModule("#vitehub/schedule/registry") as typeof import("#vitehub/schedule/registry")
+    state.setHostScheduleInventory({ registry, timings: {} })
+    const operations = createOperationRegistry([{ operations: scheduleOperations }])
+    const run = async (name: string) => await operations.call("schedule.run", { name }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" })
+    const disabled = { failure: { code: "SCHEDULE_MANUAL_RUN_DISABLED", fix: expect.stringContaining("manual: false"), status: 403 }, ok: false }
+    const notFound = { failure: { code: "SCHEDULE_DEFINITION_NOT_FOUND", status: 404 }, ok: false }
 
-      await expect(run("nightly")).resolves.toMatchObject(disabled)
-      await expect(run("report")).resolves.toMatchObject(notFound)
-      await expect(run(wakeName)).resolves.toMatchObject(disabled)
+    await expect(run("nightly")).resolves.toMatchObject(disabled)
+    await expect(run("report")).resolves.toMatchObject(notFound)
+    await expect(run(wakeName)).resolves.toMatchObject(disabled)
 
-      await rename(nightly, renamed)
-      server.watcher.emit("unlink", nightly)
-      server.watcher.emit("add", renamed)
-      await expect.poll(() => run("renamed")).toMatchObject(disabled)
-      await expect(run("nightly")).resolves.toMatchObject(notFound)
-    }
-    finally {
-      await server.close()
-    }
+    await rename(nightly, renamed)
+    server.watcher.emit("unlink", nightly)
+    server.watcher.emit("add", renamed)
+    await expect.poll(() => run("renamed")).toMatchObject(disabled)
+    await expect(run("nightly")).resolves.toMatchObject(notFound)
   })
 
   it("serializes shared Provider Output finalization", () => {
@@ -995,19 +991,17 @@ describe("Vite schedule integration", () => {
     await mkdir(join(root, "src"), { recursive: true })
     await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n", "utf8")
     vi.stubEnv(environmentVariable, "vercel")
-    try {
-      const nitro = await createScheduleNitroConfig({
-        command: "build",
-        providerOutput: "standalone",
-        root,
-      })
-      expect(nitro).toMatchObject({
-        vercel: { config: { crons: [{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" }] } },
-      })
-    }
-    finally {
+    onTestFinished(() => {
       vi.unstubAllEnvs()
-    }
+    })
+    const nitro = await createScheduleNitroConfig({
+      command: "build",
+      providerOutput: "standalone",
+      root,
+    })
+    expect(nitro).toMatchObject({
+      vercel: { config: { crons: [{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" }] } },
+    })
   })
 
   it("can force Nitro plugin output for suffix schedules", async () => {
@@ -1330,14 +1324,12 @@ describe("Vite schedule integration", () => {
 
       const { default: handler } = await import(pathToFileURL(join(createDefaultNetlifyOutputRoot(root), "functions", "vitehub-schedule-cleanup.mjs")).href)
       vi.setSystemTime(new Date("2026-07-15T02:01:00Z"))
-      try {
-        expect((await handler(new Request("https://example.test/"))).status).toBe(204)
-        expect(Reflect.get(globalThis, "netlifySchedulePreview")).toEqual([expected])
-      }
-      finally {
+      onTestFinished(() => {
         vi.useRealTimers()
         Reflect.deleteProperty(globalThis, "netlifySchedulePreview")
-      }
+      })
+      expect((await handler(new Request("https://example.test/"))).status).toBe(204)
+      expect(Reflect.get(globalThis, "netlifySchedulePreview")).toEqual([expected])
     })
 
     it("writes the build's cron in place of the declared one in standalone output", async () => {

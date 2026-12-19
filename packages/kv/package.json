@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/kv",
-  "version": "0.14.0",
+  "version": "0.16.0",
   "description": "Vite-first key-value storage primitives and integration for ViteHub.",
   "keywords": [
     "cloudflare",
@@ -93,7 +93,6 @@
   "dependencies": {
     "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
-    "birpc": "catalog:runtime",
     "defu": "catalog:unjs",
     "destr": "^2.0.5",
     "ioredis": "catalog:storage",

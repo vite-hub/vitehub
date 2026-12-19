@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 
+import { createOperationRegistry } from "@vite-hub/internal/operations"
+
 import { apiKey } from "../src/api-key.ts"
 import { aws } from "../src/aws.ts"
 import { bluesky } from "../src/bluesky.ts"
@@ -11,24 +13,27 @@ import { connectionsOperations } from "../src/operations.ts"
 import { setConnectionsRuntimeConfig } from "../src/runtime/state.ts"
 import { ACCESS_TOKEN, createStore, createTestRuntime, mailConnection, REFRESH_TOKEN } from "./helpers.ts"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationApp } from "@vite-hub/internal/operations"
 import type { TestRuntime } from "./helpers.ts"
 
 const app = "https://agents.example.com"
 
-function consoleCall(user = "u1"): OperationContext {
+function consoleCall(user = "u1"): OperationApp {
   return {
     access: { mode: "token", sections: "all" },
-    request: new Request(`${app}/portal/_vitehub/rpc`, { method: "POST" }),
-    surface: "console",
+    request: new Request(`${app}/portal/_vitehub/rpc/connections.connect`, { method: "POST" }),
     user: { id: user },
   }
 }
 
+const registry = createOperationRegistry([{ operations: connectionsOperations }])
+
 function operation(name: string) {
-  const found = connectionsOperations.find(candidate => candidate.name === name)
-  if (!found) throw new Error(`No operation ${name}`)
-  return (input: unknown, context: OperationContext) => (found.run as (input: unknown, context: OperationContext) => Promise<unknown>)(input, context)
+  return async (input: unknown, app: OperationApp) => {
+    const result = await registry.call(name, input, { app, caller: "http" })
+    if (!result.ok) throw new Error(`${result.failure.code}: ${result.failure.why}`)
+    return result.output
+  }
 }
 
 function productionHandler(test: TestRuntime) {

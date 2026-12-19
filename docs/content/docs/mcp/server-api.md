@@ -19,6 +19,7 @@ import { z } from 'zod'
 export default defineMcpTool({
   description: 'Add two numbers.',
   input: z.object({ a: z.number(), b: z.number() }),
+  output: z.object({ sum: z.number() }),
   handler: ({ a, b }) => ({ sum: a + b }),
 })
 ```
@@ -35,7 +36,7 @@ export default defineMcpTool({
 | `scopes` | The OAuth scopes that a signed-in caller needs, such as `['lessons:write']`. With `auth: true`, a caller without them does not see the tool, and a call gets `403` with an `insufficient_scope` challenge. With `auth: 'optional'`, a call gets a tool error with that challenge. |
 | `handler` | Runs the call. |
 
-The server checks the arguments with `input` before the handler runs. Invalid arguments are a tool error for protocol `2025-11-25`, or JSON-RPC `-32602` for `2025-06-18`.
+The server checks the arguments with `input` before the handler runs. Invalid arguments are a tool error for protocol `2025-11-25` and newer, or JSON-RPC `-32602` for older revisions.
 
 ## Write the handler
 
@@ -123,19 +124,7 @@ Let ViteHub list the tool once. PostHog queues a `$mcp_feedback` event. Wait for
 
 ## Type the result
 
-Set `output` to tell clients the shape of `structuredContent`. The handler returns an object, or a `{ content }` result with `structuredContent`, and TypeScript checks it against the schema. A `content` field alone is part of the object that the schema checks.
-
-```ts [server/mcp/tools/add.ts]
-import { defineMcpTool } from 'vite-hub/mcp'
-import { z } from 'zod'
-
-export default defineMcpTool({
-  description: 'Add two numbers.',
-  input: z.object({ a: z.number(), b: z.number() }),
-  output: z.object({ sum: z.number() }),
-  handler: ({ a, b }) => ({ sum: a + b }),
-})
-```
+Set `output` (as in `add.ts` above) to tell clients the shape of `structuredContent`. The handler returns an object, or a `{ content }` result with `structuredContent`, and TypeScript checks it against the schema. A `content` field alone is part of the object that the schema checks.
 
 The server checks the result with the schema and sends the value that the schema outputs as `structuredContent`. It also uses that value as JSON text unless the handler supplies its own content blocks. A value that does not match is a server bug. The server logs it, the Agent reads `<name> failed on the server.`, and `onToolCall` gets the error. A result with `isError: true` is not checked.
 
@@ -195,16 +184,29 @@ export default defineMcpTool({
 - `answer.action` is `accept` with the checked values in `answer.data`, `decline` when the person refused, or `cancel` when the person closed the form, the client closed the stream or cancelled the tool call, or no answer came in 10 minutes.
 - `error` has the issue of each field when the values do not pass the schema, the same issues as the [form route](/docs/forms/server-api#responses). Call `elicit()` again to ask again.
 
-A tool that elicits answers the `tools/call` with an event stream. Tools that do not elicit keep a JSON answer. Do not ask for passwords, API keys, or payment details: MCP does not allow them in a form.
+Do not ask for passwords, API keys, or payment details: MCP does not allow them in a form.
 
-`elicit()` throws, and the Agent reads the reason as a tool error, in two cases:
+### Ask before you change something
+
+The client chooses the MCP revision, and the revision decides how the handler waits:
+
+- On `2026-07-28`, the call ends with the question. The client calls the tool again with the answer, and **the handler runs again from the start**. Each `elicit()` that has an answer returns it, and the next one ends the call again.
+- On `2025-11-25` and older, the handler waits for the answer, and the server sends the question on an event stream.
+
+Call `elicit()` before the handler writes data, sends an email, or charges a card, so a second run does not do it twice. Ask the same questions in the same order for the same input: a question with another message or form is asked again. On `2026-07-28`, `elicit()` ends the run with an error. If a `catch` block gets `INTERNAL_MCP_INPUT_REQUIRED`, throw it again.
+
+The client keeps the answers between the calls, in a state that the server signs for this caller, tool, and input. The client can read that state, so do not put secrets in a message. It is valid for 10 minutes.
+
+### Clients and hosts that cannot ask
+
+`elicit()` throws, and the Agent reads the reason as an error, in two cases:
 
 | Code | Cause |
 | --- | --- |
 | [`MCP_ELICITATION_CLIENT_UNSUPPORTED`](/docs/mcp/diagnostics/mcp_elicitation_client_unsupported) | The MCP client did not declare the `elicitation` capability. |
-| [`MCP_ELICITATION_HOST_UNSUPPORTED`](/docs/mcp/diagnostics/mcp_elicitation_host_unsupported) | The build is for a host that can send the answer to another server instance. |
+| [`MCP_ELICITATION_HOST_UNSUPPORTED`](/docs/mcp/diagnostics/mcp_elicitation_host_unsupported) | The build is for a host that can send the answer to another server instance, and the client uses an older revision or the app has no `VITEHUB_SECRET`. |
 
-The waiting call stays in the memory of the server process, so the answer of the client must reach the same process. That works on the dev server and in builds for one Node, Bun, or Deno server process: the `node-server`, `node-middleware`, `bun`, and `deno-server` presets. It does not work on Cloudflare Workers, Vercel, Netlify, Deno Deploy, or `node-cluster`.
+See [MCP server hosts](/docs/mcp/hosts) for per-host elicitation support and `VITEHUB_SECRET` requirements.
 
 ## Define a prompt
 
@@ -296,7 +298,7 @@ export default defineMcpResource({
 | A string | The text of the resource. |
 | A `Uint8Array` | The bytes, as a base64 `blob`. |
 | `{ contents: [...] }` | The MCP resource contents as they are. |
-| `undefined` | JSON-RPC `-32002`: the resource does not exist. |
+| `undefined` | JSON-RPC `-32002`, or `-32602` on `2026-07-28`: the resource does not exist. |
 
 A thrown error with a 4xx `status` gets JSON-RPC `-32602` with its message. Other errors are logged, and the client reads only `<name> failed on the server.`
 
@@ -363,6 +365,10 @@ export default defineMcpHooks({
   onToolCall({ name, caller, durationMs, result }) {
     console.info('mcp tool', { name, team: caller?.teamId, durationMs, failed: result.isError })
   },
+  onRequest({ method, params, caller, durationMs, result, error }) {
+    const failed = Boolean(error) || result?.isError === true
+    console.info('mcp request', { method, tool: params.name, team: caller?.teamId, durationMs, failed })
+  },
 })
 ```
 
@@ -405,26 +411,15 @@ A thrown error with a 4xx `status` refuses the request with its message as JSON-
 
 ### Count requests
 
-`onRequest` runs once for each JSON-RPC request that the server answered: `initialize`, `ping`, `tools/list`, `tools/call`, prompts, resources, unknown methods, and the requests of `appMcp()`. A call to an unknown tool, a call that lacks a scope, and a call with invalid arguments are requests too. It does not run for notifications, for the answers of the client to an elicitation, for a body that is not a JSON-RPC request, or for a request that failed authentication.
-
-```ts [server/mcp.ts]
-import { defineMcpHooks } from 'vite-hub/mcp'
-
-export default defineMcpHooks({
-  onRequest({ method, params, caller, durationMs, result, error }) {
-    const failed = Boolean(error) || result?.isError === true
-    console.info('mcp request', { method, tool: params.name, user: caller?.user.id, durationMs, failed })
-  },
-})
-```
+`onRequest` (shown in `server/mcp.ts` above) runs once for each JSON-RPC request that the server answered: `server/discover`, `initialize`, `ping`, `tools/list`, `tools/call`, prompts, resources, unknown methods, and the requests of `appMcp()`. A call to an unknown tool, a call that lacks a scope, and a call with invalid arguments are requests too. It does not run for notifications, for the answers of the client to an elicitation, for a body that is not a JSON-RPC request, or for a request that failed authentication.
 
 - `result` is the JSON-RPC result that the server sends, not a copy. Do not change it. `error` has the `code` and `message` of the JSON-RPC error. A request has one of them.
-- A tool that fails has a `result` with `isError: true`. Invalid arguments are such a result on protocol `2025-11-25`, and an `error` with code `-32602` on older revisions.
+- A tool that fails has a `result` with `isError: true`. Invalid arguments are such a result on protocol `2025-11-25` and newer, and an `error` with code `-32602` on older revisions.
 - `caller` is the signed-in caller. With `resolveCaller`, it is the caller that the request already resolved: `undefined` for a request that did not need it, such as `initialize`, and when `resolveCaller` threw. `onRequest` never calls `resolveCaller` or `resolveTools`.
 - `durationMs` runs from the start of the request to the answer. For a tool that asks the person, it includes the wait, and `onRequest` runs when the final message is ready.
 - `params` is what the client sent. Do not trust it.
 
-Use `onRequest` to count requests. `onToolCall` is the typed view of one tool call whose arguments passed `input`, with the error that the handler threw. An error that `onRequest` throws is logged, and the answer does not change.
+Use `onRequest` to count requests; `onToolCall` is the typed view of one validated tool call. An error that `onRequest` throws is logged, and the answer does not change.
 
 ## Accept API keys
 

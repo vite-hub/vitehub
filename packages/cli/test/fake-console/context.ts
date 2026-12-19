@@ -1,6 +1,6 @@
 export interface FakeApp { id: string, teamId: string, url: string, label: string | null, createdBy: string, createdAt: number, publicKey: string | null, keyVariable: string | null }
 
-export interface FakeConsoleOptions { accountWide?: boolean, role?: string, appKnowsKey?: boolean, unlinkResponse?: Response }
+export interface FakeConsoleOptions { accountWide?: boolean, role?: string, appKnowsKey?: boolean, archiveResponse?: Response }
 
 export interface FakeCall {
   body: Record<string, string | boolean | undefined>
@@ -17,6 +17,6 @@ export interface FakeGroup<State extends object = object> {
   state: State
 }
 
-export const failure = (status: number, code: string, message: string) => Response.json({ code, message, ok: false, status }, { status })
+export const failure = (status: number, code: string, message: string) => Response.json({ ok: false, failure: { code, why: message, status } }, { status })
 
-export const ok = (value: unknown, status = 200) => Response.json({ ok: true, value }, { status })
+export const ok = (output: unknown, status = 200) => Response.json({ ok: true, output }, { status })

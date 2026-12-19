@@ -62,25 +62,13 @@ createApp(App).mount("#app")
 ::tutorial-step{title="Add the styles"}
 ## Add the styles
 
-Parts have no styles until you load a style family. Load the tokens, then the `default` family. Place these lines above `@import "tailwindcss"` if your app uses Tailwind CSS.
+Parts have no styles until you load a style family. In Nuxt, `vite-hub/nuxt` loads the tokens and the `default` family when the app installs `@vite-hub/kit`, so you add nothing. In Vue, load the tokens, then the `default` family (above `@import "tailwindcss"` if your app uses Tailwind CSS):
 
-:::tabs{sync="vue-app"}
-::::tabs-item{label="Nuxt"}
-```css [app/assets/css/main.css]
-@layer theme, base, kit, components, utilities;
-@import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.css" layer(kit);
-```
-::::
-
-::::tabs-item{label="Vue"}
 ```css [src/style.css]
 @layer theme, base, kit, components, utilities;
 @import "@vite-hub/kit/styles/tokens.css";
 @import "@vite-hub/kit/styles/default.css" layer(kit);
 ```
-::::
-:::
 
 Do not load a style family in an app that still uses Nuxt UI. See [From Nuxt UI](/docs/ui/from-nuxt-ui).
 
@@ -201,6 +189,4 @@ Click **Ask the Agent**. The Agent reads the page, finds **Project name**, and s
 
 ## Next
 
-- [Where does it belong?](/docs/ui/where-does-it-belong) shows which package owns a bug or feature.
-- [From Reka UI](/docs/ui/from-reka-ui) lists the ui-sdk counterpart for each Reka UI part.
-- The ui-sdk docs for your installed version live in `node_modules/@ui-sdk/vue/docs`.
+See [Where does it belong?](/docs/ui/where-does-it-belong), [From Reka UI](/docs/ui/from-reka-ui), and the installed ui-sdk docs in `node_modules/@ui-sdk/vue/docs`.

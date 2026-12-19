@@ -1,5 +1,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { isChatGPTGateway } from "@vite-hub/gateways/internal"
+import { failOverDriver } from "./internal/driver-fallback.ts"
+import type { FallbackDriverOptions } from "./internal/provider-driver-runtime.ts"
 import { failOverGatewayKey } from "./internal/gateway-key-failover.ts"
 import type { GatewayKeyAttempt } from "./internal/gateway-key-failover.ts"
 import { chatgptCodexLaunchArgs, chatgptProviderError, chatgptTokenEnvironment, inspectChatGPTGateway } from "./internal/chatgpt-gateway.ts"
@@ -51,7 +53,7 @@ import { resolveInstalledProviderExecutable } from "./internal/provider-runtime-
 import { codexLaunchArgsEnv, providerHarnessProfile, providerHarnessProfiles } from "./internal/provider-profiles.ts"
 import type { ProviderHarness } from "./internal/provider-profiles.ts"
 import { providerLaunchRetryDelaysMs, retryProviderLaunch } from "./internal/provider-launch-retry.ts"
-import { getAgentTelemetryConfiguration, observeAgentWorkspaceRevision, updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
+import { getAgentTelemetryConfiguration, hasAgentTelemetryConfiguration, observeAgentWorkspaceRevision, updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
 import { inspectAgentTools } from "./tool-inspection.ts"
 import { agentToolJsonSchema, hasAgentToolStandardSchema } from "./tool-schema.ts"
 import { agentOutputInstructions } from "./internal/agent-structured-output.ts"
@@ -105,7 +107,8 @@ import type {
   WorkspaceSessionOptions,
 } from "@vite-hub/workspace"
 import { codexWorkspaceWritePolicy } from "./internal/codex-workspace-write.ts"
-import { sandboxSharesHostNetwork, setActiveProviderSandbox, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-sandbox.ts"
+import { setActiveProviderSandbox } from "./internal/active-provider-sandbox.ts"
+import { sandboxSharesHostNetwork, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-sandbox.ts"
 import { cleanupRoot, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
 import type { CodexCredentialHome, GeneratedProviderFile, ProviderResumeState, ProviderRunState } from "./internal/provider-run-cleanup.ts"
 import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
@@ -126,6 +129,8 @@ export interface ProviderAgentAdapterOptions<
   /** Provider process environment. Every resolved value is treated as a credential in persisted diagnostics. */
   env?: AgentProviderEnvironmentResolver<TRuntimeConfig>
   execution?: { attachments?: { maxBytes?: number } }
+  /** The Drivers that run, in order, when this one fails before any output or tool call. Each one runs in this Driver's Sandbox, with its instructions unless it sets its own, and starts a new provider session with the whole thread. */
+  fallbacks?: readonly ProviderAgentAdapterOptions<TRuntimeConfig, _CALL_OPTIONS>[]
   /** LLM proxy or gateway for model requests. It replaces `credentials`. */
   gateway?: AiGateway | ChatGPTGateway
   instructions?: AgentAdapterInstructions<TRuntimeConfig>
@@ -133,6 +138,8 @@ export interface ProviderAgentAdapterOptions<
   isolated?: boolean
   launch?: AgentProviderLaunchResolver<TRuntimeConfig>
   model?: string
+  /** Called each time a Driver fails and the next one in `fallbacks` runs. */
+  onFallback?: FallbackDriverOptions["onFallback"]
   permissions?: AgentProviderPermissions
   provider: ProviderHarness
   /** The ACP registry agent that the `acp` harness runs. */
@@ -265,7 +272,7 @@ function preserveAntigravityInstallPath(environment: Record<string, string>): vo
   }
 }
 
-/** The NDJSON file in the invocation's private root where the provider runtime appends a session line and then every event. */
+/** File name for callers that opt into a provider session log. */
 export const providerEventLogFile = "provider-events.ndjson"
 
 interface ProviderSessionLog {
@@ -2415,6 +2422,7 @@ async function* runProvider<
   resumeCursors: Map<string, ProviderResumeState>,
   sessionLocks: Map<string, Promise<void>>,
   cwdLocks: Map<string, Promise<void>>,
+  keepsSession: boolean,
   context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>,
   sessionLog?: ProviderSessionLog,
   keyAttempt?: GatewayKeyAttempt,
@@ -2450,15 +2458,10 @@ async function* runProvider<
   if (options.provider === "codex") {
     await waitForProviderOperation(runCodexCredentialHomeScavenger(), effectiveSignal)
   }
-  const transportSessionId = context.runtime.run?.threadId
-  const chatSessionId = context.context.get("chat.sessionId")
-  const sessionId = chatSessionId || transportSessionId
-  const sessionKey = sessionId
-    ? JSON.stringify([context.runtime.run?.origin || "unknown", context.invoker.kind, context.invoker.id, sessionId])
-    : undefined
-  const threadId = transportSessionId || crypto.randomUUID()
+  const sessionKey = providerSessionKey(context)
+  const threadId = context.runtime.run?.threadId || crypto.randomUUID()
   const auxiliary = isAuxiliaryAgentAdapterContext(context)
-  const preservesProviderSession = !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
+  const preservesProviderSession = keepsSession && !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
     || options.credentials === undefined
     || Boolean(options.credentialProfile?.trim()))
   const releaseSessionLock = sessionKey && !auxiliary
@@ -2949,7 +2952,7 @@ async function startProviderDriver<
     : undefined
   const durableResumeState = state.sessionStore
     ? await waitForProviderOperation(
-        state.sessionStore.consume(),
+        state.sessionStore.consume(context.runtime.run?.messageId),
         effectiveSignal,
         () => undefined,
         cleanup => deferSessionConsume(state, cleanup),
@@ -3100,7 +3103,6 @@ async function startProviderDriver<
     .some(args => typeof args === "string" && args.includes("developer_instructions")
       && !(auxiliary && args.includes(generatedCodexInstructionsArg ?? "\u0000")))
   const codexDeveloperInstructions = options.provider === "codex"
-    && !options.sandbox
     && instructions
     && materializeInstructions
     && !preserveNativeInstructions
@@ -3128,8 +3130,8 @@ async function startProviderDriver<
     resumeCursor = undefined
     state.pendingResumeCursor = undefined
   }
-  const inspectedTools = inspectAgentTools(context.tools)
-  if (!isAuxiliaryAgentAdapterContext(context)) {
+  if (!isAuxiliaryAgentAdapterContext(context) && hasAgentTelemetryConfiguration(context.context)) {
+    const inspectedTools = inspectAgentTools(context.tools)
     const workspace = getAgentTelemetryConfiguration(context.context)?.source.workspace
     const revision = preparedWorkspace?.pullRequestCheckout ? undefined : state.workspaceSession?.revision
     const head = revision && context.workspace ? await observeAgentWorkspaceRevision(context.workspace) : undefined
@@ -3150,7 +3152,7 @@ async function startProviderDriver<
       claudeSandboxPromptFile = ".claude/vitehub-system-prompt.md"
       providerSandboxHomeFiles[claudeSandboxPromptFile] = instructions
     }
-    else {
+    else if (codexDeveloperInstructions === undefined) {
       const { homeInstructionFile } = providerHarnessProfile(options.provider)
       if (homeInstructionFile) providerSandboxHomeFiles[homeInstructionFile] = instructions
       else turnInstructions = instructions
@@ -3285,7 +3287,6 @@ async function startProviderDriver<
     ...(launchArgs === undefined ? {} : { launchArgs }),
   }).filter(([, value]) => value !== undefined))
   const runtimeSettings = providerRuntimeSettings(options.provider, options.agentId, settings)
-  const eventLogRoot = temporaryRoot?.root ?? launchRoot
   const permissions = options.permissions ?? defaultAgentProviderPermissions
   const sandboxPolicy = options.provider === "codex" && (permissions === "allow-edits" || permissions === "allow-edits-unattended")
     ? await codexWorkspaceWritePolicy(options.workspaceWrite, state.providerSandbox
@@ -3331,11 +3332,11 @@ async function startProviderDriver<
     ...(sandboxPolicy ? { sandboxPolicy } : {}),
     threadId,
   }), effectiveSignal, () => finalizeDeferredRuntime(state), cleanup => deferRuntimeCleanup(state, cleanup), () => finalizeDeferredRuntime(state))
-  const eventLogPath = sessionLog ? await sessionLog.path : eventLogRoot && join(eventLogRoot, providerEventLogFile)
-  if (eventLogPath) {
+  if (sessionLog) {
+    const eventLogPath = await sessionLog.path
     await mkdir(dirname(eventLogPath), { mode: 0o700, recursive: true })
     state.eventLog = await open(eventLogPath, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NONBLOCK, 0o600)
-    if (!sessionLog?.wroteMetadata) {
+    if (!sessionLog.wroteMetadata) {
       await state.eventLog.appendFile(`${JSON.stringify({
         type: "meta",
         kind: providerHarnessProfiles[options.provider].runtimeKind,
@@ -3345,7 +3346,7 @@ async function startProviderDriver<
         threadId,
         startedAt: session.createdAt ?? new Date().toISOString(),
       })}\n`)
-      if (sessionLog) sessionLog.wroteMetadata = true
+      sessionLog.wroteMetadata = true
     }
   }
   const resumed = session.resumed
@@ -3379,6 +3380,10 @@ async function startProviderDriver<
   const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? "Inspect the attached image." : undefined)
   if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or image attachment." })
   effectiveSignal?.throwIfAborted()
+  if (state.sessionStore && session.cursor !== undefined && context.runtime.run?.messageId) {
+    await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)
+    state.sessionBegun = true
+  }
   return { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions }
 }
 
@@ -3437,15 +3442,21 @@ async function generateProvider<CALL_OPTIONS, TRuntimeConfig extends AgentRuntim
   return { finishReason, text, usageRecord }
 }
 
-export function createProviderAgentAdapter<
-  CALL_OPTIONS = unknown,
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
->(configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>): AgentAdapter<CALL_OPTIONS, TRuntimeConfig> {
+function providerSessionKey<CALL_OPTIONS, TRuntimeConfig extends AgentRuntimeConfig>(context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>) {
+  const sessionId = context.context.get("chat.sessionId") || context.runtime.run?.threadId
+  return sessionId
+    ? JSON.stringify([context.runtime.run?.origin || "unknown", context.invoker.kind, context.invoker.id, sessionId])
+    : undefined
+}
+
+function createProviderLaunch<CALL_OPTIONS, TRuntimeConfig extends AgentRuntimeConfig>(
+  configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>,
+  locks: { cwd: Map<string, Promise<void>>, session: Map<string, Promise<void>> },
+  keepsSession: boolean,
+) {
   assertProviderExecutionOptions(configuredOptions.provider, configuredOptions)
   const options = withoutReplacedCredentials(configuredOptions)
   const resumeCursors = new Map<string, ProviderResumeState>()
-  const sessionLocks = new Map<string, Promise<void>>()
-  const cwdLocks = new Map<string, Promise<void>>()
   const sessionLogs = new WeakMap<AgentAdapterRunContext["context"], ProviderSessionLog>()
   const launch = async function* (
     context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>,
@@ -3481,11 +3492,58 @@ export function createProviderAgentAdapter<
       reportSessionLog?.(path)
     }
     yield* failOverGatewayKey(options.gateway, keyAttempt => retryProviderLaunch(
-      () => runProvider(options, resumeCursors, sessionLocks, cwdLocks, retryContext, sessionLog, keyAttempt),
+      () => runProvider(options, resumeCursors, locks.session, locks.cwd, keepsSession, retryContext, sessionLog, keyAttempt),
       retrySignal,
       providerLaunchRetryDelaysMs,
     ))
   }
+  const forgetSession = async (context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>) => {
+    const sessionKey = isAuxiliaryAgentAdapterContext(context) ? undefined : providerSessionKey(context)
+    if (sessionKey === undefined) return
+    resumeCursors.delete(sessionKey)
+    if (options.sessionStorePath) await (await openProviderSessionStore(options.sessionStorePath, sessionKey, options.provider)).invalidate()
+  }
+  return { forgetSession, launch, options }
+}
+
+export function createProviderAgentAdapter<
+  CALL_OPTIONS = unknown,
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+>(configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>): AgentAdapter<CALL_OPTIONS, TRuntimeConfig> {
+  const locks = { cwd: new Map<string, Promise<void>>(), session: new Map<string, Promise<void>>() }
+  const first = createProviderLaunch(configuredOptions, locks, true)
+  const { options } = first
+  const drivers = [first, ...(configuredOptions.fallbacks ?? []).map(fallback => createProviderLaunch({
+    ...fallback,
+    instructions: fallback.instructions ?? configuredOptions.instructions,
+    sandbox: configuredOptions.sandbox,
+  }, locks, false))]
+  const launch: typeof first.launch = drivers.length === 1
+    ? first.launch
+    : (context, reportSessionLog) => {
+        const timeout = context.input.timeout
+        const deadline = timeout !== undefined && timeout >= 0 && timeout <= 2_147_483_647 ? Date.now() + timeout : undefined
+        const stopSignals = [context.input.abortSignal, deadline === undefined ? undefined : AbortSignal.timeout(timeout!)].filter(signal => signal !== undefined)
+        const remaining = () => {
+          if (deadline === undefined) return context
+          const next = copyProviderCallbackMetadata(context, { ...context, input: { ...context.input, timeout: Math.max(0, deadline - Date.now()) } })
+          if (isAuxiliaryAgentAdapterContext(context)) markAuxiliaryMessageChannelInstructionContext(next)
+          return next
+        }
+        return failOverDriver(
+          drivers,
+          driver => driver === first ? first.launch(context, reportSessionLog) : (async function* () {
+            await first.forgetSession(context)
+            yield* driver.launch(remaining(), reportSessionLog)
+          })(),
+          stopSignals.length > 1 ? AbortSignal.any(stopSignals) : stopSignals[0],
+          configuredOptions.onFallback && (({ error, from, to }) => configuredOptions.onFallback?.({
+            error,
+            from: { kind: from.options.provider, model: from.options.model },
+            to: { kind: to.options.provider, model: to.options.model },
+          })),
+        )
+      }
   return {
     async generate(context) {
       let sessionLog: string | undefined

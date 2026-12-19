@@ -293,3 +293,14 @@ test("the CMS preview highlights only the new words until publication", async (t
   assert.match(await demo.locator("article").innerText(), /We left at six as the tide turned/);
   assert.equal(await demo.evaluate(el => el.offsetHeight), height);
 });
+
+test("only a plain link in prose takes the kit underline", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(new URL("/docs/kv", base).href);
+  const line = selector => page.locator(selector).first().evaluate(link => getComputedStyle(link).textDecorationLine);
+  assert.equal(await line(".docs-content p > a:not([class])"), "underline");
+  assert.equal(await line(".docs-content a[data-slot='button']"), "none");
+  assert.equal(await line("a.vh-docs-sidebar-link"), "none");
+});

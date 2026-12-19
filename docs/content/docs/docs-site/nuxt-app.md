@@ -62,17 +62,7 @@ title: Acme docs
 description: Set up Acme and ship your first project.
 ---
 
-Start with the [guide](/docs/guide).
-```
-
-```md [content/docs/guide/index.md]
----
-title: Guide
-description: Install Acme.
-navigation.title: Overview
----
-
-Read [Install](/docs/guide/install) first.
+Start with [Install](/docs/guide/install).
 ```
 
 ````md [content/docs/guide/install.md]
@@ -134,9 +124,9 @@ To serve the docs at another prefix, rename the folder and set `base`: `content/
 
 ## Use without ViteHub
 
-Before configuring the module, install any missing peers from `comark`, `@comark/vue`, `@comark/html`, and `comark-ui`. On Nuxt 4.7, install `nitro` too.
+Before configuring the module, install any missing peers from `comark`, `@comark/vue`, `@comark/html`, and `comark-ui`. On Nuxt 4.7, install `nitro` too. Without it, setup stops with [`DOCS_NITRO_3_MISSING`](/docs/docs-site/diagnostics/docs_nitro_3_missing).
 
-The module also works in a Nuxt app without `vite-hub`. Install `@vite-hub/docs` and add `@vite-hub/docs/nuxt` to `modules`:
+The module also works in a Nuxt app without `vite-hub`. Install `@vite-hub/docs` and replace `vite-hub/docs/nuxt` with `@vite-hub/docs/nuxt` in `modules`, keeping your app's other modules and styles:
 
 ```bash pm [commands/install-alone]
 pnpm add @vite-hub/docs
@@ -148,7 +138,5 @@ export default defineNuxtConfig({
   docs: { site: { name: 'Lumen' } },
 })
 ```
-
-If you are adapting the earlier example, replace only `vite-hub/docs/nuxt`; keep your app's other modules and styles.
 
 Import the other paths from `@vite-hub/docs` too, such as `createDocsManifest()` from `@vite-hub/docs/server`. Without `vite-hub/nuxt`, the site has no [Comments](/docs/docs-site/configure#comments) and no [assistant](/docs/docs-site/assistant).

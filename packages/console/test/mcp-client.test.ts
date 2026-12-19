@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, vi 
 
 import { resetConsoleMcp } from "../src/mcp-client.ts"
 import { databaseConsoleMcpRecords } from "../src/mcp-client-records.ts"
-import { answerConsoleMcpCall, readConsoleMcpRequest } from "../src/mcp-client-rpc.ts"
+import { consoleMcpHandler, consoleMcpMaxRequestBytes } from "../src/mcp-client-rpc.ts"
 
 const session = vi.hoisted(() => ({ db: undefined as unknown, team: "team-1", user: "user-1" }))
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: session.db }) }))
@@ -20,11 +20,12 @@ vi.mock("vite-hub/auth/server", () => ({
     handler(request, { session: { activeOrganizationId: session.team }, user: { email: `${session.user}@example.com`, id: session.user, name: "Person" } }),
 }))
 vi.mock("../src/outbound-fetch.ts", () => ({ consoleOutboundFetch: () => fetch }))
-const { default: mcpRoute } = await import("../server/api/mcp-client.ts")
+const { default: mcpRoute } = await import("../server/api/mcp-client/[name].ts")
 
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import type { ConsoleMcpResults } from "@vite-hub/internal/console-mcp"
+import type { Result } from "whocalls"
 import type { ConsoleMcpScope, completeConsoleMcp, connectConsoleMcp, listConsoleMcp } from "../src/mcp-client.ts"
 import type { ConsoleMcpRecords } from "../src/mcp-client-records.ts"
 
@@ -34,6 +35,9 @@ const migrations = resolve(import.meta.dirname, "../server/databases/default/mig
 
 let origin = ""
 let requireOAuth = false
+let authorizationScopes: string[] | undefined
+let resourceScopes: string[] | undefined
+const registrations: (string | undefined)[] = []
 let rotateRefreshTokens = false
 let keepRefreshTokens = false
 let keptAccessTokens = 0
@@ -96,7 +100,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   if (request.headers.host?.startsWith("localhost:")) otherOriginRequests++
   if (url.pathname === "/moved") return void response.writeHead(307, { location: `http://localhost:${url.port}/revoke` }).end()
   if (url.pathname === "/session-mcp") return handleSession(request, response)
-  if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) return json(response, 200, { authorization_servers: [origin], resource: `${origin}/mcp`, resource_name: "Fixture" })
+  if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) return json(response, 200, { authorization_servers: [origin], resource: `${origin}/mcp`, resource_name: "Fixture", scopes_supported: resourceScopes })
   if (url.pathname === "/.well-known/oauth-authorization-server") {
     return json(response, 200, {
       authorization_endpoint: `${origin}/authorize`,
@@ -105,13 +109,20 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
       registration_endpoint: `${origin}/register`,
       response_types_supported: ["code"],
       revocation_endpoint: `${origin}/moved`,
+      scopes_supported: authorizationScopes,
       token_endpoint: `${origin}/token`,
       token_endpoint_auth_methods_supported: ["none"],
+      userinfo_endpoint: authorizationScopes?.includes("openid") ? `${origin}/userinfo` : undefined,
     })
   }
   if (url.pathname === "/register") {
-    const registration: unknown = JSON.parse(await readBody(request))
-    return json(response, 201, { ...Object(registration), client_id: "client-1" })
+    const registration: { scope?: string } = JSON.parse(await readBody(request))
+    registrations.push(registration.scope)
+    return json(response, 201, { ...registration, client_id: `client-${registrations.length}` })
+  }
+  if (url.pathname === "/userinfo") {
+    const person = grants.get(request.headers.authorization?.replace(/^Bearer /, "") ?? "")
+    return person ? json(response, 200, { sub: "subject-1", name: person, email: "person@example.com" }) : json(response, 401, {})
   }
   if (url.pathname === "/token") {
     const form = new URLSearchParams(await readBody(request))
@@ -167,6 +178,9 @@ afterAll(() => new Promise<void>(done => http.close(() => done())))
 
 afterEach(async () => {
   requireOAuth = false
+  authorizationScopes = undefined
+  resourceScopes = undefined
+  registrations.length = 0
   rotateRefreshTokens = false
   keepRefreshTokens = false
   keptAccessTokens = 0
@@ -196,11 +210,17 @@ function scopeOf(db: Awaited<ReturnType<typeof database>>["db"], overrides: Part
   return { allowPrivate: true, apps: async () => [], fetch, records: databaseConsoleMcpRecords(db, secret), redirectUrl, userId: "user-1", ...overrides }
 }
 
-let calls = 0
+const consoleOrigin = "https://console.example.com"
+
+function mcpRequest(name: string, body: RequestInit["body"], init: RequestInit = {}): Request {
+  return new Request(`${consoleOrigin}/api/mcp-client/${name}`, { body, headers: { "content-type": "application/json" }, method: "POST", ...init })
+}
+
 async function call(scope: ConsoleMcpScope, name: string, input: unknown) {
-  const reply = await answerConsoleMcpCall({ a: [input], i: String(++calls), m: name, t: "q" }, scope)
-  if ("e" in reply) return { error: reply.e }
-  return { value: reply.r }
+  const response = await consoleMcpHandler(scope, consoleOrigin).fetch(mcpRequest(name, JSON.stringify(input)))
+  const result = await response.json() as Result
+  if (!result.ok) return { error: { ...result.failure, status: response.status } }
+  return { value: result.output }
 }
 
 function valueOf(result: { value?: unknown, error?: unknown }): Record<string, unknown> {
@@ -235,6 +255,7 @@ describe("Console MCP client", () => {
     expect(authorization.origin + authorization.pathname).toBe(`${origin}/authorize`)
     expect(authorization.searchParams.get("redirect_uri")).toBe(redirectUrl)
     expect(authorization.searchParams.get("code_challenge_method")).toBe("S256")
+    expect(authorization.searchParams.has("scope")).toBe(false)
     expect(Object(started.connection)).toMatchObject({ auth: "oauth", status: "authorizing" })
     grants.set("code-1", "Lucía")
     const state = authorization.searchParams.get("state")
@@ -246,9 +267,48 @@ describe("Console MCP client", () => {
     expect(answer.result).toMatchObject({ content: [{ text: "Lucía", type: "text" }] })
   })
 
+  it("requests the account name and email from the issuer when the MCP resource lists no scopes", async () => {
+    requireOAuth = true
+    authorizationScopes = ["openid", "profile", "email", "offline_access", "admin"]
+    const { db } = await database()
+    const scope = scopeOf(db)
+    const started = valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp` }))
+    const params = new URL(String(started.authorizationUrl)).searchParams
+    expect(params.get("scope")).toBe("openid profile email offline_access")
+    expect(registrations).toEqual([params.get("scope")])
+    grants.set("code-1", "Lucía")
+    const account = valueOf(await call(scope, "mcp-client.complete", { code: "code-1", state: params.get("state") }))
+    expect(account.identity).toEqual({ subject: "subject-1", name: "Lucía", email: "person@example.com" })
+  })
+
+  it("keeps the resource scopes and requests only the OpenID scopes the issuer supports", async () => {
+    requireOAuth = true
+    resourceScopes = ["tools:read", "openid"]
+    authorizationScopes = ["openid", "profile", "admin"]
+    const { db } = await database()
+    const scope = scopeOf(db)
+    const started = valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp` }))
+    expect(new URL(String(started.authorizationUrl)).searchParams.get("scope")).toBe("tools:read openid profile")
+    const next = valueOf(await call(scope, "mcp-client.reconnect", { id: Object(started.connection).id, prompt: "login" }))
+    expect(new URL(String(next.authorizationUrl)).searchParams.get("client_id")).toBe("client-1")
+    expect(registrations).toEqual(["tools:read openid profile"])
+  })
+
+  it("replaces a registration limited to offline access when signing in again", async () => {
+    requireOAuth = true
+    authorizationScopes = ["profile", "email", "offline_access"]
+    const { db } = await database()
+    const scope = scopeOf(db)
+    const started = valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp` }))
+    authorizationScopes = ["openid", "email", "offline_access"]
+    const next = valueOf(await call(scope, "mcp-client.reconnect", { id: Object(started.connection).id, prompt: "login" }))
+    expect(registrations).toEqual(["offline_access", "openid email offline_access"])
+    expect(new URL(String(next.authorizationUrl)).searchParams.get("client_id")).toBe("client-2")
+  })
+
   describe("POST /api/mcp-client", () => {
-    function post(headers: Record<string, string> = {}, body: unknown = { a: [{}], i: "list", m: "mcp-client.list", t: "q" }) {
-      return mcpRoute.fetch(new Request("https://console.example.com/api/mcp-client", {
+    function post(headers: Record<string, string> = {}, body: unknown = {}) {
+      return mcpRoute.fetch(new Request("https://console.example.com/api/mcp-client/mcp-client.list", {
         body: JSON.stringify(body),
         headers: { "content-type": "application/json", "x-vitehub-console": "1", ...headers },
         method: "POST",
@@ -277,8 +337,8 @@ describe("Console MCP client", () => {
         session.user = user
         const response = await post()
         expect(response.status).toBe(200)
-        const reply = await response.json() as { r: { connections: { id: string }[] } }
-        expect(reply.r.connections.map(item => item.id)).toEqual(count ? [Object(connected.connection).id] : [])
+        const reply = await response.json() as { output: { connections: { id: string }[] } }
+        expect(reply.output.connections.map(item => item.id)).toEqual(count ? [Object(connected.connection).id] : [])
       }
     })
 
@@ -289,8 +349,8 @@ describe("Console MCP client", () => {
       expect(key.status).toBe(403)
       expect(await post({ "x-vitehub-console": "0" })).toMatchObject({ status: 403 })
       expect(await post({ "content-type": "text/plain" })).toMatchObject({ status: 403 })
-      expect((await mcpRoute.fetch(new Request("https://console.example.com/api/mcp-client", { body: "{", headers: { "content-type": "application/json", "x-vitehub-console": "1" }, method: "POST" }))).status).toBe(400)
-      const get = await mcpRoute.fetch(new Request("https://console.example.com/api/mcp-client", { headers: { "x-vitehub-console": "1" } }))
+      expect((await mcpRoute.fetch(new Request("https://console.example.com/api/mcp-client/mcp-client.list", { body: "{", headers: { "content-type": "application/json", "x-vitehub-console": "1" }, method: "POST" }))).status).toBe(400)
+      const get = await mcpRoute.fetch(new Request("https://console.example.com/api/mcp-client/mcp-client.list", { headers: { "x-vitehub-console": "1" } }))
       expect(get.status).toBe(405)
       expect(get.headers.get("allow")).toBe("POST")
     })
@@ -551,7 +611,7 @@ describe("Console MCP client", () => {
     toolPages = 21
     expect(await call(scope, "mcp-client.items", { id: connection.id, kind: "tools" })).toEqual({ error: expect.objectContaining({ code: "CONSOLE_MCP_LIST_TOO_LONG", status: 502 }) })
     expect(sessions.size).toBe(0)
-    expect(await call(scope, "mcp-client.items", { cursor: "next", id: connection.id, kind: "tools" })).toEqual({ error: expect.objectContaining({ code: "CONSOLE_REQUEST_INVALID" }) })
+    expect(await call(scope, "mcp-client.items", { cursor: "next", id: connection.id, kind: "tools" })).toEqual({ error: expect.objectContaining({ code: "WHOCALLS_INVALID_INPUT", status: 400 }) })
   })
 
   it("opens a new MCP session for each operation, so request ids never repeat in a session", async () => {
@@ -590,26 +650,29 @@ describe("Console MCP client", () => {
     expect((await call(scope, "mcp-client.connect", { server: `${origin}/mcp` })).error).toMatchObject({ code: "CONSOLE_REQUEST_INVALID", status: 400 })
     expect((await call(scope, "mcp-client.connect", { server: "http://example.com/mcp" })).error).toMatchObject({ code: "CONSOLE_REQUEST_INVALID", status: 400 })
     expect((await call(scope, "mcp-client.connect", { server: "https://user:pass@example.com/mcp" })).error).toMatchObject({ code: "CONSOLE_REQUEST_INVALID", status: 400 })
-    expect((await call(scope, "mcp-client.connect", {})).error).toMatchObject({ code: "CONSOLE_REQUEST_INVALID", status: 400 })
-    expect((await call(scope, "toString", {})).error).toMatchObject({ code: "CONSOLE_NOT_FOUND", status: 404 })
-    expect(await answerConsoleMcpCall({ m: "mcp-client.list" }, scope)).toMatchObject({ e: { code: "CONSOLE_REQUEST_INVALID", status: 400 } })
+    expect((await call(scope, "mcp-client.connect", {})).error).toMatchObject({ code: "WHOCALLS_INVALID_INPUT", status: 400 })
+    expect((await call(scope, "toString", {})).error).toMatchObject({ code: "WHOCALLS_UNKNOWN_OPERATION", status: 404 })
+    expect((await call(scope, "mcp-client.list", [])).error).toMatchObject({ code: "WHOCALLS_INVALID_INPUT", status: 400 })
   })
 })
 
-describe("readConsoleMcpRequest", () => {
+describe("the request body of an MCP client call", () => {
   it("reads a body under the limit, and stops reading and cancels a larger one", async () => {
-    const post = (body: string | null) => new Request("https://console.example.com/api/mcp-client", { body, method: "POST" })
-    expect(await readConsoleMcpRequest(post("{\"m\":\"ö\"}"), 12)).toBe("{\"m\":\"ö\"}")
-    expect(await readConsoleMcpRequest(post(null))).toBe("")
+    const { db } = await database()
+    const handler = consoleMcpHandler(scopeOf(db), consoleOrigin)
+    expect(await (await handler.fetch(mcpRequest("mcp-client.list", JSON.stringify({ origin: "ö" })))).json()).toMatchObject({ ok: true, output: { connections: [] } })
+    expect(await (await handler.fetch(mcpRequest("mcp-client.list", null))).json()).toMatchObject({ ok: true })
     let pulls = 0
     let cancelled = false
     const endless = new ReadableStream<Uint8Array>({
       cancel() { cancelled = true },
       pull(controller) { pulls++; controller.enqueue(new Uint8Array(1_024)) },
     })
-    expect(await readConsoleMcpRequest(new Request("https://console.example.com/api/mcp-client", { body: endless, duplex: "half", method: "POST" } as RequestInit), 4 * 1_024)).toBeUndefined()
+    const tooLarge = await handler.fetch(mcpRequest("mcp-client.list", endless, { duplex: "half" } as RequestInit))
+    expect(tooLarge.status).toBe(413)
+    expect(await tooLarge.json()).toMatchObject({ failure: { code: "WHOCALLS_BODY_TOO_LARGE" }, ok: false, operation: "mcp-client.list" })
     expect(cancelled).toBe(true)
-    expect(pulls).toBeLessThan(10)
+    expect(pulls).toBeLessThan(consoleMcpMaxRequestBytes / 1_024 + 10)
   })
 })
 

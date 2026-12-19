@@ -1,9 +1,12 @@
+import { defineOperation as defineWhocallsOperation, OperationError } from "whocalls"
+
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { standardJsonSchema } from "./standard-schema.ts"
 import { withValibotJsonSchema } from "./valibot.ts"
 import { isRecordOrFunction as isObject } from "./object.ts"
 
-import type { StandardSchemaV1 } from "@standard-schema/spec"
+import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
+import type { Failure, Operation, OperationDefinition as WhocallsDefinition, RunContext } from "whocalls"
 
 /** `read` never changes state. `write` changes state. `destructive` deletes or publishes. */
 export type OperationKind = "read" | "write" | "destructive"
@@ -43,14 +46,19 @@ export interface OperationAccess {
   readonly via?: "console" | "cli"
 }
 
-export interface OperationContext {
+/** What ViteHub gives each operation as `ctx.app`. The caller (`cli`, `mcp`, `http`, `ui`, `agent`) is `ctx.caller`. */
+export interface OperationApp {
   /** The checked Console access of the call. */
   access: OperationAccess
+  /**
+   * The tool behind a call over the app RPC: the Console page, the `vitehub` CLI, or an MCP client of the Console. A
+   * `vitehub` command runs as the `http` caller, so this is the only place that says it came from the CLI.
+   */
+  surface?: "cli" | "console" | "mcp"
   /** The signed-in user, or null. */
   user: OperationUser | null
   /** The Agent Actor when an agent calls on behalf of `user`. */
   actor?: OperationActor
-  surface: "console" | "cli" | "mcp" | "agent"
   /** Set by the host from generated build identity, never from request input or runtime NODE_ENV. */
   development?: boolean
   /**
@@ -67,8 +75,6 @@ export interface OperationContext {
    * of Comments.
    */
   event?: unknown
-  /** Operations set a success status here, such as 202 for an accepted call. */
-  response?: { status?: number }
   /**
    * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
    * only when the developer allowed it. Defaults to false, so a model cannot take over a document that a person is editing.
@@ -81,71 +87,53 @@ export interface OperationContext {
   conversations?: "all" | "participant"
 }
 
+/** The context of a ViteHub operation handler. */
+export type OperationRunContext = RunContext<OperationApp>
+
+/**
+ * The callers of the ViteHub registry. The Console page is `ui`. A tool that calls the app over HTTP, such as the
+ * `vitehub` CLI, is `http`, so `exclude.cli` only removes the generated command.
+ */
+export const operationCallers = ["cli", "mcp", "http", "ui", "agent"] as const
+
+export type OperationCaller = (typeof operationCallers)[number]
+
 /** Console section that grants access: an id, `false` for any Console user, or a function that reads it from the input. */
 export type OperationSection<Input> = string | false | ((input: Input) => string | undefined)
 
-/** The fields of an operation that do not depend on where the file lives. */
-export interface OperationFields<Input, Output, CallerInput = unknown> {
-  /** One sentence. Becomes the CLI help line and the MCP tool description. */
-  description: string
+/** What ViteHub adds to a whocalls operation. */
+export interface OperationFields<Input> {
+  /**
+   * Console section that grants access, such as `content`. Defaults to the part of `name` before the dot. `false`: any
+   * Console user. A function reads the section from the input, for operations that serve several sections. Section ids
+   * cannot contain `:`; it is reserved for scope and read-only grants. A function that returns an invalid id denies the call.
+   */
+  section?: OperationSection<Input>
   /**
    * The part of the resolved `section` that one call uses, such as the Blob store that the input names. The call then needs
    * the section (every scope) or `"<section>:<scope>"` (only this scope). A scope that is empty, is `read`, or has a
    * `:` needs the whole section.
    */
-  scope?: (input: Input) => string | undefined
-  /** `read` never changes state. `write` changes state. `destructive` deletes or publishes; the CLI asks for `--yes`, MCP marks `destructiveHint`, agents require approval by default. */
-  kind: OperationKind
-  /** Standard Schema (valibot in this repo). Its Standard JSON Schema builds CLI flags and the MCP input schema. */
-  input: StandardSchemaV1<CallerInput, Input>
-  output?: StandardSchemaV1<unknown, Output>
-  /** `false`: no `vitehub` command. The Console and MCP still call the operation. */
-  cli?: false | {
-    /** Defaults: namespace = section, command = verb. */
-    namespace?: string
-    /** A space groups commands: `jobs list` and `jobs show` run as `vitehub <namespace> jobs list` and `jobs show`. */
-    command?: string
-    /** Input keys read from positional arguments, in order. */
-    positional?: string[]
-    /** Human output, written verbatim. Without it the CLI prints JSON. `--json` always prints JSON. */
-    format?: (output: Output) => string
-    /** `vitehub <namespace>` runs this command when no command is named. */
-    default?: boolean
-    /** Skip the default 30-second CLI deadline for the app request. `--timeout <ms>` still sets a deadline, and transport and host limits still apply. */
-    longRunning?: boolean
-  }
-  /** Largest request body in bytes. It can raise the 64 KiB default but not lower it. */
-  maxRequestBytes?: number
-  /**
-   * Returns true when this call only reads, such as a dry run of a `destructive` operation. The CLI then skips the
-   * confirmation, and agents run it without approval. Without it, every call of a `destructive` operation asks.
-   */
-  readOnlyWhen?: (input: Input) => boolean
-  /**
-   * How MCP offers the operation as a tool. `false`: MCP does not offer it, such as an editor transport that only the
-   * Console uses. `title`: the short title that clients show, instead of the name in words. `format`: the text of a
-   * result for the Agent, such as a list of lines. The result stays the structured content. Without `format`, the text
-   * is the result as JSON.
-   */
-  mcp?: false | { title?: string, format?: (output: NoInfer<Output>) => string }
-  /** `false`: the operation never reads `context.user`, so the Console skips the session lookup for it. */
+  scope?(input: Input): string | undefined
+  /** `false`: the operation never reads `ctx.app.user`, so the Console skips the session lookup for it. */
   user?: false
   /**
    * The operation runs code of the app, such as a workflow, a job, a task, or a schedule. The Console registers it only
    * when `console.invoke` is on, which is the default in development and off in a production build.
    */
   invoke?: true
-  run: (input: Input, context: OperationContext) => Output | Promise<Output>
 }
 
-export interface OperationDefinition<Input, Output, CallerInput = unknown> extends OperationFields<Input, Output, CallerInput> {
-  /** `<section>.<verb>`, such as `content.publish`. Unique per app. */
-  name: string
-  /**
-   * Console section that grants access, such as `content`. Defaults to the part of `name` before the dot. `false`: any
-   * Console user. A function reads the section from the input, for operations that serve several sections. Section ids
-   * cannot contain `:`; it is reserved for scope and read-only grants. A function that returns an invalid id denies the call.
-   */
+type WhocallsFields<Input, Output, Accepts> = Omit<WhocallsDefinition<OperationApp, Input, Output, Accepts>, "allow" | "input" | "name" | "output">
+
+/** The definition that `defineOperation` takes. `input` and `output` are Standard Schemas; a valibot schema gets its JSON Schema here. `http.maxBytes` can raise the 64 KiB default but not lower it. */
+export type OperationInit<Input, Output, Accepts = Input> = WhocallsFields<Input, Output, Accepts> & OperationFields<Input> & {
+  input: StandardSchemaV1<Accepts, Input>
+  output?: StandardSchemaV1<unknown, Output>
+}
+
+/** A defined ViteHub operation: a whocalls operation with the ViteHub fields. `allow` comes from `section` when the registry is built. */
+export type OperationDefinition<Input = unknown, Output = unknown, Name extends string = string, Accepts = Input> = Operation<OperationApp, Input, Output, Name, Accepts> & OperationFields<Input> & {
   section: OperationSection<Input>
 }
 
@@ -153,73 +141,66 @@ export interface OperationDefinition<Input, Output, CallerInput = unknown> exten
  * An operation in `server/operations/<section>/<verb>.ts`. Without `name`, the path gives `<section>.<verb>`, and
  * without `section`, the folder gives the section. The build fills both before anything calls the operation.
  */
-export interface AppOperationDefinition<Input, Output, CallerInput = unknown> extends OperationFields<Input, Output, CallerInput> {
+export type AppOperationDefinition<Input = unknown, Output = unknown, Accepts = Input> = Omit<OperationDefinition<Input, Output, string, Accepts>, "name" | "section"> & {
   name?: undefined
   section?: OperationSection<Input>
 }
 
 /** An operation of any input and output, as a registry holds it. */
-export interface AnyOperation extends Omit<OperationDefinition<unknown, unknown>, "cli" | "input" | "mcp" | "output" | "readOnlyWhen" | "run" | "scope" | "section"> {
-  readOnlyWhen?: (input: never) => boolean
-  cli?: false | { namespace?: string, command?: string, default?: boolean, longRunning?: boolean, positional?: string[], format?: (output: never) => string }
-  mcp?: false | { title?: string, format?: (output: never) => string }
-  input: StandardSchemaV1
-  output?: StandardSchemaV1
-  run: (input: never, context: OperationContext) => unknown
-  scope?: (input: never) => string | undefined
+export type AnyOperation = Operation<OperationApp> & Omit<OperationFields<never>, "section"> & {
   section: string | false | ((input: never) => string | undefined)
 }
 
-/** The fields every surface reports for a failed call. */
-export interface OperationFailure {
-  code: string
-  message: string
-  fix?: string
-  docs?: string
-  details?: Record<string, unknown>
-  status: number
-}
-
-export type OperationResult<Output = unknown> =
-  | { ok: true, value: Output }
-  | ({ ok: false } & OperationFailure)
-
-const nameFormat = /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/
-const kinds: ReadonlySet<string> = new Set<OperationKind>(["read", "write", "destructive"])
+const nameFormat = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 
 export function invalidDefinition(name: unknown, reason: string): Error {
   return internalErrorDiagnostics.INTERNAL_R0020({ message: `[vitehub] Operation ${JSON.stringify(name)} is invalid: ${reason}` })
 }
 
-function checkDefinition(definition: unknown, pending = false): void {
-  if (!isObject(definition)) throw invalidDefinition(undefined, "defineOperation() takes an object.")
-  const { name } = definition
-  const unnamed = pending && name === undefined
-  if (!unnamed && (String(name) !== name || !nameFormat.test(name))) throw invalidDefinition(name, "the name must look like `section.verb`, in lower case.")
-  if (String(definition.description) !== definition.description || !definition.description) throw invalidDefinition(name, "add a one sentence description.")
+function checkFields(name: string | undefined, definition: Pick<OperationInit<never, unknown>, "http" | "scope"> & { section?: unknown }): void {
+  if (name !== undefined && !nameFormat.test(name)) throw invalidDefinition(name, "the name must look like `section.verb`, in lower case.")
   const { section } = definition
-  if (!(unnamed && section === undefined) && section !== false && !(section instanceof Function) && !isSectionId(section)) throw invalidDefinition(name, "section must be a Console section id, a function, or false; section ids cannot contain ':'.")
-  if (definition.scope !== undefined && (!(definition.scope instanceof Function) || section === false)) throw invalidDefinition(name, "scope must be a function, and it needs a section id.")
-  if (!kinds.has(String(definition.kind))) throw invalidDefinition(name, 'kind must be "read", "write", or "destructive".')
-  const input = definition.input
-  if (!isObject(input) || !isObject(input["~standard"]) || !(input["~standard"].validate instanceof Function)) throw invalidDefinition(name, "input must be a Standard Schema, such as a valibot object.")
-  if (!(definition.run instanceof Function)) throw invalidDefinition(name, "run must be a function.")
-  const { maxRequestBytes } = definition
-  if (maxRequestBytes !== undefined && (!Number.isInteger(maxRequestBytes) || Number(maxRequestBytes) < defaultRequestBytes)) {
-    throw invalidDefinition(name, `maxRequestBytes can only raise the limit above ${defaultRequestBytes} bytes (64 KiB).`)
+  if (section !== undefined && section !== false && !(section instanceof Function) && !isSectionId(section)) throw invalidDefinition(name, "section must be a Console section id, a function, or false; section ids cannot contain ':'.")
+  if (definition.scope !== undefined && section === false) throw invalidDefinition(name, "scope needs a section id.")
+  const maxBytes = definition.http?.maxBytes
+  if (maxBytes !== undefined && (!Number.isInteger(maxBytes) || maxBytes < defaultRequestBytes)) {
+    throw invalidDefinition(name, `http.maxBytes can only raise the limit above ${defaultRequestBytes} bytes (64 KiB).`)
   }
-  if (definition.readOnlyWhen !== undefined && !(definition.readOnlyWhen instanceof Function)) throw invalidDefinition(name, "readOnlyWhen must be a function.")
-  const { mcp } = definition
-  if (mcp !== undefined && mcp !== false && (!isObject(mcp)
-    || (mcp.title !== undefined && (String(mcp.title) !== mcp.title || !mcp.title))
-    || (mcp.format !== undefined && !(mcp.format instanceof Function)))) {
-    throw invalidDefinition(name, "mcp must be false, or an object with a title string and a format function.")
-  }
+}
+
+/** A ViteHub diagnostic, an H3 error, or an `OperationError` as the `OperationError` that whocalls reports. Other errors stay as they are. */
+export function operationErrorOf(error: unknown): unknown {
+  if (error instanceof OperationError || !isObject(error)) return error
+  const code: unknown = Reflect.get(error, "code")
+  const status: unknown = Reflect.get(error, "status") ?? Reflect.get(error, "statusCode")
+  const httpStatus = Number.isInteger(status) && Number(status) >= 400 && Number(status) <= 599 ? Number(status) : undefined
+  if (typeof code !== "string" && httpStatus === undefined) return error
+  return new OperationError(toOperationFailure(error))
+}
+
+function text(value: unknown): string | undefined {
+  return String(value) === value && value ? value : undefined
+}
+
+/** The whocalls failure of anything an operation throws, always with an HTTP status. */
+export function toOperationFailure(error: unknown): Failure & { status: number } {
+  const value = Object(error)
+  const rawStatus: unknown = Reflect.get(value, "status") ?? Reflect.get(value, "statusCode")
+  const status = Number.isInteger(rawStatus) && Number(rawStatus) >= 400 && Number(rawStatus) <= 599 ? Number(rawStatus) : 500
+  const why = text(Reflect.get(value, "statusMessage")) ?? (error instanceof Error ? error.message : undefined) ?? "The operation failed."
+  const failure: Failure & { status: number } = { code: text(Reflect.get(value, "code")) ?? (status >= 500 ? "OPERATION_FAILED" : "OPERATION_REJECTED"), why, status }
+  const fix = text(Reflect.get(value, "fix"))
+  const docs = text(Reflect.get(value, "docs"))
+  const details: unknown = Reflect.get(value, "details")
+  if (fix) failure.fix = fix
+  if (docs) failure.docs = docs
+  if (status < 500 && isObject(details)) failure.details = details
+  return failure
 }
 
 /** The default limit of a call, in bytes. */
 export const defaultRequestBytes: number = 64 * 1_024
-const consoleCommandNames: readonly string[] = ["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access"]
+const consoleCommandNames: readonly string[] = ["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access", "trash"]
 
 /** The top-level setup commands of the CLI, such as `vitehub status`. They run before the project config loads. */
 export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "drain", "login", "logout", "update", ...consoleCommandNames]
@@ -227,33 +208,43 @@ export const setupCommandNames: readonly string[] = ["init", "add", "remove", "s
 /** CLI namespaces owned by built-in commands. */
 export const reservedOperationNamespaces: readonly string[] = ["inspect", "provision", "seed", ...setupCommandNames]
 
-/** Input keys that the generated CLI commands read themselves. */
-export const reservedOperationFlags: readonly string[] = ["input", "json", "timeout", "yes"]
+/** The flags that every generated CLI command reads itself: the global flags of whocalls `createCli`. */
+export const reservedOperationFlags: readonly string[] = ["color", "format", "full", "help", "input", "json", "max-chars", "no-input", "non-interactive", "quiet", "read-only", "timeout", "verbose", "version", "yes"]
+
+function withJsonSchema<Accepts, Value>(schema: StandardSchemaV1<Accepts, Value>): StandardSchemaV1<Accepts, Value> & StandardJSONSchemaV1<Accepts, Value> {
+  // SAFETY: `withValibotJsonSchema` adds Standard JSON Schema to a valibot schema, and whocalls rejects any other schema without it.
+  return withValibotJsonSchema(schema) as StandardSchemaV1<Accepts, Value> & StandardJSONSchemaV1<Accepts, Value>
+}
+
+function flagName(key: string): string {
+  return key.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()
+}
 
 type OperationOptions = { flags?: readonly string[] }
 
 /**
- * Define one operation. The Console, the CLI, MCP, and agent tools call the same definition. Contribute it with
- * `vitehub: { operations: [{ module, export }] }` on a Vite plugin. `flags` are the CLI flags that an input key cannot
- * use; they default to `reservedOperationFlags`. A positional key, such as `json` in `cli: { positional: ['json'] }`,
- * is not a flag, so it may have one of these names. If `url` is not positional, `--url` after the command name is
- * the input. Otherwise `--url` always names the app. An operation with `cli: false` has no flags.
+ * Define one operation: a whocalls operation with the ViteHub fields. The Console, the CLI, MCP, and agent tools call
+ * the same definition. Contribute it with `vitehub: { operations: [{ module, export }] }` on a Vite plugin. `flags` are
+ * the CLI flags that an input key cannot use; they default to `reservedOperationFlags`. A positional key also has a
+ * flag, so the rule covers it. An operation with `exclude.cli` has no flags.
  */
-export function defineOperation<Input, Output, CallerInput = unknown>(definition: OperationFields<Input, Output, CallerInput> & { name: string, section?: OperationSection<Input> }, options?: OperationOptions): OperationDefinition<Input, Output, CallerInput>
+export function defineOperation<const Name extends string, Input, Output, Accepts = Input>(definition: OperationInit<Input, Output, Accepts> & { name: Name }, options?: OperationOptions): OperationDefinition<Input, Output, Name, Accepts>
 /** An operation in `server/operations/<section>/<verb>.ts` takes its name and section from the path. */
-export function defineOperation<Input, Output, CallerInput = unknown>(definition: AppOperationDefinition<Input, Output, CallerInput>, options?: OperationOptions): AppOperationDefinition<Input, Output, CallerInput>
-export function defineOperation<Input, Output, CallerInput>(definition: OperationFields<Input, Output, CallerInput> & { name?: string, section?: OperationSection<Input> }, options: OperationOptions = {}) {
+export function defineOperation<Input, Output, Accepts = Input>(definition: OperationInit<Input, Output, Accepts> & { name?: undefined }, options?: OperationOptions): AppOperationDefinition<Input, Output, Accepts>
+export function defineOperation<Input, Output, Accepts>(definition: OperationInit<Input, Output, Accepts> & { name?: string }, options: OperationOptions = {}): OperationDefinition<Input, Output, string, Accepts> | AppOperationDefinition<Input, Output, Accepts> {
   const { flags = reservedOperationFlags } = options
-  const named = typeof definition.name === "string" && definition.section === undefined ? { ...definition, section: definition.name.split(".")[0] } : definition
-  checkDefinition(named, true)
-  const defined = { ...named, input: withValibotJsonSchema(definition.input) }
-  const properties = operationInputJsonSchema(defined as unknown as AnyOperation).properties
-  const positional = definition.cli === false ? undefined : definition.cli?.positional ?? []
-  const clashes = isObject(properties) && positional ? Object.keys(properties).filter(key => flags.includes(key) && !positional.includes(key)) : []
+  const { name } = definition
+  checkFields(name, definition)
+  const { output, ...rest } = definition
+  const input = withJsonSchema(definition.input)
+  const properties = standardJsonSchema(input, "input")?.properties
+  const clashes = isObject(properties) && definition.exclude?.cli === undefined ? Object.keys(properties).filter(key => flags.includes(flagName(key))) : []
   if (clashes.length) {
-    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it, add it to \`cli.positional\`, or set \`cli: false\`.`)
+    throw invalidDefinition(name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it or set \`exclude.cli\`.`)
   }
-  return defined
+  const operation = defineWhocallsOperation<OperationApp>()({ ...rest, name: name ?? "", input, ...(output ? { output: withJsonSchema(output) } : {}) })
+  if (name === undefined) return { ...operation, name: undefined }
+  return { ...operation, name, section: definition.section ?? name.split(".")[0] ?? false }
 }
 
 /**
@@ -278,14 +269,10 @@ export function isOperation(value: unknown): value is AnyOperation {
   return hasOperationDefinition(value, false)
 }
 
+/** Whether `value` is a `defineOperation()` result. `pending`: an operation of a file that the path names later. */
 export function hasOperationDefinition(value: unknown, pending: boolean): boolean {
-  try {
-    checkDefinition(value, pending)
-    return true
-  }
-  catch {
-    return false
-  }
+  if (!isObject(value) || !(value.run instanceof Function) || typeof value.kind !== "string" || typeof value.summary !== "string") return false
+  return typeof value.name === "string" ? nameFormat.test(value.name) : pending && value.name === undefined
 }
 
 /** The contribution of one plugin: operations, or a module that exports them. */

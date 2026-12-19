@@ -248,7 +248,7 @@ async function runPostgres(n) {
     ...listCalls(store, Math.floor(n / 2) + 1),
   }))
   await run("postgres", n, raws, calls, { reset: () => { queries.count = 0 }, total: () => queries.count })
-  for (const { tablePrefix } of contexts) await sql.unsafe(`DROP TABLE ${tablePrefix}invocations_observations, ${tablePrefix}invocations`)
+  for (const { tablePrefix } of contexts) await sql.unsafe(`DROP TABLE ${tablePrefix}invocations_steps, ${tablePrefix}invocations_observations, ${tablePrefix}invocations`)
   await sql.end()
 }
 

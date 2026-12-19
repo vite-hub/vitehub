@@ -35,6 +35,14 @@ export interface FederatedProviderOptions<TApis extends object> {
   requests?: ConnectionRequestPolicy
 }
 
+export function federatedRefusal(connection: string, { identity, revokeAt }: ConnectionFederatedProvider) {
+  return connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ connection, identity, problem: "federated", revokeAt })
+}
+
+export function federatedGrant(provider: ConnectionFederatedProvider): string {
+  return `${provider.id}:${provider.identity}`
+}
+
 export function isFederatedProvider(provider: ConnectionDefinition["provider"]): provider is ConnectionFederatedProvider {
   return Object.hasOwn(provider, "kind") && "kind" in provider && provider.kind === "federated"
 }

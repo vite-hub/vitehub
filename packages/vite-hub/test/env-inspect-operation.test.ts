@@ -8,7 +8,7 @@ import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { signedConsoleAccess } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const canary = "canary-41d8e2-never-in-a-response"
 
@@ -22,8 +22,8 @@ vi.mock("../../env/dist/runtime/server-env.js", () => ({
 let signer: Awaited<ReturnType<typeof signedConsoleAccess>>
 
 function request(): Request {
-  return new Request("https://app.example.com/_vitehub/rpc", {
-    body: operationRpcBody("env.inspect", {}),
+  return new Request("https://app.example.com/_vitehub/rpc/env.inspect", {
+    body: JSON.stringify({}),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
     method: "POST",
   })

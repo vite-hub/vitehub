@@ -38,6 +38,31 @@ The default `api` is `'chat'` with an `openai-compatible` URL, else `'messages'`
 - Put `providerOptions` under the gateway name for compatible Chat (such as `{ openrouter: { ... } }`), `openai` for `openai()` Chat and Responses, and `anthropic` for Messages. Compatible Chat passes request fields to the gateway. `openai()` Chat reads native SDK options and still sends raw Chat Completions fields such as `parallel_tool_calls`. A raw field takes precedence over its SDK option.
 - Chat keeps JSON mode for schema output. It adds the JSON schema to the system instructions if you supply them, or to the user message if you do not. `ask()` validates the result locally and accepts schemas with optional fields. `emulate()` sends the schema as a structured output instead.
 
+### Fall back to another model
+
+`fallbackModel(models, options?)` returns one AI SDK model for a list of models. It sends each request to the first model. When that model fails before it produced any output, it sends the request to the next one:
+
+```ts [answer.ts]
+import { generateText } from 'ai'
+import { anthropic, openai } from 'vite-hub/gateways'
+import { fallbackModel, languageModel } from 'vite-hub/gateways/ai-sdk'
+
+const model = fallbackModel([
+  languageModel(openai(), 'gpt-6.3', { api: 'responses' }),
+  languageModel(anthropic(), 'claude-opus-5-5'),
+], {
+  onFallback: ({ error, from }) => console.warn(`No answer from ${from.modelId}.`, error),
+})
+
+const { text } = await generateText({ model, prompt: 'What is a Server Primitive?' })
+```
+
+- The error of the last model surfaces. `onFallback` gets each earlier error.
+- A stream that fails after its first output keeps its error, because the caller has read part of the answer.
+- A request that you aborted is not sent again.
+- Each model reads only its own `providerOptions`, so one object can hold the options of all the models.
+- The AI SDK retries a request on the whole list. Set `maxRetries: 0` to try each model once.
+
 ## Get typed data from a model
 
 `ask(prompt, { model, schema })` sends one request to a model and returns the answer that your schema validated, as `[error, data]`. Use it for one structured answer, such as a summary or fields read from text. It needs the `ai` package:
@@ -74,23 +99,7 @@ export async function readReceipt(text: string) {
 
 `error` is [`GATEWAYS_ASK_MODEL_FAILED`](/docs/gateways/diagnostics/gateways_ask_model_failed) when the request fails, and [`GATEWAYS_ASK_OUTPUT_INVALID`](/docs/gateways/diagnostics/gateways_ask_output_invalid) when the answer is not JSON that the schema accepts, or has no text. A setup error, such as a missing key or a schema without JSON Schema, throws. The AI SDK retries a failed request two times.
 
-Leave out `schema` to get text, such as a summary:
-
-```ts [server/utils/summarize-run.ts]
-import { ask, cliproxy } from 'vite-hub/gateways'
-import { languageModel } from 'vite-hub/gateways/ai-sdk'
-
-export async function summarizeRun(log: string) {
-  const [error, summary] = await ask(log, {
-    instructions: 'Summarize this eval run in three sentences.',
-    model: languageModel(cliproxy(), 'claude-opus-5-5'),
-  })
-  if (error) throw error
-  return summary // string
-}
-```
-
-`ask()` sends one request and calls no tools. Use an [Agent](/docs/agents) when the model must call tools, keep a conversation, or run in the background.
+Leave out `schema` to get the answer text as a string (for example, `await ask(log, { instructions: 'Summarize this eval run in three sentences.', model })`). `ask()` sends one request and calls no tools. Use an [Agent](/docs/agents) when the model must call tools, keep a conversation, or run in the background.
 
 ## Ask questions
 
@@ -107,27 +116,7 @@ Pick the builder by the answer that you want. The answer types come from the que
 | A rating on an ordered scale | `ask.score(instructions, levels)` | `{ score, ratio, confidence, legend, probabilities }`, for 2 to 10 levels. |
 | The same question for each item of a list | `ask.each(items, { key, question })` | One question for each item, under the key that `key(item)` returns. Pass the map to `gateway.ask()`, or spread it into your questions. |
 
-For `ask.switch()` and `ask.choice()`, `criteria` maps labels to descriptions, or is a list of 2 to 255 labels.
-
-```ts [label.ts]
-import { ask, typesafe } from 'vite-hub/gateways'
-
-// Reads TYPESAFE_API_KEY.
-const gateway = typesafe()
-
-const [error, answers] = await gateway.ask('MERCADONA 23.10 -34.90 EUR', {
-  category: ask.choice('Which category fits this bank transaction?', {
-    groceries: 'Food and household shopping.',
-    eatingOut: 'Restaurants and cafes.',
-  }),
-  recurring: ask.if('Is it a recurring payment?'),
-})
-if (error) throw error
-
-answers.category.choice // 'groceries' | 'eatingOut'
-answers.category.confidence // 0 to 1
-answers.recurring // boolean
-```
+For `ask.switch()` and `ask.choice()`, `criteria` maps labels to descriptions, or is a list of 2 to 255 labels. See [Ask your first question](/docs/gateways/get-started#ask-your-first-question) for a complete `typesafe()` `gateway.ask()` example.
 
 `gateway.ask()` returns `[error, answers]`. A rejected key returns [`GATEWAYS_R0008`](/docs/gateways/limits-and-errors#gateways_r0008), and a provider that still fails after the retries returns [`GATEWAYS_R0009`](/docs/gateways/limits-and-errors#gateways_r0009). In a route, `return toResponse(error)` from `vite-hub/runtime` answers 503 or 502. A missing key or a question that the `ask` builders did not make throws.
 

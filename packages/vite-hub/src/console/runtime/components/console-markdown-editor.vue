@@ -3,7 +3,7 @@ import { Extension } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import { Placeholder } from "@tiptap/extensions";
-import { Plugin } from "@tiptap/pm/state";
+import { NodeSelection, Plugin } from "@tiptap/pm/state";
 import { nodeViewProps, useEditor, VueNodeViewRenderer } from "@tiptap/vue-3";
 import { Button } from "@ui-sdk/vue/button";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from "@ui-sdk/vue/menu";
@@ -58,6 +58,7 @@ const props = defineProps<{
   label?: string;
   live?: { document: Y.Doc, provider: { awareness: unknown }, user: { color: string, id: string, name: string } };
   page?: string;
+  reveal?: (text: string[]) => void;
 }>();
 
 const emit = defineEmits<{
@@ -87,14 +88,26 @@ fields?.add(fieldEditor);
 
 const live = props.live;
 const components = computed(() => consoleEditorComponents(props.components));
-const definitions = new Map(components.value.map(component => [component.name, component]));
+const definitions = computed(() => new Map(components.value.map(component => [component.name, component])));
 const codec = createContentEditorCodec();
+const templates = shallowRef(new Map<string, JSONContent[]>());
+watch(components, async (items, _, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  const parsed = new Map<string, JSONContent[]>();
+  await Promise.all(items.map(async ({ template }) => {
+    if (!template) return;
+    const doc = await codec.fromMarkdown(template);
+    if (doc.content?.length) parsed.set(template, doc.content);
+  }));
+  if (current) templates.value = parsed;
+}, { immediate: true });
 const componentView = VueNodeViewRenderer(defineComponent({
   props: nodeViewProps,
   setup: nodeProps => () => {
     const name = String(nodeProps.node.attrs.name);
-    const definition: ConsoleDocumentComponent = definitions.get(name) ?? { name, label: name, kind: nodeProps.node.type.name === "comarkInline" ? "inline" : "block", props: {} };
-    return h(ConsoleComarkComponent, { ...nodeProps, definition, editable: editable.value, actions: componentActions });
+    const definition: ConsoleDocumentComponent = definitions.value.get(name) ?? { name, label: name, kind: nodeProps.node.type.name === "comarkInline" ? "inline" : "block", props: {} };
+    return h(ConsoleComarkComponent, { ...nodeProps, definition, editable: editable.value, actions: componentActions, reveal: props.reveal });
   },
 }));
 
@@ -106,12 +119,12 @@ function imageFiles(list: FileList | null | undefined): File[] {
   return [...(list ?? [])].filter(file => file.type.startsWith("image/"));
 }
 
-async function insertImages(files: File[], at?: number): Promise<void> {
+async function insertImages(files: File[], at?: number | NodeSelection): Promise<void> {
   const instance = editor.value;
   if (!instance || !instance.isEditable) return;
   let items: ConsoleMediaItem[];
   try {
-    items = await picker.pick({ collection: props.collection, documentId: props.documentId, files, kind: "image", multiple: true });
+    items = await picker.pick({ collection: props.collection, documentId: props.documentId, files, kind: "image", multiple: !(at instanceof NodeSelection) });
   }
   catch {
     toast.error("Couldn't insert the image. Try again.");
@@ -120,7 +133,11 @@ async function insertImages(files: File[], at?: number): Promise<void> {
   if (!items.length || instance.isDestroyed || !instance.isEditable) return;
   const images = items.map(item => ({ attrs: { alt: item.alt ?? null, src: item.src, title: item.title ?? null }, type: "image" }));
   const chain = instance.chain().focus();
-  if (at === undefined) chain.insertContent(images).run();
+  if (at instanceof NodeSelection) {
+    const current = instance.state.selection;
+    if (current instanceof NodeSelection && current.node === at.node) chain.insertContentAt({ from: current.from, to: current.to }, images).run();
+  }
+  else if (at === undefined) chain.insertContent(images).run();
   else chain.insertContentAt(at, images).run();
 }
 
@@ -129,6 +146,19 @@ const mediaDrop = Extension.create({
   addProseMirrorPlugins() {
     return [new Plugin({
       props: {
+        handleClickOn(view, _pos, node, nodePos, _event, direct) {
+          if (!direct || !view.editable || node.type.name !== "image") return false;
+          const selection = NodeSelection.create(view.state.doc, nodePos);
+          view.dispatch(view.state.tr.setSelection(selection));
+          void insertImages([], selection);
+          return true;
+        },
+        handleKeyDown(view, event) {
+          const { selection } = view.state;
+          if (!view.editable || event.key !== "Enter" || !(selection instanceof NodeSelection) || selection.node.type.name !== "image") return false;
+          void insertImages([], selection);
+          return true;
+        },
         handleDrop: (view, event, _slice, moved) => {
           const files = imageFiles(event.dataTransfer?.files);
           if (moved || !files.length) return false;
@@ -355,11 +385,12 @@ const customHandlers = {
   component: {
     canExecute: () => true,
     execute: (instance: Editor, item: EditorItem & { component?: string }) => {
-      const component = item.component ? definitions.get(item.component) : undefined;
+      const component = item.component ? definitions.value.get(item.component) : undefined;
       if (!component) return instance.chain();
       const attrs = { name: component.name, props: consoleComponentDefaults(component) };
       if (component.kind === "inline") return instance.chain().focus().insertContent({ attrs, content: [{ text: component.label, type: "text" }], type: "comarkInline" });
-      return replaceEmptyBlock(instance, { attrs, content: [{ type: "paragraph" }], type: "comarkBlock" });
+      const content = component.template ? templates.value.get(component.template) : [{ type: "paragraph" }];
+      return replaceEmptyBlock(instance, { attrs, content, type: "comarkBlock" });
     },
     isActive: () => false,
   },
@@ -380,7 +411,8 @@ const customHandlers = {
 const handlers = computed<EditorHandlers>(() => ({ ...createEditorHandlers(), ...customHandlers }));
 provide(editorHandlersKey, handlers);
 
-const slashItems = computed(() => consoleSlashGroups(components.value).map(group => group.map((item): EditorSuggestionMenuItem =>
+const insertable = computed(() => components.value.filter(item => !item.template || templates.value.has(item.template)));
+const slashItems = computed(() => consoleSlashGroups(insertable.value).map(group => group.map((item): EditorSuggestionMenuItem =>
   "type" in item
     ? { ...item, class: "flex w-full items-center px-2 pt-1.5 pb-1 text-xs font-medium text-muted" }
     : { ...item, class: "relative flex h-8 w-full items-center gap-1.5 rounded-md px-2 text-[13px] text-default outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-75 data-highlighted:bg-elevated/50 data-highlighted:text-highlighted" })));
@@ -498,7 +530,9 @@ async function copyLink(instance: Editor, pos: number): Promise<void> {
 function insertBelow(instance: Editor | undefined, onClick: () => { pos: number } | undefined): void {
   if (!instance) return;
   const node = onClick();
-  handlers.value.suggestion?.execute(instance, { pos: node?.pos }).run();
+  if (!node) return;
+  instance.view.focus();
+  handlers.value.suggestion?.execute(instance, { pos: node.pos }).run();
 }
 
 function toggleBlockMenu(instance: Editor, open: boolean, select: () => unknown): void {
@@ -606,7 +640,7 @@ watch(editor, (instance) => {
           @node-change="handleNode = $event"
         >
           <Button
-            :class="ui.handle()"
+            class="cursor-pointer px-0.5 text-dimmed hover:text-highlighted"
             aria-label="Insert block below"
             data-variant="ghost"
             data-size="xs"
@@ -738,7 +772,8 @@ watch(editor, (instance) => {
 }
 .vitehub-markdown-editor__content .column-resize-handle { background: var(--primary); bottom: 0; position: absolute; right: -1px; top: 0; width: 2px; }
 
-.vitehub-markdown-editor__content img { border-radius: calc(var(--radius) * 1.5); display: inline-block; max-width: 100%; }
+.vitehub-markdown-editor__content img { border-radius: calc(var(--radius) * 1.5); display: inline-block; max-block-size: 24rem; max-width: 100%; }
+.vitehub-markdown-editor__content[contenteditable="true"] img { cursor: pointer; }
 .vitehub-markdown-editor__content img.ProseMirror-selectednode { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* The block that the handle selected gets a tint, as in Notion. */
@@ -819,8 +854,11 @@ watch(editor, (instance) => {
   .vitehub-slash-menu [data-slot="editor-suggestion-label"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vitehub-slash-menu [data-slot="editor-suggestion-description"] {
     color: var(--ui-text-dimmed);
-    flex-shrink: 0;
-    font-family: var(--font-mono);
+    min-width: 0;
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 0.75rem;
   }
 

@@ -85,7 +85,7 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Make the page answer sooner, or pass a longer `timeout` to `room.request()`, such as `\"1m\"`.",
     },
     REALTIME_ROOM_UNREACHABLE: {
-      why: ({ operation, status }: { cause?: unknown, operation: "notify" | "people" | "refresh", status?: number }) =>
+      why: ({ operation, status }: { cause?: unknown, operation: "close" | "connections" | "notify" | "people" | "refresh", status?: number }) =>
         `\`room.${operation}()\` could not reach the rooms${status === undefined ? "." : `: the Durable Object answered HTTP ${status}.`}`,
       fix: "Read `error.cause` for the network error. Check that the Worker binds `$DurableObject` and that the build enabled Realtime, then call again.",
     },
@@ -217,6 +217,10 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
     REALTIME_MISSING_DRIVER: {
       why: "Realtime production builds need one room driver, and ViteHub cannot select one for this deployment.",
       fix: "Deploy with a Cloudflare host to use Durable Objects, or with the Node or Vercel host to share rooms through Postgres or Redis.",
+    },
+    REALTIME_WORKSPACE_DISABLED: {
+      why: ({ name }: { name: string }) => `The Realtime Definition "${name}" declares its Workspace inline with \`document: { workspace: { ... } }\`, but Workspace is off, so nothing can store its documents.`,
+      fix: "Remove `workspace: false` from `vitehub()`. If you add the plugins yourself, add the Workspace Vite plugin.",
     },
   },
 })

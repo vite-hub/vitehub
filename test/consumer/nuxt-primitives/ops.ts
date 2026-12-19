@@ -101,31 +101,30 @@ async function prepareConsole(context: PrepareContext) {
   await setServerEnv(context, { [`VITEHUB_CONSOLE_KEY_${consoleKeyName}`]: consoleKey.publicKey })
 }
 
-type ConsoleReply = { ok: true, value: unknown } | { ok: false, status: number, error: Record<string, unknown> }
+type ConsoleReply = { ok: true, output: unknown } | { ok: false, failure: { code: string }, status: number }
 
 async function callConsole({ fetch, origin }: Pick<ProbeContext, "fetch" | "origin">, operation: string, input: unknown = {}, signed = true): Promise<ConsoleReply> {
-  const body = JSON.stringify({ a: [input], i: operation, m: operation, t: "q" })
+  const body = JSON.stringify(input)
+  const path = `/_vitehub/rpc/${operation}`
   const signature = signed
-    ? await signConsoleRequest({ body, caller: { via: "cli" }, key: { name: consoleKeyName, privateKey: consoleKey.privateKey }, method: "POST", url: `${origin}/_vitehub/rpc` })
+    ? await signConsoleRequest({ body, caller: { via: "cli" }, key: { name: consoleKeyName, privateKey: consoleKey.privateKey }, method: "POST", url: `${origin}${path}` })
     : {}
-  const response = await fetch("/_vitehub/rpc", { body, headers: { "content-type": "application/json", "x-vitehub-console": "1", ...signature }, method: "POST" })
+  const response = await fetch(path, { body, headers: { "content-type": "application/json", "x-vitehub-console": "1", ...signature }, method: "POST" })
   const text = await response.text()
-  let reply: Record<string, unknown>
+  let reply: ConsoleReply
   try {
-    reply = JSON.parse(text) as Record<string, unknown>
+    reply = JSON.parse(text) as ConsoleReply
   }
   catch {
     throw new Error(`${operation} answered ${response.status}: ${text.slice(0, 2000)}`)
   }
-  if (reply.t === "s" && "r" in reply && response.ok) return { ok: true, value: reply.r }
-  const error = reply.t === "s" && reply.e instanceof Object ? reply.e as Record<string, unknown> : reply
-  return { error, ok: false, status: response.status }
+  return reply.ok ? reply : { failure: reply.failure, ok: false, status: response.status }
 }
 
 async function consoleValue(context: Pick<ProbeContext, "fetch" | "origin">, operation: string, input: unknown = {}) {
   const reply = await callConsole(context, operation, input)
-  if (!reply.ok) throw new Error(`${operation} answered ${reply.status}: ${JSON.stringify(reply.error)}`)
-  return reply.value
+  if (!reply.ok) throw new Error(`${operation} answered ${reply.status}: ${JSON.stringify(reply.failure)}`)
+  return reply.output
 }
 
 const observability = {
@@ -168,7 +167,7 @@ export const ops: PrimitiveRow[] = [
     prepare: prepareConsole,
     async probe(context) {
       const unsigned = await callConsole(context, "sections.list", {}, false)
-      expectEqual("An unsigned sections.list", unsigned.ok ? unsigned : { code: unsigned.error.code, status: unsigned.status }, { code: "CONSOLE_SIGNATURE_MISSING", status: 401 })
+      expectEqual("An unsigned sections.list", unsigned.ok ? unsigned : { code: unsigned.failure.code, status: unsigned.status }, { code: "CONSOLE_SIGNATURE_MISSING", status: 401 })
       const { sections } = await consoleValue(context, "sections.list") as { sections: string[] }
       expectEqual("The Logs section of the Console", sections.includes("logs"), true)
     },
@@ -271,7 +270,7 @@ export const ops: PrimitiveRow[] = [
       if (context.mode.endsWith("-build")) {
         expectEqual("The host of the bundle report", report.host, nitroPreset(context.target))
         const reply = await callConsole(context, "bundle.report")
-        expectEqual("bundle.report on a built server", reply.ok ? reply : { code: reply.error.code, status: reply.status }, { code: "BUNDLE_DEV_SERVER_REQUIRED", status: 409 })
+        expectEqual("bundle.report on a built server", reply.ok ? reply : { code: reply.failure.code, status: reply.status }, { code: "BUNDLE_DEV_SERVER_REQUIRED", status: 409 })
         return
       }
       expectEqual("bundle.report on the dev server", await consoleValue(context, "bundle.report"), report)

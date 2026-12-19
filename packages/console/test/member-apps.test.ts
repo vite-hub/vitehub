@@ -210,12 +210,15 @@ describe("cleanup of member app lists", () => {
     expect(await rows("select * from console_member_apps")).toEqual([])
   })
 
-  it("takes an unlinked app out of the lists and keeps a list that becomes empty", async () => {
+  it("keeps an app in Trash in the lists, takes an app that is deleted forever out of them, and keeps a list that becomes empty", async () => {
     const { docs, restrict, rows, shop, store } = await setup()
     await restrict("m2", [docs.id, shop.id])
-    await store.remove(shop.id)
+    await store.archive(shop.id, "u-ada")
+    expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: JSON.stringify([docs.id, shop.id]) }])
+    await store.purge(shop.id)
     expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: JSON.stringify([docs.id]) }])
-    await store.remove(docs.id)
+    await store.archive(docs.id, "u-ada")
+    await store.purge(docs.id)
     expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: "[]" }])
   })
 })
@@ -272,10 +275,11 @@ describe("members.update with projectSections", () => {
     expect(await rows("select * from console_member_apps")).toEqual([])
   })
 
-  it("drops the sections when the member becomes an admin, and when an app is unlinked or moved", async () => {
+  it("drops the sections when the member becomes an admin, and when an app is deleted forever or moved", async () => {
     const { database, docs, rows, run, shop, store } = await setup()
     await limit([docs.id, shop.id], { [docs.id]: ["site"], [shop.id]: ["comments:read"] }, run)
-    await store.remove(shop.id)
+    await store.archive(shop.id, "u-ada")
+    await store.purge(shop.id)
     expect(await rows("select project_sections from console_member_apps")).toMatchObject([{ project_sections: JSON.stringify({ [docs.id]: ["site"] }) }])
     await moveConsoleProject(database, docs.id, "t-old", "t-new")
     expect(await rows("select project_ids, project_sections from console_member_apps")).toMatchObject([{ project_ids: "[]", project_sections: null }])
@@ -311,7 +315,7 @@ describe("Console-owned paths of a member with section limits", () => {
       value: { operations: ["comments.threads", "comments.get"], reference: [{ name: "comments.threads" }, { name: "comments.get" }] },
     })
     await expect(callProjectOperation(reader, blog.id, "comments.threads", {})).resolves.toMatchObject({ ok: true })
-    await expect(callProjectOperation(reader, blog.id, "comments.reply", reply)).resolves.toMatchObject(denied)
+    await expect(callProjectOperation(reader, blog.id, "comments.reply", reply)).resolves.toMatchObject({ ok: false, status: 403, error: { code: "WHOCALLS_READ_ONLY" } })
     await expect(run("access.comments-list", { id: blog.id }, "u-bob")).resolves.toMatchObject({ invites: [] })
 
     const writer = await bobWith(["comments"])
@@ -325,10 +329,7 @@ describe("Console-owned paths of a member with section limits", () => {
     vi.stubEnv("VITEHUB_CONSOLE_ENV_VALUES", "1")
     vi.stubEnv("VITEHUB_CONSOLE_ENV_KEY", "e".repeat(64))
     const { docs, run, shop } = await setup()
-    vi.stubGlobal("fetch", async (_target: unknown, init?: RequestInit) => {
-      const body: unknown = JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer))
-      return operationRpcResponse(body, { ok: true, value: { sections: ["comments"] } })
-    })
+    vi.stubGlobal("fetch", async (target: Request | string | URL) => operationRpcResponse(target, { ok: true, output: { sections: ["comments"] } }))
     await expect(run("apps.check", { id: shop.id })).resolves.toMatchObject({ linked: true, consoleEnvValues: true, answer: { sections: ["comments"] } })
     await run("app-env.set", { id: shop.id, name: "API_TOKEN", value: "test-value" })
     await run("members.update", { id: "m2", projectIds: [docs.id, shop.id], projectSections: { [docs.id]: ["site"], [shop.id]: ["comments:read", "env:read"] } })
@@ -340,11 +341,11 @@ describe("Console-owned paths of a member with section limits", () => {
 describe("the default access of a member", () => {
   function stubApp() {
     const callers: Record<string, unknown>[] = []
-    vi.stubGlobal("fetch", async (_target: unknown, init?: RequestInit) => {
-      const body: unknown = JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer))
-      const { operation } = operationRpcRequest(body)
+    vi.stubGlobal("fetch", async (target: Request | string | URL, init?: RequestInit) => {
+      const body = new TextDecoder().decode(init?.body as ArrayBuffer)
+      const { operation } = operationRpcRequest(target, body)
       callers.push(JSON.parse(Buffer.from(new Headers(init?.headers).get("x-vitehub-caller") ?? "", "base64url").toString()))
-      return operationRpcResponse(body, { ok: true, value: operation === "site.access" ? { write: true, roles: [{ id: "comments-write", label: "Comment" }] } : { reference: [] } })
+      return operationRpcResponse(target, { ok: true, output: operation === "site.access" ? { write: true, roles: [{ id: "comments-write", label: "Comment" }] } : { reference: [] } })
     })
     return callers
   }
@@ -401,7 +402,8 @@ describe("the default access of a member", () => {
     await expect(siteMember(database, later, "u-bob")).resolves.toMatchObject({ id: "u-bob" })
     await expect(run("access.site-phone-link", { id: docs.id }, "u-bob")).resolves.toMatchObject({ url: expect.stringContaining("/go/") })
 
-    await store.remove(later.id)
+    await store.archive(later.id, "u-ada")
+    await store.purge(later.id)
     expect(await rows("select write_every_app from console_member_apps")).toMatchObject([{ write_every_app: 1 }])
     await expect(run("members.update", { id: "m2", access: "write", projectIds: [docs.id] })).rejects.toMatchObject({ code: "CONSOLE_MEMBER_ACCESS_INVALID", status: 400 })
     await expect(run("members.update", { id: "m2", access: "write", projectSections: { [docs.id]: ["site"] } })).rejects.toMatchObject({ code: "CONSOLE_MEMBER_SECTIONS_APP_INVALID", status: 400 })

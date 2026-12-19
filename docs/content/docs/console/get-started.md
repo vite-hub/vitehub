@@ -55,7 +55,7 @@ export default defineConfig({
 :::
 ::
 
-On Node, signed requests need the public origin of the app. Use the scheme, host, and port of the URL you link, without its base path. For example, use `https://app.example.com` for `https://app.example.com/portal`. Keep an existing `publicUrl` or `VITEHUB_PUBLIC_URL` setting that already matches. Otherwise, set `publicUrl` in the ViteHub config, or set `VITEHUB_PUBLIC_URL` on the host if the build does not set `publicUrl`.
+On Node, signed requests need the public origin of the app: scheme, host, and port, without its base path (for example, `https://app.example.com` for `https://app.example.com/portal`). Keep an existing matching `publicUrl` or `VITEHUB_PUBLIC_URL`, or set `publicUrl` in `vitehub()` or `VITEHUB_PUBLIC_URL` on the server and restart it. See [Link the server in the Console](/docs/hosts/node-self-hosted#link-the-server-in-the-console).
 
 Then sign in once and deploy:
 
@@ -68,19 +68,13 @@ pnpm vitehub deploy
 
 ### Link from the Console
 
-If the app is not deployed yet, enable `console: true` and use your [host's deployment steps](/docs/hosts) instead of `vitehub deploy`. In the Console team that should own the link, enter the deployed URL in **Get started**, or use **+** next to **Apps**. Set the variable that the Console shows on your server, deploy again through your host, and select **Check connection**:
-
-```txt
-VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>
-```
+If the app is not deployed yet, enable `console: true` and use your [host's deployment steps](/docs/hosts) instead of `vitehub deploy`. In the Console team that should own the link, enter the deployed URL in **Get started**, or use **+** next to **Apps**. Set the shown variable (such as `VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>`) on your server, deploy again through your host, and select **Check connection**.
 
 After deploying through your host, you can also link with `vitehub apps link <url>` or the `link_app` tool of the [Console MCP](/docs/console/mcp).
 
 The Console names each app by the **Name** that you give it when you link it. Without one, it uses the name that the app reports, from its `package.json`. Owners and admins can rename an app from the menu of its row on Home.
 
 The Console keeps the private key of each link encrypted and [signs](/docs/console/signed-requests) every call with it. Your app and the browser never see it. Each link has its own variable, so the app can keep other keys beside it, such as the key of the CLI.
-
-On the Node.js host, set `VITEHUB_PUBLIC_URL` on the server and restart it, or set `vitehub({ publicUrl })` and build again. Use the app origin (scheme, host, and port), without the base path. See [Link the server in the Console](/docs/hosts/node-self-hosted#link-the-server-in-the-console).
 
 console.vitehub.dev calls your app over HTTPS from the internet, and it refuses private addresses, such as `localhost` and `10.0.0.8`. To link an app on your computer or network, put it behind an HTTPS tunnel and link the tunnel URL, or run a [self-hosted Console](#self-host-the-console) on the same network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. The app still needs HTTPS unless the Console can reach it over loopback, such as `http://127.0.0.1:3000`.
 
@@ -90,11 +84,11 @@ When your app uses a base path from Nuxt `app.baseURL` or a root-relative Vite `
 The Console does not turn on [Comments](/docs/comments). Add `server/comments.ts` or set `comments: true` to get the Comments section. To limit who can use each section, see [Console access](/docs/console/access).
 ::
 
-### Unlink an app
+### Move an app to Trash
 
-Unlink the app under **Danger zone** in its Console settings, or run `vitehub apps unlink <id> --delete-hosted-comments`. The key of the link stops working and the hosted comments of the app are deleted. The site keeps running.
+Choose **Move to Trash** on the **Apps** page, or run `vitehub apps archive <id>`. The site keeps running, and an owner or admin can restore it or choose **Delete forever** on the **Trash** page. See [Trash operations](/docs/console/account/trash).
 
-Remove the `VITEHUB_CONSOLE_KEY_*` variable for that link from the host. If no Console key remains in the deployment, set `console: false` in `vitehub()` before you build again. Then run `vitehub deploy --no-console` so the CLI does not link the app again.
+After deleting forever, remove the `VITEHUB_CONSOLE_KEY_*` variable for that link from the host. If no Console key remains in the deployment, set `console: false` in `vitehub()` before you build again, and run `vitehub deploy --no-console` so the CLI does not link the app again.
 
 ## Teams and members
 

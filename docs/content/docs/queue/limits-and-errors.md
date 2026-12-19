@@ -8,38 +8,22 @@ icon: i-lucide-circle-alert
 
 ## Handle Queue errors
 
-`send()` and `sendBatch()` on `useQueue(name)` return `[error, result]`. `sendBatch()` reports per-job failures in `result` (`{ sent, errors }`, where each error carries `code`, `index`, and `message`) and sets `error` only when the whole call fails. Each `error` contains:
+`send()` and `sendBatch()` on `useQueue(name)` return `[error, result]`. `sendBatch()` reports per-job failures in `result` (`{ sent, errors }`, where each error carries `code`, `index`, `message`, and `retryable`) and sets `error` only when the whole call fails. Each `error` contains:
 
 - `code`: the failure name
 - `why`: what went wrong
 - `fix`: what to do
 - `docs`: a link to the code in [Queue diagnostics](/docs/queue/diagnostics)
 - `cause`: the provider error
+- `retryable`: `true` when a second send can work, `false` when it cannot
 
-```ts [server/queues/welcome-email.ts]
-import { defineQueue } from 'vite-hub/queue'
-
-export default defineQueue<{ email: string }>({
-  run: async ({ payload }) => {
-    console.log(`Welcome ${payload.email}`)
-  },
-})
-```
-
-```ts [server/api/signup.post.ts]
-import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
-import * as v from 'valibot'
-import { useQueue } from 'vite-hub/queue'
-
-export default defineEventHandler(async (event) => {
-  const body = await readValidatedBody(event, v.parser(v.object({ email: v.string() })))
-  const [error, result] = await useQueue('welcome-email').send({ email: body.email })
-  if (error) {
-    console.error(error.code, error.why, error.cause)
-    throw error
-  }
-  return result
-})
+```ts fragment
+const [error, result] = await useQueue('welcome-email').send({ email: body.email })
+if (error) {
+  console.error(error.code, error.why, error.cause)
+  throw error
+}
+return result
 ```
 
 `error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return [`QUEUE_DEDUPE_NEEDS_KEY`](/docs/queue/diagnostics/queue_dedupe_needs_key), [`QUEUE_DEDUPE_WINDOW_TOO_LONG`](/docs/queue/diagnostics/queue_dedupe_window_too_long) (Vercel only), [`QUEUE_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_delay_too_long), [`QUEUE_IDEMPOTENCY_NEEDS_DATABASE`](/docs/queue/diagnostics/queue_idempotency_needs_database), `QUEUE_OPERATION_UNSUPPORTED`, [`QUEUE_NETLIFY_SEND_REFUSED`](/docs/queue/diagnostics/queue_netlify_send_refused) (Netlify only), `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED`, [`QUEUE_PAYLOAD_INVALID`](/docs/queue/diagnostics/queue_payload_invalid), `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), [`RUNTIME_DELAY_INVALID`](/docs/development/runtime-diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/development/runtime-diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, only a send with `transaction` returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`, and only Cloudflare returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`. `stage()` returns `QUEUE_OUTBOX_UNAVAILABLE` without a Default Database.
@@ -48,7 +32,14 @@ A number, an invalid `delay`, or an invalid value for supported `retention` retu
 
 `stage()` and transactional outbox sends return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` for payloads that do not round-trip as JSON, or for Cloudflare `bytes` and `v8` content types. `stage()` rejects `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED` because a `db.batch()` statement cannot release an old key. A send with `transaction` supports `dedupeFor` and returns the same errors as a plain send.
 
-`JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, and `docs`, dropping `cause` and `stack` so provider credentials never leak. Log `cause` on the server only.
+`JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, `docs`, and `retryable`, dropping `cause` and `stack` so provider credentials never leak. Log `cause` on the server only.
+
+Read `error.retryable` before you send a job again:
+
+- `false`: the call or the configuration causes the error. Examples are a payload that the `schema` refuses, an option that the driver does not support, a `delay` that is too long, and `QUEUE_NETLIFY_SEND_REFUSED`. A `QUEUE_PROVIDER_FAILED` error is also `false` when the provider gives a permanent answer. On Vercel, these are a bad request, a missing or refused credential, and a payload that is too large. Change the call or the configuration first.
+- `true`: the provider failed, did not answer, or limited the rate, or ViteHub cannot tell. `QUEUE_PROVIDER_INVALID_RESPONSE` is also `true`. The provider can have the job, so send again with the same `idempotencyKey`. Then the provider does not enqueue the job two times.
+
+Each entry of the per-job `errors` of `sendBatch()` has `retryable` too, with the same meaning. When it is `true`, send that job again with the same `idempotencyKey`.
 
 Configuration errors (such as an unknown queue name or missing Cloudflare binding) throw on the first `send()` or `sendBatch()` because retries cannot fix them. `useQueue(name).defer()` returns nothing; it logs failures and forwards them to `onDispatchError`.
 
@@ -81,7 +72,7 @@ new ViteHubError('WELCOME_EMAIL_REJECTED', 'Welcome email was rejected.', {
 Use `error.why` and `error.cause` to identify why the Queue provider rejected this app's operation, then fix that issue before retrying. Follow https://vitehub.dev/docs/queue/limits-and-errors#queue_provider_failed
 ::
 
-The provider rejected a send, a batch send, or a client start. `error.why` names the provider and operation, and `error.cause` holds the provider error. A retry can help once the provider is back. On Vercel, pass `idempotencyKey` so a retry does not send the job twice.
+The provider rejected a send, a batch send, or a client start. `error.why` names the provider and operation, and `error.cause` holds the provider error. When `error.retryable` is `true`, a retry can help once the provider is back. On Vercel, pass `idempotencyKey` so a retry does not send the job twice. When it is `false`, the provider refused the request, and a retry of the same call fails again.
 
 ### QUEUE_PROVIDER_INVALID_RESPONSE
 
@@ -267,12 +258,3 @@ Dev differs from the host:
 `vitehub queue jobs list|get|retry|clear` and the Console read stored jobs through the `queue.jobs-*` operations. In `vite dev`, a plain `Error` from a handler reports its message and stack, and `jobs get` prints both. A production server reports `Queue Delivery failed.`, because a message can hold private data. Throw a `ViteHubError` to keep a code and message there. A production local server that reopens jobs stored by `vite dev` hides their stored errors that have no code. Queue errors and `ViteHubError` keep their code and message.
 
 On Cloudflare, Netlify, and Vercel, the job commands fail with `QUEUE_JOBS_UNAVAILABLE`, because those providers do not let the app read the queue. An unknown message ID fails with `QUEUE_JOB_NOT_FOUND`. A `--cursor` that `jobs list` did not return fails with `QUEUE_JOBS_CURSOR_INVALID`. `retry` on a running job fails with `QUEUE_JOB_RUNNING`.
-
-## Production checks
-
-- A successful `useQueue(name).send()` means the provider accepted the job. Track results in your own storage, or use [Workflows](/docs/workflow) when the caller needs run status.
-- A job can arrive more than once. Make handlers safe to rerun after a partial side effect.
-- Cloudflare needs a deployed binding and an existing queue. With account credentials, `vitehub provision run --host cloudflare` can create the queues. See [Provisioning](/docs/development/provisioning).
-- The local provider keeps jobs on one host. See [Local delivery](#local-delivery).
-- Netlify needs the Async Workloads extension on the site, which a person turns on. See [Run on Netlify](/docs/queue/hosts#run-on-netlify).
-- Vercel needs the generated topic, the `@vercel/queue` runtime, and a region if your SDK version needs one.

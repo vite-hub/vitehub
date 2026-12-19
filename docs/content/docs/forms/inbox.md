@@ -9,27 +9,11 @@ icon: i-lucide-mail-open
 
 Browse and filter messages stored in `vitehub_form_submissions` in the Console. Use the CLI, MCP, or server code to change their status.
 
-## What a message holds
-
-Every stored submission has these fields:
-
-| Field | Description |
-| --- | --- |
-| `id` | Submission UUID, taken from `Idempotency-Key` when sent. |
-| `form` | Form name from `server/forms/<name>.ts`. |
-| `data` | Validated JSON output from the form schema. |
-| `page` | App path where the form was sent, or `null`. |
-| `anchor` | Selected page text `{ selector, exact, prefix, suffix }`, or `null`. |
-| `user` | Signed-in sender `{ id, name?, email? }`, or `null`. |
-| `status` | Triage state: `open`, `done`, or `spam`. |
-| `createdAt` | Unix timestamp in milliseconds when the message was stored. |
-| `updatedAt` | Unix timestamp in milliseconds of the last status change. |
-
-Each message starts in `open`. Mark it `done` once handled, or `spam` for unwanted submissions.
+Every stored submission has the `FormSubmission` fields in [`onSubmit` arguments](/docs/forms/server-api#onsubmit-arguments). Each message starts in `open`. Mark it `done` once handled, or `spam` for unwanted submissions.
 
 ## Read from the CLI
 
-List, inspect, and mark messages from the terminal:
+List, inspect, and mark messages from the terminal (see [Read and triage it](/docs/forms/get-started#read-and-triage-it) for sample output):
 
 ```bash [commands/cli]
 vitehub forms list --form contact --status open
@@ -37,19 +21,12 @@ vitehub forms get 72838d15-a93e-481a-9ede-af489f6fff06
 vitehub forms mark 72838d15-a93e-481a-9ede-af489f6fff06 done
 ```
 
-`vitehub forms list` prints a table of recent messages:
-
-```txt [output/list.txt]
-ID                                    FORM     STATUS  SENT AT                   TEXT
-72838d15-a93e-481a-9ede-af489f6fff06  contact  open    2026-11-09T09:21:43.285Z  I want to build a shop.
-```
-
 | Flag | Commands | Purpose |
 | --- | --- | --- |
 | `--form <name>` | `list` | Filter by form name, such as `contact`. |
 | `--status <status>` | `list` | Filter by `open`, `done`, or `spam`. |
 | `--limit <n>` | `list` | Number of messages to return (`1` to `500`). |
-| `--json` | `list`, `get`, `mark` | Print machine-readable JSON. |
+| `--json` | `list`, `get`, `mark` | Print the [result document](/docs/cli/inspect#result-document). |
 
 ## Browse in the Console
 
@@ -71,19 +48,7 @@ The Console view calls only `forms.list`. The CLI, Agents with the operations ca
 
 ## Read from server code
 
-Call [`installedForms()`](/docs/forms/server-api#inbox) from `vite-hub/forms/runtime` to read or update messages from your own server code. It returns `undefined` when the app has no forms installed:
-
-```ts [server/utils/open-messages.ts]
-import { installedForms } from 'vite-hub/forms/runtime'
-
-export async function openMessages() {
-  const forms = installedForms()
-  if (!forms) return []
-  const [error, messages] = await forms.inbox.list({ form: 'contact', status: 'open' })
-  if (error) throw error
-  return messages
-}
-```
+Call [`installedForms()`](/docs/forms/server-api#inbox) from `vite-hub/forms/runtime` to read or update messages from your own server code. It returns `undefined` when the app has no forms installed.
 
 > [!WARNING]
 > `inbox` methods run no access checks. Never expose `installedForms()` directly on a public route without checking the caller first.
@@ -96,14 +61,14 @@ export async function openMessages() {
 import type { FormSubmission } from 'vite-hub/forms'
 import { installedForms } from 'vite-hub/forms/runtime'
 
-export async function listAllContactMessages() {
+export async function listOpenContactMessages() {
   const forms = installedForms()
   if (!forms) return []
   const all: FormSubmission[] = []
   let before: { createdAt: number, id: string } | undefined
 
   while (true) {
-    const [error, page] = await forms.inbox.list({ form: 'contact', limit: 100, before })
+    const [error, page] = await forms.inbox.list({ form: 'contact', status: 'open', limit: 100, before })
     if (error) throw error
     all.push(...page)
     const last = page.at(-1)

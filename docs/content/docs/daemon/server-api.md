@@ -64,8 +64,8 @@ For Vercel, default-export `defineDaemon()` with an inline options object. If a 
 A Daemon runs on one server at a time, so `instances` is `1` or `0`. Set `instances: 0` to keep the Daemon in the app without starting it. In a deployment where you can query the Daemon, the `vitehub daemon list` table shows `stopped` and `vitehub daemon get <name>` shows the server role `off`. Set `instances` back to `1` and redeploy to run the Daemon again.
 
 - On Node and Docker, the server does not start the Daemon.
-- On Vercel, run `vitehub prepare` before you deploy the new count. CLI and dashboard scaling overrides take precedence across deployments. If an override is set, run `vercel daemons scale <name> --reset` to use the deployed count. See [Quota and cost](/docs/daemon/hosts#quota-and-cost).
-- On Cloudflare, the Worker skips startup for a disabled Daemon. If an alarm from an earlier deployment fires, it does not start the Daemon or schedule another alarm.
+- On Vercel, run `vitehub prepare` before deploying; clear CLI or dashboard overrides with `vercel daemons scale <name> --reset`. See [Quota and cost](/docs/daemon/hosts#quota-and-cost).
+- On Cloudflare, the Worker skips startup and any earlier alarm exits without rescheduling; see [Cloudflare](/docs/daemon/hosts#cloudflare).
 - On Netlify and Deno, the build fails for every Daemon, including one with `instances: 0`.
 
 ### Turn a Daemon off without a value
@@ -155,7 +155,7 @@ If the work does not end within `shutdownTimeout`, ViteHub logs a warning and go
 
 A new holder can start before an old holder that lost its Lease finishes `onStop()`. Make the work safe to run twice, and read the cursor from `state`.
 
-On Node, a stop joins the server shutdown drain. The drain waits for the longest `shutdownTimeout` of your Daemons plus 5 seconds. In Docker, the default stop grace period is 10 seconds, so set `stop_grace_period: 30s` in Compose, or run `docker stop -t 30`, for the default of 25 seconds.
+On Node and Docker, a stop joins the server shutdown drain (longest `shutdownTimeout` plus 5 seconds); see [Node and Docker](/docs/daemon/hosts#node-and-docker) for Docker stop grace settings.
 
 ## Inspect from the CLI
 
@@ -170,7 +170,7 @@ Without `--url`, a command calls the dev server of this project. With `--url`, i
 | Command | Operation | Does |
 | --- | --- | --- |
 | `vitehub daemon list` | `daemon.list` | Lists the Daemons with status, holder, last heartbeat, restarts, and last error. |
-| `vitehub daemon get <name>` | `daemon.get` | Shows one Daemon with its state. `--json` prints the record. |
+| `vitehub daemon get <name>` | `daemon.get` | Shows one Daemon with its state. `--json` prints the record in `output`. |
 | `vitehub daemon restart <name>` | `daemon.restart` | Stops the Daemon and starts it again. |
 
 `get` returns these fields:
@@ -190,9 +190,7 @@ Without `--url`, a command calls the dev server of this project. With `--url`, i
 | `memory` | The `memory` of the Daemon, when you set it. |
 | `server` | `{ id, role }` of the server that answered. `role` is `holder`, `standby`, or `off`. |
 
-`server.role` is `holder` when this server runs the Daemon, `standby` when it waits to take over, and `off` when `DAEMONS=false` is set on it. When another server holds the Daemon, `restart` asks the holder to restart it at its next heartbeat, within 10 seconds, and prints that.
-
-`vitehub inspect definitions` lists the Daemons of the app. See [Inspect](/docs/cli/inspect).
+`server.role` is `holder` when this server runs the Daemon, `standby` when waiting to take over, and `off` when disabled (including `DAEMONS=false`). On a non-holder server, `restart` asks the holder to restart at its next heartbeat (within 10 seconds). Run `vitehub inspect definitions` to list Daemons; see [Inspect](/docs/cli/inspect).
 
 ## Read Daemons from code
 

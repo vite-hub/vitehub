@@ -261,6 +261,16 @@ describe("content capability", () => {
   })
 
   it("discovers Comark components and edits their Markdown without overwriting another draft or a reference", async () => {
+    const banner = {
+      description: "A heading and a link.",
+      template: "## **First steps**\n\n[Read the guide](/guide)",
+      content: { headline: { from: "heading", required: true, unwrap: true } },
+      children: { note: { required: false } },
+      props: {
+        tone: { type: "string", options: ["info", "quiet"], default: "info" },
+        ":speaker": { type: "string", format: "reference", default: "frontmatter.author" },
+      },
+    } as const
     const runtime = defineContent({
       workspace: await historyWorkspace(cleanup),
       collections: {
@@ -268,7 +278,7 @@ describe("content capability", () => {
         posts: documents({
           path: "posts/*.md",
           fields: { author: reference("authors") },
-          components: { banner: { description: "A heading and a link.", props: { tone: { type: "string", default: "info" }, ":speaker": { type: "string", default: "frontmatter.author" } } } },
+          components: { banner },
         }),
       },
       authorize: editorsOnly,
@@ -289,7 +299,7 @@ describe("content capability", () => {
       invoker: defineAgentInvoker({ resolve: () => editor }),
       driver: { async run(context) {
         const catalog = await run(context.tools?.content_list_collections, {})
-        expect(catalog.collections).toMatchObject([{ name: "posts", components: posts.components }])
+        expect(catalog.collections).toMatchObject([{ name: "posts", components: { banner: { kind: "block", ...banner } } }])
         const { document } = await run(context.tools?.content_get_document, { ...target, ref: "draft" })
         const edit = { ...target, data: document.data, body: document.body.replace("Read", "Open"), ifDigest: document.digest }
         const saved = await run(context.tools?.content_save_draft, edit)
@@ -618,9 +628,9 @@ describe("content capability", () => {
     await run(editorTools.content_status, { collection: "posts", id: "hello" })
     await run(editorTools.content_status, { collection: "pages" })
     expect(decisions).toEqual([
-      { action: "read-draft", actor: editor, collection: "posts", id: "hello", user: authUsers.user_1 },
-      { action: "read-draft", actor: editor, collection: "pages", user: authUsers.user_1 },
-      { action: "read-draft", actor: editor, collection: "pages", id: "about", user: authUsers.user_1 },
+      { action: "read-draft", actor: editor, collection: "posts", id: "hello", tenant: null, user: authUsers.user_1 },
+      { action: "read-draft", actor: editor, collection: "pages", tenant: null, user: authUsers.user_1 },
+      { action: "read-draft", actor: editor, collection: "pages", id: "about", tenant: null, user: authUsers.user_1 },
     ])
   })
 

@@ -9,7 +9,7 @@ import { getTableConfig } from "drizzle-orm/sqlite-core"
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { pullWorkspaces, pushWorkspaces } from "@vite-hub/workspace/checkout"
@@ -68,7 +68,7 @@ const tabA = "tab-ana-0001"
 const tabB = "tab-ben-0001"
 
 const post = (title: string, body = "") => `---\ntitle: ${title}\n---\n${body}`
-const cli = { access: { mode: "local", sections: "all" }, surface: "cli", user: null } as const
+const cli = { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" } as const
 
 async function rejection(promise: Promise<unknown>) {
   try {
@@ -322,7 +322,7 @@ describe("Content sessions", { timeout: 30_000 }, () => {
       rootDir,
       call: async (operation: string, input: unknown) => {
         if (operation === "workspace.commit") commits.push(input)
-        return await runOperation(registry, operation, input, cli)
+        return await registry.call(operation, input, cli)
       },
     }
     await pullWorkspaces(checkout, { workspace, dir: "content", ref: "draft" })
@@ -336,9 +336,9 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     expect(error).toMatchObject({ code: "CONTENT_LEASE_HELD", message: "[vitehub] Ana is editing Content document \"posts/hello\". Nothing was saved.", fix: expect.stringContaining("--override-lease") })
     expect(commits).toHaveLength(1)
     expect((await openWorkspaceFiles(workspace as never).history.head({ ref: "draft" }))!.id).toBe(head.id)
-    const agent = { ...cli, surface: "agent" as const }
-    await expect(runOperation(registry, "workspace.commit", { workspace, ref: "draft", ifHead: head.id, lease: "override", put: { "posts/hello.md": { content: post("Agent"), encoding: "utf8" } } }, agent))
-      .resolves.toMatchObject({ ok: false, code: "WORKSPACE_FORBIDDEN", status: 403 })
+    const agent = { app: { access: cli.app.access, user: null }, caller: "agent" as const }
+    await expect(registry.call("workspace.commit", { workspace, ref: "draft", ifHead: head.id, lease: "override", put: { "posts/hello.md": { content: post("Agent"), encoding: "utf8" } } }, agent))
+      .resolves.toMatchObject({ failure: { code: "WORKSPACE_FORBIDDEN", status: 403 }, ok: false })
 
     const [pushed] = await pushWorkspaces(checkout, { workspace, overrideLease: true })
 

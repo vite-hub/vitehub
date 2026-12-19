@@ -24,6 +24,11 @@ describe("createDatabaseAgentInvocationStore", () => {
     useDatabase.mockReset()
   })
 
+  it("rejects invalid retention limits when the store is created", async () => {
+    const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
+    expect(() => createDatabaseAgentInvocationStore({ maxRecords: -1 })).toThrow()
+  })
+
   it("creates the journal schema once and adapts named database rows", async () => {
     const dialect = new SQLiteDialect()
     const queries: string[] = []
@@ -44,7 +49,7 @@ describe("createDatabaseAgentInvocationStore", () => {
 
     await expect(store.create(input)).resolves.toMatchObject({ created: true, record: { id: input.id, cursor: "1" } })
     expect(useDatabase).toHaveBeenCalledWith("journal")
-    expect(queries).toHaveLength(10)
+    expect(queries).toHaveLength(13)
     expect(queries[0]).toBe("SELECT 1 AS vitehub_probe")
     expect(queries.slice(1, 6).every(query => /^CREATE (?:TABLE|INDEX)/i.test(query))).toBe(true)
   })
@@ -131,8 +136,8 @@ describe("createDatabaseAgentInvocationStore", () => {
     await expect(store.create(input)).resolves.toMatchObject({ created: true })
     active = 1
     await expect(store.create({ ...input, id: "invocation-2" })).resolves.toMatchObject({ created: true })
-    expect(databases[0].queries.filter(query => /^CREATE TABLE/i.test(query))).toHaveLength(2)
-    expect(databases[1].queries.filter(query => /^CREATE TABLE/i.test(query))).toHaveLength(2)
+    expect(databases[0].queries.filter(query => /^CREATE TABLE/i.test(query))).toHaveLength(3)
+    expect(databases[1].queries.filter(query => /^CREATE TABLE/i.test(query))).toHaveLength(3)
   })
 
   it("persists records through the native D1 Drizzle adapter", async () => {

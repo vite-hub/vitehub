@@ -46,13 +46,13 @@ const runner = webContainer({ port: 3000, snapshot: example => snapshots[example
 </template>
 ```
 
-A WebContainer needs a cross-origin isolated page. A browser that cannot run it shows a notice with Download. Only desktops start the runner on their own. A tablet shows an Open button, and a phone shows a card with Copy link and Download. Use the `intro` and `fallback` slots to add text around these cards.
+A browser that cannot run WebContainer shows a notice with Download. Only desktops start the runner on their own. A tablet shows an Open button, and a phone shows a card with Copy link and Download. Use the `intro` and `fallback` slots to add text around these cards.
 
 `snapshot(example)` gives a loader of the `node_modules` of an example. Examples with the same loader and the same `package.json` share one run, so a switch between them only writes the files. Another example boots a new run. One runner boots one WebContainer at a time, so a fast switch waits for the boot before it.
 
 ### Render the files in the page
 
-`render(fn)` runs your function 200 ms after the last edit, as `fn(files, { example })`. It returns `{ html, issues? }`, where an issue is `{ message, file?, line? }`. An issue with a `file` shows `file:line`, and a click on it opens that file. The output has an Output tab with the HTML in a sandboxed frame, and an Issues tab. A thrown error shows as an issue, and a result for older files never replaces a newer one. Every device can run it.
+`render(fn)` runs your function 200 ms after the last edit, as `fn(files, { example })`. It returns `{ html, issues? }`, where an issue is `{ message, file?, line? }`. An issue with a `file` shows `file:line`, and a click on it opens that file. The output has an Output tab with the HTML in a sandboxed frame, and an Issues tab. A thrown error shows as an issue, and a result for older files never replaces a newer one. Every device can run it. Where the workspace is narrower than 640px, such as on a phone, it shows one pane at a time, with a tab for the files, the code, and each tab of the output.
 
 ```vue
 <script setup lang="ts">
@@ -124,12 +124,7 @@ guard("Replace your code with the solution?", "Solve", () => setFile("app.vue", 
 
 ### Place the workspace
 
-`useWorkspaceDevice(runner)` tells the page where it runs, after mount. Use it to place a workspace next to a lesson on a desktop and under it on a phone.
-
-```ts fragment
-const { device, supported } = useWorkspaceDevice(runner);
-// device: "pending" | "phone" | "tablet" | "desktop"
-```
+`useWorkspaceDevice(runner)` returns `{ device, supported }` after mount (`device` is `"pending" | "phone" | "tablet" | "desktop"`). Use it to place a workspace next to a lesson on a desktop and under it on a phone.
 
 ### Share links
 
@@ -211,6 +206,4 @@ The workspace is a region named by `label`. The bar, the editor, the tabs, and t
 
 ## Related
 
-- [Workspace bar](/docs/ui/workspace-bar)
-- [Workspace code](/docs/ui/workspace-code)
-- [Workspace guide](/docs/ui/workspace-guide)
+See [Workspace bar](/docs/ui/workspace-bar), [Workspace code](/docs/ui/workspace-code), and [Workspace guide](/docs/ui/workspace-guide).

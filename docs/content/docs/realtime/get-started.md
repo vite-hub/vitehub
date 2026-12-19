@@ -26,7 +26,7 @@ pnpm add @vite-hub/realtime @vite-hub/workspace @tiptap/vue-3 drizzle-orm@1.0.0-
 
 Realtime uses your app's TipTap and Yjs packages, so the editor and your TipTap components share one copy. Both pnpm and npm install them with Realtime. If you pin TipTap, use the same version, 3.31.4 or later, for every `@tiptap/*` package.
 
-You need no extra ViteHub options. The two files that you create next turn on Realtime and Workspace. In a Vite app, keep the Vue plugin in `vite.config.ts`.
+You need no extra ViteHub options. The file that you create next turns on Realtime and Workspace. In a Vite app, keep the Vue plugin in `vite.config.ts`.
 
 - In dev, Realtime keeps rooms in server memory. A Node deployment shares rooms across instances through Redis (`REDIS_URL`) or a Postgres Default Database. See [Configure](/docs/realtime/configure#choose-a-driver) for other drivers.
 - A Workspace is a folder of files that your server can read and write. Realtime saves your documents there.
@@ -38,34 +38,27 @@ import { defineRealtime } from 'vite-hub/realtime'
 
 export default defineRealtime({
   access: 'public',
-  document: { workspace: 'docs' },
+  document: {
+    workspace: {
+      store: { driver: 'memory' },
+      rules: {
+        '/**': { write: true, mediaType: 'text/markdown' },
+      },
+    },
+  },
   history: {
     checkpoint: { message: 'Save collaborative document' },
   },
 })
 ```
 
-- `access: 'public'` lets anyone who opens the app read and edit each document. Before deploying, replace it with `authorize: true` or `authorize()`. See [Identity and authorization](/docs/realtime/server-api#identity-and-authorization).
-- `document: { workspace: 'docs' }` saves each document as a Markdown file in the `docs` Workspace.
-- `history.checkpoint` lets the client call `realtime.history.checkpoint()` to save a version in the Workspace history. `message` is the text of that version.
-
-Create `server/workspaces/docs.ts` to define the `docs` Workspace where Realtime saves files:
-
-```ts [server/workspaces/docs.ts]
-import { defineWorkspace } from 'vite-hub/workspace'
-
-export default defineWorkspace({
-  store: { driver: 'memory' },
-  rules: {
-    '/**': { write: true, mediaType: 'text/markdown' },
-  },
-})
-```
-
+- `access: 'public'` lets anyone who opens the app read and edit each document. Before deploying, replace it with `authorize: true` (to accept only users signed in with ViteHub Auth) or `authorize()`. See [Identity and authorization](/docs/realtime/server-api#identity-and-authorization).
+- `document.workspace` declares the Workspace where Realtime saves each document as a Markdown file. The Workspace takes the name of the room setup: `docs`.
 - `driver: 'memory'` keeps files in memory, matching the rooms.
 - `write: true` allows Realtime to write any Markdown file in the Workspace.
+- `history.checkpoint` lets the client call `realtime.history.checkpoint()` to save a version in the Workspace history. `message` is the text of that version.
 
-With `access: 'public'`, anyone can connect to the room. Replace it with `authorize: true` in `server/realtime/docs.ts` to accept only users who have signed in with ViteHub Auth.
+To share one Workspace between room setups, or with an Agent, define it in `server/workspaces/` and use its name. See [Workspace documents and history](/docs/realtime/server-api#workspace-documents-and-history).
 
 ::
 
@@ -202,18 +195,4 @@ The tabs get each edit at once. Realtime saves the Markdown file to the Workspac
 
 This tutorial keeps rooms and files in memory, so a server restart clears them. Before deploying, choose a persistent Workspace store. To run several Node instances, use a Postgres Default Database or set `REDIS_URL` so they share rooms. [Configure](/docs/realtime/configure#host-support) lists what each host supports.
 
-## Next steps
-
-::card-group
-:::card{title="Collaborative Editor" icon="i-lucide-users" to="/docs/ui/blocks/collaborative-editor"}
-Show who else is editing, and whether the room is connected and saved.
-:::
-
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/realtime/configure"}
-Pick a room driver, control saves, and see every option.
-:::
-
-:::card{title="Server API" icon="i-lucide-code" to="/docs/realtime/server-api"}
-Add user identity, live cursors, and custom document storage.
-:::
-::
+Next, add the [Collaborative Editor](/docs/ui/blocks/collaborative-editor) UI block, or read [Configure](/docs/realtime/configure) and [Server API](/docs/realtime/server-api).

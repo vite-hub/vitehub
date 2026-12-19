@@ -95,6 +95,23 @@ export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOpti
       BEGIN
         DELETE FROM ${table}_superseded_claims WHERE id = OLD.id;
       END`,
+    `CREATE TABLE IF NOT EXISTS ${table}_steps (
+      id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      PRIMARY KEY (id, key)
+    )`,
+    `CREATE TRIGGER IF NOT EXISTS ${table}_steps_delete
+      AFTER DELETE ON ${table}
+      BEGIN
+        DELETE FROM ${table}_steps WHERE id = OLD.id;
+      END`,
+    `CREATE TRIGGER IF NOT EXISTS ${table}_steps_terminal
+      AFTER UPDATE OF status ON ${table}
+      WHEN NEW.status IN ('completed', 'failed', 'cancelled')
+      BEGIN
+        DELETE FROM ${table}_steps WHERE id = NEW.id;
+      END`,
   ]
 }
 
@@ -267,6 +284,18 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         if (result[0]?.results[0]) return record(result[0].results[0])
       }
       throw agentDiagnostics.AGENT_R0918({ message: `[vitehub] D1 Agent Invocation ${JSON.stringify(id)} update exceeded 32 concurrent write retries.` })
+    },
+    async putStep(id, claimId, step) {
+      const db = await database()
+      const result = await db.prepare(`INSERT OR IGNORE INTO ${table}_steps (id, key, value)
+        SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND claim_id = ? AND status NOT IN ('completed', 'failed', 'cancelled'))`)
+        .bind(id, step.key, step.value, id, claimId).all()
+      return result.meta.changes > 0
+    },
+    async getSteps(id) {
+      const db = await database()
+      const result = await db.prepare(`SELECT key, value FROM ${table}_steps WHERE id = ? ORDER BY rowid`).bind(id).all<{ key: string, value: string }>()
+      return result.results.map(row => ({ key: row.key, value: row.value }))
     },
     async list(input = {}) {
       const listOptions = normalizeAgentInvocationListOptions(input, {

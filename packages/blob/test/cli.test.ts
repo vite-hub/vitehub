@@ -45,11 +45,11 @@ function context() {
 }
 
 function devServer(result: unknown, init: { status?: number } = {}) {
-  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
+  return vi.fn(async (url: string | URL | Request, _request?: RequestInit) => {
     const status = init.status ?? 200
-    if (status < 400) return operationRpcResponse(request?.body, { ok: true, value: result }, { status })
+    if (status < 400) return operationRpcResponse(url, { ok: true, output: result }, { status })
     const error = (result as { error: { code?: string, message: string } }).error
-    return operationRpcResponse(request?.body, { ok: false, code: error.code ?? "BLOB_FAILED", message: error.message, status })
+    return operationRpcResponse(url, { failure: { code: error.code ?? "BLOB_FAILED", why: error.message, status }, ok: false })
   })
 }
 
@@ -58,7 +58,7 @@ function fileServer(bytes: Uint8Array, header: { contentType?: string, pathname:
 }
 
 function sentBody(fetch: ReturnType<typeof devServer>): Record<string, unknown> {
-  const { input, operation } = operationRpcRequest(fetch.mock.calls[0]?.[1]?.body) as { input: Record<string, unknown>, operation: string }
+  const { input, operation } = operationRpcRequest(fetch.mock.calls[0]![0], fetch.mock.calls[0]?.[1]?.body) as { input: Record<string, unknown>, operation: string }
   return { ...input, operation: operation.replace(/^blob\./, "") }
 }
 
@@ -124,7 +124,7 @@ describe("vitehub blob", () => {
     await expect(runBlobCli(["list", "--url", "https://app.example.com"], { ...output.context, consoleRoute }, { fetch })).resolves.toBe(0)
 
     expect(consoleRoute).toHaveBeenCalledWith("https://app.example.com", expect.any(AbortSignal))
-    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://console.example.com/p/a1/_vitehub/rpc"])
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://console.example.com/p/a1/_vitehub/rpc/blob.list"])
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer vhk_secret")
   })
 
@@ -132,7 +132,7 @@ describe("vitehub blob", () => {
     const output = context()
     const fetch = devServer({ cursor: null, folders: [], items: [], limit: 100, prefix: "", store: "default", stores: ["default"] })
     await expect(runBlobCli(["list"], output.context, { fetch })).resolves.toBe(0)
-    expect(String(fetch.mock.calls[0]?.[0])).toBe("http://localhost:5173/_vitehub/rpc")
+    expect(String(fetch.mock.calls[0]?.[0])).toBe("http://localhost:5173/_vitehub/rpc/blob.list")
     expect(sentBody(fetch)).toEqual({ operation: "list", showVitehub: true })
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("x-vitehub-console")).toBe("1")
   })
@@ -175,7 +175,7 @@ describe("vitehub blob", () => {
       "",
     ].join("\n"))
     expect(human.stderr.output()).toBe("More blobs exist. Next page: --cursor next\n")
-    expect(String(fetch.mock.calls[0]?.[0])).toBe("http://127.0.0.1:4321/_vitehub/rpc")
+    expect(String(fetch.mock.calls[0]?.[0])).toBe("http://127.0.0.1:4321/_vitehub/rpc/blob.list")
     expect(sentBody(fetch)).toEqual({ limit: 2, operation: "list", prefix: "images/", showVitehub: true })
 
     const json = context()
@@ -299,7 +299,7 @@ describe("vitehub blob", () => {
 
     const forbidden = context()
     await expect(runBlobCli(["list"], forbidden.context, {
-      fetch: vi.fn(async () => Response.json({ ok: false, code: "INTERNAL_R0023", message: "No access to the blob section.", status: 403 }, { status: 403 })),
+      fetch: vi.fn(async () => Response.json({ failure: { code: "WHOCALLS_NOT_ALLOWED", why: "No access to the blob section.", status: 403 }, ok: false }, { status: 403 })),
     })).resolves.toBe(1)
     expect(forbidden.stderr.output()).toContain("No access to the blob section.")
   })

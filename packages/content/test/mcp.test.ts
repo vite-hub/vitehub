@@ -166,6 +166,10 @@ describe("seo.mcp for collections", () => {
     expect(await paths({ query: "nothing matches this" })).toEqual([])
     expect(await paths({ query: "note" })).toHaveLength(20)
     expect(await paths({ query: "note", offset: 20 })).toHaveLength(5)
+    const rest = async (args: Record<string, unknown>) => (await tool(handler, "list-pages", args)).content!.slice(1)
+    expect(await rest({ query: "note" })).toEqual([{ type: "text", text: "Pages 1 to 20 of 25. Pass offset 20 for the next ones." }])
+    expect(await rest({ query: "note", offset: 5 })).toEqual([])
+    expect(await rest({ query: "rate limit" })).toEqual([])
     expect(await paths({ query: " ! " })).toEqual([])
     expect(await paths({})).toHaveLength(28)
     expect((await tool(handler, "list-pages", { query: "x".repeat(201) })).isError).toBe(true)
@@ -220,6 +224,7 @@ describe("seo.mcp for Sources", () => {
 
     expect(await content.pages({ limit: 2_000 })).toHaveLength(1_000)
     expect(await paths({})).toHaveLength(100)
+    expect((await tool(handler, "list-pages")).content!.slice(1)).toEqual([{ type: "text", text: "Pages 1 to 100 of 1006. Pass offset 100 for the next ones." }])
     expect(await paths({ offset: 1_005 })).toEqual(["/blog/z-match"])
     url.mockClear()
     expect(await paths({ query: "rate limit" })).toEqual(["/blog/z-match"])

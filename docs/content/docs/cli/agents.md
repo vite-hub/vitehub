@@ -20,10 +20,8 @@ pnpm add -D @vite-hub/agent evalite vitest
 
 ```bash [Terminal]
 pnpm vitehub agent eval
-pnpm vitehub agent eval server/agents/support.eval.ts --threshold 90
-pnpm vitehub agent eval --output .vitehub/evals/support.json --hide-table
-pnpm vitehub agent eval --watch
-pnpm vitehub agent eval --no-cache
+pnpm vitehub agent eval server/agents/support.eval.ts --threshold 90 --output .vitehub/evals/support.json --hide-table
+pnpm vitehub agent eval --watch --no-cache
 ```
 
 `--watch` reruns affected evals on file changes. `--no-cache` skips cached model output. For slow evals, set `agent.eval.testTimeout` in the ViteHub options in `nuxt.config.ts` or `vite.config.ts`.
@@ -34,8 +32,7 @@ Start the dev server, then print the resolved metadata of one Agent Definition.
 The command does not run the Agent.
 
 ```bash [Terminal]
-pnpm vitehub agent get support
-pnpm vitehub agent get support --json
+pnpm vitehub agent get support [--json]
 ```
 
 The output shows the Driver (the code that runs the Agent), its execution authority, tools, visible Workspace files and Sources, instructions, Invoker Profiles, warnings, and metadata status.
@@ -53,8 +50,7 @@ With more than one Agent, pass the name.
 When `VITEHUB_MODELS=emulate` sends Agent models to the [AI emulator](/docs/agents/agent-drivers#run-on-the-ai-emulator), print its rules and recent calls:
 
 ```bash [Terminal]
-pnpm vitehub agent emulator
-pnpm vitehub agent emulator --json
+pnpm vitehub agent emulator [--json]
 ```
 
 ```txt [Output]
@@ -83,8 +79,7 @@ It needs no ViteHub config when `VITEHUB_EMULATE_URL` or `--url` names the targe
 Start the Vite + Nitro dev server, then cancel one pending or running Agent Invocation by its journal id.
 
 ```bash [Terminal]
-pnpm vitehub agent invocations cancel ainv_0123
-pnpm vitehub agent invocations cancel ainv_0123 --json
+pnpm vitehub agent invocations cancel ainv_0123 [--json]
 ```
 
 ```txt [Output]
@@ -123,27 +118,16 @@ pnpm vitehub agent invocations delete ainv_0123 --url https://app.example.com --
 
 `get` prints the changes an Agent made on a person's page through the [page Capability](/docs/agents/capabilities/page), with `--json` in `pageChanges` and `approvals`. `undo <id> --change <change>` asks that page, while it is open, to put one change back. It sends no value: the page restores its own record and keeps a value the person changed after the Agent. It exits 1 when the page could not put the value back.
 
-Each command posts one birpc call to `/_vitehub/rpc` under the app URL, and [signs](/docs/console/signed-requests) it with the key in `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`, a private key from `vitehub secret console-key`. The command signs as the key `<NAME>`. Set only one.
-
-`--url` is the app URL, as in every `vitehub` command: `https://app.example.com`, or `http://localhost:3000` for a local production build or a dev server. Remote URLs must use HTTPS, without credentials, a query, or a fragment. The command does not follow redirects. A `401` or a redirect reports a refused signature.
-
-`--url` is the app URL. A Console URL, such as `http://localhost:3000/_vitehub`, fails with the app URL to pass instead. Cancellation uses the guarded dev endpoint when the URL matches this project's dev server. A local production build still uses its Console.
+Each command posts to `/_vitehub/rpc/<operation>` under `--url` and [signs](/docs/console/signed-requests) with the single set `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` (created with `vitehub secret console-key`). `--url` is the app URL (`https://app.example.com` or `http://localhost:3000`), never a Console URL such as `/_vitehub`. Remote URLs must use HTTPS without credentials, query, or fragment; redirects are not followed and report a refused signature alongside `401`. Cancellation still uses the guarded dev endpoint when `--url` matches this project's dev server, while a local production build uses its Console.
 
 The Console has no status filter, so `list --status` reads pages until it has `--limit` matches (default 50). `tail` asks only for observations after the last one it printed. Cancel outcomes and exit statuses are the same as in development.
 
 ## Talk to an Agent during development
 
-Start the dev server, then attach the Agent Dev Loop from another terminal.
+Start the dev server, then attach the Agent Dev Loop from another terminal. Pass a message, `--prompt`, or `-p` for one invocation, or neither for an interactive session.
 
 ```bash [Terminal]
 pnpm vitehub agent dev --agent support --url http://localhost:5173
-```
-
-Pass a message or `--prompt` for one invocation, or neither for an interactive session.
-
-```bash [Terminal]
-pnpm vitehub agent dev "/summary" --agent support
-pnpm vitehub agent dev --agent support --prompt "/summary"
 pnpm vitehub agent dev --agent support -p "/summary"
 ```
 
@@ -168,10 +152,8 @@ For non-chat triggers, pass `--trigger` and shape the object for that trigger in
 ```
 
 ```bash [Terminal]
-pnpm vitehub agent dev --agent support --input @server/agents/support/dev.payload.json
 pnpm vitehub agent dev --agent support --input @server/agents/support/dev.payload.json -p "/summary"
-pnpm vitehub agent dev --agent support --input '{"user":{"id":"user_123"}}'
-pnpm vitehub agent dev --agent support --timeout 180000 -p "/summary"
+pnpm vitehub agent dev --agent support --input '{"user":{"id":"user_123"}}' --timeout 180000
 ```
 
 Use `--cli` when a Capability (a feature added to the Agent) declares its own CLI.
@@ -197,43 +179,23 @@ The Agent must declare a writable Workspace.
 ViteHub runs the command in a Workspace Session and commits successful changes to the Workspace Store.
 
 ```bash [Terminal]
-pnpm vitehub agent dev --agent support "!pnpm test"
-pnpm vitehub agent dev --url http://localhost:5173 --timeout 180000 support !pnpm test --filter api
+pnpm vitehub agent dev --url http://localhost:5173 --timeout 180000 --agent support !pnpm test --filter api
 ```
 
-Put Agent Dev Loop options before the `!` command. Flags after `!` go to the Workspace command.
-In interactive mode, `!` input skips the Agent for that turn.
-Use normal messages for the Agent, `!` for Workspace shell work, and `--cli` for Capability commands.
-
-```txt [Output]
-Connected to support at http://localhost:5173
-> !pnpm test
-```
+Put Agent Dev Loop options before the `!` command. Flags after `!` go to the Workspace command. In interactive mode, `!` input skips the Agent for that turn; use normal messages for the Agent, `!` for Workspace shell work, and `--cli` for Capability commands.
 
 ## Synchronize Channel webhooks
 
 Deploy the stage before you register its Channel webhooks. `channels sync` loads the Agent Definitions for the Vite stage, checks that every webhook route is live at the exact public HTTPS origin, and compares the provider state. Telegram is the first supported provider.
 
-The command only reads by default. Use `--json` to get a sanitized plan to review.
+The command only reads by default (`--json` prints a sanitized plan). To apply the plan without prompts, repeat the exact origin in `--confirm-origin` (optional when using configured `publicUrl`, though if passed it must match):
 
 ```bash [Terminal]
-pnpm vitehub channels sync \
-  --stage staging \
-  --url https://staging.example.com \
-  --json
+pnpm vitehub channels sync --stage staging --url https://staging.example.com --json
+pnpm vitehub channels sync --stage staging --url https://staging.example.com --apply --confirm-origin https://staging.example.com
 ```
 
 Without `--url`, the command uses `vitehub({ publicUrl })` when it is one string. `--stage staging` loads stage env files such as `.env.staging`, and process environment values win. Keep the Telegram bot token and webhook secret in Server Env. The command takes no credential flags and never prints credentials.
-
-To apply the plan, repeat the exact origin in `--confirm-origin`. This works without prompts, so developers, CI, and agents never pick a deployment by accident. The configured `publicUrl` needs no confirmation, but a `--confirm-origin` you add must match it.
-
-```bash [Terminal]
-pnpm vitehub channels sync \
-  --stage staging \
-  --url https://staging.example.com \
-  --apply \
-  --confirm-origin https://staging.example.com
-```
 
 `--agent <name>` or `--channel <id>` narrows an app with many Agents. Switching a Telegram Channel to polling, or setting `webhooks: false`, plans to remove its webhook. Applying that also needs `--allow-delete`, and the current provider URL must belong to the confirmed origin. ViteHub keeps pending updates during registration and removal.
 
@@ -258,7 +220,7 @@ Without `--output`, the text goes to stdout without attachments, and a retention
 
 `channels history` loads the stage's Agent and Channel configuration and calls the deployed webhook route with its webhook secret. Adapter-backed Channels use the Chat SDK export. A Channel with `history` exports its Collection items, takes repeatable `--query key=value` and optional `--thread`, and pages to the end. `--invocations` joins kept Invocations and recorded deliveries to each item.
 
-The join uses `vitehub.channel.key` annotations first. For older Invocations, a Channel can give `history.invocationItem(invocation)`, which returns a history item or `undefined`, and the exporter calls `history.key()` and optional `history.thread()` on it. The journal keeps observations and run annotations, but not raw webhook input or trusted `input.context`, so recover only identities the kept data supports. A missing item, invalid key, or throwing hook leaves the Invocation unjoined. The exporter scans the journal once per Collection page. It never runs the Channel trigger or changes journal records.
+The join uses `vitehub.channel.key` annotations first, or [`history.invocationItem(invocation)`](/docs/channels/replay#replay-channel-history) for older Invocations. The exporter scans the journal once per Collection page and never runs the Channel trigger or changes journal records.
 
 ```bash [Terminal]
 pnpm vitehub channels history \

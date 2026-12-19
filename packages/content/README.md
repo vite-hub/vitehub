@@ -343,6 +343,8 @@ With the Blob + Database store, `defineContent({ collections, seed })` starts a 
 
 `components` lists the Comark components that bodies may use, such as `alert` for `::alert`, and the Console editor offers them in its `/` menu. Each prop has a `type`: `string`, `number`, `boolean`, `json`, `image`, or `file`. An `image` or `file` prop opens the same Media picker as `image()` and `file()` fields, limited to `store` when set. It stores the picked file as a string attribute: the served URL, such as `/media/icons/train.webp`, or the Blob pathname when the store is not served. Content stores the Markdown as written and does not check component use.
 
+Pass a [shared block definition](https://vitehub.dev/docs/cms/markdown-components) as `components: notes.componentInfo` and register `notes.plugin` in `markdown.plugins`. The JSON output of `vitehub content schema posts --json` includes the Markdown `template`, `content` rules, `slots` and prop choices. A Content Agent with draft access can read the same data with `content_list_collections`.
+
 ```ts
 import { z } from "zod"
 import { documents } from "@vite-hub/content/collections"
@@ -456,6 +458,8 @@ When the generated definition uses Console access, the Console server can sign a
 
 `contentRealtimeEditor()` and `createContentEditorCodec()` from `@vite-hub/content/editor` use the same schema and loss check for live and individual edits. Unknown components, slots, task lists, and media survive an edit.
 
+The same entry exports the Comark block helpers that the Console uses. Call `componentDefaults(component)` for a new node. For an existing node, use `componentPropName(props, name, type)` to keep the spelling of a bound field. Pass that key to `readComponentProp(props, key, type)` and `writeComponentProp(props, key, value)`.
+
 ## SEO
 
 `content.schedule({ at, expect })` publishes exactly the reviewed draft digests at a later time. A Schedule Definition such as `defineSchedule({ cron: "* * * * *", run: () => content.publishDue() })` runs due schedules on every Schedule host. A draft saved after scheduling makes the run publish nothing and the schedule `failed`, with the `WORKSPACE_CONFLICT` details, until `unschedule(id)` dismisses it. `content.schedules()` lists pending, overdue (more than five minutes late without a run), and failed schedules, and `status()` reports each document's `schedule`. Schedules are JSON files on the `schedules` ref of the Content Workspace, so every change is a revision.
@@ -509,7 +513,7 @@ vitehub content check [source] --dir <folder> [--page-url <pattern>] [--schema <
 
 `share` prints the `/_vitehub/site?kind=preview&…` link of the app for one document. It needs `read-draft` access and a page `url` on the collection. The link uses the request origin and app base path, or `seo.site` when there is no request. If the app URL cannot be built, the command fails with `CONTENT_PAGE_URL_MISSING`.
 
-Omit the id for a singleton. `edit` saves drafts with field issues and prints them; it honours edit leases unless `--override-lease`. `rm` deletes a draft after confirmation, `rename` moves a document and its translations to a new id on the draft, and `restore` saves an earlier version as the draft; they pin the draft that they read and honour edit leases. `publish` and `schedule` pin the draft digests they list and refuse drafts with field issues. Every command accepts `--json`. Each command runs a `content.*` operation through the app's `POST /_vitehub/rpc` route. Without `--url` it calls the dev server; with `--url` it targets a deployed app that enables the Console. Transfer commands can use Console forwarding after login. Direct calls sign with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` and carry no member identity. The operations call `content.can()` with the user of the call: the person that the Console signed, or no user for the CLI.
+Omit the id for a singleton. `edit` saves drafts with field issues and prints them; it honours edit leases unless `--override-lease`. `rm` deletes a draft after confirmation, `rename` moves a document and its translations to a new id on the draft, and `restore` saves an earlier version as the draft; they pin the draft that they read and honour edit leases. `publish` and `schedule` pin the draft digests they list and refuse drafts with field issues. Every command accepts `--json`. Each command runs a `content.*` operation through the app's `POST /_vitehub/rpc/<operation>` route. Without `--url` it calls the dev server; with `--url` it targets a deployed app that enables the Console. Transfer commands can use Console forwarding after login. Direct calls sign with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` and carry no member identity. The operations call `content.can()` with the user of the call: the person that the Console signed, or no user for the CLI.
 
 ## ViteHub MCP
 

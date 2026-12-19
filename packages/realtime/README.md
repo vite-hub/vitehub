@@ -35,19 +35,7 @@ export default defineConfig({
 })
 ```
 
-Declare a writable Workspace and a Realtime Definition with the same Workspace name. The relative file name `server/realtime/docs.ts` becomes the Realtime Definition name `docs`.
-
-```ts
-// server/workspaces/docs.ts
-import { defineWorkspace } from "@vite-hub/workspace"
-
-export default defineWorkspace({
-  store: { driver: "memory" },
-  rules: {
-    "/**": { write: true, mediaType: "text/markdown" },
-  },
-})
-```
+Declare a Realtime Definition with a writable Workspace. The relative file name `server/realtime/docs.ts` becomes the name `docs` of the Realtime Definition and of its Workspace. To share a Workspace, define it in `server/workspaces/<name>.ts` and set `document: { workspace: "<name>" }`.
 
 ```ts
 // server/realtime/docs.ts
@@ -55,7 +43,14 @@ import { defineRealtime } from "@vite-hub/realtime"
 
 export default defineRealtime({
   authorize: true,
-  document: { workspace: "docs" },
+  document: {
+    workspace: {
+      store: { driver: "memory" },
+      rules: {
+        "/**": { write: true, mediaType: "text/markdown" },
+      },
+    },
+  },
   history: { checkpoint: true },
 })
 ```

@@ -24,18 +24,9 @@ export default defineAgent({
 
 Then:
 
-1. Turn on the Agent integration with the Node preset ([Enable the Agent integration](#enable-the-agent-integration)).
-2. Create a GitHub App with read and write access to contents, pull requests, issues, checks, and Actions. Subscribe it to pull request, review, review comment, review thread, issue comment, check run, check suite, status, push, and workflow run events, and set its webhook URL to `https://<host>/_vitehub/agents/babysitter/webhooks/github`. Install it on the repositories.
-3. Set these variables on the host:
-
-| Variable | Value |
-| --- | --- |
-| `VITEHUB_GITHUB_APP_ID` | The App ID. |
-| `VITEHUB_GITHUB_PRIVATE_KEY` or `VITEHUB_GITHUB_PRIVATE_KEY_PATH` | The App private key, or the path of its PEM file. |
-| `VITEHUB_GITHUB_WEBHOOK_SECRET` | The App's webhook secret. |
-| `VITEHUB_AGENT_STATE_URL` | Agent State, such as `file:/var/lib/babysitter/state.sqlite`. |
-
-4. Sign in the provider CLI on the host, such as `codex login` for the default `codex` driver ([Agent Drivers](/docs/agents/agent-drivers)).
+1. Turn on `agent: true` with the Node host ([Agent setup](/docs/agents/get-started)). The host needs Git, Corepack, and persistent SQL Agent State.
+2. Create and install the GitHub App and set its environment variables and `VITEHUB_AGENT_STATE_URL` ([Configure GitHub](#configure-github)).
+3. Sign in the provider CLI on the host, such as `codex login` for the default `codex` driver ([Agent Drivers](/docs/agents/agent-drivers)).
 
 When a GitHub variable is missing, the host does not start and logs `PRESETS_BABYSITTER_ENV_MISSING` with every missing name. It retries with backoff, so a fixed variable needs no restart. At startup, the host creates the labels that the filter names, such as `babysitter:skip`, in each repository that lacks them.
 
@@ -44,34 +35,6 @@ When a GitHub variable is missing, the host does not start and logs `PRESETS_BAB
 | Only authors whose `author_association` is `OWNER`, `MEMBER`, or `COLLABORATOR` | Any `filter.author` or `filter.authorAssociation` rule replaces it. `filter.authorAssociation: {}` selects every author. |
 | A pull request labelled `babysitter:skip` gets no work | `lifecycle.labels` or `filter.labels` replace it. `lifecycle: { labels: {} }` turns it off. |
 | Ready pull requests merge directly, and a pull request from someone without write access waits for a maintainer's approval ([Gate outside contributors](#gate-outside-contributors)) | `merge: false` never merges. `merge: { strategy: 'direct', ready: () => true }` drops the approval gate. |
-
-## Enable the Agent integration
-
-Follow the [Agent setup](/docs/agents/get-started), then turn on the Agent integration with the Node host:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { agent: true },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ agent: true })],
-})
-```
-:::
-::
-
-The host needs Git, Corepack to install dependencies, and the authenticated CLI of your provider ([Agent Drivers](/docs/agents/agent-drivers)). Before production work, set up GitHub and persistent SQL Agent State, as shown below.
 
 ## Add the Agent
 
@@ -108,7 +71,7 @@ The preset prompt already carries the generic repair rules: it classes findings 
 | `lifecycle` | `{}` | Label rules (`labels.require`, `labels.deny`) that decide which pull requests can get work. Without them or `filter.labels`, `babysitter:skip` pauses a pull request. |
 | `driver` | `'codex'` | `'codex'` or `'claude-code'`. Set model and provider settings with the usual `driver` field. |
 | `failedRepairModel` | unset | Use this model when a GitHub Actions job or a required check fails because of a repair the Babysitter pushed. Checks listed in `reviewChecks` do not trigger this override, even if required. Other passes use `driver.model`. Both models use the same Driver settings. |
-| `merge` | `'direct'` | `false`, `'auto'` (request GitHub auto-merge), `'direct'` (merge a ready PR on the host), or `{ strategy: 'direct', method, ready, trustedAuthors, markDraftsReady, bypassInheritedChecks, foldStacks, conventionalTitles }`. `ready` is a callback or `'approved-if-outside'` (the default for a direct merge; [Gate outside contributors](#gate-outside-contributors)). `bypassInheritedChecks` is off by default ([Failures from the base branch](#failures-from-the-base-branch)). |
+| `merge` | `'direct'` | `false`, `'auto'` (request GitHub auto-merge), `'direct'` (merge a ready PR on the host), or `{ strategy: 'direct', method, ready, trustedAuthors, markDraftsReady, bypassInheritedChecks, foldStacks, foldChecks, conventionalTitles }`. `ready` is a callback or `'approved-if-outside'` (the default for a direct merge; [Gate outside contributors](#gate-outside-contributors)). `bypassInheritedChecks` is off by default ([Failures from the base branch](#failures-from-the-base-branch)). |
 | `merge.trustedAuthors` | `[]` | Logins, such as `'renovate[bot]'`, whose pull requests the default gate merges without an approval ([Gate outside contributors](#gate-outside-contributors)). |
 | `merge.markDraftsReady` | `[]` | Logins whose drafts the host marks ready for review once a pass has reviewed the head and no required check failed. Only drafts from a branch in the repository itself qualify, so a fork's draft stays a draft. |
 | `merge.foldStacks` | `true` | Merge a ready stacked pull request into its open parent's branch, so the whole stack lands with the parent ([Stacked pull requests](#stacked-pull-requests)). Set `false` to make each child wait for its parent to merge first. |
@@ -164,11 +127,7 @@ filter: {
 
 ## Gate outside contributors
 
-A direct merge uses `ready: 'approved-if-outside'` unless you pass another `ready`. The host then merges a pull request from someone without write access only after a maintainer approves it:
-
-```ts fragment
-merge: { strategy: 'direct', ready: 'approved-if-outside' },
-```
+A direct merge uses `merge: { strategy: 'direct', ready: 'approved-if-outside' }` unless you pass another `ready`. The host then merges a pull request from someone without write access only after a maintainer approves it:
 
 - A pull request whose author's GitHub `author_association` is `OWNER`, `MEMBER`, or `COLLABORATOR` merges as usual.
 - Any other pull request waits until a reviewer with one of those associations approves its current head.
@@ -178,13 +137,9 @@ merge: { strategy: 'direct', ready: 'approved-if-outside' },
 
 The Babysitter still repairs the pull request while it waits.
 
-A bot's `author_association` is usually `NONE` or `CONTRIBUTOR`, so its pull requests wait for an approval too. List the authors you trust in `trustedAuthors`, and the gate merges their pull requests like a maintainer's:
+A bot's `author_association` is usually `NONE` or `CONTRIBUTOR`, so its pull requests wait for an approval too. List the authors you trust in `trustedAuthors`, alongside the `filter` above, and the gate merges their pull requests like a maintainer's:
 
 ```ts fragment
-filter: {
-  authorAssociation: { allow: ['OWNER', 'MEMBER', 'COLLABORATOR'] },
-  author: { allow: ['renovate[bot]'] },
-},
 merge: { strategy: 'direct', trustedAuthors: ['renovate[bot]'] },
 ```
 
@@ -196,12 +151,6 @@ For another policy, pass a function: `ready({ repository, number, head, snapshot
 
 At startup, the host creates the configured labels in repositories that lack them. With the example above, add `agent:repair` to start work, add `agent:paused` to pause, and remove it to resume.
 
-| Pull request labels | Eligible for work |
-| --- | --- |
-| `agent:repair` present, `agent:paused` absent | Yes |
-| `agent:repair` absent | No |
-| `agent:paused` present | No |
-
 - `lifecycle.labels.require` needs at least one listed label. An empty or omitted list adds no requirement.
 - `lifecycle.labels.deny` excludes a pull request with any listed label.
 - The rules apply to discovery and to `opened`, `labeled`, and `unlabeled` webhook events.
@@ -211,13 +160,7 @@ Use `lifecycle.labels` or `filter.labels`, not both: both is a configuration err
 
 ## Choose repositories
 
-Without `filter.repository.allow`, the Babysitter serves every repository that its GitHub App can access. Installing the App on a repository enrolls it, and removing the App stops new work there.
-
-```ts [server/agents/babysitter/agent.ts] fragment
-filter: {
-  repository: { deny: ['acme/website'] },
-},
-```
+Without `filter.repository.allow`, the Babysitter serves every repository that its GitHub App can access. Installing the App on a repository enrolls it, and removing the App stops new work there. Use `filter.repository.deny` (such as `['acme/website']`) to skip specific repositories.
 
 - The host lists the repositories of every App installation when it starts and again every 10 minutes. Suspended installations are skipped.
 - `installation` and `installation_repositories` webhooks update the list at once. GitHub sends them to every App, without a subscription.
@@ -232,20 +175,14 @@ The health route reports the current list in `repositories` and where it came fr
 `admission` stops model passes when a limit is spent. The host checks it before it claims a pull request. Direct merges and recorded waits continue, so a ready pull request still merges.
 
 ```ts [server/agents/babysitter/agent.ts] fragment
-export default defineAgent({
-  extends: babysitter,
-  options: {
-    filter: { repository: { allow: ['acme/app'] } },
-    admission: {
-      inputTokens: { daily: 1_000_000_000 },
-      paused: process.env.BABYSITTER_PAUSED === '1',
-      async check() {
-        const quota = await readProviderQuota()
-        if (quota.usedPercent >= 80) return { reason: 'provider-quota', detail: `${quota.usedPercent}% of the weekly quota used` }
-      },
-    },
+admission: {
+  inputTokens: { daily: 1_000_000_000 },
+  paused: process.env.BABYSITTER_PAUSED === '1',
+  async check() {
+    const quota = await readProviderQuota()
+    if (quota.usedPercent >= 80) return { reason: 'provider-quota', detail: `${quota.usedPercent}% of the weekly quota used` }
   },
-})
+},
 ```
 
 | Field | Default | Purpose |
@@ -319,39 +256,7 @@ Admission only controls when new work starts. To contain provider commands and n
 
 ## Share the Agent journal
 
-The Babysitter uses the invocation journal assigned to its discovered Agent. Set the location of the [default journal](/docs/agents/invocation-storage#use-the-default-journal) in the ViteHub project configuration, so the Console and the long-lived worker inspect the same records:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    agent: { invocations: { databaseUrl: 'file:/var/lib/babysitter/agent-invocations.sqlite' } },
-    console: {
-      authorize: './server/console-authorize.ts',
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({
-    agent: { invocations: { databaseUrl: 'file:/var/lib/babysitter/agent-invocations.sqlite' } },
-    console: {
-      authorize: './server/console-authorize.ts',
-    },
-  })],
-})
-```
-:::
-::
+The Babysitter uses the invocation journal assigned to its discovered Agent. Set `agent: { invocations: { databaseUrl: 'file:/var/lib/babysitter/agent-invocations.sqlite' } }` and `console: { authorize: './server/console-authorize.ts' }` in your ViteHub project configuration ([default journal](/docs/agents/invocation-storage#use-the-default-journal)), so the Console and the long-lived worker inspect the same records.
 
 Create `server/console-authorize.ts` to decide which Console users and CLI keys may use the Babysitter sections, as [Limit a user to some sections](/docs/console/access#what-authorize-returns) shows. Every Console call runs it before it reads data.
 
@@ -448,8 +353,6 @@ For a pull request that conflicts with its base, the host merges the base and in
 
 A wait is bound to the head that the pass saw: a new head clears it, and closing the pull request stops work. Wake conditions come from structured evidence about checks, reviews, the base, and mergeability, never the model's text. A wait does not allow a merge. The inbox is private; read it through the health route.
 
-A restart releases the claims of the earlier process. The budgets in the options table also make a pull request wait.
-
 The worker gets `npm_config_verify_deps_before_run=false`, so pnpm does not try to reinstall before each script over the host install, which ran without repository hooks. `driver.env` can override it. A pnpm lockfile that records a `pnpmfileChecksum` installs as is: the host drops the checksum only in its private install copy, because the hook does not run there.
 
 The install in each pass workspace gets only the `PATH`, `HOME`, locale, package manager, and `NODE_OPTIONS` variables, never provider or GitHub credentials. Detected installs run without lifecycle scripts. Custom install commands are trusted host configuration. The model finds the result in `.git/vitehub-install.json`.
@@ -464,6 +367,7 @@ A stacked pull request has the branch of another open pull request as its base. 
 
 - The fold uses a merge commit, so a grandchild keeps its own diff when it moves onto the parent's branch. The parent's merge into the default branch still uses `merge.method`. When the repository does not allow merge commits, the fold uses `merge.method`.
 - Only a child and a parent with branches in the repository itself fold. A fork's pull request waits for its parent.
+- A repository can run a shorter suite on stacked pull requests, under check names the default branch does not require. `merge.foldChecks`, such as `{ 'acme/app': ['stacked / ci'] }`, names the checks that let such a child fold. A child whose head passed the default branch's required checks folds on those.
 - The host folds only into a branch that exactly one open pull request owns. A long-lived branch without an open pull request, such as an integration branch, keeps the old behavior: the child waits there.
 - A fold and a merge of the parent never run at the same time, and only one child folds into a parent at a time, so a child never lands on a branch that already merged.
 - When the repository deletes merged branches, the host first moves the grandchildren onto the parent's branch. When it keeps them, it moves each grandchild to the parent's branch after the fold. When that parent also merged, the grandchild moves up the chain to the first open pull request's branch, or to the default branch.
@@ -479,14 +383,8 @@ With `merge: 'direct'`, the host reads the logs of failing GitHub Actions jobs b
 Pull request checks often run only fast suites, while the full suites run on the default branch. Two pull requests that each pass can then break the default branch together. With `mainRepair`, the host opens a pull request that repairs it:
 
 ```ts [server/agents/babysitter/agent.ts] fragment
-export default defineAgent({
-  extends: babysitter,
-  options: {
-    filter: { repository: { allow: ['acme/app'] } },
-    mainRepairBranchPrefix: 'repair-main-',
-    mainRepair: { workflows: ['ci'] },
-  },
-})
+mainRepairBranchPrefix: 'repair-main-',
+mainRepair: { workflows: ['ci'] },
 ```
 
 Every 10 minutes per repository, and at once when GitHub delivers a failed `workflow_run`, the host reads the GitHub Actions push runs of `workflows` on the default branch:
@@ -504,16 +402,10 @@ Use direct merges or disable merging. The preset rejects `merge: "auto"` with `c
 With `counterparts`, a pass on a pull request in a source repository may ask the host to open a matching draft pull request in a repository that owns another layer:
 
 ```ts [server/agents/babysitter/agent.ts] fragment
-export default defineAgent({
-  extends: babysitter,
-  options: {
-    filter: { repository: { allow: ['acme/core', 'acme/ui'] } },
-    counterparts: {
-      targets: { 'acme/core': ['acme/ui'] },
-      maintainers: ['octocat'],
-    },
-  },
-})
+counterparts: {
+  targets: { 'acme/core': ['acme/ui'] },
+  maintainers: ['octocat'],
+},
 ```
 
 The worker gets no credentials and no tool for another repository. It returns `counterpart: { repository, title, brief, wait }` in its result, and the host decides:
@@ -530,13 +422,7 @@ A required check that never reported on a head whose checks finished 10 minutes 
 `bypassInheritedChecks` lets the host merge past such failures. It maps a repository to the required checks it may skip:
 
 ```ts [server/agents/babysitter/agent.ts] fragment
-export default defineAgent({
-  extends: babysitter,
-  options: {
-    filter: { repository: { allow: ['acme/app'] } },
-    merge: { strategy: 'direct', bypassInheritedChecks: { 'acme/app': ['ci'] } },
-  },
-})
+merge: { strategy: 'direct', bypassInheritedChecks: { 'acme/app': ['ci'] } },
 ```
 
 Before the merge, the host rereads the head's checks, the base branch tip, the branch protection and rulesets, the review decision, and the review threads. It merges only when the named checks fail the same way on the tip, every other check passes, and every other branch rule is known and satisfied. The merge bypasses branch rules, so the GitHub App must be a bypass actor of the ruleset, or the classic protection must not apply to admins. The host records the head, base, and skipped checks in its inbox as `inherited-merge-proof:<repository>#<number>`.
