@@ -37,6 +37,8 @@ export interface ContentBaseReader {
   revision(id: string): Promise<ContentBaseRevision>
   /** The text that a base document had when its digest was `digest`, from the published history of the base. */
   text(path: string, digest: string): Promise<string | undefined>
+  /** Calls `listener` with the new revision after the base publishes on this server, until the returned function runs. */
+  onPublish(listener: (revision: string) => void): () => void
 }
 
 /** The documents and the hide files of a revision, as `publish()` compares them. */
