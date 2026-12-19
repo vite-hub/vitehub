@@ -613,6 +613,22 @@ describe("@vite-hub/source GitHub source", () => {
     ])
   })
 
+  it("rejects invalid GitHub refs from the abort-signal metadata path", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const requestUrl = String(url)
+      if (requestUrl.includes("/contents/docs/README.md")) return new Response("not found", { status: 404 })
+      if (requestUrl.endsWith("/commits/missing-ref")) return new Response("not found", { status: 404 })
+      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
+    }))
+
+    const docs = github({ ref: "missing-ref", repo: "acme/app", root: "docs" })
+
+    await expect(docs.getMeta?.("README.md", {
+      signal: new AbortController().signal,
+      rootDir: process.cwd(),
+    })).rejects.toThrow("could not access the repository or ref")
+  })
+
   it("reads non-ASCII paths from GitHub archive PAX headers", async () => {
     stubGitHubSource({
       "docs/café.md": "# Café\n",
