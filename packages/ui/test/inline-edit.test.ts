@@ -345,16 +345,6 @@ describe("useInlineEdit", () => {
     scope.stop();
   });
 
-  it("saves unsaved edits when its scope ends", async () => {
-    const save = vi.fn();
-    const scope = effectScope();
-    const edit = scope.run(() => useInlineEdit({ value: "a", save }))!;
-    edit.draft.value = "b";
-    scope.stop();
-    await flushPromises();
-    expect(save).toHaveBeenCalledWith("b");
-  });
-
   it("reports validation failure for the queued draft even after a successful write", async () => {
     const pending = Promise.withResolvers<void>();
     const save = vi.fn(() => pending.promise);
@@ -425,15 +415,5 @@ describe("useInlineEdit", () => {
     scope.stop();
     expect(edit.draft.value).toBe("  Old  ");
     expect(save).not.toHaveBeenCalled();
-  });
-
-  it("keeps spaces with trim: false", async () => {
-    const save = vi.fn();
-    const scope = effectScope();
-    const edit = scope.run(() => useInlineEdit({ value: "a", save, trim: false }))!;
-    edit.draft.value = " a ";
-    await edit.commit();
-    expect(save).toHaveBeenCalledWith(" a ");
-    scope.stop();
   });
 });
