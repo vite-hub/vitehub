@@ -111,6 +111,25 @@ export default defineContent({
 
 `cmsCan(user, permissions)` reads only `user.role`, so it needs no request. It denies a missing user, a user without a role, and an unknown role. `cmsContentAuthorize` is the role policy as a function. Use it with the default store, a `store` object, or `workspace`.
 
+## Roles per tenant
+
+With [tenants](/docs/cms/tenants), `cmsTenantAuthorize` takes the role of a user in each tenant from `role()`. An editor of `acme` edits in `acme` and is denied in `globex`:
+
+```ts [server/content.ts] fragment
+import { cmsTenantAuthorize } from 'vite-hub/cms/access'
+import { siteRole } from './sites'
+
+export default defineContent({
+  tenants: true,
+  collections: { posts },
+  authorize: cmsTenantAuthorize({
+    role: ({ user, tenant }) => siteRole(String(user.id), tenant),
+  }),
+})
+```
+
+`role()` returns one of the roles above, or `null` or `undefined` for none. It runs only for a signed-in user in a tenant. In the base content, `user.role` decides as with `cmsContentAuthorize`, and it grants nothing in a tenant.
+
 ## Comments and the Console
 
 `cmsCommentsAuthorize` gives Comments the same roles:
@@ -146,7 +165,7 @@ Set `console: { authorize: './server/console-authorize.ts' }` in `vitehub()`. Th
 pnpm vitehub cms roles
 ```
 
-`vitehub inspect definitions --kind cms` shows whether access uses the CMS roles, the app's `authorize`, or no policy.
+`vitehub inspect definitions --kind cms` shows whether access uses the CMS roles, the app's `authorize`, or no policy, and how the app picks [tenants](/docs/cms/tenants).
 
 ## Later
 

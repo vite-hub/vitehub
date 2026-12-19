@@ -58,7 +58,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 
 Omit the id for a [singleton](/docs/content/configure#singletons-and-data-files): `vitehub content edit settings` edits `settings.json`.
 
-Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. With [tenants](/docs/cms/configure#tenants), every command except `tenants`, `infer`, and `check --dir` also takes `--tenant <id>`, which runs it on the content of that tenant. Without it, the app uses the tenant of the request. Without `--url`, it finds this project's dev server through `.vitehub/dev-server.json` or `VITEHUB_DEV_SERVER_URL` (see [Run any operation](/docs/cli/inspect#run-any-operation)). Errors go to stderr. With `--json`, they go to stdout as `{ "error": { "code", "message", "details"? } }`. Failed commands exit with status 1.
+Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. With [tenants](/docs/cms/tenants), every command except `tenants`, `infer`, and `check --dir` also takes `--tenant <id>`, which runs it on the content of that tenant. Without it, the app uses the tenant of the request. Without `--url`, it finds this project's dev server through `.vitehub/dev-server.json` or `VITEHUB_DEV_SERVER_URL` (see [Run any operation](/docs/cli/inspect#run-any-operation)). Errors go to stderr. With `--json`, they go to stdout as `{ "error": { "code", "message", "details"? } }`. Failed commands exit with status 1.
 
 ## Move published Content
 

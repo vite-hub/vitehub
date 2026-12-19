@@ -73,6 +73,29 @@ export function cmsCan(user: CmsUser | null | undefined, permissions: CmsPermiss
  */
 export const cmsContentAuthorize: ContentAuthorize = ({ user, action }) => cmsCan(user, { content: [action] })
 
+/** The options of {@link cmsTenantAuthorize}. */
+export interface CmsTenantAuthorizeOptions {
+  /**
+   * The CMS role of `user` in `tenant`, such as their role in the Better Auth organization of that tenant. Return null
+   * or undefined when they have none.
+   */
+  role: (context: { user: CmsUser, tenant: string }) => CmsRoleName | null | undefined | Promise<CmsRoleName | null | undefined>
+}
+
+/**
+ * `defineContent({ authorize })` with a CMS role per tenant. In a tenant, an action needs `content:<action>` in the role
+ * that `role()` returns for that tenant, so an editor of `a` edits in `a` and is denied in `b`. In the base content,
+ * `user.role` decides, as in {@link cmsContentAuthorize}, and it grants nothing in a tenant.
+ */
+export function cmsTenantAuthorize(options: CmsTenantAuthorizeOptions): ContentAuthorize {
+  return async ({ user, action, tenant }) => {
+    if (tenant === null) return cmsCan(user, { content: [action] })
+    if (!user) return false
+    const role = await options.role({ user, tenant })
+    return role != null && cmsCan({ role }, { content: [action] })
+  }
+}
+
 const commentPermissions: Readonly<Record<CommentsAuthorizeContext["action"], CmsStatements["comment"][number]>> = {
   read: "read",
   write: "create",

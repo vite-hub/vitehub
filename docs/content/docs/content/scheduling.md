@@ -129,7 +129,7 @@ export async function launchStatus() {
 | `content.schedule({ at, expect, message?, metadata? })` | Stores a schedule and returns it. `at` is a `Date` or an ISO timestamp with a time zone. `message` and `metadata` go on the publish revision too. |
 | `content.schedules({ collection?, id?, status? })` | Pending, overdue, and failed schedules, earliest first. |
 | `content.unschedule(id, { message?, metadata? })` | Cancels a pending schedule or dismisses a failed one. Throws `CONTENT_NOT_FOUND` when it already ran or is gone. |
-| `content.publishDue({ now? })` | Runs due schedules. `now` defaults to the current time. With [tenants](/docs/cms/configure#tenants), it runs the schedules of the base content and of every tenant, and each `published` entry names its `tenant`. |
+| `content.publishDue({ now? })` | Runs due schedules. `now` defaults to the current time. With [tenants](/docs/cms/tenants), it runs the schedules of the base content and of every tenant, and each `published` entry names its `tenant`. |
 
 A schedule that ran is removed. Its publish revision on `published` has the schedule id in `metadata.content.schedule`, plus the schedule's `message` and `metadata`.
 

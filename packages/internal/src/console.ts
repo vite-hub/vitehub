@@ -373,7 +373,7 @@ export type ViteHubConsoleSectionContent =
   | { kind: "webhooks" }
   | { definitions: readonly ViteHubDefinitionSummary[], kind: "definition-catalog" }
   | { kind: "record-table", records: readonly ViteHubConsoleRecord[] }
-  | { collections: readonly ViteHubConsoleDocumentCollection[], kind: "document-editor", setup?: ViteHubConsoleDocumentSetup }
+  | { collections: readonly ViteHubConsoleDocumentCollection[], kind: "document-editor", setup?: ViteHubConsoleDocumentSetup, tenants?: readonly string[] }
 
 /** What the signed-in user may do with one collection, as the owner policy decides. */
 export interface ViteHubConsoleDocumentAccess {
@@ -910,6 +910,8 @@ export interface ViteHubConsoleDocumentResolved {
 /** The signed-in Console user, or `null` when the Console access mode has no user. */
 export interface ViteHubConsoleDocumentActionContext {
   user: Record<string, unknown> | null
+  /** The tenant that the editor picked from the `tenants` action, if any. */
+  tenant?: string
 }
 
 /**
@@ -924,6 +926,8 @@ export interface ViteHubConsoleDocumentActions {
    * `collections` and merges it with the build-time result of the section `inspect`.
    */
   setup?(context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocumentSetup>
+  /** The tenants whose documents the user may read. The editor sends the picked one as `context.tenant` with each action. */
+  tenants?(context: ViteHubConsoleDocumentActionContext): MaybePromise<readonly string[]>
   list(input: ViteHubConsoleDocumentListInput, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocumentPage>
   /** Reads the draft, or the published version with `ref: "published"`. Returns null when that ref has no such document. */
   get(input: { collection: string, id: string, ref?: "draft" | "published", locale?: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocument | null>
@@ -997,7 +1001,7 @@ export interface ViteHubConsoleDocumentActions {
   mediaAccess(context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleMediaAccess>
 }
 
-export type ViteHubConsoleDocumentActionName = Exclude<keyof ViteHubConsoleDocumentActions, "collections" | "mediaAccess" | "setup">
+export type ViteHubConsoleDocumentActionName = Exclude<keyof ViteHubConsoleDocumentActions, "collections" | "mediaAccess" | "setup" | "tenants">
 
 export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentActionName[] = ["get", "list", "overview", "preview", "publish", "purge", "raw", "references", "remove", "rename", "resolve", "restore", "revisions", "save", "schedule", "search", "session", "sessions", "trash", "unschedule"]
 
