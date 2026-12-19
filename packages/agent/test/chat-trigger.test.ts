@@ -83,6 +83,7 @@ describe("chat error fallback", () => {
     ["2026-09-15T01:23", "2026-09-15T08:23:00.000Z"],
     ["2026-09-15T01:23:45.123", "2026-09-15T08:23:45.123Z"],
     ["2026-09-15T01:23:45.1234", undefined],
+    ["2026-09-15T01:23:45.1234Z", undefined],
     ["2026-03-08T02:30:00", undefined],
     ["2026-03-08T01:30:00", "2026-03-08T09:30:00.000Z"],
     ["2026-03-08T03:30:00", "2026-03-08T10:30:00.000Z"],
@@ -125,11 +126,13 @@ describe("chat error fallback", () => {
     "2026-09-15T23:60:00",
     "2026-09-15T23:59:60",
     "2026-09-15T01:23:00.123private",
-    "2026-02-31T01:23:00Z",
-    "2026-04-31T01:23:00-07:00",
+    "2026-09-15T24:00:00Z",
     "2026-09-15T01:23:00+14:01",
     "Sep 15, 2026 1:23 PM +15:00",
+    "2026-02-31T01:23:00Z",
+    "2026-04-31T01:23:00-07:00",
     "Sep 15, 2026 1:23 PM +14:99",
+    "Sep 15, 2026 1:23 PM -2400",
     "Sep 15, 2026 0:23 AM",
     "Sep. 15, 2026 13:23 p.m. UTC",
     "Sep 15, 2026 12:60 AM UTC",
@@ -258,6 +261,15 @@ describe("chat error fallback", () => {
       expect(toAgentPublicError(new Error(message), "invocation").code).toBe("INTERNAL")
     },
   )
+
+  it("keeps unrelated quota wording on the generic fallback", async () => {
+    const fallback = await resolveChatErrorFallbackText(undefined, {
+      error: "Workspace storage quota exceeded",
+      publicError: { code: "INTERNAL", error: "Internal error." },
+    } as never)
+
+    expect(fallback).toBe("Sorry, I couldn't process that message.")
+  })
 
   it("does not emit links embedded only in diagnostic text", async () => {
     const fallback = await resolveChatErrorFallbackText(undefined, {

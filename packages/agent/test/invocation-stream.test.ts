@@ -142,6 +142,18 @@ describe("Agent Invocation Stream", () => {
     expect(body.locked).toBe(false)
   })
 
+  it("rejects stream lines without an event discriminator", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("null\n"))
+      },
+    })
+
+    await expect(async () => {
+      for await (const _event of readAgentInvocationStream(body)) {}
+    }).rejects.toThrow("Invalid Agent Invocation Stream event.")
+  })
+
   it("closes timed-out streams even when the run does not settle", async () => {
     let aborted = false
     const response = createAgentInvocationStreamResponse(async (_emit, signal) => {

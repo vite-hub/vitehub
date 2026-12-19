@@ -311,6 +311,7 @@ describe("pull request checkout", () => {
   it.each([false, true].flatMap(forked => [
     "HEAD:refs/heads/feature",
     "feature",
+    "HEAD",
     "refs/heads/feature:feature",
   ].map(refspec => [forked, refspec] as const)))("reuses the GitHub host checkout with fork %s and refspec %s", async (forked, refspec) => {
     const fixture = await githubFixture()

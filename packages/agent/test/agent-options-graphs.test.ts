@@ -153,6 +153,48 @@ it("preserves custom array instances through configuration and extension", () =>
   expect(configure.mock.calls.at(-1)![0].nested.entries).toBe(replacement)
 })
 
+it("preserves custom Map instances through configuration and extension", () => {
+  class Entries extends Map<string, string> {
+    #key = "value"
+    summary() { return this.get(this.#key) }
+  }
+  const initial = new Entries([["value", "default"]])
+  const replacement = new Entries([["value", "override"]])
+  const configure = vi.fn((options: { nested: { entries: Entries } }) => {
+    expect(options.nested.entries.summary()).toBe(options.nested.entries.get("value"))
+    return defineAgent({ driver: codexDriver() })
+  })
+  const preset = defineAgent({ options: { nested: { entries: initial } }, configure })
+  const inherited = defineAgent({ extends: preset })
+  const extended = defineAgent({ extends: preset, options: { nested: { entries: replacement } } })
+  expect(preset.options.nested.entries).toBe(initial)
+  expect(inherited.options.nested.entries).toBe(initial)
+  expect(extended.options.nested.entries).toBe(replacement)
+  expect(configure.mock.calls.map(([options]) => options.nested.entries)).toEqual([initial, initial, replacement])
+  expect(configure.mock.calls.at(-1)![0].nested.entries).toBe(replacement)
+})
+
+it("preserves custom Set instances through configuration and extension", () => {
+  class Entries extends Set<string> {
+    #key = "default"
+    summary() { return this.has(this.#key) }
+  }
+  const initial = new Entries(["default"])
+  const replacement = new Entries(["override"])
+  const configure = vi.fn((options: { nested: { entries: Entries } }) => {
+    expect(options.nested.entries.summary()).toBe(options.nested.entries.has("default"))
+    return defineAgent({ driver: codexDriver() })
+  })
+  const preset = defineAgent({ options: { nested: { entries: initial } }, configure })
+  const inherited = defineAgent({ extends: preset })
+  const extended = defineAgent({ extends: preset, options: { nested: { entries: replacement } } })
+  expect(preset.options.nested.entries).toBe(initial)
+  expect(inherited.options.nested.entries).toBe(initial)
+  expect(extended.options.nested.entries).toBe(replacement)
+  expect(configure.mock.calls.map(([options]) => options.nested.entries)).toEqual([initial, initial, replacement])
+  expect(configure.mock.calls.at(-1)![0].nested.entries).toBe(replacement)
+})
+
 it("replaces class option values with complete instances", () => {
   class Client {
     constructor(public endpoint: string) {}
@@ -205,6 +247,12 @@ it("preserves branded option values through configuration and extension", () => 
 
 it.each([
   ["Date", new class extends Date { #label = "date"; summary() { return this.#label } }()],
+  ["RegExp", new class extends RegExp { #label = "regexp"; summary() { return this.#label } }("pattern")],
+  ["URL", new class extends URL { #label = "url"; summary() { return this.#label } }("https://example.com")],
+  ["URLSearchParams", new class extends URLSearchParams { #label = "params"; summary() { return this.#label } }("q=value")],
+  ["ArrayBuffer", new class extends ArrayBuffer { #label = "buffer"; summary() { return this.#label } }(8)],
+  ["SharedArrayBuffer", new class extends SharedArrayBuffer { #label = "shared"; summary() { return this.#label } }(8)],
+  ["DataView", new class extends DataView<ArrayBuffer> { #label = "view"; summary() { return this.#label } }(new ArrayBuffer(8))],
   ["Uint8Array", new class extends Uint8Array { #label = "bytes"; summary() { return this.#label } }(8)],
 ] as const)("preserves custom %s instances through configuration and extension", (_name, instance) => {
   const configure = vi.fn((options: { nested: { instance: typeof instance } }) => {
