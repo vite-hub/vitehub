@@ -958,6 +958,7 @@ export function defineContent<
     publish: async (publishOptions?: ContentPublishOptions) => await withPublishPreviews(await requireDocuments().publish(publishOptions)),
   }
   const tenantRuntimes = createContentTenants(() => requireDocuments().partitions, (tenant) => {
+    if (tenants === undefined) throw contentErrorDiagnostics.CONTENT_TENANTS_UNDEFINED()
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
     const runtime = createCollections({ ...collectionsOptions, live: false, tenant, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => preview.frame() })
     let tenantHubs: CollectionHubs | undefined

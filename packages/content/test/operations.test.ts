@@ -280,6 +280,16 @@ it("answers 400 for a tenant id that is not valid", async () => {
   expect(await run("list", { collection: "posts", tenant: "No Good" })).toMatchObject({ failure: { code: "CONTENT_TENANT_ID_INVALID", status: 400 }, ok: false })
 })
 
+it("answers CONTENT_TENANTS_UNDEFINED for a tenant input on an app without tenants", async () => {
+  const content = defineContent({ workspace: await historyWorkspace(cleanup), collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
+  cleanup.push(() => content.dispose())
+  vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+  const registry = createOperationRegistry([{ operations: contentOperations }])
+  const result = await registry.call("content.save", { collection: "posts", id: "hello", text: draftText("Lost"), tenant: "a" }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
+  expect(result).toMatchObject({ failure: { code: "CONTENT_TENANTS_UNDEFINED", status: 400 }, ok: false })
+  expect(await content.tenants.list()).toEqual([])
+})
+
 it("gives the tenant to the authorize policy", async () => {
   const seen: Array<string | null> = []
   const { run } = await tenantSetup(({ tenant }) => {
