@@ -138,6 +138,22 @@ describe("hubKV", () => {
     expect(code).toContain("\"driver\": \"cloudflare\"")
   })
 
+  it("registers the Cloudflare request env middleware once, before other middleware", async () => {
+    const middleware = resolve(import.meta.dirname, "../dist/runtime/cloudflare-request-env.js")
+    const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
+    const config = { nitro: { handlers: [{ handler: "server/middleware/auth.ts", middleware: true }] } }
+    const configure = testHook(plugin.config, (_value: typeof config): void | Promise<void> => undefined)
+
+    await configure(config)
+    await configure(config)
+
+    expect(config.nitro.handlers).toEqual([
+      { handler: middleware, middleware: true, route: "/**" },
+      { handler: "server/middleware/auth.ts", middleware: true },
+    ])
+    expect(existsSync(middleware)).toBe(true)
+  })
+
   it("mounts the default store at `kv` and named stores at `kv-<name>` in Nitro storage", async () => {
     const plugin = hubKV({ stores: { default: { driver: "fs-lite" }, sessions: { driver: "fs-lite" } } })
     const options: { kv?: Record<string, unknown> } = {}
@@ -213,6 +229,24 @@ describe("hubKV", () => {
 
     await configureResolved(config)
     expect(options.handlers).toEqual([{ handler: middleware, middleware: true, route: "/**" }, auth])
+  })
+
+  it("reads provisioned Cloudflare KV namespace ids into Nitro-owned output", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-kv-nitro-provision-"))
+    try {
+      await mkdir(join(root, ".vitehub"), { recursive: true })
+      await writeFile(join(root, ".vitehub", "provision.json"), `${JSON.stringify({ cloudflare: { kv: { default: "provisioned-id" } } })}\n`)
+      const plugin = hubKV({ binding: "KV", driver: "cloudflare", namespaceName: "app-cache" })
+      const config = { nitro: {}, root }
+      const configure = testHook(plugin.config, (_value: typeof config): void | Promise<void> => undefined)
+
+      await configure(config)
+
+      expect(config.nitro).toHaveProperty("cloudflare.wrangler.kv_namespaces", [{ binding: "KV", id: "provisioned-id" }])
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
   })
 
   it("contributes the Cloudflare KV provision step with the configured KV options", async () => {

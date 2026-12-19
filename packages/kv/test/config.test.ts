@@ -150,6 +150,21 @@ describe("normalizeKVOptions existing behavior", () => {
     })
   })
 
+  it("uses Cloudflare defaults when hosting resolves to Cloudflare", () => {
+    expect(normalizeKVOptions(undefined, {
+      env: {
+        KV_NAMESPACE_ID: "namespace-from-env",
+      },
+      hosting: "cloudflare-module",
+    })).toEqual({
+      store: {
+        binding: "KV",
+        driver: "cloudflare",
+        namespaceId: "namespace-from-env",
+      },
+    })
+  })
+
   it("lets Deno hosting beat ambient Upstash credentials", () => {
     expect(normalizeKVOptions(undefined, {
       env: {
