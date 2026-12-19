@@ -1,0 +1,186 @@
+// @vitest-environment happy-dom
+
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import type { Editor } from "@tiptap/vue-3";
+import { defineComponent, h } from "vue";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EditorPreview, sourceBlock, sourceElement, sourcePathAt, sourcePathOfText, type EditorPreviewExposed } from "../src/editor-preview.ts";
+
+const Stub = defineComponent({ props: { editor: Object, items: Array, layout: String }, setup: () => () => null });
+const global = { stubs: { EditorDragHandle: Stub, EditorSuggestionMenu: Stub, EditorToolbar: Stub } };
+const markdown = "# Title\n\nFirst paragraph.\n\n> A quote.\n\nLast paragraph.\n";
+const render = () => [
+  h("h1", { "data-source-path": "0", tabindex: 0 }, "Title"),
+  h("p", { "data-source-path": "1" }, "First paragraph."),
+  h("blockquote", { "data-source-path": "2" }, "A quote."),
+  h("p", { "data-source-text": "" }, "Last paragraph."),
+];
+
+let wrapper: VueWrapper;
+let editor: Editor;
+afterEach(() => wrapper?.unmount());
+
+async function mounted(props: Record<string, unknown> = {}, slots: Record<string, unknown> = { default: render }) {
+  wrapper = mount(EditorPreview, {
+    attachTo: document.body,
+    global,
+    props: { modelValue: markdown, ...props },
+    slots: slots as never,
+  });
+  if ("editor" in slots) return;
+  await vi.waitFor(() => expect(wrapper.find(".ProseMirror").exists()).toBe(true));
+  await flushPromises();
+  editor = (wrapper.find(".ProseMirror").element as HTMLElement & { editor: Editor }).editor;
+}
+const preview = (selector: string) => wrapper.find(`[data-slot="editor-preview-preview"] ${selector}`);
+const block = (index: number) => editor.view.dom.children[index] as HTMLElement;
+const emitted = (event: string) => wrapper.emitted(event)?.at(-1)?.[0];
+
+describe("source paths", () => {
+  it("names a block by its child indexes, and finds it back", async () => {
+    await mounted();
+    const { doc } = editor.state;
+    expect(sourceBlock(doc, "1")?.node.textContent).toBe("First paragraph.");
+    expect(sourceBlock(doc, "2.0")).toMatchObject({ path: "2.0" });
+    expect(sourceBlock(doc, "2.0")?.node.type.name).toBe("paragraph");
+    expect(sourceBlock(doc, "2.5")?.path).toBe("2");
+    expect(sourceBlock(doc, "9")).toBeUndefined();
+    expect(sourcePathAt(doc, sourceBlock(doc, "2.0")!.pos + 1)).toBe("2.0");
+    expect(sourcePathOfText(doc, "  last   PARAGRAPH. ")).toBe("3");
+    expect(sourcePathOfText(doc, "nothing")).toBeUndefined();
+  });
+
+  it("finds the element of a path, by the same text, then by the nearest marked ancestor", async () => {
+    await mounted();
+    const root = preview("").element;
+    expect(sourceElement(root, "1")?.textContent).toBe("First paragraph.");
+    expect(sourceElement(root, "2.0")?.tagName).toBe("BLOCKQUOTE");
+    expect(sourceElement(root, "3", "Last paragraph.")?.textContent).toBe("Last paragraph.");
+    expect(sourceElement(root, "3")).toBeUndefined();
+  });
+});
+
+describe("EditorPreview", () => {
+  it("renders the editor beside the frame, and gives the slot the Markdown on every change", async () => {
+    await mounted({ url: "example.com/post" }, { default: ({ value }: { value: string }) => h("pre", value) });
+    expect(wrapper.find('[data-slot="editor-preview-editor"]').attributes("aria-label")).toBe("Editor");
+    expect(preview("").attributes("aria-label")).toBe("Preview");
+    expect(preview('[data-slot="browser-frame"]').text()).toContain("example.com/post");
+    expect(wrapper.attributes("data-window")).toBeUndefined();
+    editor.commands.insertContentAt(editor.state.doc.content.size, "More");
+    await flushPromises();
+    expect(String(emitted("update:modelValue"))).toContain("More");
+    expect(preview("pre").text()).toContain("More");
+  });
+
+  it("starts from the default props when nothing is bound", async () => {
+    await mounted({ defaultHoveredPath: "1", defaultViewport: "mobile" });
+    expect(preview("[data-source-hovered]").text()).toBe("First paragraph.");
+    expect(preview("[data-slot=\"browser-frame\"]").html()).toContain("mobile");
+  });
+
+  it("draws one window around both sides with windowUrl", async () => {
+    await mounted({ windowUrl: "notes.example.com" });
+    expect(wrapper.attributes("data-window")).toBe("");
+    const frames = wrapper.findAll('[data-slot="browser-frame"]');
+    expect(frames).toHaveLength(2);
+    expect(frames[0]!.text()).toContain("notes.example.com");
+    expect(frames[0]!.find('[data-slot="editor-preview-editor"]').exists()).toBe(true);
+  });
+
+  it("highlights the block of a hovered element, and Edit puts the caret there", async () => {
+    await mounted();
+    await preview("blockquote").trigger("pointerover");
+    expect(emitted("update:hoveredPath")).toBe("2");
+    expect(block(2).hasAttribute("data-source-hovered")).toBe(true);
+    expect(preview("blockquote").attributes("data-source-hovered")).toBe("");
+    await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("2.0");
+  });
+
+  it("links an element with no path by its text", async () => {
+    await mounted();
+    await preview("[data-source-text]").trigger("pointerover");
+    expect(emitted("update:hoveredPath")).toBe("3");
+    expect(block(3).hasAttribute("data-source-hovered")).toBe(true);
+  });
+
+  it("outlines the element of a hovered block, and leaves the editor block alone", async () => {
+    await mounted();
+    block(1).dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    await flushPromises();
+    expect(emitted("update:hoveredPath")).toBe("1");
+    expect(preview("p").attributes("data-source-hovered")).toBe("");
+    expect(block(1).hasAttribute("data-source-hovered")).toBe(false);
+    await wrapper.find('[data-slot="editor-preview-editor-scroll"]').trigger("pointerleave");
+    expect(preview("p").attributes("data-source-hovered")).toBeUndefined();
+  });
+
+  it("follows the caret from the keyboard: the active block, Show in preview, and Enter on a linked element", async () => {
+    await mounted();
+    editor.commands.focus(sourceBlock(editor.state.doc, "2.0")!.pos + 1);
+    await flushPromises();
+    expect(emitted("update:activePath")).toBe("2.0");
+    expect(preview("blockquote").attributes("data-source-active")).toBe("");
+    const scroll = vi.fn();
+    preview("blockquote").element.scrollIntoView = scroll;
+    const reveal = wrapper.find('[data-slot="editor-preview-reveal"]');
+    expect(reveal.attributes("aria-label")).toBe("Show in preview");
+    await reveal.trigger("click");
+    expect(scroll).toHaveBeenCalled();
+    expect(preview("blockquote").attributes("data-source-revealed")).toBe("");
+
+    await preview("h1").trigger("focusin");
+    expect(emitted("update:hoveredPath")).toBe("0");
+    await preview("h1").trigger("keydown", { key: "Enter" });
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("0");
+  });
+
+  it("exposes revealInPreview and focusInEditor", async () => {
+    await mounted();
+    const exposed = wrapper.vm as unknown as EditorPreviewExposed;
+    preview("p").element.scrollIntoView = vi.fn();
+    exposed.revealInPreview("1");
+    expect(preview("p").attributes("data-source-revealed")).toBe("");
+    exposed.focusInEditor("3");
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("3");
+  });
+
+  it("selects a block with no text, such as a rule, on Edit", async () => {
+    await mounted({ modelValue: "Before.\n\n---\n\nAfter.\n" }, { default: () => [h("p", { "data-source-path": "0" }, "Before."), h("hr", { "data-source-path": "1" }), h("p", { "data-source-path": "2" }, "After.")] });
+    await preview("hr").trigger("pointerover");
+    await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
+    const { selection } = editor.state;
+    expect(selection.from).toBe(sourceBlock(editor.state.doc, "1")!.pos);
+    expect(editor.state.doc.nodeAt(selection.from)?.type.name).toBe("horizontalRule");
+  });
+
+  it("keeps Edit while it has focus and the pointer leaves the preview", async () => {
+    await mounted();
+    await preview("blockquote").trigger("pointerover");
+    const edit = wrapper.find<HTMLButtonElement>('[data-slot="editor-preview-edit"]');
+    edit.element.focus();
+    block(1).dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    await wrapper.find('[data-slot="editor-preview-editor-scroll"]').trigger("pointerleave");
+    await preview("").trigger("pointerleave");
+    await new Promise(resolve => setTimeout(resolve, 200));
+    await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("2.0");
+    edit.element.blur();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(false);
+  });
+
+  it("takes another editor and another preview through the slots", async () => {
+    await mounted({}, {
+      editor: ({ value, update }: { value: string; update: (value: string) => void }) => h("textarea", { value, onInput: (event: Event) => update((event.target as HTMLTextAreaElement).value) }),
+      preview: ({ value }: { value: string }) => h("output", { "data-source-path": "0" }, value),
+    });
+    await wrapper.find("output").trigger("pointerover");
+    expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(false);
+    expect(wrapper.find('[data-slot="browser-frame"]').exists()).toBe(false);
+    await wrapper.find("textarea").setValue("# Changed");
+    expect(emitted("update:modelValue")).toBe("# Changed");
+    expect(wrapper.find("output").text()).toBe("# Changed");
+  });
+});

@@ -748,6 +748,13 @@
       ]
     },
     {
+      "name": "editor-preview",
+      "type": "registry:component",
+      "title": "Editor preview",
+      "description": "A Markdown editor and its render side by side in one window. Hover or focus a block on one side and the other side shows it. Bind the Markdown with v-model and render it in the default slot.",
+      "dependencies": ["@tiptap/pm", "@tiptap/vue-3"]
+    },
+    {
       "name": "document-editor",
       "type": "registry:component",
       "title": "Document editor",
@@ -764,6 +771,12 @@
       "type": "registry:block",
       "title": "Markdown editor example",
       "description": "A Markdown editor bound with v-model, and the Markdown it writes."
+    },
+    {
+      "name": "example-editor-preview",
+      "type": "registry:block",
+      "title": "Editor preview example",
+      "description": "A Markdown editor and the page it renders in one window, linked block by block."
     },
     {
       "name": "example-comments",
@@ -854,6 +867,24 @@
       "type": "registry:component",
       "title": "Document header",
       "description": "A document title, actions and metadata, with secondary fields that expand on request."
+    },
+    {
+      "name": "pull-request-view",
+      "type": "registry:component",
+      "title": "Pull request view",
+      "description": "A pull request: title, state, branches, checks, reviewers and labels, with a review box that emits the verdict."
+    },
+    {
+      "name": "ticket-view",
+      "type": "registry:component",
+      "title": "Ticket view",
+      "description": "A ticket of any tracker: its state among the ordered states, people, labels, linked pull requests and a checklist."
+    },
+    {
+      "name": "activity-timeline",
+      "type": "registry:component",
+      "title": "Activity timeline",
+      "description": "Events from several sources in one list, merged by time and grouped by day."
     },
     {
       "name": "workbench",
