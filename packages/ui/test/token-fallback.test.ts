@@ -2,7 +2,9 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 
 const css = await readFile(new URL("../styles/tokens.css", import.meta.url), "utf8");
-const declarations = new Map([...css.matchAll(/^\s{2}(--vh-[\w-]+): (.+);$/gm)].map(([, name, value]) => [name!, value!]));
+const declarations = new Map(
+  [...css.matchAll(/^\s{2}(--vh-[\w-]+): (.+);$/gm)].map(([, name, value]) => [name!, value!]),
+);
 
 function splitArguments(text: string) {
   const parts: string[] = [];
@@ -24,12 +26,23 @@ function resolve(value: string, scope: Record<string, string>): string | undefin
   const call = /^var\((.*)\)$/.exec(value);
   if (!call) return value;
   const [name, fallback] = splitArguments(call[1]!);
-  const own = scope[name!] ?? (name!.startsWith("--vh-") && !name!.startsWith("--vh-ui-") ? declarations.get(name!) : undefined);
+  const own =
+    scope[name!] ??
+    (name!.startsWith("--vh-") && !name!.startsWith("--vh-ui-")
+      ? declarations.get(name!)
+      : undefined);
   if (own !== undefined) return resolve(own, scope);
   return fallback === undefined ? undefined : resolve(fallback, scope);
 }
 
-const kit = { "--background": "paper", "--foreground": "ink", "--muted": "wash", "--muted-foreground": "grey", "--border": "line", "--primary": "accent" };
+const kit = {
+  "--background": "paper",
+  "--foreground": "ink",
+  "--muted": "wash",
+  "--muted-foreground": "grey",
+  "--border": "line",
+  "--primary": "accent",
+};
 const read = (name: string, scope: Record<string, string>) => resolve(`var(${name})`, scope);
 
 it("themes the parts from the kit tokens when Nuxt UI sets none", () => {
@@ -44,7 +57,13 @@ it("themes the parts from the kit tokens when Nuxt UI sets none", () => {
 });
 
 it("keeps the Nuxt UI tokens first and the system fallback last", () => {
-  const nuxt = { ...kit, "--ui-bg": "nuxt-bg", "--ui-text": "nuxt-text", "--ui-text-muted": "nuxt-muted", "--ui-border": "nuxt-border" };
+  const nuxt = {
+    ...kit,
+    "--ui-bg": "nuxt-bg",
+    "--ui-text": "nuxt-text",
+    "--ui-text-muted": "nuxt-muted",
+    "--ui-border": "nuxt-border",
+  };
   expect(read("--vh-bg", nuxt)).toBe("nuxt-bg");
   expect(read("--vh-text", nuxt)).toBe("nuxt-text");
   expect(read("--vh-muted", nuxt)).toBe("nuxt-muted");
