@@ -15,6 +15,7 @@ Set `mcp: true` and `auth` in the ViteHub options, or pass an object with these 
 | `publicRoute` | none | A second path that serves the tools, prompts, and resources with `access: 'public'` without sign-in. Needs `auth: true`. |
 | `instructions` | A short generic text | What `initialize` tells the Agent about the server. |
 | `serverInfo` | The app name, version `"1"` | The `name`, `title`, `version`, `description`, `websiteUrl`, and `icons` that MCP clients show. |
+| `allowedOrigins` | none | Other origins, such as `['https://docs.example.com']`, that may call the server from a browser. A request whose `Origin` header names another origin than the server's own gets `403`. |
 
 A `route` that is not a path, such as one with a query or `//`, fails the build with [`MCP_B0001`](/docs/mcp/limits-and-errors#mcp_b0001).
 

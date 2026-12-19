@@ -126,6 +126,12 @@ describe("MCP 2026-07-28 requests", () => {
     })
   })
 
+  it("names the server in the _meta of every result", async () => {
+    const serverInfo = { "io.modelcontextprotocol/serverInfo": { name: "drops", title: "drops", version: "1" } }
+    expect((await post(server(), "tools/list")).body.result?._meta).toEqual(serverInfo)
+    expect((await post(server(), "prompts/get", { name: "héllo" }, { "mcp-name": `=?base64?${Buffer.from("héllo").toString("base64")}?=` })).body.result?._meta).toEqual(serverInfo)
+  })
+
   it.each([
     ["no _meta", { _meta: undefined }, {}, -32602, 400],
     ["no client capabilities", { _meta: { "io.modelcontextprotocol/protocolVersion": version } }, {}, -32602, 400],
@@ -139,6 +145,16 @@ describe("MCP 2026-07-28 requests", () => {
     const { body, response } = await post(server(), "tools/list", params, headers)
     expect(body.error?.code).toBe(code)
     expect(response.status).toBe(status)
+  })
+
+  it("answers browser requests from its own origin and allowedOrigins, and 403 for any other origin", async () => {
+    const allowed = server({ allowedOrigins: ["https://docs.example.com"] })
+    expect((await post(server(), "tools/list", {}, { origin })).response.status).toBe(200)
+    expect((await post(allowed, "tools/list", {}, { origin: "https://docs.example.com" })).response.status).toBe(200)
+    const denied = await post(allowed, "tools/list", {}, { origin: "https://evil.example.com" })
+    expect(denied.response.status).toBe(403)
+    expect(denied.body.error?.code).toBe(-32600)
+    expect((await post(server(), "tools/list", {}, { origin: "https://docs.example.com" })).response.status).toBe(403)
   })
 
   it("names its revisions for an unknown one", async () => {
