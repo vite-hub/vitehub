@@ -70,8 +70,7 @@ describe("github() refs in the tenant of a request", { timeout: 30_000 }, () => 
         const posts = content.instances.find(instance => instance.name === "posts")!
         return Response.json({ list: (await content.list("posts")).map(file => file.data.title), instances: (await posts.list()).map(file => file.data.title) })
       })
-      const body: { list: string[], instances: string[] } = await response.json()
-      return body
+      return await response.json()
     })
 
     expect(await titles("a")).toEqual({ list: ["In a"], instances: ["In a"] })
