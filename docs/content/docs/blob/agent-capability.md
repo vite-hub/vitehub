@@ -59,11 +59,7 @@ When the current input has attachments, the `blob_edit` description lists their 
 
 ## Limit the Agent to a folder
 
-`prefix` keeps both tools inside one folder of the store.
-
-```ts [server/agents/support.ts] fragment
-blob({ mode: 'write', prefix: 'reports/' })
-```
+Pass `prefix: 'reports/'` (for example, `blob({ mode: 'write', prefix: 'reports/' })`) to keep both tools inside one folder of the store.
 
 The Capability decodes each pathname once and removes leading slashes, as the Blob primitive does. Then it checks that the pathname starts with `reports/`.
 
@@ -129,10 +125,7 @@ await blob_edit({
 - Without `prefix`, read mode lets the Agent read any pathname, and list under any non-empty prefix, in the selected store. Write mode lets it put or delete any pathname, including input attachments and Workspace files.
 - With `prefix`, both tools stay inside that folder. The tool descriptions tell the Agent the folder. Provider artifacts that `assetPaths` publishes are not tool calls, and they still go under `vitehub-agent-artifacts/`.
 - To keep the Agent away from other data completely, give it its own store with `store`.
-- `policy` applies only to `blob_edit`. `blob_read` has no policy gate.
-- `policy` accepts `'allow'`, `'require-approval'`, `'deny'`, `'retryable-failure'`, or a function that gets `{ name, input }` and returns one of them.
-- Without `policy`, `blob_edit` runs when the Agent calls it.
-- `'require-approval'` stops the call with `APPROVAL_REQUIRED` and an Approval Request. The write runs after approval. See [Runtime policy, approvals, and traces](/docs/agents/runtime-policy).
+- `policy` applies only to `blob_edit` (`blob_read` has no policy gate). It accepts `'allow'`, `'require-approval'`, `'deny'`, `'retryable-failure'`, or a function that gets `{ name, input }` and returns one of them. Without `policy`, `blob_edit` runs when the Agent calls it; `'require-approval'` stops the call with `APPROVAL_REQUIRED` and an Approval Request, and the write runs after approval. See [Runtime policy, approvals, and traces](/docs/agents/runtime-policy).
 - Published artifacts get public URLs. List only `assetPaths` whose files may be public.
 
 ## Driver support
@@ -160,8 +153,4 @@ await blob_edit({
 | `prefix` | `string` | none (whole store) | Limits `blob_read` and `blob_edit` to pathnames under this folder, such as `reports/`. An empty prefix, or one with `.` or `..` segments, `\`, or percent-encoding, fails with `AGENT_STORAGE_PREFIX_INVALID` when the Agent loads. |
 | `policy` | `AgentToolPolicyDecision \| (context) => AgentToolPolicyDecision \| Promise<AgentToolPolicyDecision>` | none (calls run) | Policy for `blob_edit`. Does not affect artifact publishing. |
 
-## Related pages
-
-- [Blob primitive](/docs/blob)
-- [Official capabilities](/docs/agents/capabilities/official)
-- [Runtime policy, approvals, and traces](/docs/agents/runtime-policy)
+See also [Official capabilities](/docs/agents/capabilities/official) and [Runtime policy, approvals, and traces](/docs/agents/runtime-policy).

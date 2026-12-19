@@ -156,18 +156,4 @@ The response has a `labels` array. Gmail can add its own labels, so the array is
 
 ::
 
-## Next steps
-
-::card-group
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/connections/configure"}
-Add API key Connections, access rules, and every option.
-:::
-
-:::card{title="Server API" icon="i-lucide-code" to="/docs/connections/server-api"}
-Make calls, read the activity log, and use the CLI.
-:::
-
-:::card{title="Limits and errors" icon="i-lucide-triangle-alert" to="/docs/connections/limits-and-errors"}
-See how Connections stores data and what each error code means.
-:::
-::
+Next, read [Configure](/docs/connections/configure) for API key Connections and access rules, [Server API](/docs/connections/server-api) for activity and CLI commands, and [Limits and errors](/docs/connections/limits-and-errors).

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 
 import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
@@ -188,10 +188,6 @@ it("expires runs and attempts after retention, and keeps the newest run of each 
     registry: { daily: async () => ({ cron: "0 9 * * *", run: handler }) },
     scheduleRunStore: reopened,
   })
-  try {
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date(start + 40 * day) })))
-  }
-  finally {
-    await controller.close()
-  }
+  onTestFinished(() => controller.close())
+  await vi.waitFor(() => expect(handler).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date(start + 40 * day) })))
 })
