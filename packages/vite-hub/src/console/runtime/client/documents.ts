@@ -22,6 +22,16 @@ export interface ConsoleDocumentSchedule {
   status: ConsoleDocumentScheduleStatus
 }
 
+/** Mirrors `ViteHubConsoleDocumentTrashEntry`. */
+export interface ConsoleDocumentTrashEntry {
+  author?: string
+  collection: string
+  id: string
+  locale?: string
+  published: boolean
+  removedAt: string
+}
+
 export interface ConsoleDocumentScheduled extends ConsoleDocumentSchedule {
   documents: ConsoleDocumentPublishExpectation[]
 }
@@ -273,6 +283,8 @@ interface ConsoleDocumentActionResults {
   remove: null
   rename: ConsoleDocument
   restore: ConsoleDocument
+  purge: null
+  trash: { entries: ConsoleDocumentTrashEntry[] }
   revisions: { cursor?: string, revisions: ConsoleDocumentRevision[] }
   save: ConsoleDocument
   schedule: ConsoleDocumentScheduled
@@ -303,6 +315,12 @@ export interface ConsoleDocumentsClient {
   /** Moves a document and its translations to the id `to` on the draft. A taken `to` fails with `CONTENT_RENAME_TARGET_EXISTS`. */
   rename(collection: string, id: string, to: string, ifDigest: string, session?: string): Promise<ConsoleDocument>
   restore(collection: string, id: string, revision: string, ifDigest: string | null, session?: string, live?: boolean): Promise<ConsoleDocument>
+  /** Lists the deleted documents of every readable collection, or of one. */
+  trash(collection?: string): Promise<ConsoleDocumentTrashEntry[]>
+  /** Restores the last version of a deleted document from the trash as its draft. */
+  restoreFromTrash(collection: string, id: string): Promise<ConsoleDocument>
+  /** Drops the trash record of a deleted document for good. The revisions keep the text. */
+  purge(collection: string, id: string): Promise<null>
   revisions(collection: string, id: string, cursor?: string): Promise<{ cursor?: string, revisions: ConsoleDocumentRevision[] }>
   /**
    * `session` is this tab's token, so its own edit lease does not block the save. `ifPublishedDigest` names the version
@@ -355,6 +373,9 @@ export function createConsoleDocumentsClient(base: string, section: string, loca
       call("revisions", cursor ? { collection, cursor, id } : { collection, id }),
     restore: (collection: string, id: string, revision: string, ifDigest: string | null, session?: string, live?: boolean) =>
       call("restore", { collection, id, ifDigest, revision, ...(session ? { session } : {}), ...(live ? { live } : {}) }),
+    trash: async (collection?: string) => (await call("trash", collection ? { collection } : {})).entries,
+    restoreFromTrash: (collection: string, id: string) => call("restore", { collection, id, ifDigest: null }),
+    purge: (collection: string, id: string) => call("purge", { collection, id }),
     schedule: (collection: string, at: string, expect: readonly ConsoleDocumentPublishExpectation[]) =>
       call("schedule", { at, collection, expect: expect.map(({ digest, id }) => ({ digest, id })) }),
     unschedule: (collection: string, schedule: string) => call("unschedule", { collection, schedule }),

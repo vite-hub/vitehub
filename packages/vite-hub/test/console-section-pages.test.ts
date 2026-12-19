@@ -21,6 +21,7 @@ describe("Console section pages", () => {
     expect(describeConsoleSectionRoutes(content)).toEqual([
       { name: "vitehub-console-content--dashboard", path: "/content/-/dashboard", redirect: "/content" },
       { name: "vitehub-console-content--settings", page: "settings", path: "/content/-/settings" },
+      { name: "vitehub-console-content--trash", page: "trash", path: "/content/-/trash" },
       { name: "vitehub-console-content--media", page: "media", path: "/content/-/media" },
       { name: "vitehub-console-content", path: "/content/:collection?/:document(.*)*" },
     ])
@@ -55,8 +56,8 @@ describe("Console section pages", () => {
   })
 
   it("shows Media only when the project enables Blob", () => {
-    expect(describeConsoleContributedSections(["content"])[0]?.pages?.map(page => page.id)).toEqual(["dashboard", "settings"])
-    expect(content.pages?.map(page => page.id)).toEqual(["dashboard", "settings", "media"])
+    expect(describeConsoleContributedSections(["content"])[0]?.pages?.map(page => page.id)).toEqual(["dashboard", "settings", "trash"])
+    expect(content.pages?.map(page => page.id)).toEqual(["dashboard", "settings", "trash", "media"])
     expect(JSON.stringify(content)).not.toContain("requires")
   })
 
