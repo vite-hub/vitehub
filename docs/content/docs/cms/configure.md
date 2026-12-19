@@ -190,6 +190,23 @@ It is a normal pull request: review it, wait for checks, and merge it any way. M
 - **A refused pull request leaves nothing behind.** If GitHub refuses to open it, Content deletes the publish branch and throws GitHub's reason.
 - **Publish branches.** Content never deletes a branch after it opens the pull request. Turn on "Automatically delete head branches" in the repository settings, or delete them yourself. `status()` finds pending documents from the `vitehub/publish/` branches and their open pull requests, not from commit messages, so a pull request with a rewritten commit still shows.
 
+## Drop cached pages on publish
+
+Pass `invalidate` to `defineContent()`, so a publish drops the cached functions and handlers that show the published documents. Use `invalidateTag` from `vite-hub/cache`.
+
+```ts [server/content.ts] fragment
+import { invalidateTag } from "vite-hub/cache"
+
+export default defineContent({
+  collections: { posts },
+  invalidate: invalidateTag,
+})
+```
+
+After a publish commit, Content calls `invalidate` with the collection tag and one tag per published document, 100 tags at a time. A rename drops both ids, and a published deletion drops the document tag. A scheduled publish goes through `publish()`, so it drops tags too. If a call throws, Content tries that batch once more. If it fails again, the publish stays a success, Content logs `CONTENT_INVALIDATE_FAILED`, and `result.cache.failed` lists the tags of the batches that are still cached. The Console document action does not show `result.cache`, so a failure there only reaches the log. Put the tags on the cache with [`content.tags()`](/docs/content/server-api#cache-tags), and read the [limits](/docs/guides/cache-server-results#drop-cached-entries-when-content-is-published).
+
+With [pull request mode](#pull-request-mode), nothing is published until the merge. The tags drop when an instance that has already read the collection through `content.get()`, `content.list()`, `content.query()` or the content routes sees the new `branch` head: the collection tag and the tag of each document the merge changed. This also covers other server instances and a push to the branch outside `publish()`. It needs such a read: a site that only serves cached pages drops nothing until one happens, and a new instance has nothing to compare with. If the call fails there, Content logs `CONTENT_INVALIDATE_FAILED` and does not retry. A collection with no changed document drops nothing.
+
 ## Take over the Database
 
 To set the Database yourself, for example its connection URL or Cloudflare D1 options, add `server/databases/default.ts`. The store's tables then go to your Definition instead of the implicit `default` Database. It keeps `server/databases/default/migrations/`, so existing migrations still apply.

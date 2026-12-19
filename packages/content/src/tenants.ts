@@ -18,6 +18,7 @@ import type { ContentAction, ContentAuthorize, ContentAuthorizeContext, ContentC
 import type { ContentMissingReferencesOptions, ContentReferencesOptions } from "./reference.ts"
 import type { ContentPublishDueOptions, ContentScheduleOptions, ContentSchedulesOptions, ContentUnscheduleOptions } from "./schedules.ts"
 import type { ContentSessions } from "./sessions.ts"
+import type { ContentPurgeTrashOptions } from "./trash.ts"
 
 /** `content.tenants`: the tenants of the Content Workspace. */
 export interface ContentTenants {
@@ -64,6 +65,8 @@ export function contentDocumentOperations<TCollection extends string>(documents:
     schedules: (options?: ContentSchedulesOptions) => documents().schedules(options),
     unschedule: (id: string, options?: ContentUnscheduleOptions) => documents().unschedule(id, options),
     publishDue: (options?: ContentPublishDueOptions) => documents().publishDue(options),
+    trash: () => documents().trash(),
+    purgeTrash: (options: ContentPurgeTrashOptions) => documents().purgeTrash(options),
     revisions: (collectionOrOptions?: string | ContentRevisionsOptions, id?: string | ContentRevisionsOptions, options?: ContentRevisionsOptions) => {
       if (typeof collectionOrOptions !== "string") return documents().history(collectionOrOptions)
       return typeof id === "string" ? documents().revisions(collectionOrOptions, id, options) : documents().revisions(collectionOrOptions, undefined, id)
