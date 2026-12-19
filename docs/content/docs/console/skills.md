@@ -92,7 +92,7 @@ curl https://app.example.com/.well-known/agent-skills/index.json
 
 ## Change the list at runtime
 
-Pass a function instead of a list, and each request calls it, so it can read a setting, such as the signed-in team's skills. These excerpts replace the list and middleware above, with your app's `teamSkillNames()` helper:
+Pass a function instead of a list, and each request calls it, so it can read a setting, such as the signed-in team's skills. Replace the list in `server/skills.ts` and pass `teamSkills` to `serveSkills(event.req, teamSkills)` in `server/middleware/skills.ts`:
 
 ```ts [server/skills.ts] fragment
 import { defineSkills } from 'vite-hub/skills'
@@ -104,10 +104,6 @@ export async function teamSkills() {
   const names = await teamSkillNames()
   return all.filter(skill => names.has(skill.name))
 }
-```
-
-```ts [server/middleware/skills.ts] fragment
-export default defineHandler(event => serveSkills(event.req, teamSkills))
 ```
 
 A left-out skill is missing from every index and from MCP, and its files answer `404` unless an enclosing skill is still on. Digests and archives are computed once per skill object, so filter the same objects instead of creating new ones. Clients can cache answers for the `cacheControl` time, one minute by default.
@@ -142,15 +138,7 @@ export default skillSettings(
 )
 ```
 
-Skills are on until turned off, so a new skill ships on, and the store keeps only the names of those that are off; [KV](/docs/kv) fits as it is. Serve `settings.enabled`, the list function of the skills that are on, and pass it to `skillsMcp()` too, so a skill that is off is missing everywhere:
-
-```ts [server/middleware/skills.ts]
-import { defineHandler } from 'vite-hub/server'
-import { serveSkills } from 'vite-hub/skills'
-import settings from '../skills'
-
-export default defineHandler(event => serveSkills(event.req, settings.enabled))
-```
+Skills are on until turned off, so a new skill ships on, and the store keeps only the names of those that are off; [KV](/docs/kv) fits as it is. Pass `settings.enabled` to `serveSkills(event.req, settings.enabled)` in `server/middleware/skills.ts` and to `skillsMcp()`, so a disabled skill is missing everywhere.
 
 With this file at `server/skills.ts`, the Console's **Served skills** section and the CLI change the same switches:
 
