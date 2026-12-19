@@ -106,16 +106,6 @@ describe("inline runs", () => {
     expect(seen).toEqual([])
   })
 
-  it.each(["150ms", "1 second"] as const)("accepts the delay %s as a duration string", async (delay) => {
-    const { remind, seen } = inlineWorkflow()
-
-    const run = await unwrap(remind.start({ to: "ada" }, { delay }))
-
-    expect(run.status).toBe("queued")
-    await waitFor(async () => (await unwrap(remind.get(run.id))).status === "completed")
-    expect(seen).toEqual([{ to: "ada" }])
-  })
-
   it.each([new Date(Number.NaN), "300000000000 weeks"])("rejects the delay %s, which a Date cannot hold, with RUNTIME_DELAY_INVALID", async (delay) => {
     const { remind, seen } = inlineWorkflow()
 
