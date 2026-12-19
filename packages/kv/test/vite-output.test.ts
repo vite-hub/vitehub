@@ -1,25 +1,23 @@
 import { existsSync } from "node:fs"
 import { execFile } from "node:child_process"
-import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { appendFile, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 import { build } from "vite"
-import type { PluginOption } from "vite"
-import { afterEach, describe, expect, it } from "vitest"
+import type { InlineConfig, PluginOption } from "vite"
+import { describe, expect, it, onTestFinished } from "vitest"
 import { createDefaultCloudflareOutputRoot } from "@vite-hub/internal/build/cloudflare"
 
 import { hubKV } from "../src/vite.ts"
+import { createCloudflareNamespace, tempDir } from "./fixtures/setup.ts"
 
-const tempDirs: string[] = []
 const execFileAsync = promisify(execFile)
 const kvBindingsFile = ".vitehub-kv-bindings.json"
 
 async function createConsumerRoot() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-kv-vite-"))
-  tempDirs.push(rootDir)
+  const rootDir = await tempDir("vitehub-kv-vite-")
 
   await mkdir(join(rootDir, "node_modules", "@vite-hub"), { recursive: true })
   await symlink(resolve(import.meta.dirname, ".."), join(rootDir, "node_modules", "@vite-hub", "kv"), "dir")
@@ -55,10 +53,6 @@ async function createConsumerRoot() {
   return rootDir
 }
 
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
 async function readOutput(root: string): Promise<string> {
   const entries = await readdir(root, { recursive: true, withFileTypes: true })
   const files = entries
@@ -72,21 +66,33 @@ function writeEntry(rootDir: string, source: string) {
   return writeFile(join(rootDir, "src", "worker.ts"), source)
 }
 
-async function buildWorker(rootDir: string, plugins: PluginOption[], emptyOutDir?: false) {
+async function buildWorker(
+  rootDir: string,
+  plugins: PluginOption[],
+  emptyOutDir?: false,
+  extra?: { external?: string[], nitro?: unknown, ssr?: InlineConfig["ssr"] },
+) {
   const entry = join(rootDir, "src", "worker.ts")
-  await build({
-    appType: "custom",
+  const config = {
+    appType: "custom" as const,
     build: {
       emptyOutDir,
       outDir: "dist",
-      rolldownOptions: { input: entry, output: { entryFileNames: "worker.js" } },
+      rolldownOptions: {
+        ...(extra?.external ? { external: extra.external } : {}),
+        input: entry,
+        output: { entryFileNames: "worker.js" },
+      },
       ssr: entry,
     },
-    configFile: false,
-    logLevel: "silent",
+    configFile: false as const,
+    logLevel: "silent" as const,
+    ...(extra?.nitro ? { nitro: extra.nitro } : {}),
     plugins,
     root: rootDir,
-  })
+    ...(extra?.ssr ? { ssr: extra.ssr } : {}),
+  }
+  await build(config as InlineConfig)
 }
 
 function importWorker<T>(rootDir: string) {
@@ -97,6 +103,14 @@ async function seedWrangler(cloudflareOutputRoot: string, wrangler: object | str
   await mkdir(cloudflareOutputRoot, { recursive: true })
   const contents = typeof wrangler === "string" ? wrangler : `${JSON.stringify(wrangler, null, 2)}\n`
   await writeFile(join(cloudflareOutputRoot, "wrangler.json"), contents, "utf8")
+}
+
+async function cloudflareFixture(wrangler?: object | string, owned?: string[]) {
+  const rootDir = await createConsumerRoot()
+  const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
+  if (wrangler !== undefined) await seedWrangler(cloudflareOutputRoot, wrangler)
+  if (owned !== undefined) await writeFile(join(cloudflareOutputRoot, kvBindingsFile), `${JSON.stringify(owned, null, 2)}\n`, "utf8")
+  return { cloudflareOutputRoot, rootDir }
 }
 
 async function readWrangler(cloudflareOutputRoot: string) {
@@ -128,20 +142,8 @@ function runWithWorkersModule(rootDir: string, workersModule: string, script: st
 describe("KV Vite output", () => {
   it("runs the bundled Upstash driver without a runtime SDK import", async () => {
     const rootDir = await createConsumerRoot()
-    const entry = join(rootDir, "src", "worker.ts")
-    await writeFile(entry, `export { default } from "@vite-hub/kv/runtime/upstash-driver"`)
-    await build({
-      appType: "custom",
-      build: {
-        outDir: "dist",
-        rolldownOptions: { output: { entryFileNames: "worker.js" } },
-        ssr: entry,
-      },
-      configFile: false,
-      logLevel: "silent",
-      root: rootDir,
-      ssr: { noExternal: true },
-    })
+    await writeEntry(rootDir, `export { default } from "@vite-hub/kv/runtime/upstash-driver"`)
+    await buildWorker(rootDir, [], undefined, { ssr: { noExternal: true } })
 
     await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
       import assert from "node:assert/strict"
@@ -235,34 +237,18 @@ describe("KV Vite output", () => {
       ``,
     ].join("\n"))
 
-    const entry = join(rootDir, "src", "worker.ts")
-    await build({
-      appType: "custom",
-      build: {
-        outDir: "dist",
-        rolldownOptions: {
-          external: ["preserved-external"],
-          input: entry,
-          output: { entryFileNames: "worker.js" },
+    await buildWorker(rootDir, [
+      hubKV({ base: join(rootDir, ".data", "kv"), driver: "fs-lite" }),
+      {
+        name: "missing-upstash-peer",
+        resolveId(id) {
+          if (id === "@upstash/redis") return "\0missing-upstash-peer"
         },
-        ssr: entry,
+        load(id) {
+          if (id === "\0missing-upstash-peer") return "export default {}"
+        },
       },
-      configFile: false,
-      logLevel: "silent",
-      plugins: [
-        hubKV({ base: join(rootDir, ".data", "kv"), driver: "fs-lite" }),
-        {
-          name: "missing-upstash-peer",
-          resolveId(id) {
-            if (id === "@upstash/redis") return "\0missing-upstash-peer"
-          },
-          load(id) {
-            if (id === "\0missing-upstash-peer") return "export default {}"
-          },
-        },
-      ],
-      root: rootDir,
-    })
+    ], undefined, { external: ["preserved-external"] })
 
     const output = await readOutput(join(rootDir, "dist"))
     const worker = await importWorker<{ default: () => Promise<unknown> }>(rootDir)
@@ -295,27 +281,13 @@ describe("KV Vite output", () => {
     expect(output).not.toContain(`from "@vite-hub/kv"`)
     expect(output).not.toContain("#vitehub/kv/config")
 
-    const puts: Array<{ key: string, options?: { expirationTtl?: number } }> = []
-    const values = new Map<string, string>()
+    const namespace = createCloudflareNamespace()
     const env = globalThis as { __env__?: unknown }
-    env.__env__ = {
-      KV: {
-        delete: async (key: string) => { values.delete(key) },
-        get: async (key: string) => values.get(key) ?? null,
-        put: async (key: string, value: string, options?: { expirationTtl?: number }) => {
-          puts.push({ key, options })
-          values.set(key, value)
-        },
-      },
-    }
-    try {
-      const worker = await importWorker<{ default: () => Promise<unknown> }>(rootDir)
-      await expect(worker.default()).resolves.toEqual({ value: 42 })
-    }
-    finally {
-      delete env.__env__
-    }
-    expect(puts).toMatchObject([{ key: "nitro-cache:nitro:functions:stars.json", options: { expirationTtl: 60 } }])
+    env.__env__ = { KV: namespace }
+    onTestFinished(() => { delete env.__env__ })
+    const worker = await importWorker<{ default: () => Promise<unknown> }>(rootDir)
+    await expect(worker.default()).resolves.toEqual({ value: 42 })
+    expect(namespace.puts).toMatchObject([{ key: "nitro-cache:nitro:functions:stars.json", options: { expirationTtl: 60 } }])
   })
 
   it("validates generated clear options and clears a named Workers binding by prefix", async () => {
@@ -484,9 +456,7 @@ describe("KV Vite output", () => {
   })
 
   it("merges configured Cloudflare KV namespaces into provider output", async () => {
-    const rootDir = await createConsumerRoot()
-    const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
-    await seedWrangler(cloudflareOutputRoot, {
+    const { cloudflareOutputRoot, rootDir } = await cloudflareFixture({
       d1_databases: [{ binding: "DB", database_id: "database-id", database_name: "app" }],
       kv_namespaces: [{ binding: "OLD", id: "old-namespace" }],
       triggers: { crons: ["0 0 * * *"] },
@@ -515,8 +485,7 @@ describe("KV Vite output", () => {
   })
 
   it("reads a provisioned Cloudflare KV namespace id into provider output", async () => {
-    const rootDir = await createConsumerRoot()
-    const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
+    const { cloudflareOutputRoot, rootDir } = await cloudflareFixture()
     await mkdir(join(rootDir, ".vitehub"), { recursive: true })
     await writeFile(join(rootDir, ".vitehub", "provision.json"), `${JSON.stringify({
       cloudflare: { kv: { default: "22222222222222222222222222222222" } },
@@ -533,8 +502,7 @@ describe("KV Vite output", () => {
   })
 
   it("preserves sibling Cloudflare provider output from closeBundle hooks", async () => {
-    const rootDir = await createConsumerRoot()
-    const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
+    const { cloudflareOutputRoot, rootDir } = await cloudflareFixture()
 
     await buildWorker(rootDir, [
       {
@@ -569,9 +537,7 @@ describe("KV Vite output", () => {
   })
 
   it("leaves existing Cloudflare KV namespaces alone without a Cloudflare KV contribution", async () => {
-    const rootDir = await createConsumerRoot()
-    const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
-    await seedWrangler(cloudflareOutputRoot, {
+    const { cloudflareOutputRoot, rootDir } = await cloudflareFixture({
       kv_namespaces: [{ binding: "MANUAL", id: "manual-namespace" }],
       triggers: { crons: ["0 0 * * *"] },
     })
@@ -587,9 +553,7 @@ describe("KV Vite output", () => {
   })
 
   it("does not parse Cloudflare output without a KV ownership file", async () => {
-    const rootDir = await createConsumerRoot()
-    const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
-    await seedWrangler(cloudflareOutputRoot, "not-json\n")
+    const { cloudflareOutputRoot, rootDir } = await cloudflareFixture("not-json\n")
 
     await buildWorker(rootDir, [hubKV({ driver: "fs-lite" })], false)
 
@@ -597,15 +561,12 @@ describe("KV Vite output", () => {
   })
 
   it("replaces stale generated Cloudflare KV namespaces without deleting manual bindings", async () => {
-    const rootDir = await createConsumerRoot()
-    const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
-    await seedWrangler(cloudflareOutputRoot, {
+    const { cloudflareOutputRoot, rootDir } = await cloudflareFixture({
       kv_namespaces: [
         { binding: "MANUAL", id: "manual-namespace" },
         { binding: "OLD", id: "old-namespace" },
       ],
-    })
-    await writeFile(join(cloudflareOutputRoot, kvBindingsFile), `${JSON.stringify(["OLD"], null, 2)}\n`, "utf8")
+    }, ["OLD"])
 
     await buildWorker(rootDir, [hubKV({
       binding: "NEW",
@@ -623,15 +584,12 @@ describe("KV Vite output", () => {
   })
 
   it("removes stale generated Cloudflare KV namespaces when KV stops contributing", async () => {
-    const rootDir = await createConsumerRoot()
-    const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
-    await seedWrangler(cloudflareOutputRoot, {
+    const { cloudflareOutputRoot, rootDir } = await cloudflareFixture({
       kv_namespaces: [
         { binding: "MANUAL", id: "manual-namespace" },
         { binding: "OLD", id: "old-namespace" },
       ],
-    })
-    await writeFile(join(cloudflareOutputRoot, kvBindingsFile), `${JSON.stringify(["OLD"], null, 2)}\n`, "utf8")
+    }, ["OLD"])
 
     await buildWorker(rootDir, [hubKV({ driver: "fs-lite" })], false)
 
@@ -642,24 +600,11 @@ describe("KV Vite output", () => {
   })
 
   it("retains a manually configured Nitro namespace during stale cleanup", async () => {
-    const rootDir = await createConsumerRoot()
-    const entry = join(rootDir, "src", "worker.ts")
-    const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
-    await seedWrangler(cloudflareOutputRoot, { kv_namespaces: [{ binding: "KV", id: "manual-namespace" }] })
-    await writeFile(join(cloudflareOutputRoot, kvBindingsFile), `${JSON.stringify(["KV"], null, 2)}\n`, "utf8")
-    const nitroConfig = {
-      appType: "custom",
-      build: {
-        emptyOutDir: false,
-        outDir: "dist",
-        rolldownOptions: {
-          input: entry,
-          output: { entryFileNames: "worker.js" },
-        },
-        ssr: entry,
-      },
-      configFile: false,
-      logLevel: "silent",
+    const { cloudflareOutputRoot, rootDir } = await cloudflareFixture(
+      { kv_namespaces: [{ binding: "KV", id: "manual-namespace" }] },
+      ["KV"],
+    )
+    await buildWorker(rootDir, [hubKV({ driver: "fs-lite" })], false, {
       nitro: {
         cloudflare: {
           wrangler: {
@@ -670,10 +615,7 @@ describe("KV Vite output", () => {
           },
         },
       },
-      plugins: [hubKV({ driver: "fs-lite" })],
-      root: rootDir,
-    }
-    await build(nitroConfig as Parameters<typeof build>[0])
+    })
 
     const wrangler = await readWrangler(cloudflareOutputRoot)
     expect(wrangler.kv_namespaces).toEqual([
@@ -685,8 +627,7 @@ describe("KV Vite output", () => {
 
 describe("KV source type visibility", () => {
   it("typechecks source consumers that resolve @vite-hub/kv to package source", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-kv-source-types-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir("vitehub-kv-source-types-")
     await mkdir(join(rootDir, "src"), { recursive: true })
     await writeFile(join(rootDir, "package.json"), JSON.stringify({ type: "module" }))
     await writeFile(join(rootDir, "src", "consumer.ts"), [
