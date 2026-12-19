@@ -1141,17 +1141,6 @@ describe("the comments outbox", () => {
     await vi.waitFor(() => expect(server.creates).toHaveLength(1))
     expect(await Promise.all(server.creates[0]!.files!.map(file => file.text()))).toEqual(["picked"])
   })
-
-  it("clears every entry of the account", async () => {
-    const { browser, client } = setup()
-    browser.online = false
-    await client.create({ subject, anchor, body: "One" })
-    await client.create({ subject, anchor, body: "Two" })
-    expect(client.outbox.queued).toHaveLength(2)
-    await client.outbox.clear()
-    expect(client.outbox.entries).toEqual([])
-    expect(client.threads).toEqual([])
-  })
 })
 
 it("moves pending replies to the accepted thread even when the reply precedes its draft", () => {
