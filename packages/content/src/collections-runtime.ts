@@ -24,7 +24,8 @@ import {
   validateFields,
   warnUntypedFields,
 } from "./documents.ts"
-import { coalesce, defaultRoute, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
+import { coalesce, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, mapLimit, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
+import { assertRef, conflictRef, contentConflict, contentNotFound } from "./collections-errors.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dropTags, publishedTags } from "./tags.ts"
 import { prepareDocumentSave } from "./frontmatter.ts"
@@ -39,7 +40,6 @@ import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./se
 import { publishBranchPrefix } from "./source-access.ts"
 import { canReadRenameRevision, lineageAt, markPublishedRenames, pendingRenames, predecessor, revisionDocuments, revisionEntry } from "./renames.ts"
 
-import type { ViteHubErrorDetails } from "@vite-hub/runtime"
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
 import type { WorkspaceRetainedHistory, WorkspaceRevision, WorkspaceRevisionView, WorkspaceWriteCommit, WorkspaceWriteInput } from "@vite-hub/workspace/internal/files"
 import type { MarkdownDocument } from "comark"
@@ -62,25 +62,13 @@ import type { ContentPurgeTrashOptions, ContentTrashEntry } from "./trash.ts"
 /** The history refs Content owns: every save commits to `draft`; `publish()` copies documents to `published`. */
 export type ContentRef = "draft" | "published"
 
-const contentRefs: ReadonlySet<string> = new Set<ContentRef>(["draft", "published"])
 const maxCommitAttempts = 8
 const maxRevisionScan = 1_000
 const maxUpdatedAtScan = 5_000
 const listDefaultLimit = 50
 const listMaxLimit = 1_000
-const titleFieldNames = ["title", "name", "label", "heading"]
 const lineageDigestPattern = /^sha256-[0-9a-f]{64}$/
 
-
-function defaultTitleField(schema: Record<string, unknown>): string | undefined {
-  const properties: unknown = schema.properties
-  const isString = (field: string) => {
-    const property: unknown = properties !== null && Object(properties) === properties ? Reflect.get(Object(properties), field) : undefined
-    return property !== null && Object(property) === property && Reflect.get(Object(property), "type") === "string"
-  }
-  const required = Array.isArray(schema.required) ? schema.required.filter((field: unknown): field is string => String(field) === field) : []
-  return titleFieldNames.find(isString) ?? required.find(isString)
-}
 
 /** One document read from a Content collection. */
 export interface ContentDocument<TData = Record<string, unknown>> {
@@ -624,18 +612,6 @@ export interface ContentSingleton<TFields extends ContentFields = ContentFields>
 /** A collection or a singleton from `defineContent({ collections })`. Narrow it with `kind`. */
 export type AnyContentCollection<TFields extends ContentFields = ContentFields> = ContentCollection<TFields> | ContentSingleton<TFields>
 
-async function mapLimit<TItem, TResult>(items: readonly TItem[], limit: number, run: (item: TItem) => Promise<TResult>): Promise<TResult[]> {
-  const results: TResult[] = Array.from({ length: items.length })
-  let next = 0
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++
-      results[index] = await run(items[index]!)
-    }
-  }))
-  return results
-}
-
 interface OpenedRevision {
   revision: WorkspaceRevision
   view: WorkspaceRevisionView
@@ -651,14 +627,6 @@ type ParsedText =
   | { data: Record<string, unknown>, body: string, issues?: undefined, malformed?: undefined, derivedFrom?: ContentDerivedFrom }
   | { data: Record<string, unknown>, body: string, issues: ContentFieldIssue[], malformed?: undefined, derivedFrom?: ContentDerivedFrom }
   | { data?: undefined, body?: undefined, issues: ContentFieldIssue[], malformed: true, derivedFrom?: undefined }
-
-function derivedFromOf(fields: Record<string, unknown>): ContentDerivedFrom | undefined {
-  const value: unknown = fields.derivedFrom
-  if (value === null || Object(value) !== value) return
-  const path: unknown = Reflect.get(Object(value), "path")
-  const digest: unknown = Reflect.get(Object(value), "digest")
-  return String(path) === path && path && String(digest) === digest && digest ? { path, digest } : undefined
-}
 
 type IndexedDocument = ContentDocument<Record<string, unknown>>
 
@@ -736,31 +704,6 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
   readonly sessions: ContentSessions
   /** Remove the Workspace validation plugin. */
   dispose(): void
-}
-
-function contentConflict(message: string, details: ViteHubErrorDetails): ViteHubError {
-  const error = new ViteHubError("WORKSPACE_CONFLICT", message, { details })
-  return Object.defineProperty(error, "status", { configurable: true, enumerable: false, value: 409, writable: true })
-}
-
-function contentNotFound(collection: string, id: string): ViteHubError {
-  return new ViteHubError("CONTENT_NOT_FOUND", `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} does not exist.`, {
-    details: { collection, id },
-  })
-}
-
-function conflictRef(error: unknown): unknown {
-  const details: unknown = Reflect.get(Object(error), "details")
-  return details !== null && Object(details) === details ? Reflect.get(Object(details), "ref") : undefined
-}
-
-function assertRef(ref: unknown, fallback: ContentRef): ContentRef {
-  if (ref === undefined) return fallback
-  if (String(ref) !== ref || !contentRefs.has(ref)) {
-    throw contentErrorDiagnostics.CONTENT_REF_INVALID({ ref })
-  }
-  // SAFETY: Membership in contentRefs proves the literal.
-  return ref as ContentRef
 }
 
 const contentWrites = new AsyncLocalStorage<"publish" | "write">()

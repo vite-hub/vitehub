@@ -4183,6 +4183,175 @@
       "types": []
     },
     {
+      "name": "EditorPreview",
+      "entries": [
+        "./editor-preview"
+      ],
+      "source": "registry/editor-preview/EditorPreview.vue",
+      "props": [
+        {
+          "name": "accept",
+          "type": "((file: File) => boolean) | undefined",
+          "required": false
+        },
+        {
+          "name": "activePath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultActivePath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultHoveredPath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultRulers",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultViewport",
+          "type": "BrowserFrameViewport | undefined",
+          "required": false,
+          "values": [
+            "desktop",
+            "mobile"
+          ]
+        },
+        {
+          "name": "editLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Edit\""
+        },
+        {
+          "name": "editorLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Editor\""
+        },
+        {
+          "name": "extensions",
+          "type": "AnyExtension[] | undefined",
+          "required": false
+        },
+        {
+          "name": "hoveredPath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "modelValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "previewLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Preview\""
+        },
+        {
+          "name": "revealLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Show in preview\""
+        },
+        {
+          "name": "rulers",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "upload",
+          "type": "string | MarkdownEditorUpload | undefined",
+          "required": false
+        },
+        {
+          "name": "url",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "viewport",
+          "type": "BrowserFrameViewport | undefined",
+          "required": false,
+          "values": [
+            "desktop",
+            "mobile"
+          ]
+        },
+        {
+          "name": "windowUrl",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "error",
+          "type": "[event: MarkdownEditorError]"
+        },
+        {
+          "name": "update:activePath",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:hoveredPath",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:modelValue",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:rulers",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:viewport",
+          "type": "unknown[]"
+        }
+      ],
+      "slots": [
+        "default",
+        "editor",
+        "preview",
+        "status"
+      ],
+      "dataSlots": [
+        "editor-preview",
+        "editor-preview-edit",
+        "editor-preview-editor",
+        "editor-preview-editor-scroll",
+        "editor-preview-panes",
+        "editor-preview-preview",
+        "editor-preview-reveal",
+        "editor-preview-status"
+      ],
+      "rootDataSlots": [
+        "editor-preview"
+      ],
+      "dataAttributes": [
+        "data-window"
+      ],
+      "types": [
+        "EditorPreviewProps",
+        "EditorPreviewEmits",
+        "EditorPreviewSlots"
+      ]
+    },
+    {
       "name": "EditorSuggestionMenu",
       "entries": [
         "./editor"
