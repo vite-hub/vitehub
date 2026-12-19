@@ -8,27 +8,9 @@ To run the Console from the published Docker image, follow [Self-host the Consol
 
 ## Check an upgrade
 
-Run the candidate image against the existing SQLite volume with a read-only mount. Set `IMAGE` to the candidate image with its SHA-256 digest and `VOLUME` to the Docker volume mounted at `/data`. The command runs without Console secrets and never starts the server.
+Follow [Check the candidate](https://vitehub.dev/docs/console/self-host#check-the-candidate) and [Upgrade with Compose](https://vitehub.dev/docs/console/self-host#upgrade-with-compose) to run `node upgrade-check.mjs` against a read-only `/data` mount (runs without Console secrets and never starts the server), upgrade with `node scripts/upgrade.mjs "$IMAGE" "$BACKUP" --drained`, and roll back with `node scripts/upgrade.mjs --rollback "$BACKUP" --drained`.
 
-```sh
-docker run --rm --mount "type=volume,source=$VOLUME,target=/data,readonly" "$IMAGE" node upgrade-check.mjs
-```
-
-If the Console service already sets `VITEHUB_DATABASE_ALLOW_DATA_LOSS`, add `--env "VITEHUB_DATABASE_ALLOW_DATA_LOSS=$APPROVED"` before `"$IMAGE"`. Set `APPROVED` to the exact value the service uses at startup. The Compose upgrade script passes the service's setting to both checks automatically. Approved migrations still appear in `destructive` and count toward reconnections.
-
-The command prints one JSON object. Exit code 0 means the SQLite history matches the candidate and startup permits every pending migration. Review `pending`, the migrations that remove data in `destructive`, and the counts in `reconnect.apps` and `reconnect.mcp`. Those app links and MCP connections must be set up again after the upgrade. A migration can remove data even when the check passes.
-
-Exit code 1 means stop. `blocked` lists migrations that would remove data without the Console's approval. An `error` means the file is missing, unreadable, corrupt or has an incompatible migration history. Check the volume and the image digest. If SQLite needs to recover a journal, stop writes and check a consistent backup. Run the check again with writes stopped before you replace the container. Always back up the volume separately.
-
-### Upgrade a Compose service
-
-Follow [Upgrade with Compose](https://vitehub.dev/docs/console/self-host#upgrade-with-compose). Run on the Docker host with Node.js 24, Compose with `start --wait`, and this package's `compose.yaml`. Keep the original secrets. Drain traffic and stop other writers until you verify the result. The Console stops while the script backs up and replaces the service.
-
-```sh
-node scripts/upgrade.mjs "$IMAGE" "$BACKUP" --drained
-```
-
-Use a new private backup directory outside the volume. The script checks the candidate before and after the backup, verifies the image and health commit, and restores the data and previous image on a failed start. Save the printed `VITEHUB_CONSOLE_IMAGE` in `.env` before the next Compose command. To undo the upgrade while the candidate still exists, drain traffic and run `node scripts/upgrade.mjs --rollback "$BACKUP" --drained`. This replaces the volume contents and discards all writes since the backup.
+If SQLite needs to recover a journal, stop writes and check a consistent backup. Run the check again with writes stopped before you replace the container, and always back up the volume separately.
 
 ## How it works
 
@@ -64,22 +46,11 @@ The server keeps at least one passkey or linked GitHub account when a sign-in me
 
 ### Let only members sign in
 
-Set `VITEHUB_MEMBERS` to the people who may sign up and sign in. For a company, name its GitHub organization:
+Set `VITEHUB_MEMBERS` (for example `VITEHUB_MEMBERS=github-org:acme`) to restrict who may sign up and sign in. See [Restrict who can sign up](https://vitehub.dev/docs/console/self-host#restrict-who-can-sign-up) and [Configure Auth](https://vitehub.dev/docs/auth/configure).
 
-```sh
-VITEHUB_MEMBERS=github-org:acme
-```
-
-`@vite-hub/auth` applies the list, as in any ViteHub app. The entries are comma-separated, and the list also takes `github:<account id>`, emails, and `@<email domain>`. See [Configure Auth](https://vitehub.dev/docs/auth/configure). When the list names an organization:
-
-- GitHub sign-in asks for the `read:org` scope. Without `VITEHUB_MEMBERS`, the Console asks for no organization scope.
-- A new account is made only for an active member of the organization. A pending invitation is not enough.
-- Sign-in and API key access check membership with the person's GitHub token. Auth can reuse a confirmed answer for that token for 5 minutes. Auth also rechecks running sessions every 5 minutes. After Auth detects that a person left the organization, it refuses sign-in and API key access. The person can still use a key to revoke that key.
-- When GitHub cannot answer the check, the Console refuses the sign-in (`AUTH_GITHUB_UNAVAILABLE`). It does not let anyone in without an answer.
-- Passkey sign-up of a new account answers `403` with `AUTH_NOT_MEMBER`, because a passkey proves no membership. `GET /api/sign-in-methods` answers `"passkeySignUp": false`. A member signs in with GitHub first, then adds passkeys in **Account settings**, and signs in with them after that. A passkey sign-in checks the membership with the GitHub token of the account, so an account without GitHub cannot sign in.
-- If the organization restricts OAuth app access, an owner of the organization must approve the Console's GitHub OAuth app. Until then, GitHub answers the check as a refusal.
-
-Set the list before people sign up. Accounts made earlier with only a passkey cannot sign in while the list is set.
+- `@vite-hub/auth` applies the list. A new account requires active organization membership (a pending invitation is not enough).
+- Sign-in and API key access check membership with the person's GitHub token; Auth can reuse a confirmed answer for that token for 5 minutes and rechecks running sessions every 5 minutes. A removed member loses sign-in and API key access, though they can still use a key to revoke that key.
+- When GitHub cannot answer the check, the Console refuses sign-in (`AUTH_GITHUB_UNAVAILABLE`). Passkey sign-up answers `403` with `AUTH_NOT_MEMBER`, and passkey sign-in checks membership with the account's GitHub token (accounts made earlier with only a passkey cannot sign in while the list is set).
 
 ## CLI sign-in and API keys
 
@@ -253,28 +224,9 @@ Pages with Hosted Comments show a change to a thread at once, through Realtime. 
 
 ### VPS with Docker
 
-The image `ghcr.io/vite-hub/console` runs the Console on Node with SQLite in `/data`. Tags: `latest` is the newest release, `0.7` and `0.7.0` are releases, `main` follows the main branch, and `sha-<commit>` is one commit. It runs as the `node` user and checks `GET /api/health`.
+See [Self-host the Console](https://vitehub.dev/docs/console/self-host#run-the-image) for `docker run`, `compose.yaml`, and TLS proxy setup.
 
-The image takes its public URL when it starts, so one image serves any URL. Create each secret with `openssl rand -hex 32` and export it as `BETTER_AUTH_SECRET` or `VITEHUB_CONSOLE_SECRET` before running Docker. Keep `VITEHUB_CONSOLE_SECRET` in a password manager: without it, the Console cannot open the private keys of the project links.
-
-```sh
-docker run -d --name vitehub-console --restart unless-stopped \
-  -p 127.0.0.1:3000:3000 -v vitehub-console:/data \
-  -e VITEHUB_PUBLIC_URL=https://console.example.com \
-  -e BETTER_AUTH_URL=https://console.example.com \
-  -e BETTER_AUTH_SECRET -e VITEHUB_CONSOLE_SECRET \
-  ghcr.io/vite-hub/console:latest
-```
-
-Or use `compose.yaml` in this folder: set `VITEHUB_PUBLIC_URL`, `BETTER_AUTH_SECRET`, and `VITEHUB_CONSOLE_SECRET`, then run `docker compose up -d`. It publishes the Console on `127.0.0.1:3000`; set `VITEHUB_CONSOLE_PORT` to use another port. Put a TLS proxy such as Caddy in front of it. To build the image from this checkout, run `docker compose up -d --build`, or from the root of the repository:
-
-```sh
-docker build -f packages/console/Dockerfile -t vitehub-console .
-```
-
-Inside the container, `localhost` refers to the container, not the host. To link an app on the host, use an HTTPS URL the container can reach, such as `https://app.example.com`, with a certificate the container trusts. If the app uses a private address, set `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. This setting does not allow plain HTTP to the host.
-
-To check an image, run `node scripts/host-smoke.mjs docker <image>` from this folder. It starts the image with only runtime variables and runs the host smoke checks, the env value checks, and a signed link from the Console to itself.
+The image `ghcr.io/vite-hub/console` tags `latest` (newest release), `0.7` and `0.7.0` (releases), `main` (main branch), and `sha-<commit>` (one commit). To build from this checkout, run `docker compose up -d --build` or `docker build -f packages/console/Dockerfile -t vitehub-console .`. Inside the container, `VITEHUB_CONSOLE_ALLOW_PRIVATE=true` does not allow plain HTTP to the host. To check an image, run `node scripts/host-smoke.mjs docker <image>` from this folder: it starts the image with only runtime variables and runs the host smoke checks, env value checks, and a signed link from the Console to itself.
 
 ### VPS without Docker
 
