@@ -237,6 +237,23 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(restored).toMatchObject({ data: { title: "Hello" }, state: "published" })
   })
 
+  it("lists a deleted document in the trash, restores it without a revision, and purges only with publish access", async () => {
+    const { actions } = await setup()
+    const first = await actions.save(hello, editor)
+    await actions.remove({ collection: "posts", id: "hello", ifDigest: first.digest }, writer)
+    expect(await actions.trash({}, reader)).toEqual({ entries: [{ collection: "posts", id: "hello", published: false, removedAt: expect.any(String), author: "wes" }] })
+    await expect(actions.trash({}, anonymous)).resolves.toEqual({ entries: [] })
+    await expect(failure(actions.purge({ collection: "posts", id: "hello" }, writer))).resolves.toMatchObject({ status: 403 })
+
+    const restored = await actions.restore({ collection: "posts", id: "hello", ifDigest: null }, writer)
+    expect(restored).toMatchObject({ id: "hello", data: { title: "Hello" }, state: "draft" })
+    expect(await actions.trash({ collection: "posts" }, reader)).toEqual({ entries: [] })
+
+    await actions.remove({ collection: "posts", id: "hello", ifDigest: restored.digest }, writer)
+    await actions.purge({ collection: "posts", id: "hello" }, editor)
+    expect(await actions.trash({}, reader)).toEqual({ entries: [] })
+  })
+
   it("renames a document, names the old id in its history, and refuses a taken id", async () => {
     const { actions } = await setup()
     const first = await actions.save(hello, editor)
@@ -964,6 +981,7 @@ describe("Content Console section", () => {
     expect(contentConsoleSection.pages).toEqual([
       { id: "dashboard", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } },
       { id: "settings", label: "Settings", icon: "i-lucide-settings-2", group: "Manage", view: { kind: "document-settings" } },
+      { id: "trash", label: "Trash", icon: "i-lucide-trash-2", group: "Manage", view: { kind: "document-trash" } },
       { id: "media", label: "Media", icon: "i-lucide-image", group: "Manage", requires: ["blob"], view: { kind: "media-library" } },
     ])
   })

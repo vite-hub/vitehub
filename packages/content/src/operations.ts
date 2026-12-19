@@ -19,6 +19,7 @@ import { attempt, contentModuleKey, contentRuntime, defineContentOperation, dige
 import { titleOf } from "./title-case.ts"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
+import type { Duration } from "@vite-hub/runtime"
 import type {
   AnyContentCollection,
   ContentDocumentState,
@@ -49,12 +50,14 @@ import type {
   ContentDevRemoveResult,
   ContentDevRevisionsResult,
   ContentDevSaveResult,
+  ContentDevPurgeResult,
   ContentDevSchedulesResult,
   ContentDevShareResult,
   ContentDevShowResult,
   ContentDevSitemapResult,
   ContentDevStatusResult,
   ContentDevTenantsResult,
+  ContentDevTrashResult,
   ContentDevUnscheduleResult,
 } from "./results.ts"
 
@@ -600,14 +603,14 @@ const remove = defineContentOperation({
 
 const restore = defineContentOperation({
   cli: { positional: ["collection", "id"] },
-  description: "Save the version of one document from an earlier revision as its draft. Publishes nothing. Pass ifDigest, the current draft digest or null, to restore only over what you read.",
+  description: "Save the version of one document from an earlier revision as its draft. Without a revision, restore the last version of a document in the trash. Publishes nothing. Pass ifDigest, the current draft digest or null, to restore only over what you read.",
   input: v.strictObject({
     collection: text,
     id: optionalText,
     ifDigest: v.optional(digest),
     lease: v.optional(v.literal("override")),
     message: optionalText,
-    revision: text,
+    revision: optionalText,
   }),
   kind: "write",
   mcp: { catalog: true },
@@ -623,10 +626,61 @@ const restore = defineContentOperation({
     if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
     if (input.message !== undefined) options.message = input.message
     options.canReadDocument = (name, id) => access.can("read-draft", name, id)
-    return saveResult(await collection.restore(id, input.revision, options))
+    return saveResult(input.revision === undefined ? await collection.restore(id, options) : await collection.restore(id, input.revision, options))
   }),
   section: "content",
   report: () => "Saved the earlier version of the document as its draft.",
+})
+
+const trash = defineContentOperation({
+  cli: { positional: ["collection"] },
+  description: "List the documents removed from the draft and not restored, with when and by whom, sorted by path. A published document stays on the site until the deletion is published. Restore one with content.restore, without a revision.",
+  input: v.strictObject({ collection: optionalText }),
+  kind: "read",
+  mcp: { catalog: true },
+  name: "content.trash",
+  run: async (input, ctx): Promise<ContentDevTrashResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const access = guard(content, ctx)
+    const found = input.collection === undefined ? await content.trash() : await content.collection(input.collection).trash()
+    const readable = new Map<string, Set<string>>()
+    for (const name of new Set(found.map(entry => entry.collection))) {
+      if (await access.can("read-draft", name)) readable.set(name, await access.readable(name, found.filter(entry => entry.collection === name).map(entry => entry.id)))
+    }
+    return { entries: found.filter(entry => readable.get(entry.collection)?.has(entry.id)) }
+  }),
+  section: "content",
+})
+
+const purge = defineContentOperation({
+  cli: { positional: ["collection", "id"] },
+  description: "Drop the trash record of one document, or of every document removed longer ago than olderThan, such as \"30d\". The revisions keep the text. Needs the permission to publish.",
+  input: v.strictObject({
+    collection: optionalText,
+    id: optionalText,
+    olderThan: v.optional(v.custom<Duration>(value => typeof value === "string" && /^\d+(?:\.\d+)? ?[a-z]+$/i.test(value), "Pass a duration such as 30d.")),
+  }),
+  kind: "destructive",
+  mcp: { catalog: true },
+  name: "content.purge",
+  run: async (input, ctx): Promise<ContentDevPurgeResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const access = guard(content, ctx)
+    if (input.olderThan !== undefined) {
+      if (input.collection !== undefined || input.id !== undefined) throw invalid("olderThan purges every collection, so it takes no collection or id.", "Pass a collection and an id, or only olderThan.")
+      for (const name of new Set((await content.trash()).map(entry => entry.collection))) await access.allow("publish", name)
+      return { purged: await content.purgeTrash({ olderThan: input.olderThan }) }
+    }
+    if (input.collection === undefined) throw invalid("Purge needs a collection and an id, or olderThan.", "Pass a collection and an id, or --older-than.")
+    const collection = content.collection(input.collection)
+    const id = documentId(collection, input.id, "purge")
+    await access.allow("publish", collection.name, id)
+    const purged = (await collection.trash()).filter(entry => entry.id === id)
+    await collection.purge(id)
+    return { purged }
+  }),
+  section: "content",
+  report: result => `Dropped ${result.purged.length} trash record${result.purged.length === 1 ? "" : "s"}.`,
 })
 
 const publish = defineContentOperation({
@@ -936,4 +990,4 @@ const check = defineContentOperation({
 })
 
 /** The Content operations. The Console, `vitehub content`, and agents call them. `content.can()` is the policy. */
-export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, tenants, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check, snapshot]
+export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, tenants, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, trash, purge, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check, snapshot]

@@ -308,3 +308,65 @@ it("lists the tenants that the caller may read, with content.tenants", async () 
   expect(await run("tenants", {})).toMatchObject({ ok: true, output: { tenants: ["a", "c"] } })
   expect(await run("tenants", { tenant: "a" })).toMatchObject({ ok: false })
 })
+
+async function trashSetup(authorize: ContentAuthorize = () => true) {
+  const content = defineContent({
+    workspace: await historyWorkspace(cleanup),
+    authorize,
+    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+    logger: false,
+  })
+  cleanup.push(() => content.dispose())
+  vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+  const registry = createOperationRegistry([{ operations: contentOperations }])
+  const run = (name: string, input: object) => registry.call(`content.${name}`, input, { app: { access: { mode: "user", sections: "all" }, user: null }, caller: "mcp" })
+  return { content, run }
+}
+
+it("restores the last trashed version when content.restore has no revision", async () => {
+  const { content, run } = await trashSetup()
+  const posts = content.collection("posts")
+  await posts.save("hello", { data: { title: "Hello" }, body: "Hi.\n" })
+  await posts.remove("hello")
+  expect(await run("trash", {})).toMatchObject({ ok: true, output: { entries: [{ collection: "posts", id: "hello" }] } })
+  expect(await run("restore", { collection: "posts", id: "hello" })).toMatchObject({ ok: true, output: { id: "hello" } })
+  expect(await posts.get("hello", { ref: "draft" })).toMatchObject({ data: { title: "Hello" } })
+  expect(await run("trash", {})).toMatchObject({ ok: true, output: { entries: [] } })
+  expect(await run("restore", { collection: "posts", id: "hello" })).toMatchObject({ failure: { code: "CONTENT_NOT_IN_TRASH" }, ok: false })
+})
+
+it("refuses content.purge for a caller who may not publish", async () => {
+  const { content, run } = await trashSetup(({ action }) => action !== "publish")
+  const posts = content.collection("posts")
+  await posts.save("hello", { data: { title: "Hello" }, body: "" })
+  await posts.remove("hello")
+  expect(await run("purge", { collection: "posts", id: "hello" })).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" }, ok: false })
+  expect(await run("purge", { olderThan: "0s" })).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" }, ok: false })
+  expect(await posts.trash()).toHaveLength(1)
+})
+
+it("purges one trashed document, or every record older than a duration", async () => {
+  const { content, run } = await trashSetup()
+  const posts = content.collection("posts")
+  for (const id of ["a", "b"]) {
+    await posts.save(id, { data: { title: id }, body: "" })
+    await posts.remove(id)
+  }
+  expect(await run("purge", { collection: "posts", id: "a" })).toMatchObject({ ok: true, output: { purged: [{ id: "a" }] } })
+  expect(await run("purge", { collection: "posts" })).toMatchObject({ failure: { code: "CONTENT_R0014" }, ok: false })
+  expect(await run("purge", { olderThan: "0s" })).toMatchObject({ ok: true, output: { purged: [{ id: "b" }] } })
+  expect(await posts.trash()).toEqual([])
+})
+
+it("lists only the trash of the tenant in the input", async () => {
+  const { content, run } = await tenantSetup()
+  for (const tenant of ["a", "b"]) {
+    const posts = content.tenant(tenant).collection("posts")
+    await posts.save(`in-${tenant}`, { data: { title: tenant }, body: "" })
+    await posts.remove(`in-${tenant}`)
+  }
+  expect(await run("trash", { tenant: "a" })).toMatchObject({ ok: true, output: { entries: [{ id: "in-a" }] } })
+  expect(await run("trash", { collection: "posts", tenant: "b" })).toMatchObject({ ok: true, output: { entries: [{ id: "in-b" }] } })
+  expect(await run("purge", { collection: "posts", id: "in-a", tenant: "b" })).toMatchObject({ failure: { code: "CONTENT_NOT_IN_TRASH" }, ok: false })
+  expect(await run("purge", { collection: "posts", id: "in-a", tenant: "a" })).toMatchObject({ ok: true })
+})
