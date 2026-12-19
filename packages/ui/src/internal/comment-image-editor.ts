@@ -7,7 +7,7 @@
  * parent, which runs its own submit.
  */
 import { markerColors, markerTips, type MarkerColor, type MarkerTip } from "@vite-hub/comments/anchor";
-import { defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, reactive, ref } from "vue";
+import { defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, reactive, ref, type VNode } from "vue";
 import { useViteHubUIIcons } from "../config.ts";
 import { ViteHubButton, ViteHubIcon, ViteHubModal } from "../ui-sdk/components.ts";
 import { type CommentImageInkHandle, CommentImageInk, inkDots, inkSizes, inkTips } from "./comment-image-ink.ts";
@@ -116,8 +116,8 @@ export const CommentImageEditor = defineComponent({
       if (props.canSend && !props.busy) void finish("send");
     }
 
-    const choice = (attributes: Record<string, string | number | boolean | undefined>, pressed: boolean, onClick: () => void, children: unknown) =>
-      h("button", { ...attributes, "aria-pressed": String(pressed), onClick, type: "button" }, children as never);
+    const choice = (attributes: Record<string, string | number | boolean | undefined>, pressed: boolean, onClick: () => void, children: VNode) =>
+      h("button", { ...attributes, "aria-pressed": String(pressed), onClick, type: "button" }, children);
     const separator = () => h("span", { "aria-hidden": "true", "data-slot": "comment-image-editor-separator" });
 
     function pill() {
