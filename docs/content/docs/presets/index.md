@@ -31,7 +31,13 @@ import { babysitter } from 'vite-hub/presets/babysitter'
 export default defineAgent({
   extends: babysitter,
   workspace: {},
-  options: { filter: { repository: { allow: ['acme/app'] } } },
+  options: {
+    filter: { repository: { allow: ['acme/app'] } },
+    lifecycle: {
+      labels: { require: ['agent:repair'], deny: ['agent:paused'] },
+    },
+    merge: false,
+  },
   driver: { model: 'your-codex-model' },
 })
 ```
@@ -50,7 +56,7 @@ See [Agent presets and inheritance](/docs/presets/inheritance#extend-an-agent) f
 
 ## Share your own preset
 
-Export a `defineAgent()` definition with optional typed `options` and a synchronous `configure` callback, and declare `@vite-hub/agent` as a peer dependency. See [Presets from a package](/docs/presets/inheritance#presets-from-a-package) for the authoring API.
+Export a `defineAgent()` definition with optional typed `options` and a synchronous `configure` callback, and declare `@vite-hub/agent` as a peer dependency. Keep credentials and network calls out of `configure`. See [Presets from a package](/docs/presets/inheritance#presets-from-a-package) for the authoring API.
 
 If a preset needs a long-running Node host, attach one with `withAgentProcessHost()` from `vite-hub/agent/process`. List the preset subpath in the `vitehub.agent.processHost` field of your `package.json`, so ViteHub starts the host and rejects hosts that cannot run it:
 

@@ -127,9 +127,19 @@ notes.options.format // "concise" | "detailed"
 
 ## Name the configuration block
 
-A configured preset (one with `options` and `configure`) can declare `configKey: 'notetaker'`, so apps set its options in a named block instead of `options`:
+A configured preset (one with `options` and `configure`) can declare a `configKey`, so apps set its options in a named block that shows which preset they belong to:
 
-```ts fragment
+```ts
+import { codexDriver, defineAgent } from 'vite-hub/agent'
+
+const notes = defineAgent({
+  configKey: 'notetaker',
+  options: { format: 'concise' as 'concise' | 'detailed' },
+  configure: ({ format }) => defineAgent({
+    driver: codexDriver({ instructions: `Write ${format} notes.` }),
+  }),
+})
+
 const detailed = defineAgent({
   extends: notes,
   notetaker: { format: 'detailed' },

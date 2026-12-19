@@ -386,11 +386,21 @@ export default defineMcpHooks({
 
 `resolveTools` runs for `tools/list` and `tools/call`, once per request, after the token check and `resolveCaller`. `initialize`, prompts, and resources do not run it. `tools` holds the definitions of the server by name, and `method` is `'tools/list'` or `'tools/call'`. Its result is the tool set of the request: leave a tool out to hide it, return a changed definition to replace it, or add a tool.
 
-```ts [server/mcp.ts] fragment
-resolveTools({ caller, tools }) {
-  const names = (caller?.groups ?? []).map(group => group.name)
-  return { ...tools, search: { ...tools.search, input: z.object({ group: z.enum(names) }) } }
-}
+```ts [server/mcp.ts]
+import { defineMcpHooks } from 'vite-hub/mcp'
+import { z } from 'zod'
+
+declare function findGroups(userId: string): Promise<{ name: string }[]>
+
+export default defineMcpHooks({
+  async resolveCaller({ caller }) {
+    return caller && { groups: await findGroups(caller.user.id) }
+  },
+  resolveTools({ caller, tools }) {
+    const names = (caller?.groups ?? []).map(group => group.name)
+    return { ...tools, search: { ...tools.search, input: z.object({ group: z.enum(names) }) } }
+  },
+})
 ```
 
 `tools/list`, scopes, `securitySchemes`, and `access: 'public'` use the returned definitions. A separate public route only lists and calls returned definitions with `access: 'public'`. A `tools/call` for a name that the result leaves out answers as for an unknown tool, and the call checks its arguments with the replaced `input`. The `MCP_R0001` check of `access` runs on the files of `server/mcp/tools/` when the server starts.
