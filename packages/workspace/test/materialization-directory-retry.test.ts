@@ -4,17 +4,21 @@ import { materializeWorkspaceSources, sourceSnapshotMetaKey } from "../src/sourc
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import type { WorkspaceStore } from "../src/core/types.ts"
 
-it.each([false, true])("retries removed Source directories after a transient Store failure with concurrent content=%s", async (concurrentContent) => {
-  const store = createMemoryWorkspaceStore()
-  const definition = {
-    name: "directory-retry",
+function nestedDefinition(name: string, getKeys = () => ["nested/file.md"]) {
+  return {
+    name,
     sources: { docs: {
       materialize: "startup" as const,
       mount: { path: "docs" },
-      async getKeys() { return ["nested/file.md"] },
+      async getKeys() { return getKeys() },
       async getItem(key: string) { return { key, content: "generated" } },
     } },
   }
+}
+
+it.each([false, true])("retries removed Source directories after a transient Store failure with concurrent content=%s", async (concurrentContent) => {
+  const store = createMemoryWorkspaceStore()
+  const definition = nestedDefinition("directory-retry")
   await materializeWorkspaceSources(definition, store)
   const remove = store.removeEmptyDirectory!.bind(store)
   let fail = true
@@ -50,15 +54,7 @@ it.each([false, true])("retries removed Source directories after a transient Sto
 
 it("keeps directories containing user content without attempting removal", async () => {
   const store = createMemoryWorkspaceStore()
-  const definition = {
-    name: "directory-user-content",
-    sources: { docs: {
-      materialize: "startup" as const,
-      mount: { path: "docs" },
-      async getKeys() { return ["nested/file.md"] },
-      async getItem(key: string) { return { key, content: "generated" } },
-    } },
-  }
+  const definition = nestedDefinition("directory-user-content")
   await materializeWorkspaceSources(definition, store)
   await store.writeFile("docs/nested/user.md", { path: "docs/nested/user.md", content: "user content" })
   const remove = store.rm.bind(store)
@@ -78,15 +74,7 @@ it("keeps directories containing user content without attempting removal", async
 it.each(["refresh", "remove"])("preserves a file replacing an owned directory during %s", async (operation) => {
   const store = createMemoryWorkspaceStore()
   let keys = ["nested/file.md"]
-  const definition = {
-    name: "directory-replacement",
-    sources: { docs: {
-      materialize: "startup" as const,
-      mount: { path: "docs" },
-      async getKeys() { return keys },
-      async getItem(key: string) { return { key, content: "generated" } },
-    } },
-  }
+  const definition = nestedDefinition("directory-replacement", () => keys)
   await materializeWorkspaceSources(definition, store)
   const removeDirectory = store.removeEmptyDirectory!.bind(store)
   let replaced = false
@@ -110,15 +98,7 @@ it.each(["refresh", "remove"])("retains directory ownership without atomic remov
   const memory = createMemoryWorkspaceStore()
   const store: WorkspaceStore = memory
   let keys = ["nested/file.md"]
-  const definition = {
-    name: "directory-without-atomic-removal",
-    sources: { docs: {
-      materialize: "startup" as const,
-      mount: { path: "docs" },
-      async getKeys() { return keys },
-      async getItem(key: string) { return { key, content: "generated" } },
-    } },
-  }
+  const definition = nestedDefinition("directory-without-atomic-removal", () => keys)
   await materializeWorkspaceSources(definition, store)
   const removeDirectory = memory.removeEmptyDirectory!.bind(memory)
   store.removeEmptyDirectory = undefined

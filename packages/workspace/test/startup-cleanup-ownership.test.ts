@@ -4,6 +4,7 @@ import { custom } from "../src/index.ts"
 import { materializeWorkspaceSources } from "../src/sources/materialization.ts"
 import { readWorkspaceFileOwner } from "../src/sources/file-ownership.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
+import { createMemoryStore } from "./support/store.ts"
 import type { WorkspaceDefinition, WorkspaceStore } from "../src/core/types.ts"
 
 const cases = ["", "docs"].flatMap(mount => [false, true].map(volatile => ({ mount, volatile })))
@@ -14,19 +15,21 @@ function deferred() {
   return { promise, resolve }
 }
 
-function createStore(volatile: boolean): WorkspaceStore {
-  const store: WorkspaceStore = createMemoryWorkspaceStore()
-  const write = store.writeFile.bind(store)
-  store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
-  if (volatile) {
-    store.getMeta = undefined
-    store.setMeta = undefined
-  }
-  return store
+function startSecondWrite(store: WorkspaceStore, mount: string) {
+  const ready = deferred()
+  const write = deferred()
+  const second = materializeWorkspaceSources({ name: "second", sources: {
+    startup: custom({ materialize: "startup", mount, getKeys: async () => ["shared.md"], async getItem(key) {
+      ready.resolve()
+      await write.promise
+      return { key, content: "second" }
+    } }),
+  } }, store)
+  return { ready, write, second }
 }
 
 it.each(cases)("retires deleted startup ownership before identical content is recreated at '$mount', volatile=$volatile", async ({ mount, volatile }) => {
-  const store = createStore(volatile)
+  const store = createMemoryStore({ dropMetadata: true, volatile })
   const path = [mount, "shared.md"].filter(Boolean).join("/")
   const definition: WorkspaceDefinition = {
     name: "owner",
@@ -44,21 +47,13 @@ it.each(cases)("retires deleted startup ownership before identical content is re
 })
 
 it.each(cases.flatMap(value => [false, true].map(refresh => ({ ...value, refresh }))))("serializes startup cleanup with another Workspace write at '$mount', volatile=$volatile, refresh=$refresh", async ({ mount, volatile, refresh }) => {
-  const store = createStore(volatile)
+  const store = createMemoryStore({ dropMetadata: true, volatile })
   const path = [mount, "shared.md"].filter(Boolean).join("/")
   const first: WorkspaceDefinition = { name: "first", sources: {
     startup: custom({ materialize: "startup", mount, files: [{ path: "shared.md", content: "first" }] }),
   } }
   await materializeWorkspaceSources(first, store)
-  const ready = deferred()
-  const write = deferred()
-  const second = materializeWorkspaceSources({ name: "second", sources: {
-    startup: custom({ materialize: "startup", mount, getKeys: async () => ["shared.md"], async getItem(key) {
-      ready.resolve()
-      await write.promise
-      return { key, content: "second" }
-    } }),
-  } }, store)
+  const { ready, write, second } = startSecondWrite(store, mount)
   await ready.promise
   const removing = deferred()
   const release = deferred()
@@ -85,7 +80,7 @@ it.each(cases.flatMap(value => [false, true].map(refresh => ({ ...value, refresh
 })
 
 it.each(cases.flatMap(value => [false, true].map(refresh => ({ ...value, refresh }))))("retries startup file cleanup after removal fails at '$mount', volatile=$volatile, refresh=$refresh", async ({ mount, volatile, refresh }) => {
-  const store = createStore(volatile)
+  const store = createMemoryStore({ dropMetadata: true, volatile })
   const path = [mount, "shared.md"].filter(Boolean).join("/")
   const definition: WorkspaceDefinition = { name: "retry-removal", sources: {
     source: custom({ materialize: "startup", mount, files: [{ path: "shared.md", content: "same" }] }),
@@ -117,21 +112,13 @@ it.each(cases.flatMap(value => [false, true].map(refresh => ({ ...value, refresh
 })
 
 it.each(cases)("revalidates startup cleanup after mutation admission with another Workspace write at '$mount', volatile=$volatile", async ({ mount, volatile }) => {
-  const store = createStore(volatile)
+  const store = createMemoryStore({ dropMetadata: true, volatile })
   const path = [mount, "shared.md"].filter(Boolean).join("/")
   const first: WorkspaceDefinition = { name: "first", sources: {
     startup: custom({ materialize: "startup", mount, files: [{ path: "shared.md", content: "first" }] }),
   } }
   await materializeWorkspaceSources(first, store)
-  const ready = deferred()
-  const write = deferred()
-  const second = materializeWorkspaceSources({ name: "second", sources: {
-    startup: custom({ materialize: "startup", mount, getKeys: async () => ["shared.md"], async getItem(key) {
-      ready.resolve()
-      await write.promise
-      return { key, content: "second" }
-    } }),
-  } }, store)
+  const { ready, write, second } = startSecondWrite(store, mount)
   await ready.promise
   await materializeWorkspaceSources({ name: "first", sources: {} }, store, {}, {
     isCurrent: () => true,

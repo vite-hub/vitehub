@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { checkGlobCwd, seedGlobCwdStore } from "./glob-cwd-checks.ts"
 import { createFakeGitHub } from "./fake-github.ts"
 
@@ -9,6 +9,11 @@ import { resetWorkspaceRegistry, setWorkspaceRegistry } from "../src/core/regist
 import { resetWorkspaceStoreCache } from "../src/core/workspace-cache.ts"
 import { setWorkspaceHostedStoreLoader } from "../src/runtime/hosted-store-loader.ts"
 import { setWorkspaceRuntimeConfig } from "../src/runtime/config.ts"
+import { createCloudflareArtifactsWorkspaceStore } from "../src/providers/cloudflare/artifacts-store.ts"
+import { configureHostedWorkspaceRuntime } from "../src/hosted.ts"
+import { useWorkspaceFacade } from "../src/internal/workspace.ts"
+import { resolveCloudflareArtifactsStore } from "../src/config.ts"
+import { runWorkspaceRequest, trackStagedWrites } from "../src/core/request-scope.ts"
 import type { MemoryFS } from "../src/storage/memory-fs.ts"
 
 const gitMock = vi.hoisted(() => ({
@@ -96,13 +101,18 @@ function createdRepo(
 
 async function createStore(binding: unknown, options: { branch?: string } = {}) {
   setActiveCloudflareEnv({ WORKSPACE_ARTIFACTS: binding })
-  const { createCloudflareArtifactsWorkspaceStore } = await import("../src/providers/cloudflare/artifacts-store.ts")
   return createCloudflareArtifactsWorkspaceStore({
     binding: "WORKSPACE_ARTIFACTS",
     namespace: "vitehub",
     ...options,
     driver: "cloudflare",
   }, "docs")
+}
+
+function resetGitRemote() {
+  gitMock.listServerRefs.mockReset().mockImplementation(async () => [])
+  gitMock.clone.mockReset().mockImplementation(async () => { throw new Error("empty remote") })
+  gitMock.resolveRef.mockReset().mockImplementation(async () => "remote-sha")
 }
 
 afterEach(() => {
@@ -138,16 +148,12 @@ describe("Cloudflare Artifacts workspace store", () => {
 
     const hash = vi.spyOn(await import("../src/core/path.ts"), "sha256")
     const clone = vi.spyOn(globalThis, "structuredClone")
-    try {
-      expect(await store.glob("*.md", { cwd: "docs" })).toMatchObject([
-        { path: "docs/readme.md", metadata: { path: "docs/readme.md" } },
-      ])
-      expect(hash.mock.calls).toEqual([[new TextEncoder().encode("docs/readme.md")]])
-      expect(clone.mock.calls).toEqual([[{ path: "docs/readme.md" }]])
-    }
-    finally {
-      vi.restoreAllMocks()
-    }
+    onTestFinished(() => { vi.restoreAllMocks() })
+    expect(await store.glob("*.md", { cwd: "docs" })).toMatchObject([
+      { path: "docs/readme.md", metadata: { path: "docs/readme.md" } },
+    ])
+    expect(hash.mock.calls).toEqual([[new TextEncoder().encode("docs/readme.md")]])
+    expect(clone.mock.calls).toEqual([[{ path: "docs/readme.md" }]])
   })
 
   it("reports the digest of the current content after a file changes", async () => {
@@ -186,7 +192,6 @@ describe("Cloudflare Artifacts workspace store", () => {
       }),
     }
     setActiveCloudflareEnv({ WORKSPACE_ARTIFACTS: binding })
-    const { createCloudflareArtifactsWorkspaceStore } = await import("../src/providers/cloudflare/artifacts-store.ts")
     const options = {
       binding: "WORKSPACE_ARTIFACTS",
       namespace: "vitehub",
@@ -307,8 +312,6 @@ describe("Cloudflare Artifacts workspace store", () => {
       },
     })
 
-    const { configureHostedWorkspaceRuntime } = await import("../src/hosted.ts")
-    const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
     configureHostedWorkspaceRuntime({
       env: {
         VITEHUB_WORKSPACE_ARTIFACTS_NAMESPACE: "tasks",
@@ -329,8 +332,6 @@ describe("Cloudflare Artifacts workspace store", () => {
     setActiveCloudflareEnv({ VITEHUB_GITHUB_TOKEN: "github-token" })
     vi.stubGlobal("fetch", fake.fetch)
 
-    const { configureHostedWorkspaceRuntime } = await import("../src/hosted.ts")
-    const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
     configureHostedWorkspaceRuntime({
       store: { branch: "main", driver: "github", repo: "onmax/repo", root: "mirror" },
     })
@@ -347,8 +348,6 @@ describe("Cloudflare Artifacts workspace store", () => {
     setActiveCloudflareEnv({ VITEHUB_GITHUB_TOKEN: "fallback-token" })
     vi.stubGlobal("fetch", fake.fetch)
 
-    const { configureHostedWorkspaceRuntime } = await import("../src/hosted.ts")
-    const { useWorkspaceFacade } = await import("../src/internal/workspace.ts")
     configureHostedWorkspaceRuntime({
       store: { branch: "main", driver: "github", repo: "onmax/repo", root: "mirror", token: "explicit-token" },
     })
@@ -361,18 +360,7 @@ describe("Cloudflare Artifacts workspace store", () => {
 
   it("rejects traversal and reserved public paths", async () => {
     const repo = artifactsRepo()
-    setActiveCloudflareEnv({
-      WORKSPACE_ARTIFACTS: {
-        create: vi.fn(async () => repo),
-        get: vi.fn(async () => repo),
-      },
-    })
-    const { createCloudflareArtifactsWorkspaceStore } = await import("../src/providers/cloudflare/artifacts-store.ts")
-    const store = createCloudflareArtifactsWorkspaceStore({
-      binding: "WORKSPACE_ARTIFACTS",
-      namespace: "vitehub",
-      driver: "cloudflare",
-    }, "docs")
+    const store = await createStore({ create: vi.fn(async () => repo), get: vi.fn(async () => repo) })
 
     await expect(store.writeFile("../x", { path: "../x", content: "x" })).rejects.toThrow("[vitehub] The Workspace path ")
     await expect(store.writeFile(".git/config", { path: ".git/config", content: "x" })).rejects.toThrow("[vitehub] The Workspace path ")
@@ -381,18 +369,7 @@ describe("Cloudflare Artifacts workspace store", () => {
 
   it("requires recursive deletion for non-empty directories", async () => {
     const repo = artifactsRepo()
-    setActiveCloudflareEnv({
-      WORKSPACE_ARTIFACTS: {
-        create: vi.fn(async () => repo),
-        get: vi.fn(async () => repo),
-      },
-    })
-    const { createCloudflareArtifactsWorkspaceStore } = await import("../src/providers/cloudflare/artifacts-store.ts")
-    const store = createCloudflareArtifactsWorkspaceStore({
-      binding: "WORKSPACE_ARTIFACTS",
-      namespace: "vitehub",
-      driver: "cloudflare",
-    }, "docs")
+    const store = await createStore({ create: vi.fn(async () => repo), get: vi.fn(async () => repo) })
 
     await store.writeFile("nested/README.md", { path: "nested/README.md", content: "hello" })
 
@@ -611,7 +588,6 @@ describe("Cloudflare Artifacts workspace store", () => {
     })
     gitMock.listServerRefs.mockResolvedValueOnce([{ oid: "remote-sha", ref: "refs/heads/trunk" }])
     gitMock.clone.mockResolvedValueOnce(undefined)
-    const { resolveCloudflareArtifactsStore } = await import("../src/config.ts")
     const options = resolveCloudflareArtifactsStore({}, {})
     const store = await createStore(
       {
@@ -1000,23 +976,16 @@ describe("Cloudflare Artifacts workspace store", () => {
       await fs.promises.writeFile("/workspace/page.md", "# Base\n")
     })
     gitMock.resolveRef.mockImplementation(async () => "base-commit")
-    const { trackStagedWrites, runWorkspaceRequest } = await import("../src/core/request-scope.ts")
     const store = trackStagedWrites(await createStore({ create: vi.fn(), get: vi.fn(async () => repo) }))
-    try {
-      await expect(runWorkspaceRequest(async () => {
-        await store.writeFile("draft.md", { content: "half done", path: "draft.md" })
-        throw new Error("failed")
-      })).rejects.toThrow("failed")
+    onTestFinished(resetGitRemote)
+    await expect(runWorkspaceRequest(async () => {
+      await store.writeFile("draft.md", { content: "half done", path: "draft.md" })
+      throw new Error("failed")
+    })).rejects.toThrow("failed")
 
-      await expect(store.readFile("draft.md")).resolves.toBeUndefined()
-      await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode("# Base\n") })
-      expect(gitMock.clone).toHaveBeenCalledTimes(2)
-    }
-    finally {
-      gitMock.listServerRefs.mockReset().mockImplementation(async () => [])
-      gitMock.clone.mockReset().mockImplementation(async () => { throw new Error("empty remote") })
-      gitMock.resolveRef.mockReset().mockImplementation(async () => "remote-sha")
-    }
+    await expect(store.readFile("draft.md")).resolves.toBeUndefined()
+    await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode("# Base\n") })
+    expect(gitMock.clone).toHaveBeenCalledTimes(2)
   })
 
   it("loads the branch again when another writer pushed and the loaded head is older than five seconds", async () => {
@@ -1032,29 +1001,23 @@ describe("Cloudflare Artifacts workspace store", () => {
     const store = await createStore({ create: vi.fn(), get: vi.fn(async () => repo) })
     let now = Date.now()
     vi.spyOn(Date, "now").mockImplementation(() => now)
-    try {
-      await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode("# Base\n") })
-      remoteHead = "remote-commit"
-      remotePage = "# Remote\n"
-      await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode("# Base\n") })
-      expect(gitMock.clone).toHaveBeenCalledOnce()
+    onTestFinished(resetGitRemote)
+    onTestFinished(() => { vi.restoreAllMocks() })
+    await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode("# Base\n") })
+    remoteHead = "remote-commit"
+    remotePage = "# Remote\n"
+    await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode("# Base\n") })
+    expect(gitMock.clone).toHaveBeenCalledOnce()
 
-      now += 5_001
-      await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode("# Remote\n") })
-      expect(gitMock.clone).toHaveBeenCalledTimes(2)
+    now += 5_001
+    await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode("# Remote\n") })
+    expect(gitMock.clone).toHaveBeenCalledTimes(2)
 
-      await store.writeFile("draft.md", { content: "draft", path: "draft.md" })
-      remoteHead = "later-commit"
-      now += 5_001
-      await store.readFile("draft.md")
-      expect(gitMock.clone).toHaveBeenCalledTimes(2)
-    }
-    finally {
-      vi.restoreAllMocks()
-      gitMock.listServerRefs.mockReset().mockImplementation(async () => [])
-      gitMock.clone.mockReset().mockImplementation(async () => { throw new Error("empty remote") })
-      gitMock.resolveRef.mockReset().mockImplementation(async () => "remote-sha")
-    }
+    await store.writeFile("draft.md", { content: "draft", path: "draft.md" })
+    remoteHead = "later-commit"
+    now += 5_001
+    await store.readFile("draft.md")
+    expect(gitMock.clone).toHaveBeenCalledTimes(2)
   })
 
   it.each(["read", "write"])("retries a failed refresh before the next %s", async (operation) => {
@@ -1069,25 +1032,19 @@ describe("Cloudflare Artifacts workspace store", () => {
     const store = await createStore({ create: vi.fn(), get: vi.fn(async () => repo) })
     let now = Date.now()
     vi.spyOn(Date, "now").mockImplementation(() => now)
-    try {
-      await store.readFile("page.md")
-      remoteHead = "remote-commit"
-      now += 5_001
-      gitMock.clone.mockRejectedValueOnce(new Error("transient clone failure"))
-      await expect(store.readFile("page.md")).rejects.toThrow("transient clone failure")
-      if (operation === "write")
-        await store.writeFile("draft.md", { content: "draft", path: "draft.md" })
-      await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode(remoteHead) })
-      expect(gitMock.clone).toHaveBeenCalledTimes(3)
-      if (operation === "write")
-        await expect(store.readFile("draft.md")).resolves.toMatchObject({ content: new TextEncoder().encode("draft") })
-    }
-    finally {
-      vi.restoreAllMocks()
-      gitMock.listServerRefs.mockReset().mockImplementation(async () => [])
-      gitMock.clone.mockReset().mockImplementation(async () => { throw new Error("empty remote") })
-      gitMock.resolveRef.mockReset().mockImplementation(async () => "remote-sha")
-    }
+    onTestFinished(resetGitRemote)
+    onTestFinished(() => { vi.restoreAllMocks() })
+    await store.readFile("page.md")
+    remoteHead = "remote-commit"
+    now += 5_001
+    gitMock.clone.mockRejectedValueOnce(new Error("transient clone failure"))
+    await expect(store.readFile("page.md")).rejects.toThrow("transient clone failure")
+    if (operation === "write")
+      await store.writeFile("draft.md", { content: "draft", path: "draft.md" })
+    await expect(store.readFile("page.md")).resolves.toMatchObject({ content: new TextEncoder().encode(remoteHead) })
+    expect(gitMock.clone).toHaveBeenCalledTimes(3)
+    if (operation === "write")
+      await expect(store.readFile("draft.md")).resolves.toMatchObject({ content: new TextEncoder().encode("draft") })
   })
 
   it("keeps staged metadata when a rejected push moves the staged writes onto the new head", async () => {
@@ -1107,27 +1064,21 @@ describe("Cloudflare Artifacts workspace store", () => {
       remoteHead = "other-writer"
       throw rejection
     })
-    try {
-      const store = await createStore({ create: vi.fn(), get: vi.fn(async () => repo) })
-      await store.writeFile("local.md", { content: "local", path: "local.md" })
-      await store.setMeta?.("sync-state", { at: 1 })
-      await store.setMeta?.("recovery", { at: 0 })
-      await store.setMeta?.("recovery", undefined)
-      await expect(store.getMeta?.("recovery")).resolves.toBeUndefined()
+    onTestFinished(resetGitRemote)
+    const store = await createStore({ create: vi.fn(), get: vi.fn(async () => repo) })
+    await store.writeFile("local.md", { content: "local", path: "local.md" })
+    await store.setMeta?.("sync-state", { at: 1 })
+    await store.setMeta?.("recovery", { at: 0 })
+    await store.setMeta?.("recovery", undefined)
+    await expect(store.getMeta?.("recovery")).resolves.toBeUndefined()
 
-      await expect(store.snapshot({ name: "sync" })).resolves.toMatchObject({ id: "commit-1" })
-      expect(gitMock.push).toHaveBeenCalledTimes(2)
-      expect(gitMock.clone).toHaveBeenCalledTimes(2)
-      await expect(store.readFile("remote.md")).resolves.toMatchObject({ content: new TextEncoder().encode("other-writer") })
-      await expect(store.readFile("local.md")).resolves.toMatchObject({ content: new TextEncoder().encode("local") })
-      await expect(store.getMeta?.("sync-state")).resolves.toEqual({ at: 1 })
-      await expect(store.getMeta?.("recovery")).resolves.toBeUndefined()
-    }
-    finally {
-      gitMock.listServerRefs.mockReset().mockImplementation(async () => [])
-      gitMock.clone.mockReset().mockImplementation(async () => { throw new Error("empty remote") })
-      gitMock.resolveRef.mockReset().mockImplementation(async () => "remote-sha")
-    }
+    await expect(store.snapshot({ name: "sync" })).resolves.toMatchObject({ id: "commit-1" })
+    expect(gitMock.push).toHaveBeenCalledTimes(2)
+    expect(gitMock.clone).toHaveBeenCalledTimes(2)
+    await expect(store.readFile("remote.md")).resolves.toMatchObject({ content: new TextEncoder().encode("other-writer") })
+    await expect(store.readFile("local.md")).resolves.toMatchObject({ content: new TextEncoder().encode("local") })
+    await expect(store.getMeta?.("sync-state")).resolves.toEqual({ at: 1 })
+    await expect(store.getMeta?.("recovery")).resolves.toBeUndefined()
   })
 
   it("rebases a conflicted snapshot without dropping unrelated staged writes", async () => {
