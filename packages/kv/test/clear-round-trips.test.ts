@@ -1,18 +1,15 @@
 import { randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
-import { createClient } from "@libsql/client"
 import { Redis as UpstashRedis } from "@upstash/redis"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createCloudflareKVStorage } from "../src/runtime/cloudflare-kv.ts"
-import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
-import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
 import { createKVStorage } from "../src/runtime/create-storage.ts"
+import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
 import createRedisKVDriver from "../src/runtime/redis-driver.ts"
 import createUpstashKVDriver from "../src/runtime/upstash-driver.ts"
+import { testLibsql } from "./fixtures/driver-stores.ts"
+import { createCloudflareNamespace, createTestStore, fsLiteStore } from "./fixtures/setup.ts"
 
 const redis = vi.hoisted(() => ({ values: new Map<string, string>(), commands: [] as string[] }))
 
@@ -35,9 +32,7 @@ vi.mock("ioredis", () => ({
   },
 }))
 
-const cleanups: (() => Promise<unknown>)[] = []
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+afterEach(() => {
   vi.unstubAllGlobals()
   redis.values.clear()
   redis.commands.length = 0
@@ -82,6 +77,7 @@ function stubUpstashRest(commands: string[]) {
 const targets: Record<string, () => Promise<Target>> = {
   async redis() {
     const storage = createKVStorage(createRedisKVDriver({ driver: "redis", base: "store", url: "redis://localhost" })) as unknown as RuntimeStorage
+    onTestFinished(() => storage.dispose())
     return { storage, deletes: () => redis.commands.filter(command => command === "unlink").length }
   },
   async upstash() {
@@ -89,11 +85,11 @@ const targets: Record<string, () => Promise<Target>> = {
     stubUpstashRest(commands)
     const driver = createUpstashKVDriver({ driver: "upstash", base: "vitehub:kv:default", token: "test", url: "https://example.com", enableAutoPipelining: false, lib: { Redis: UpstashRedis } } as Parameters<typeof createUpstashKVDriver>[0])
     const storage = createKVStorage(driver) as unknown as RuntimeStorage
+    onTestFinished(() => storage.dispose())
     return { storage, deletes: () => commands.filter(command => command === "unlink" || command === "del").length }
   },
   async database() {
-    const client = createClient({ url: ":memory:" })
-    cleanups.push(async () => client.close())
+    const client = testLibsql(":memory:")
     let deletes = 0
     const execute = client.execute.bind(client)
     const counted = Object.assign(Object.create(client) as object, {
@@ -102,29 +98,27 @@ const targets: Record<string, () => Promise<Target>> = {
         return execute(statement)
       },
     })
-    const storage = createHostedKVStorage({ store: { driver: "database", database: "default", namespace: `clear-${randomUUID()}` } }, "default", async () => ({ default: { db: { $client: counted } } }))
+    const storage = createTestStore({ store: { driver: "database", database: "default", namespace: `clear-${randomUUID()}` } }, "default", async () => ({ default: { db: { $client: counted } } }))
     return { storage, deletes: () => deletes }
   },
   async "fs-lite"() {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-kv-clear-fs-"))
-    cleanups.push(() => rm(base, { force: true, recursive: true }))
-    return { storage: createHostedKVStorage({ store: { driver: "fs-lite", base } }), deletes: () => 0 }
+    const { storage } = await fsLiteStore("vitehub-kv-clear-fs-")
+    return { storage, deletes: () => 0 }
   },
   async cloudflare() {
-    const values = new Map<string, string>()
+    const binding = createCloudflareNamespace()
     let deletes = 0
-    const binding = {
-      delete: async (key: string) => { deletes++; values.delete(key) },
-      get: async (key: string) => values.get(key) ?? null,
-      put: async (key: string, value: string) => { values.set(key, value) },
-      list: async ({ prefix = "", cursor }: { prefix?: string, cursor?: string }) => {
-        const keys = [...values.keys()].filter(key => key.startsWith(prefix))
-        const offset = Number(cursor ?? 0)
-        const next = offset + 1000
-        return { keys: keys.slice(offset, next).map(name => ({ name })), list_complete: next >= keys.length, cursor: String(next) }
-      },
+    const remove = binding.delete
+    binding.delete = async (key) => { deletes++; await remove(key) }
+    binding.list = async ({ prefix = "", cursor }) => {
+      const keys = [...binding.values.keys()].filter(key => key.startsWith(prefix))
+      const offset = Number(cursor ?? 0)
+      const next = offset + 1000
+      return { keys: keys.slice(offset, next).map(name => ({ name })), list_complete: next >= keys.length, cursor: String(next) }
     }
-    return { storage: createCloudflareKVStorage({ binding }) as RuntimeStorage, deletes: () => deletes }
+    const storage = createCloudflareKVStorage({ binding }) as RuntimeStorage
+    onTestFinished(() => storage.dispose())
+    return { storage, deletes: () => deletes }
   },
 }
 
@@ -139,7 +133,6 @@ const deleteBudget: Record<string, number> = {
 describe.each(Object.keys(targets))("%s clear(prefix)", (name) => {
   it("deletes keys under the base in batches and keeps sibling prefixes", { timeout: 60_000 }, async () => {
     const { storage, deletes } = await targets[name]!()
-    cleanups.push(() => storage.dispose())
     for (const key of [...cleared, ...kept]) await storage.setItem(key, "value")
     const before = deletes()
 

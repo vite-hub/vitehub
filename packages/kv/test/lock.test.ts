@@ -3,16 +3,17 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { fsLiteCapabilities } from "../src/capabilities.ts"
 import { createKVLock } from "../src/runtime/lock.ts"
 import { disposeKVStores, kv } from "../src/runtime/storage.ts"
-import { createTestStore, databaseStores, testLibsql, testPostgres } from "./fixtures/driver-stores.ts"
+import { fsLiteTarget, libsqlTarget, postgresTarget, redisTarget, testLibsql } from "./fixtures/driver-stores.ts"
+import { deferred } from "./fixtures/setup.ts"
 
 import type { KVDatabasesLoader } from "../src/runtime/driver.ts"
 import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
-import type { KVLock, KVLockOptions, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "../src/types.ts"
+import type { KVLock, KVLockOptions, ResolvedKVModuleOptions } from "../src/types.ts"
 
 vi.mock("@vite-hub/kv/runtime/redis-driver", async () => await import("../src/runtime/redis-driver.ts"))
 vi.setConfig({ testTimeout: 30_000 })
@@ -32,6 +33,7 @@ beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "vitehub-kv-lock-"))
   return () => rm(root, { force: true, recursive: true })
 })
+afterEach(() => vi.restoreAllMocks())
 
 function libsqlDatabases(): KVDatabasesLoader {
   const client = testLibsql(`file:${join(root, `${randomUUID()}.db`)}`)
@@ -39,45 +41,18 @@ function libsqlDatabases(): KVDatabasesLoader {
   return async () => ({ default: { db: { $client: client } } })
 }
 
-interface Target {
-  name: string
-  stores(count: number): RuntimeStorage[]
-}
-
-const targets: Target[] = [
-  {
-    name: "database on libSQL",
-    stores(count) {
-      const url = `file:${join(root, `${randomUUID()}.db`)}`
-      return databaseStores(count, () => testLibsql(url))
-    },
-  },
-  {
-    name: "fs-lite",
-    stores(count) {
-      const store: ResolvedKVStoreConfig = { driver: "fs-lite", base: join(root, randomUUID()) }
-      return Array.from({ length: count }, () => createTestStore({ store }))
-    },
-  },
-  ...postgresUrl
-    ? [{
-        name: "database on Postgres",
-        stores: (count: number) => databaseStores(count, () => testPostgres(postgresUrl)),
-      }]
-    : [],
-  ...redisUrl
-    ? [{
-        name: "redis",
-        stores(count: number) {
-          const store: ResolvedKVStoreConfig = { driver: "redis", base: `test-${randomUUID()}`, url: redisUrl }
-          return Array.from({ length: count }, () => createTestStore({ store }))
-        },
-      }]
-    : [],
+const targets = [
+  libsqlTarget(() => root),
+  fsLiteTarget(() => root),
+  ...postgresUrl ? [postgresTarget(postgresUrl)] : [],
+  ...redisUrl ? [redisTarget(redisUrl)] : [],
 ]
 
-function locks(target: Target, count: number, key: string, options: KVLockOptions): KVLock[] {
-  return target.stores(count).map(storage => createKVLock("default", () => fsLiteCapabilities, async () => storage, key, options))
+const lock = (storage: RuntimeStorage, key: string, options: KVLockOptions): KVLock =>
+  createKVLock("default", () => fsLiteCapabilities, async () => storage, key, options)
+
+function locks(target: typeof targets[number], count: number, key: string, options: KVLockOptions): KVLock[] {
+  return target.stores(count).map(storage => lock(storage, key, options))
 }
 
 describe("kv.lock()", () => {
@@ -131,33 +106,31 @@ describe("kv.lock()", () => {
 describe.each(targets)("lock on $name", (target) => {
   it("rejects a successful claim delivered after its lease expires", async () => {
     const [first, second] = target.stores(2)
-    let deliver!: () => void
-    let committed!: () => void
-    const delivery = new Promise<void>(resolve => { deliver = resolve })
-    const commit = new Promise<void>(resolve => { committed = resolve })
-    const claim = first.setIfAbsentItem!
-    first.setIfAbsentItem = async (...args) => {
+    const delivery = deferred()
+    const commit = deferred()
+    const claim = first!.setIfAbsentItem!
+    first!.setIfAbsentItem = async (...args) => {
       const result = await claim(...args)
-      committed()
-      await delivery
+      commit.resolve()
+      await delivery.promise
       return result
     }
     const callback = vi.fn()
-    const pending = createKVLock("default", () => fsLiteCapabilities, async () => first, "delayed", { ttl: "50ms" }).run(callback)
-    await commit
-    const [, successor] = await createKVLock("default", () => fsLiteCapabilities, async () => second, "delayed", { ttl: "30s", wait: "1s" }).acquire()
+    const pending = lock(first!, "delayed", { ttl: "50ms" }).run(callback)
+    await commit.promise
+    const [, successor] = await lock(second!, "delayed", { ttl: "30s", wait: "1s" }).acquire()
     expect(successor?.acquired).toBe(true)
-    deliver()
+    delivery.resolve()
     expect(await pending).toEqual([undefined, { acquired: false }])
     expect(callback).not.toHaveBeenCalled()
-    expect(await createKVLock("default", () => fsLiteCapabilities, async () => first, "delayed", { ttl: "30s" }).acquire()).toEqual([undefined, { acquired: false }])
+    expect(await lock(first!, "delayed", { ttl: "30s" }).acquire()).toEqual([undefined, { acquired: false }])
     if (successor?.acquired) expect(await successor.release()).toEqual([undefined, true])
   })
 
   it("lets one of many concurrent runners run", async () => {
     let ran = 0
     let returned = 0
-    const results = await Promise.all(locks(target, 5, "job", { ttl: "30s" }).map(lock => lock.run(async () => {
+    const results = await Promise.all(locks(target, 5, "job", { ttl: "30s" }).map(item => item.run(async () => {
       ran++
       const deadline = Date.now() + 10_000
       while (returned < 4 && Date.now() < deadline) await sleep(10)
@@ -178,34 +151,29 @@ describe.each(targets)("lock on $name", (target) => {
 
   it("rethrows the callback error and warns when the release also fails", async () => {
     const [storage] = target.stores(1)
-    storage.deleteIfEqualsItem = async () => { throw new Error("store down") }
+    storage!.deleteIfEqualsItem = async () => { throw new Error("store down") }
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const failure = new Error("job failed")
-    try {
-      await expect(createKVLock("default", () => fsLiteCapabilities, async () => storage, "job", { ttl: "1s" }).run(() => { throw failure })).rejects.toBe(failure)
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not release the lock \"job\""), expect.objectContaining({ code: "KV_OPERATION_FAILED" }))
-    }
-    finally {
-      warn.mockRestore()
-    }
+    await expect(lock(storage!, "job", { ttl: "1s" }).run(() => { throw failure })).rejects.toBe(failure)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not release the lock \"job\""), expect.objectContaining({ code: "KV_OPERATION_FAILED" }))
   })
 
   it("lets the next runner in after the ttl, and the expired holder cannot free the new lock", async () => {
     const [first, second, third] = target.stores(3)
-    const [firstError, held] = await createKVLock("default", () => fsLiteCapabilities, async () => first!, "job", { ttl: "300ms" }).acquire()
+    const [firstError, held] = await lock(first!, "job", { ttl: "300ms" }).acquire()
     expect(firstError).toBeUndefined()
     expect(held?.acquired).toBe(true)
-    expect((await createKVLock("default", () => fsLiteCapabilities, async () => second!, "job", { ttl: "30s" }).acquire())[1]).toEqual({ acquired: false })
+    expect((await lock(second!, "job", { ttl: "30s" }).acquire())[1]).toEqual({ acquired: false })
 
     await sleep(500)
-    const [secondError, next] = await createKVLock("default", () => fsLiteCapabilities, async () => second!, "job", { ttl: "30s" }).acquire()
+    const [secondError, next] = await lock(second!, "job", { ttl: "30s" }).acquire()
     expect(secondError).toBeUndefined()
     expect(next?.acquired).toBe(true)
 
     expect(held?.acquired && await held.release()).toEqual([undefined, false])
-    expect((await createKVLock("default", () => fsLiteCapabilities, async () => third!, "job", { ttl: "30s" }).acquire())[1]).toEqual({ acquired: false })
+    expect((await lock(third!, "job", { ttl: "30s" }).acquire())[1]).toEqual({ acquired: false })
     expect(next?.acquired && await next.release()).toEqual([undefined, true])
-    expect((await createKVLock("default", () => fsLiteCapabilities, async () => third!, "job", { ttl: "30s" }).run(() => 1))[1]).toEqual({ acquired: true, value: 1 })
+    expect((await lock(third!, "job", { ttl: "30s" }).run(() => 1))[1]).toEqual({ acquired: true, value: 1 })
   })
 
   it("waits for a held lock up to `wait` seconds", async () => {
@@ -221,10 +189,10 @@ describe.each(targets)("lock on $name", (target) => {
 
   it("gives up after `wait` seconds while the lock stays held", async () => {
     const [holder, waiter] = target.stores(2)
-    await createKVLock("default", () => fsLiteCapabilities, async () => holder!, "job", { ttl: "30s" }).acquire()
+    await lock(holder!, "job", { ttl: "30s" }).acquire()
 
     const started = Date.now()
-    const result = await createKVLock("default", () => fsLiteCapabilities, async () => waiter!, "job", { ttl: "30s", wait: "300ms" }).run(() => "never")
+    const result = await lock(waiter!, "job", { ttl: "30s", wait: "300ms" }).run(() => "never")
 
     expect(result).toEqual([undefined, { acquired: false }])
     expect(Date.now() - started).toBeGreaterThanOrEqual(300)

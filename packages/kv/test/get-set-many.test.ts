@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { setImmediate } from "node:timers/promises"
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -11,9 +8,9 @@ import { getItemsOneByOne, kvBatchConcurrency, mapWithLimit } from "../src/runti
 import createCloudflareDriver from "../src/runtime/cloudflare-kv.ts"
 import { createKVStorage } from "../src/runtime/create-storage.ts"
 import createDatabaseKVDriver from "../src/runtime/database.ts"
-import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import createRedisKVDriver from "../src/runtime/redis-driver.ts"
 import createUpstashKVDriver from "../src/runtime/upstash-driver.ts"
+import { fsLiteStore } from "./fixtures/setup.ts"
 
 const redis = vi.hoisted(() => ({
   values: new Map<string, string>(),
@@ -48,28 +45,21 @@ beforeEach(() => {
 
 describe("kv.getMany() and kv.setMany() on fs-lite", () => {
   it("returns values in key order, null for missing keys, and lets the last entry of a key win", async () => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-kv-many-"))
-    const storage = createHostedKVStorage({ store: { base, driver: "fs-lite" } })
-    try {
-      await storage.setMany([
-        { key: "a", value: { n: 1 } },
-        { key: "b", value: "first" },
-        { key: "b", value: "last" },
-        { key: "n", value: 123 },
-      ])
-      await expect(storage.getMany(["b", "missing", "a", "b", "n"])).resolves.toEqual(["last", null, { n: 1 }, "last", 123])
-      await expect(storage.getMany(["n", "a"], { type: "text" })).resolves.toEqual(["123", "{\"n\":1}"])
-      const [bytes] = await storage.getMany<Uint8Array>(["b"], { type: "bytes" })
-      expect(new TextDecoder().decode(bytes!)).toBe("last")
-      await storage.setMany([{ key: "a", value: undefined }])
-      await expect(storage.getMany(["a"])).resolves.toEqual([null])
-      await expect(storage.getMany([])).resolves.toEqual([])
-      await storage.setMany([])
-    }
-    finally {
-      await storage.dispose()
-      await rm(base, { force: true, recursive: true })
-    }
+    const { storage } = await fsLiteStore("vitehub-kv-many-")
+    await storage.setMany([
+      { key: "a", value: { n: 1 } },
+      { key: "b", value: "first" },
+      { key: "b", value: "last" },
+      { key: "n", value: 123 },
+    ])
+    await expect(storage.getMany(["b", "missing", "a", "b", "n"])).resolves.toEqual(["last", null, { n: 1 }, "last", 123])
+    await expect(storage.getMany(["n", "a"], { type: "text" })).resolves.toEqual(["123", "{\"n\":1}"])
+    const [bytes] = await storage.getMany<Uint8Array>(["b"], { type: "bytes" })
+    expect(new TextDecoder().decode(bytes!)).toBe("last")
+    await storage.setMany([{ key: "a", value: undefined }])
+    await expect(storage.getMany(["a"])).resolves.toEqual([null])
+    await expect(storage.getMany([])).resolves.toEqual([])
+    await storage.setMany([])
   })
 })
 
