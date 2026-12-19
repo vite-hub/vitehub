@@ -212,6 +212,62 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     await expect(a.rebase("team")).rejects.toMatchObject({ code: "CONTENT_OVERRIDE_BASE_MISSING" })
   })
 
+  it("answers a clear error when a tenant rebases a document it hides", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    await a.remove("about")
+    await expect(a.rebase("about")).rejects.toMatchObject({ code: "CONTENT_OVERRIDE_HIDDEN" })
+  })
+
+  it("hides a base document that the tenant overrode, and drops the override", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    await a.save("about", { data: { title: "About a" } })
+    await content.tenant("a").publish()
+
+    await a.remove("about")
+    expect(await a.status("about")).toMatchObject({ state: "deleted", hidden: true, origin: "override" })
+    await content.tenant("a").publish()
+    expect(await a.get("about")).toBeNull()
+    expect(await a.status("about")).toMatchObject({ hidden: true, origin: "base" })
+    await a.revert("about")
+    expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("Base about")
+  })
+
+  it("checks, heads, and reads by revision the base documents in a tenant that never wrote them", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a")
+    const head = await a.head("published")
+    expect(head).not.toBeNull()
+    expect((await a.collection("pages").list({ revision: head! })).items.map(item => item.id)).toEqual(["about", "contact"])
+
+    const checked = await content.tenants.run(at("a", "/"), () => content.check())
+    expect(checked.collections).toEqual([
+      { collection: "pages", ref: "published", revision: head, documents: 2 },
+      { collection: "posts", ref: "published", revision: head, documents: 0 },
+    ])
+
+    await content.base.collection("pages").save("contact", { data: { title: "Base contact, new" } })
+    await content.base.publish()
+    expect(await a.head("published")).not.toBe(head)
+  })
+
+  it("drops a seed file deleted from the repository from the base on the next start, unless an editor changed it", async () => {
+    const workspace = await historyWorkspace(cleanup)
+    const first = site(workspace, { "pages/about.md": page("Seed about"), "pages/contact.md": page("Seed contact"), "pages/faq.md": page("Seed faq"), "posts/news.md": page("Seed news") })
+    await first.base.collection("pages").save("contact", { data: { title: "Edited contact" } })
+    await first.base.publish()
+    expect((await first.tenant("a").collection("pages").get("faq"))?.data.title).toBe("Seed faq")
+
+    const next = site(workspace, { "pages/about.md": page("Seed about") })
+    const base = next.base.collection("pages")
+    expect(await base.get("faq")).toBeNull()
+    expect(await base.get("faq", { ref: "draft" })).toBeNull()
+    expect((await base.get("contact"))?.data.title).toBe("Edited contact")
+    expect((await next.base.collection("posts").get("news"))?.data.title).toBe("Seed news")
+    expect((await next.tenant("a").collection("pages").list()).items.map(item => item.id)).toEqual(["about", "contact"])
+  })
+
   it("needs tenants in defineContent", () => {
     expect(() => defineContent({
       collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string() }, tenants: "override" }) },

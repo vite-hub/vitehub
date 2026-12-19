@@ -523,7 +523,16 @@ export interface ViteHubConsoleDocumentSummary {
   conflict?: ViteHubConsoleDocumentConflict
   /** The state of each translation, by locale, in a collection with `locales`. */
   translations?: Record<string, ViteHubConsoleDocumentTranslationState>
+  /** Inside a tenant, in a collection that each tenant overrides: whether the document is the base one, the tenant's change to it, or only the tenant's. */
+  origin?: ViteHubConsoleDocumentOrigin
+  /** Inside a tenant: the tenant hides this base document. */
+  hidden?: true
+  /** Inside a tenant: the base document changed since the tenant's change started. A rebase takes the change. */
+  baseChanged?: true
 }
+
+/** Where a tenant's document comes from: `base` as is, `override` for the tenant's change to a base document, or `own`. */
+export type ViteHubConsoleDocumentOrigin = "base" | "override" | "own"
 
 /** A document that changed on the published side and in the draft. */
 export interface ViteHubConsoleDocumentConflict {
@@ -617,6 +626,10 @@ export interface ViteHubConsoleDocument {
   source?: { path: string, digest: string }
   /** The state of each translation of the document, by locale, in a collection with `locales`. */
   translations?: Record<string, ViteHubConsoleDocumentTranslationState>
+  /** Inside a tenant, in a collection that each tenant overrides: whether the document is the base one, the tenant's change to it, or only the tenant's. */
+  origin?: ViteHubConsoleDocumentOrigin
+  /** Inside a tenant: the base document changed since the tenant's change started. A rebase takes the change. */
+  baseChanged?: true
   /**
    * The draft documents the user may read that refer to this one, such as posts whose `author` names it. Only `get` of
    * a draft sets it, and only when another document refers to this one. A rename or delete does not change them.

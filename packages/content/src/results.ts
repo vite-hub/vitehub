@@ -5,6 +5,7 @@ import type {
   ContentRef,
 } from "./collections-types.ts"
 import type { ContentFieldIssue, ContentFormat, DocumentComponent } from "./documents.ts"
+import type { ContentMergeConflict } from "./merge.ts"
 import type { ContentMissingReference, ContentReference, ContentReferrer } from "./reference.ts"
 import type { ContentSchedule } from "./schedules.ts"
 import type { ContentSitemapEntry } from "./sitemap.ts"
@@ -81,6 +82,10 @@ export interface ContentDevListItem {
   /** How many field issues the draft has. Absent when it validates. */
   issues?: number
   url?: string | null
+  /** Inside a tenant, in a collection with `tenants: "override"`: `base`, `override`, or `own`, as in `content.status`. */
+  origin?: "base" | "override" | "own"
+  /** The base document changed since the tenant's override started. `content.rebase` takes the change. */
+  baseChanged?: true
 }
 
 export interface ContentDevListResult {
@@ -124,7 +129,12 @@ export interface ContentDevSaveResult {
 export interface ContentDevRemoveResult {
   collection: string
   id: string
+  /** Inside a tenant, for a base document: the tenant hides it, and `content.revert` shows it again. */
+  hidden?: true
 }
+
+/** What `content.rebase` did: the merged document it saved to the draft, or the clashes it left, with nothing saved. */
+export type ContentDevRebaseResult = ContentDevSaveResult | { collection: string, id: string, conflicts: ContentMergeConflict[] }
 
 /** The document at its new `id` on the draft, and the old id it moved `from`. */
 export interface ContentDevRenameResult {

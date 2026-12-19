@@ -30,6 +30,7 @@ import type {
   ContentDevListResult,
   ContentDevPreviewsResult,
   ContentDevPublishResult,
+  ContentDevRebaseResult,
   ContentDevRemoveResult,
   ContentDevRenameResult,
   ContentDevRevisionsResult,
@@ -331,8 +332,10 @@ function writeCollections(result: ContentDevCollectionsResult, context: ContentC
   context.stdout.write(`${lines.join("\n")}\n`)
 }
 
-function statusNotes(status: Pick<ContentDocumentStatus, "issues" | "schedule" | "translations">): string {
-  const notes: string[] = []
+function statusNotes(status: Pick<ContentDocumentStatus, "issues" | "origin" | "hidden" | "schedule" | "translations"> & { baseChanged?: boolean }): string {
+  const notes: string[] = status.origin ? [status.origin] : []
+  if (status.hidden) notes.push("hidden")
+  if (status.baseChanged) notes.push("base changed")
   if (status.issues) notes.push(plural(status.issues, "issue"))
   for (const [locale, state] of Object.entries(status.translations ?? {})) {
     if (state !== "current") notes.push(`${locale} ${state}`)
@@ -367,7 +370,7 @@ function writeStatus(result: ContentDevStatusResult, context: ContentCliContext)
   const stateOf = (document: ContentDocumentStatus) => document.renamedFrom === undefined ? document.state : "rename"
   const width = Math.max(...documents.map(document => stateOf(document).length))
   if (documents.length) context.stdout.write(`${documents.map((document) => {
-    const notes = statusNotes(document)
+    const notes = statusNotes({ ...document, baseChanged: document.base?.changed === true })
     const from = document.renamedFrom === undefined ? "" : `${document.collection}/${document.renamedFrom} to `
     return `${stateOf(document).padEnd(width)}  ${from}${document.collection}/${document.id}${notes ? `  (${notes})` : ""}`
   }).join("\n")}\n`)
@@ -381,7 +384,8 @@ function writeList(result: ContentDevListResult, context: ContentCliContext): vo
     const id = Math.max(...result.items.map(item => item.id.length))
     context.stdout.write(`${result.items.map((item) => {
       const title = item.title === item.id ? "" : `  ${item.title}`
-      return `${item.state.padEnd(state)}  ${item.id.padEnd(id)}${title}${item.issues ? `  (${plural(item.issues, "issue")})` : ""}`.trimEnd()
+      const notes = statusNotes(item)
+      return `${item.state.padEnd(state)}  ${item.id.padEnd(id)}${title}${notes ? `  (${notes})` : ""}`.trimEnd()
     }).join("\n")}\n`)
   }
   if (result.cursor) context.stderr.write(`${result.total} documents. Next page: --cursor ${result.cursor}\n`)
@@ -699,9 +703,11 @@ interface ContentDevResults {
   pin: ContentSourceHead
   previews: ContentDevPreviewsResult
   publish: ContentDevPublishResult
+  rebase: ContentDevRebaseResult
   remove: ContentDevRemoveResult
   rename: ContentDevRenameResult
   restore: ContentDevSaveResult
+  revert: ContentDevSaveResult
   revisions: ContentDevRevisionsResult
   save: ContentDevSaveResult
   schema: ContentDevSchemaResult
@@ -888,7 +894,8 @@ async function runRemove(parsed: ParsedContentArgs, context: ContentCliContext, 
   const shown = await call("show", target)
   if (shown.failure) return writeFailure(parsed, context, shown.failure)
   const document = `${shown.result.collection}/${shown.result.id}`
-  if (!parsed.yes && !parsed.json) context.stderr.write(`Delete ${document} from the draft. The next publish deletes it from the site.\n`)
+  const hides = shown.result.status?.origin === "base" || shown.result.status?.origin === "override"
+  if (!parsed.yes && !parsed.json) context.stderr.write(hides ? `Hide ${document} for this tenant on the draft. The next publish hides it from the site.\n` : `Delete ${document} from the draft. The next publish deletes it from the site.\n`)
   const declined = await confirmWrite(parsed, context, options, "Delete")
   if (declined !== undefined) return declined
   const removed = await call("remove", {
@@ -899,7 +906,31 @@ async function runRemove(parsed: ParsedContentArgs, context: ContentCliContext, 
   })
   if (removed.failure) return writeSaveFailure(parsed, context, removed.failure, document, undefined, "Run the command again.")
   if (parsed.json) context.stdout.write(`${JSON.stringify(removed.result, null, 2)}\n`)
-  else context.stdout.write(`Deleted ${document} from the draft. Publish to delete it from the site.\n`)
+  else context.stdout.write(removed.result.hidden ? `Hid ${document} for this tenant on the draft. Publish to hide it from the site.\n` : `Deleted ${document} from the draft. Publish to delete it from the site.\n`)
+  return 0
+}
+
+async function runOverride(operation: "rebase" | "revert", parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
+  const shown = await call("status", { collection: parsed.collection, id: parsed.id })
+  if (shown.failure) return writeFailure(parsed, context, shown.failure)
+  const [status] = shown.result.documents
+  const document = `${parsed.collection}/${parsed.id}`
+  const done = await call(operation, {
+    collection: parsed.collection,
+    id: parsed.id,
+    ifDigest: status?.draft ?? null,
+    ...(parsed.message === undefined ? {} : { message: parsed.message }),
+    ...(parsed.overrideLease ? { lease: "override" } : {}),
+  })
+  if (done.failure) return writeSaveFailure(parsed, context, done.failure, document, undefined, "Run the command again.")
+  const result = done.result
+  if (parsed.json) context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+  if ("conflicts" in result) {
+    const parts = result.conflicts.map(conflict => "field" in conflict ? conflict.field : "body")
+    if (!parsed.json) context.stderr.write(`The base and this tenant both changed ${document} in: ${parts.join(", ")}. Nothing was saved. Edit the draft, or revert it to the base document.\n`)
+    return 1
+  }
+  if (!parsed.json) context.stdout.write(`${operation === "rebase" ? "Merged the base changes into" : "Reverted"} ${document}${operation === "rebase" ? "" : " to the base document"} on the draft as ${shortDigest(result.digest)}. Publish to put it on the site.\n`)
   return 0
 }
 
@@ -1054,6 +1085,9 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       return await runRename(parsed, context, call)
     case "restore":
       return await runRestore(parsed, context, call)
+    case "rebase":
+    case "revert":
+      return await runOverride(command.name, parsed, context, call)
     case "advance":
     case "pin":
     case "unpin":
