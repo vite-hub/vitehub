@@ -186,6 +186,18 @@ describe("provider inspection", () => {
     expect(JSON.stringify(result)).not.toContain("secret diagnostic")
   })
 
+  it.each([
+    ["another model", "claude-sonnet-5-5", "seven_day_fable", "unknown"],
+    ["its own model", "claude-fable-5-2", "seven_day_fable", "unavailable"],
+    ["no configured model", undefined, "seven_day_fable", "unavailable"],
+    ["an account-wide window", "claude-sonnet-5-5", "seven_day", "unavailable"],
+  ] as const)("counts a full weekly window of %s", async (_, model, id, readiness) => {
+    inspectProvider.mockResolvedValue({ ...ready(), usageLimits: { checkedAt: new Date().toISOString(), windows: [{ id, kind: "weekly", label: "Weekly", usedPercent: 100 }] } })
+    const result = await inspectAgentProvider({ provider: "claude-code", ...(model ? { model } : {}) }, context())
+    expect(result.readiness).toBe(readiness)
+    expect(result.reason === "Subscription quota is exhausted.").toBe(readiness === "unavailable")
+  })
+
   it("rejects a configured model before preparation when the provider model catalogue excludes it", async () => {
     inspectProvider.mockResolvedValue({ ...ready(), models: [{ slug: "gpt-5", aliases: ["latest"] }] })
     const result = await inspectAgentProvider({ provider: "codex", model: "gpt-6-astra" }, context())

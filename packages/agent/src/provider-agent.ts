@@ -78,6 +78,7 @@ import type {
   AgentAdapterRunContext,
   AgentProviderCredentialContext,
   AgentProviderStatus,
+  AgentProviderUsageLimits,
   AgentProviderCredentialResolver,
   AgentProviderReadinessCheck,
   AiGateway,
@@ -1211,6 +1212,16 @@ function providerReadinessCheck(value: unknown): AgentProviderReadinessCheck | u
   }
 }
 
+function scopeUsageWindow(window: AgentProviderUsageLimits["windows"][number]): AgentProviderUsageLimits["windows"][number] {
+  const model = window.id.startsWith("seven_day_") ? window.id.slice("seven_day_".length) : undefined
+  return model ? { ...window, model } : window
+}
+
+function windowAppliesToModel(window: AgentProviderUsageLimits["windows"][number], configuredModel: string | undefined): boolean {
+  if (!window.model || !configuredModel) return true
+  return `_${configuredModel.toLowerCase().replace(/[^a-z0-9]+/g, "_")}_`.includes(`_${window.model}_`)
+}
+
 function providerModelCompatibility(value: ProviderReadinessSnapshot, configuredModel: string | undefined, allowCatalog = true): AgentProviderReadinessCheck | undefined {
   if (!configuredModel) return undefined
   const explicit = providerReadinessCheck(value.modelCompatibility)
@@ -1359,7 +1370,8 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     if (requirementCapture) missingCommands = await capturedProviderRequirements(requirementCapture)
     const requirementsUnknown = requirements.length > 0 && missingCommands === undefined
     const authenticated = snapshot.auth.status === "unknown" ? undefined : snapshot.auth.status === "authenticated"
-    const exhausted = snapshot.usageLimits?.windows.some(window => window.usedPercent >= 100)
+    const usageWindows = snapshot.usageLimits?.windows.map(scopeUsageWindow)
+    const exhausted = usageWindows?.some(window => window.usedPercent >= 100 && windowAppliesToModel(window, options.model))
     const modelCompatibility = providerModelCompatibility(snapshot, options.model, options.gateway === undefined)
     const workspaceCapacity = providerReadinessCheck(snapshot.workspaceCapacity)
     const signalUnavailable = modelCompatibility?.status === "unavailable" || workspaceCapacity?.status === "unavailable"
@@ -1380,7 +1392,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       reason: missingCommands?.length ? `Driver commands are missing: ${missingCommands.join(", ")}.` : signalReason || (exhausted ? "Subscription quota is exhausted." : !snapshot.installed ? "Provider executable is unavailable." : authenticated === false ? "Provider is signed out." : unavailable ? `Provider status check failed${failureMessage ? `: ${failureMessage}` : "."}` : requirementsUnknown ? "Driver requirements could not be verified." : readiness === "unknown" ? "Provider readiness could not be fully verified." : "Reported subscription quota is available. Workspace spending limits are not reported by this provider probe."),
       ...(snapshot.usageLimits ? { usageLimits: {
         checkedAt: snapshot.usageLimits.checkedAt,
-        windows: snapshot.usageLimits.windows,
+        windows: usageWindows ?? [],
         ...(snapshot.usageLimits.unavailable ? { unavailable: { reason: snapshot.usageLimits.unavailable.reason } } : {}),
       } } : {}),
       ...(modelCompatibility ? { modelCompatibility } : {}),
