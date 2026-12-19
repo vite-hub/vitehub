@@ -1,3 +1,4 @@
+import { sourceConflictPaths } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "./runtime-type.ts"
 
 import type { AgentCapabilityWorkspaceContribution } from "../types.ts"
@@ -132,7 +133,8 @@ export async function readMcpSkills(client: object, signal?: AbortSignal): Promi
 }
 
 async function occupiedPaths(definition: WorkspaceDefinition | undefined, bundledSkills: Record<string, WorkspaceSourceInput> | undefined): Promise<string[]> {
-  const { normalizeWorkspaceSourceMetadata } = await import("@vite-hub/workspace/runtime")
+  const runtime = await import("@vite-hub/workspace/runtime")
+  const { normalizeWorkspaceSourceMetadata } = runtime
   const paths: string[] = []
   for (const [key, source] of [...Object.entries(definition?.sources ?? {}), ...Object.entries(bundledSkills ?? {})]) {
     let metadata: ReturnType<typeof normalizeWorkspaceSourceMetadata>
@@ -145,7 +147,7 @@ async function occupiedPaths(definition: WorkspaceDefinition | undefined, bundle
     if (metadata.requestOnly) continue
     paths.push(...(metadata.probeKeys?.length
       ? metadata.probeKeys.map(path => [metadata.mountPath, path].filter(Boolean).join("/"))
-      : [metadata.mountPath]))
+      : await sourceConflictPaths({ ...metadata, requestOnly: false }, definition ?? { name: "workspace" }, runtime)))
   }
   return paths
 }

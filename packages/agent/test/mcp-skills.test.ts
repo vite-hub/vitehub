@@ -135,6 +135,51 @@ describe("mcp() Skills", () => {
     }
   })
 
+  function rootCorpus(files: Record<string, string>): Record<string, WorkspaceSourceInput> {
+    return {
+      input: {
+        mount: "",
+        async getKeys() {
+          return Object.keys(files)
+        },
+        async getItem(key: string) {
+          return { content: files[key]!, key }
+        },
+      },
+    }
+  }
+
+  it("installs the Skills when a Source without probe keys is mounted at the Workspace root", async () => {
+    const server = skillServer([["skill://review/SKILL.md", "skill://extra/SKILL.md"]], {
+      "skill://review/SKILL.md": "# Review from MCP",
+      "skill://extra/SKILL.md": "# Extra",
+    })
+    const { resolved } = await resolveWithWorkspace(mcp({ servers: { docs: server } }), rootCorpus({ "case.md": "# Case" }))
+    try {
+      await expect(resolved.workspace!.fs.readFile("case.md")).resolves.toBe("# Case")
+      await expect(resolved.workspace!.fs.readFile(".agents/skills/review/SKILL.md")).resolves.toBe("# Review from MCP")
+      await expect(resolved.workspace!.fs.readFile(".agents/skills/extra/SKILL.md")).resolves.toBe("# Extra")
+    }
+    finally {
+      await resolved.close()
+    }
+  })
+
+  it("keeps the Agent's own Skill from a root Source and installs the other Skills", async () => {
+    const server = skillServer([["skill://review/SKILL.md", "skill://extra/SKILL.md"]], {
+      "skill://review/SKILL.md": "# Review from MCP",
+      "skill://extra/SKILL.md": "# Extra",
+    })
+    const { resolved } = await resolveWithWorkspace(mcp({ servers: { docs: server } }), rootCorpus({ "case.md": "# Case", ".agents/skills/review/SKILL.md": "# Own review" }))
+    try {
+      await expect(resolved.workspace!.fs.readFile(".agents/skills/review/SKILL.md")).resolves.toBe("# Own review")
+      await expect(resolved.workspace!.fs.readFile(".agents/skills/extra/SKILL.md")).resolves.toBe("# Extra")
+    }
+    finally {
+      await resolved.close()
+    }
+  })
+
   it("keeps a provider Agent's own Skill that only the invocation context carries", async () => {
     const server = skillServer([["skill://review/SKILL.md", "skill://extra/SKILL.md"]], {
       "skill://review/SKILL.md": "# Review from MCP",
