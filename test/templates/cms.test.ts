@@ -5,6 +5,10 @@ import { afterEach, expect, it, vi } from "vitest"
 import { historyWorkspace } from "../../packages/content/test/history-workspace.ts"
 import article from "../../templates/nuxt/cms/server/api/article.get.ts"
 import content from "../../templates/nuxt/cms/server/content.ts"
+import draft from "../../templates/nuxt/cms/server/operations/editor/draft.ts"
+
+const draftHeadline = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock("../../templates/nuxt/cms/server/lib/headline.ts", () => ({ draftHeadline }))
 
 const cleanup: Array<() => Promise<void> | void> = []
 afterEach(async () => {
@@ -32,4 +36,14 @@ it("serves the home page and a draft page without a cover in a signed preview", 
     expect(page).toMatchObject({ collection: "pages", id: "status", data: { title: "Status" } })
     expect(page).not.toHaveProperty("cover")
   })
+})
+
+it("runs the headline Agent only from the CLI of a development server", async () => {
+  const input = { id: "crossing", title: "Against the tide" }
+  const app = { access: { mode: "local", sections: "all" }, user: null, development: true, surface: "cli" } as const
+  await expect(draft.run(input, { app, caller: "http" } as never)).resolves.toBe("Headline Agent saved “Against the tide” as a draft. Review it in /admin.")
+  expect(draftHeadline).toHaveBeenCalledWith("crossing", "Against the tide")
+  for (const changed of [{ surface: "console" }, { development: false }]) {
+    await expect(draft.run(input, { app: { ...app, ...changed }, caller: "http" } as never)).rejects.toThrow("Run the headline Agent from the local CLI")
+  }
 })

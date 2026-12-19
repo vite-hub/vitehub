@@ -46,8 +46,6 @@ Set `sandbox: { tasks: true }` in the ViteHub options. The host picks the driver
 | `defineSandboxTask` from `vite-hub/sandbox/task` | Declare a free-form `<path>.sandbox-task.ts` task. |
 | `hubSandboxTask` from `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandbox: { tasks } })` adds, for `vitehub()` and library authors. It adds discovery, types, package setup, and Provider Output (generated host files). |
 
-With the `vite-hub` package, import the same runtime APIs from `vite-hub/sandbox/task`.
-
 ## Run a Sandbox Task
 
 `useSandboxTask(name).run(payload, options?)` takes its payload and result types from the default function and returns `[error, data]`. `data` is the decoded result. Objects with `toJSON()` use the serialized shape: a `Date` becomes an ISO string, or `null` if invalid. A native `Response` is reconstructed as a `Response`. The payload is required when the registered handler requires it. Handlers with an optional payload or no parameters can be invoked without a payload. A zero-argument function accepts an `unknown` payload.
@@ -100,19 +98,12 @@ A task with a `package.json` installs its packages in each new Sandbox. Two run 
 
 Use either `sandboxId` or `snapshot`, not both. Drivers that support both options return `SANDBOX_TASK_RUN_OPTIONS_VALIDATION` with status 400 if you combine them.
 
-```ts [server/api/review-warm.post.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { toResponse } from 'vite-hub/runtime'
-import { useSandboxTask } from 'vite-hub/sandbox/task'
-
-export default defineEventHandler(async () => {
-  const review = useSandboxTask('review')
-  const [saveError, snapshot] = await review.snapshot({ expiration: '7d' })
-  if (saveError)
-    return toResponse(saveError)
-  const [error, result] = await review.run({ pr: 42 }, { snapshot: snapshot.id })
-  return error ? toResponse(error) : result
-})
+```ts [server/api/review-warm.post.ts] fragment
+const review = useSandboxTask('review')
+const [saveError, snapshot] = await review.snapshot({ expiration: '7d' })
+if (saveError) return toResponse(saveError)
+const [error, result] = await review.run({ pr: 42 }, { snapshot: snapshot.id })
+return error ? toResponse(error) : result
 ```
 
 | Capability | Vercel | Cloudflare | Container | Host process |
@@ -133,19 +124,12 @@ When a driver cannot do it, `run()` and `snapshot()` return `SANDBOX_OPERATION_U
 | `vercel` | `@vercel/sandbox` loads and static credentials are present or a Vercel OIDC token resolves from request context, a token file, or the environment. If credentials cannot be resolved, the check returns `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`. It does not verify Vercel API access or prompt for login. |
 | `unsafeHostProcess` | Always available. |
 
-```ts [server/api/review.post.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { toResponse } from 'vite-hub/runtime'
-import { useSandboxTask } from 'vite-hub/sandbox/task'
-
-export default defineEventHandler(async () => {
-  const review = useSandboxTask('review')
-  const [unavailable] = await review.check()
-  if (unavailable)
-    return { skipped: true, code: unavailable.code, message: unavailable.message }
-  const [error, result] = await review.run()
-  return error ? toResponse(error) : result
-})
+```ts [server/api/review.post.ts] fragment
+const review = useSandboxTask('review')
+const [unavailable] = await review.check()
+if (unavailable) return { skipped: true, code: unavailable.code, message: unavailable.message }
+const [error, result] = await review.run()
+return error ? toResponse(error) : result
 ```
 
 Failures, including timeouts and cleanup failures, return the code of the failure as `error.code`, such as `SANDBOX_TASK_TIMEOUT` or `SANDBOX_TASK_HANDLER_ERROR`. `error.details` and `error.cause` keep the provider message and the process output for server logs. `toResponse(error)` answers with the status of the failure, such as 504 for a timeout, and leaves out the stack and process output. See [Error responses](/docs/sandbox/limits-and-errors#error-responses).
