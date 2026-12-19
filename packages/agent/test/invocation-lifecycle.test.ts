@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { defineAgent, defineCapability } from "../src/index.ts"
+import { openAgentInvocationLifecycle } from "../src/internal/invocation-lifecycle.ts"
+import { runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
+import { usage as usageCapability } from "../src/capabilities/usage.ts"
+import { usageRecordFromStreamChunk } from "../src/agent-output.ts"
 
 const modelGenerate = vi.hoisted(() => vi.fn())
 const modelStream = vi.hoisted(() => vi.fn())
@@ -61,7 +66,6 @@ async function createLifecycleProbe(
   form: InvocationForm,
   scenario: LifecycleScenario,
 ) {
-  const { defineAgent, defineCapability } = await import("../src/index.ts")
   const events: string[] = []
   const driver = createInvocationDriverFixture(kind, form)
   const close = vi.fn(() => {
@@ -125,8 +129,6 @@ afterEach(() => {
 
 describe("Agent Invocation Interface lifecycle", () => {
   it.each(driverKinds)("closes %s capabilities before successful finish exactly once", async (kind) => {
-    await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const probe = await createLifecycleProbe(kind, "run", {
       execute(events) {
         events.push("driver")
@@ -139,8 +141,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it.each(driverKinds)("closes %s capabilities before Agent Error Hooks exactly once", async (kind) => {
-    await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const failure = new Error(`${kind} failed`)
     const probe = await createLifecycleProbe(kind, "run", {
       execute(events) {
@@ -155,8 +155,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it.each(driverKinds)("preserves the %s finish failure identity after successful execution", async (kind) => {
-    await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finishFailure = new Error(`${kind} finish failed`)
     const probe = await createLifecycleProbe(kind, "run", {
       execute(events) {
@@ -173,8 +171,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it.each(driverKinds)("orders the %s execution and finish failures without losing identity", async (kind) => {
-    await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const executionFailure = new Error(`${kind} execution failed`)
     const finishFailure = new Error(`${kind} finish failed`)
     const probe = await createLifecycleProbe(kind, "run", {
@@ -196,8 +192,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves a close failure instead of aggregating it with itself", async () => {
-    await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const closeFailure = new Error("close failed")
     const probe = await createLifecycleProbe("run", "run", {
       close() {
@@ -214,8 +208,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it.each(driverKinds)("defers %s stream cleanup and finish until early termination", async (kind) => {
-    await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const probe = await createLifecycleProbe(kind, "stream", {
       execute(events) {
         events.push("driver")
@@ -247,8 +239,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("does not await pending raw-stream usage after cancellation", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const usage = new Promise<never>(() => {})
     const raw = Object.assign((async function* () {
@@ -272,8 +262,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("does not await pending raw-stream usage after full consumption", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const usage = new Promise<never>(() => {})
     const raw = Object.assign((async function* () {
@@ -297,8 +285,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("does not await pending raw-stream usage before streamAgent final rendering", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const usage = new Promise<never>(() => {})
     const raw = Object.assign((async function* () {
@@ -323,8 +309,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("finishes immutable raw streams with their consumed text and usage", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = (async function* () {
       yield { text: "Final ", type: "text-delta" }
@@ -354,8 +338,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("defers finish hooks for direct stream results until consumption", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = {
       stream: (async function* () {
@@ -374,8 +356,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("finishes eager direct stream cleanup when aborted before consumption", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const controller = new AbortController()
     const close = vi.fn()
     const finish = vi.fn()
@@ -403,8 +383,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("wraps raw streams when their text property cannot be replaced", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = (async function* () {
       yield { text: "Final answer.", type: "text-delta" }
@@ -430,8 +408,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("finishes usage-only immutable raw streams without mutating them", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = (async function* () {
       yield { type: "usage", usageRecord: { usage: { totalTokens: 3 } } }
@@ -460,8 +436,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves existing usage on immutable raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const usage = { inputTokens: 2, outputTokens: 3, totalTokens: 5 }
     const usageRecord = { cost: { total: 0.01 }, usage }
@@ -487,8 +461,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("records top-level usage when finalizing raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const providerUsage = { completionTokens: 3, promptTokens: 2, providerMetadata: "private" }
     const usage = { inputTokens: 2, outputTokens: 3, totalTokens: 5 }
@@ -512,8 +484,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("records promise-backed totalUsage when finalizing raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const usage = { inputTokens: 2, outputTokens: 3, totalTokens: 5 }
     const raw = Object.assign((async function* () {
@@ -534,8 +504,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves details-only top-level usage when finalizing raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = Object.assign((async function* () {})(), { usage: { details: { provider: 7 } } })
     const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
@@ -550,8 +518,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves completed provider text when raw streams also emit text", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = Object.assign((async function* () {
       yield { text: "partial", type: "text-delta" }
@@ -565,8 +531,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("recomputes promise-backed total usage after streamed counters advance", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const usage = Promise.resolve({ inputTokens: 2, totalTokens: 2 })
     const raw = Object.assign((async function* () {
@@ -592,8 +556,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("clears promise-backed total usage when a newer streamed counter remains incomplete", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = Object.assign((async function* () {
       yield { type: "usage", usageRecord: { usage: { inputTokens: 3 } } }
@@ -614,8 +576,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     { providerUsage: () => Promise.reject(new Error("usage unavailable")), scenario: "rejects" },
     { providerUsage: () => Promise.resolve("unusable"), scenario: "resolves to a non-object" },
   ])("falls back to streamed usage when provider usage $scenario", async ({ providerUsage }) => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = Object.assign((async function* () {
       yield { type: "usage", usageRecord: { usage: { totalTokens: 2 } } }
@@ -631,8 +591,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("skips throwing metadata getters on streamed usage events", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const usageRecord = Object.defineProperties({ usage: { totalTokens: 2 } }, {
       response: {
@@ -655,8 +613,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("merges nested usage on immutable raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = Object.assign((async function* () {
       yield {
@@ -715,8 +671,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves accessor-backed nested usage on raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class InputTokenDetails {
       get cachedTokens() {
@@ -755,8 +709,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("normalizes accessor-backed provider usage aliases on raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class Usage {
       get promptTokens() {
@@ -779,8 +731,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves provider metadata with top-level raw usage", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = Object.assign((async function* () {})(), {
       modelId: "provider/model",
@@ -806,8 +756,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves accessor-backed token details from top-level raw usage", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class InputTokenDetails {
       get cachedTokens() {
@@ -828,8 +776,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("filters invalid token details from top-level raw usage", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = Object.assign((async function* () {})(), {
       usage: {
@@ -854,8 +800,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("merges raw stream run annotations", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class ExistingAnnotations {
       get existing() {
@@ -877,9 +821,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("skips unreadable run metadata while finalizing raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { usageRecordFromStreamChunk } = await import("../src/agent-output.ts")
     const finish = vi.fn()
     const annotations = Object.defineProperties({ readable: "kept", source: "provider" }, {
       unreadable: {
@@ -929,8 +870,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("normalizes inherited usage and ignores undefined existing counters", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class Usage {
       get inputTokens() {
@@ -961,8 +900,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("skips throwing usage getters while finalizing raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const usage = Object.defineProperties({ totalTokens: 2 }, {
       // eslint-disable-next-line unicorn/no-thenable -- verifies unreadable promise metadata does not block finalization
@@ -990,8 +927,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("observes fresh rejecting usage promises while finalizing raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const unhandled = vi.fn()
     const raw = Object.defineProperty((async function* () {})(), "usage", {
@@ -1017,8 +952,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("skips throwing metadata existence checks while finalizing raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const error = vi.fn()
     const generator = (async function* () {
@@ -1065,8 +998,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("skips throwing usage detail enumeration while finalizing raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const details = new Proxy({}, {
       ownKeys() {
@@ -1091,8 +1022,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves readable usage details around hostile accessors and prototypes", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const details = new Proxy(Object.defineProperties({}, {
       cachedTokens: { enumerable: true, value: 2 },
@@ -1122,8 +1051,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves inherited usage-record metadata on raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class ResponseMetadata {
       get id() {
@@ -1189,8 +1116,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves immutable plain raw streams in the finish result", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = Object.freeze({
       artifacts: [{ path: "artifacts/answer.txt", url: "https://example.com/answer.txt" }],
@@ -1222,8 +1147,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves inherited metadata on immutable raw streams", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     class RawStream {
       get finishReason() {
@@ -1263,8 +1186,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("keeps collected finish data local when a raw stream is reused", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     let invocation = 0
     const raw = {
@@ -1294,16 +1215,13 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("adds streamed usage to preserved plain stream results", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { usage } = await import("../src/capabilities/usage.ts")
     const result = {
       fullStream: (async function* () {
         yield { type: "usage", usageRecord: { usage: { totalTokens: 2 } } }
       })(),
     }
     const agent = defineAgent({
-      capabilities: [usage()],
+      capabilities: [usageCapability()],
       driver: { run: () => result },
       hooks: { "agent:finish": vi.fn() },
     })
@@ -1322,9 +1240,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("prefers observed usage when a preserved stream exits early", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { usage } = await import("../src/capabilities/usage.ts")
     const finish = vi.fn()
     const result = {
       fullStream: (async function* () {
@@ -1334,7 +1249,7 @@ describe("Agent Invocation Interface lifecycle", () => {
       usageRecord: { usage: { totalTokens: 1 } },
     }
     const agent = defineAgent({
-      capabilities: [usage()],
+      capabilities: [usageCapability()],
       driver: { run: () => result },
       hooks: { "agent:finish": finish },
     })
@@ -1350,8 +1265,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves snapshotted usage when a rendered UI stream exits early", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
     const raw = Object.assign((async function* () {
       yield { text: "unused", type: "text-delta" }
@@ -1394,8 +1307,6 @@ describe("Agent Invocation Interface lifecycle", () => {
     { form: "stream", kind: "run" },
     { form: "run", kind: "model" },
   ] as const)("preserves a handled Response through $kind $form and defers finish", async ({ form, kind }) => {
-    await import("../src/index.ts")
-    const { runAgentWithContext, streamAgentInline } = await import("../src/internal/agent-run.ts")
     const source = new Response("handled", {
       headers: { "x-lifecycle": "preserved" },
       status: 202,
@@ -1425,7 +1336,6 @@ describe("Agent Invocation Interface lifecycle", () => {
 
 describe("Agent Invocation lifecycle completion", () => {
   it("runs the first concurrent finish exactly once", async () => {
-    const { openAgentInvocationLifecycle } = await import("../src/internal/invocation-lifecycle.ts")
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     const finish = vi.fn(async () => { await gate })
@@ -1441,7 +1351,6 @@ describe("Agent Invocation lifecycle completion", () => {
   })
 
   it("aggregates the invocation error with the finish error it started", async () => {
-    const { openAgentInvocationLifecycle } = await import("../src/internal/invocation-lifecycle.ts")
     const invocationError = new Error("invocation failed")
     const finishError = new Error("finish failed")
     const finish = vi.fn(async () => { throw finishError })
@@ -1458,7 +1367,6 @@ describe("Agent Invocation lifecycle completion", () => {
   })
 
   it("keeps the invocation error when an earlier finish owns the failure", async () => {
-    const { openAgentInvocationLifecycle } = await import("../src/internal/invocation-lifecycle.ts")
     const invocationError = new Error("invocation failed")
     const finishError = new Error("finish failed")
     const lifecycle = openAgentInvocationLifecycle(async () => { throw finishError })

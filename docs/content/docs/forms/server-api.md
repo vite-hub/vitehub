@@ -23,19 +23,7 @@ Check the exact signatures, options, HTTP responses, retry rules, and return sha
 
 ## `defineForm()`
 
-Default-export `defineForm()` from `server/forms/<name>.ts`:
-
-```ts [server/forms/contact.ts]
-import * as v from 'valibot'
-import { defineForm } from 'vite-hub/forms'
-
-export default defineForm({
-  schema: v.object({
-    email: v.pipe(v.string(), v.email()),
-    message: v.pipe(v.string(), v.minLength(1)),
-  }),
-})
-```
+Default-export `defineForm()` from `server/forms/<name>.ts` (see [Define the form](/docs/forms/get-started#define-the-form)).
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |

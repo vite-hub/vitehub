@@ -94,6 +94,7 @@ export default defineConfig({
       editor: "src/editor.ts",
       playground: "src/playground.ts",
       "primitive-rail": "src/primitive-rail.ts",
+      "editor-preview": "src/editor-preview.ts",
       "markdown-editor": "src/markdown-editor.ts",
       "message-parts": "src/message-parts.ts",
       motion: "src/motion.ts",
