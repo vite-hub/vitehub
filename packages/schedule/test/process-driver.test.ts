@@ -1,4 +1,5 @@
 import { tmpdir } from "node:os"
+import { runInNewContext } from "node:vm"
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
@@ -183,6 +184,19 @@ describe("Process Schedule Runtime", () => {
     await vi.waitFor(() => expect(defaultHandler).toHaveBeenCalledOnce())
     await controller.close()
     expect(namedHandler).not.toHaveBeenCalled()
+  })
+
+  it("runs static definitions with cross-realm handlers", async () => {
+    const calls: string[] = []
+    const handler = runInNewContext('() => calls.push("cross-realm")', { calls }) as () => void
+    const controller = await installProcessScheduleRuntime({
+      now: () => new Date("2026-07-11T09:00:20.000Z"),
+      registry: { report: async () => ({ cron: "0 9 * * *", run: handler }) },
+      scheduleRunStore: createMemoryScheduleRunStore(),
+    })
+
+    await vi.waitFor(() => expect(calls).toEqual(["cross-realm"]))
+    await controller.close()
   })
 
   it("skips Static Schedule definitions with an inherited cron property", async () => {

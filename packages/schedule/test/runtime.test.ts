@@ -479,6 +479,17 @@ describe("Manual Schedule runs", () => {
     expect(await getScheduleRunStore().listRuns()).toHaveLength(2)
   })
 
+  it("runs cross-realm handlers from a supplied registry", async () => {
+    const calls: string[] = []
+    const handler = runInNewContext('() => calls.push("cross-realm")', { calls }) as () => void
+    const definition = { cron: "0 9 * * *", run: handler, options: { manual: true } }
+    const registry = { report: async () => ({ default: definition }) }
+    expect(handler).not.toBeInstanceOf(Function)
+
+    await runScheduleFrom(registry, "report")
+    expect(calls).toEqual(["cross-realm"])
+  })
+
   it("does not load inherited definitions from the installed runtime registry", async () => {
     const inherited = {
       default: defineSchedule({ cron: "0 9 * * *", manual: true, run: () => {} }),

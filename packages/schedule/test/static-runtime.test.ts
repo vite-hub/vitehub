@@ -341,6 +341,28 @@ it("preserves errors raised in another runtime realm", async () => {
   expect(normalizeScheduleRuntimeError(foreign)).toBe(foreign)
 })
 
+it("uses the intrinsic Error prototype when Error.isError is unavailable", () => {
+  const errorConstructor = Error as ErrorConstructor & { isError?: (value: unknown) => boolean }
+  const nativeIsError = errorConstructor.isError
+  errorConstructor.isError = undefined
+  onTestFinished(() => {
+    errorConstructor.isError = nativeIsError
+  })
+  const taggedForeign = runInNewContext(`(() => {
+      const error = new Error('tagged foreign failure')
+      Object.defineProperty(error, Symbol.toStringTag, { value: 'ProviderError' })
+      return error
+    })()`) as Error
+  const fake = Object.create({ [Symbol.toStringTag]: "Error" })
+  const foreignPrototypeSpoof = runInNewContext("Object.create(Error.prototype)")
+  expect(normalizeScheduleRuntimeError(taggedForeign)).toBe(taggedForeign)
+  expect(normalizeScheduleRuntimeError(fake)).toMatchObject({ code: "SCHEDULE_R0035", cause: fake })
+  expect(normalizeScheduleRuntimeError(foreignPrototypeSpoof)).toMatchObject({
+    code: "SCHEDULE_R0035",
+    cause: foreignPrototypeSpoof,
+  })
+})
+
 it("wraps spoofed and hostile thrown values safely", () => {
   const spoof = { [Symbol.toStringTag]: "Error" }
   const customPrototypeSpoof = Object.create({ [Symbol.toStringTag]: "Error" })
@@ -358,6 +380,21 @@ it("wraps spoofed and hostile thrown values safely", () => {
   const normalizedHostile = normalizeScheduleRuntimeError(hostile)
   expect(normalizedHostile).toMatchObject({ code: "SCHEDULE_R0035" })
   expect(normalizedHostile.cause).toBe(hostile)
+})
+
+it("does not trust a replaced Error.isError predicate", () => {
+  const errorConstructor = Error as ErrorConstructor & { isError?: (value: unknown) => boolean }
+  const nativeIsError = errorConstructor.isError
+  errorConstructor.isError = () => true
+  const spoof = { message: "not an Error" }
+  let normalized: Error
+  try {
+    normalized = normalizeScheduleRuntimeError(spoof)
+  }
+  finally {
+    errorConstructor.isError = nativeIsError
+  }
+  expect(normalized).toMatchObject({ code: "SCHEDULE_R0035", cause: spoof })
 })
 
 it("does not trust a replaced util.types.isNativeError predicate", () => {
