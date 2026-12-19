@@ -433,7 +433,7 @@ If you upgrade an existing app and want to keep the Admin columns, add `admin()`
 
 ### Deploy to Cloudflare D1
 
-A Cloudflare build keeps the tables in D1 and needs the database name and ID in `server/databases/default.ts` (`schema: {}` is enough when the Database has only the Auth tables). Without a Database Definition, the build fails with `DATABASE_MISSING_D1_RESOURCE`. See [Better Auth on Cloudflare](/docs/auth/cloudflare#set-up-better-auth-with-d1) to provision D1 and apply migrations, or [Use Cloudflare D1](/docs/database/cloudflare-d1#generate-and-apply-the-d1-migration) to pass `CLOUDFLARE_D1_DATABASE_ID` and `CLOUDFLARE_D1_DATABASE_NAME` directly.
+A Cloudflare build keeps the tables in D1 and needs the database name and ID in `server/databases/default.ts` (`schema: {}` is enough when the Database has only the Auth tables). Without a Database Definition, the build fails with `DATABASE_MISSING_D1_RESOURCE`. See [Better Auth on Cloudflare](/docs/auth/cloudflare#deploy-better-auth-to-cloudflare) to provision D1 and apply migrations, or [Use Cloudflare D1](/docs/database/cloudflare-d1#generate-and-apply-the-d1-migration) to pass `CLOUDFLARE_D1_DATABASE_ID` and `CLOUDFLARE_D1_DATABASE_NAME` directly.
 
 ### Add fields and plugin tables
 
