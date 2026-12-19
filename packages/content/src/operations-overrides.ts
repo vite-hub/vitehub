@@ -1,11 +1,10 @@
 /**
  * The operations on a tenant's change to a base document, in a collection with `tenants: "override"`: `content.revert`
- * drops it, and `content.rebase` merges the base changes into it. They act on the tenant that the request resolves to.
+ * drops it, and `content.rebase` merges the base changes into it. They act on the `tenant` input, or on the tenant that the request resolves to.
  */
-import { defineOperation } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
-import { contentRuntime, digest, guard, invalid, leaseOption, metadata, optionalText, saveResult, text, write } from "./operation-helpers.ts"
+import { contentRuntime, defineContentOperation, digest, guard, invalid, leaseOption, metadata, optionalText, saveResult, text, write } from "./operation-helpers.ts"
 
 import type { OperationRunContext } from "@vite-hub/internal/operations"
 import type { ContentCollection, ContentWriteOptions } from "./collections-types.ts"
@@ -30,7 +29,7 @@ async function target(input: v.InferOutput<typeof inputSchema>, ctx: OperationRu
   return { collection, options }
 }
 
-export const revertOperation = defineOperation({
+export const revertOperation = defineContentOperation({
   cli: { positional: ["collection", "id"] },
   description: "Inside a tenant, drop the tenant's override or hide of a base document from the draft, so the draft shows the base document. Pass ifDigest, the current draft digest, to revert only what you read. Fails when the base has no such document.",
   input: inputSchema,
@@ -46,7 +45,7 @@ export const revertOperation = defineOperation({
   report: () => "Dropped this tenant's change. The draft shows the base document.",
 })
 
-export const rebaseOperation = defineOperation({
+export const rebaseOperation = defineContentOperation({
   cli: { positional: ["collection", "id"] },
   description: "Inside a tenant, merge the base changes since the tenant's override started into it, field by field and the Markdown body word by word, and save the result to the draft. Returns the clashes as conflicts and saves nothing when both sides changed the same part. Fails on a hidden document and when the base has no such document.",
   input: inputSchema,

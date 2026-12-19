@@ -1572,6 +1572,31 @@ describe("vitehub content tenants", { timeout: 30_000 }, () => {
     expect((await run("tenants", "--tenant", "a")).code).toBe(1)
   })
 
+  it("reverts and rebases a base document in the tenant of --tenant", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string(), summary: z.string().optional() }, tenants: "override" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const { run } = cli(content)
+    const base = content.base.collection("pages")
+    await base.save("about", { data: { title: "Base about" } })
+    await content.base.publish()
+    const a = content.tenant("a").collection("pages")
+    const b = content.tenant("b").collection("pages")
+    await a.save("about", { data: { title: "About a" } })
+    await b.save("about", { data: { title: "About b" } })
+    expect(await run("revert", "pages", "about", "--tenant", "a")).toMatchObject({ code: 0, stdout: expect.stringContaining("Reverted pages/about to the base document") })
+    expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("Base about")
+    expect((await b.get("about", { ref: "draft" }))?.data.title).toBe("About b")
+    await base.save("about", { data: { title: "Base about", summary: "New summary" } })
+    await content.base.publish()
+    expect(await run("rebase", "pages", "about", "--tenant", "b")).toMatchObject({ code: 0, stdout: expect.stringContaining("Merged the base changes into pages/about") })
+    expect(await b.get("about", { ref: "draft" })).toMatchObject({ data: { title: "About b", summary: "New summary" } })
+  })
+
   it("refuses --tenant for the commands that read no running app", async () => {
     const { run } = await tenantCli()
     expect((await run("infer", "posts/*.md", "--tenant", "a")).code).toBe(1)

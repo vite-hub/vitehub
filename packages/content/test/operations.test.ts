@@ -421,3 +421,50 @@ it("lists only the trash of the tenant in the input", async () => {
   expect(await run("purge", { collection: "posts", id: "in-a", tenant: "b" })).toMatchObject({ failure: { code: "CONTENT_NOT_IN_TRASH" }, ok: false })
   expect(await run("purge", { collection: "posts", id: "in-a", tenant: "a" })).toMatchObject({ ok: true })
 })
+
+it("reverts, rebases, and trashes a base document in the tenant of the input", async () => {
+  const content = defineContent({
+    workspace: await historyWorkspace(cleanup),
+    tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+    collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string(), summary: z.string().optional() }, tenants: "override" }) },
+    logger: false,
+  })
+  cleanup.push(() => content.dispose())
+  vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+  const base = content.base.collection("pages")
+  await base.save("about", { data: { title: "Base about" } })
+  await content.base.publish()
+  const registry = createOperationRegistry([{ operations: contentOperations }])
+  const run = (name: string, input: object) => registry.call(`content.${name}`, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
+  const a = content.tenant("a").collection("pages")
+  const b = content.tenant("b").collection("pages")
+  await a.save("about", { data: { title: "About a" } })
+  await b.save("about", { data: { title: "About b" } })
+
+  expect(await run("revert", { collection: "pages", id: "about" })).toMatchObject({ ok: false, failure: { code: "CONTENT_TENANT_REQUIRED", status: 400 } })
+  expect(await run("revert", { collection: "pages", id: "about", tenant: "a" })).toMatchObject({ ok: true, output: { id: "about" } })
+  expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("Base about")
+  expect((await b.get("about", { ref: "draft" }))?.data.title).toBe("About b")
+
+  await base.save("about", { data: { title: "Base about", summary: "New summary" } })
+  await content.base.publish()
+  expect(await run("rebase", { collection: "pages", id: "about" })).toMatchObject({ ok: false, failure: { code: "CONTENT_TENANT_REQUIRED", status: 400 } })
+  expect(await run("rebase", { collection: "pages", id: "about", tenant: "b" })).toMatchObject({ ok: true, output: { id: "about", digest: expect.any(String) } })
+  expect(await b.get("about", { ref: "draft" })).toMatchObject({ data: { title: "About b", summary: "New summary" } })
+  expect((await a.get("about", { ref: "draft" }))?.data.summary).toBe("New summary")
+
+  const about = await b.raw("about", { ref: "draft" })
+  expect(await run("remove", { collection: "pages", id: "about", ifDigest: about!.digest, tenant: "b" })).toMatchObject({ ok: true, output: { hidden: true } })
+  expect(await run("trash", { tenant: "b" })).toMatchObject({ ok: true, output: { entries: [] } })
+  expect(await run("restore", { collection: "pages", id: "about", tenant: "b" })).toMatchObject({ ok: false, failure: { code: "CONTENT_NOT_IN_TRASH" } })
+  expect(await run("revert", { collection: "pages", id: "about", tenant: "b" })).toMatchObject({ ok: true })
+  expect((await b.get("about", { ref: "draft" }))?.data.title).toBe("Base about")
+
+  await b.save("team", { data: { title: "Team of b" } })
+  const team = await b.raw("team", { ref: "draft" })
+  expect(await run("remove", { collection: "pages", id: "team", ifDigest: team!.digest, tenant: "b" })).toMatchObject({ ok: true, output: { id: "team" } })
+  expect(await run("trash", { tenant: "b" })).toMatchObject({ ok: true, output: { entries: [{ collection: "pages", id: "team" }] } })
+  expect(await run("trash", { tenant: "a" })).toMatchObject({ ok: true, output: { entries: [] } })
+  expect(await run("restore", { collection: "pages", id: "team", tenant: "b" })).toMatchObject({ ok: true, output: { id: "team" } })
+  expect((await b.get("team", { ref: "draft" }))?.data.title).toBe("Team of b")
+})

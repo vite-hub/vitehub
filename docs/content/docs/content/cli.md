@@ -193,7 +193,7 @@ pnpm vitehub content purge --older-than 30d
 
 ## Base documents in a tenant
 
-In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), the commands act on the tenant that the request resolves to, or on the base content when it resolves none.
+In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), the commands act on the `--tenant` tenant, or on the tenant that the request resolves to, or on the base content when there is none.
 
 ```bash [Terminal]
 pnpm vitehub content status pages
