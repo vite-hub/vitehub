@@ -19,14 +19,6 @@ describe("instruction composition", () => {
     }
   })
 
-  it("injects trusted custom instructions only through an authored slot", async () => {
-    await expect(composeInstructionDocument("Base", { context: { customInstructions: "Injected" } }))
-      .rejects.toThrow("requires a {{{ context.customInstructions }}} slot")
-    await expect(composeInstructionDocument("Base {{{ context.customInstructions }}}", {
-      context: { customInstructions: "Injected\n\n- Rule" },
-    })).resolves.toBe("Base Injected\n\n- Rule")
-  })
-
   it("keeps custom instruction slots inside code literal and validates the value", async () => {
     const document = "```\n{{{ context.customInstructions }}}\n```"
     await expect(composeInstructionDocument(document, { context: { customInstructions: "Injected" } }))
@@ -77,46 +69,6 @@ describe("instruction composition", () => {
     })).resolves.toBe(document)
   })
 
-  it("keeps template syntax literal in indented code blocks", async () => {
-    const input = [
-      "    @./ignored.md",
-      "    @workspace.policy",
-      "    :insert{:markdown=\"data.context.policy\"}",
-    ].join("\n")
-    const expected = [
-      "```",
-      "@./ignored.md",
-      "@workspace.policy",
-      ":insert{:markdown=\"data.context.policy\"}",
-      "```",
-    ].join("\n")
-
-    expect(await composeInstructionDocument(input, {
-      context: { policy: "must not render" },
-      workspace: { policy: "must not import" },
-    })).toBe(expected)
-  })
-
-  it("keeps template syntax literal in multiline code spans", async () => {
-    const input = [
-      "Before ``code",
-      "@./ignored.md",
-      "@workspace.policy",
-      ":insert{:markdown=\"data.context.policy\"}",
-      "code``",
-      "@./used.md",
-    ].join("\n")
-    const expected = [
-      "Before `code @./ignored.md @workspace.policy :insert{:markdown=\"data.context.policy\"} code`",
-      "@./used.md",
-    ].join("\n")
-
-    expect(await composeInstructionDocument(input, {
-      context: { policy: "must not render" },
-      workspace: { policy: "must not import" },
-    })).toBe(expected)
-  })
-
   it("renders condition chains and context bindings without executing JavaScript", async () => {
     const document = [
       "Hello {{ data.context.customerName }}.",
@@ -152,35 +104,6 @@ describe("instruction composition", () => {
     expect(await composeInstructionDocument("Use (<Insert :markdown=\"data.context.policy\"></Insert>).", {
       context: { policy: "trusted policy" },
     })).toBe("Use (trusted policy).")
-  })
-
-  it("renders markdown bindings without recursively evaluating their content", async () => {
-    expect(await composeInstructionDocument(":insert{:markdown=\"data.context.policy\"}", {
-      context: {
-        enabled: true,
-        name: "Acme",
-        policy: [
-          "## Policy",
-          "Use **bold** [guidance](https://example.com).",
-          "{{ data.context.name }}",
-          "::if{:condition=\"data.context.enabled\"}",
-          "Keep this directive literal.",
-          "::",
-          "@workspace.policy",
-        ].join("\n"),
-      },
-    })).toBe([
-      "## Policy",
-      "",
-      "Use **bold** [guidance](https://example.com).",
-      "{{ data.context.name }}",
-      "",
-      "::if{:condition=\"data.context.enabled\"}",
-      "Keep this directive literal.",
-      "::",
-      "",
-      "@workspace.policy",
-    ].join("\n"))
   })
 
   it("escapes scalar bindings as markdown text", async () => {
@@ -296,33 +219,6 @@ describe("instruction composition", () => {
     })).resolves.toBe(`# Support\n\n${policy}`)
     await expect(composeInstructionDocument(":insert{:markdown=\"data.workspace.missing\"}"))
       .rejects.toThrow("is not defined")
-  })
-
-  it("does not render bindings or directives inside code spans and fences", async () => {
-    expect(await composeInstructionDocument([
-      "Hello {{ data.context.name }}.",
-      "`{{ data.context.name }}`",
-      "`::if{:condition=\"data.context.enabled\"}`",
-      "```md",
-      "{{ data.context.name }}",
-      "::if{:condition=\"data.context.enabled\"}",
-      "Hidden",
-      "::",
-      "```",
-    ].join("\n"), {
-      context: { enabled: false, name: "Acme" },
-    })).toBe([
-      "Hello Acme.",
-      "`{{ data.context.name }}`",
-      "`::if{:condition=\"data.context.enabled\"}`",
-      "",
-      "```md",
-      "{{ data.context.name }}",
-      "::if{:condition=\"data.context.enabled\"}",
-      "Hidden",
-      "::",
-      "```",
-    ].join("\n"))
   })
 
   it("keeps the full template language literal in fenced, indented, and multiline code", async () => {

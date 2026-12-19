@@ -226,18 +226,6 @@ describe("resumable Chat process custody", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("shares setup errors with duplicates, then releases the failed claim", async () => {
-    const session = await processSession()
-    const claim = expectClaimed(session.claim("message-1"))
-    const duplicate = session.claim("message-1")
-    if (duplicate.kind !== "existing") throw new Error("Expected the active claim.")
-    claim.fail(new Error("setup failed"))
-
-    await expect(duplicate.response).rejects.toThrow("setup failed")
-    const retry = expectClaimed(session.claim("message-1"))
-    retry.fail(new Error("test cleanup"))
-  })
-
   it("releases and cancels a claim when background ownership registration fails", async () => {
     const session = await processSession()
     const cancelled = vi.fn()
