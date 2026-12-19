@@ -102,27 +102,13 @@ navigation.order: 4
 
 ### Fold page groups
 
-A section with many pages, such as one per lint rule, can fold its page groups. Set `fold: true` in its `.navigation.yml`:
-
-```yaml [content/docs/rules/.navigation.yml]
-title: Rules
-icon: i-lucide-stethoscope
-fold: true
-```
+A section with many pages, such as one per lint rule, can fold its page groups by setting `fold: true` in `.navigation.yml`.
 
 Each group with a heading starts closed. The reader opens it with a click, Enter, or Space. The group with the current page opens itself, so its link stays visible. Pages without a group stay open. A [group of sections](#groups) folds the page groups of each section that sets `fold`.
 
 ### Panels
 
 A long list of pages, such as one page for each error code, would bury the other pages of a section. Set `navigation.panel: true` on the `index.md` of a folder inside the section, and the folder becomes a panel:
-
-```md [content/docs/queue/diagnostics/index.md]
----
-title: Queue diagnostics
-navigation.title: Diagnostics
-navigation.panel: true
----
-```
 
 - The section sidebar shows one link to the panel, with the number of its pages, after the section pages.
 - On a page of the panel, the sidebar lists only the panel: a link back to the section, the panel Overview, and its pages by `navigation.group`. Each group folds. A page title that is a code, such as `QUEUE_DISABLED`, shows in monospace on one line.
@@ -131,15 +117,7 @@ navigation.panel: true
 
 ### Pages that search engines skip
 
-Set `seo.index: false` on a page that search engines must not index, such as one page in a long tail of generated pages:
-
-```md [content/docs/queue/diagnostics/queue_disabled.md]
----
-title: QUEUE_DISABLED
-description: Queue is disabled.
-seo.index: false
----
-```
+Set `seo.index: false` in the frontmatter of a page that search engines must not index, such as one page in a long tail of generated pages.
 
 The page gets `<meta name="robots" content="noindex, follow">` and stays out of `sitemap.xml`, llms.txt, `llms-full.txt`, and the share images. The site search lists it by its title and description only. The build does not prerender it; the server renders it on request, so thousands of generated pages do not slow the build. Links to the page stay valid for the link checker, and its Markdown copy stays at `/raw/...`. Keep the page that lists these pages indexed.
 
@@ -241,23 +219,7 @@ Set `layout` in the frontmatter:
 
 ### Tutorials
 
-Put each step in a `::tutorial-step` block. Steps are numbered in order:
-
-````md [content/docs/guide/first-image.md]
----
-title: Compress your first image
-layout: tutorial
-codePanel: true
----
-
-::tutorial-step{title="Write the config"}
-## Write the config
-
-```json [lumen.config.json]
-{ "quality": 75 }
-```
-::
-````
+Set `layout: tutorial` and wrap each step in a `::tutorial-step{title="..."}` block, as in [Build your first docs site](/docs/docs-site/get-started). Steps are numbered in order.
 
 With `codePanel: true`, wide screens show a sticky panel beside the text. It lists every file the reader has passed and shows the current step's file. Name each code block with its path. Blocks named `commands/...` or `output/...`, and `bash` or `sh` blocks, stay in the text, because they are commands, not project files. The panel tracks files by name, so give each file one name in the whole tutorial.
 
@@ -344,14 +306,6 @@ The left navigation and right outline show on every docs page. To hide them on o
 | --- | --- | --- |
 | `sidebar` | `true` | Hides the left navigation: section rail and page sidebar. |
 | `toc` | `true`, and `false` on `landing` pages | Hides the "On this page" outline. |
-
-```md [content/docs/guide/changelog.md]
----
-title: Changelog
-sidebar: false
-toc: false
----
-```
 
 ### Collapsed navigation
 
@@ -551,14 +505,7 @@ export default {
 } satisfies DocsParserOptions
 ```
 
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/docs/nuxt'],
-  docs: { parser: './docs.parser.ts' },
-})
-```
-
-The page route, search, and Console drafts parse with these options:
+Set `docs: { parser: './docs.parser.ts' }` in `nuxt.config.ts`. The page route, search, and Console drafts parse with these options:
 
 - `comarkUi` sets comark-ui's options, merged over the built-in ones: typeset, chips, Kroki diagrams, and badge downloads are off. `{ chips: true }` turns every web link into a chip with its favicon. With `docs.github` set, `#123` in a page links to an issue in that repository.
 - `examples.tags` names the blocks that get a preview, `['example', 'correct', 'incorrect']` by default. `examples.play(source, tag)` returns a playground URL for an example's Markdown, and the example links to it. Return `undefined` for no link.
@@ -566,26 +513,9 @@ The page route, search, and Console drafts parse with these options:
 
 ## Agent resources
 
-Coding agents read the same pages without HTML. These routes need no setup:
+Coding agents read the same pages without HTML through built-in routes (`/raw/<page>.md`, `/llms.txt`, `/llms-full.txt`, `/sitemap.md`, `/sitemap.xml`, `/mcp`, `/.well-known/skills/<name>/SKILL.md`, and `/<page>.md`). See [Routes](/docs/docs-site/server-api#routes) for the full list.
 
-| Route | Content |
-| --- | --- |
-| `/raw/<page>.md` | The page as Markdown, with its title as a heading and absolute links. |
-| `/llms.txt` | An index of every page with its description. |
-| `/llms-full.txt` | Every page in one file. |
-| `/sitemap.md` | Every page, for agents. `/sitemap.xml` is the same list for search engines. |
-| `/mcp` | An MCP server with the `list-pages` and `get-page` tools. |
-| `/.well-known/skills/<name>/SKILL.md` | Each Agent Skill in the app's `skills/` folder. |
-| `/<page>.md` | Any other page of the app, such as `/index.md` for the home page, converted from its HTML. The page URL returns it too for `Accept: text/markdown`. |
-
-An app page that is not a docs page gets a Markdown copy too. Content renders the page inside the server for the same request, with its cookies, and converts the `<main>` part of the HTML. Navigation, footers, buttons, forms, scripts, and hidden elements stay out. A page that sends `X-Robots-Tag: noindex`, a redirect, and an error get no copy. A copy keeps the robots meta tag of its page as `X-Robots-Tag`. Each HTML page with a copy sends `Link: </about.md>; rel="alternate"; type="text/markdown"`. Turn it off with `markdownPages: false`:
-
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/docs/nuxt'],
-  docs: { markdownPages: false },
-})
-```
+An app page that is not a docs page gets a Markdown copy at `/<page>.md` (and for `Accept: text/markdown`) too. Content renders the page inside the server for the same request, with its cookies, and converts the `<main>` part of the HTML. Navigation, footers, buttons, forms, scripts, and hidden elements stay out. A page that sends `X-Robots-Tag: noindex`, a redirect, and an error get no copy. A copy keeps the robots meta tag of its page as `X-Robots-Tag`. Each HTML page with a copy sends `Link: </about.md>; rel="alternate"; type="text/markdown"`. Turn it off with `docs: { markdownPages: false }` in `nuxt.config.ts`.
 
 Each page header has **Copy page**, **View as Markdown**, **Open in ChatGPT**, **Open in Claude**, and links that add the MCP server to Cursor or VS Code. `mcp: { name, guide }` sets the server name and a page on connecting other tools. `mcp: false` turns the server off.
 
@@ -607,13 +537,7 @@ export default defineNuxtConfig({
 
 ### Content only for agents
 
-```md [content/docs/guide/ci.md]
-::agent-only
-Run `lumen check ./public --max-size 300kb` after the build. Exit code 1 means an image is too large.
-::
-```
-
-The site renders nothing for `::agent-only`, and search skips it. The Markdown copy, llms-full.txt, and the MCP server keep it. Use it for CLI versions of UI steps and common agent mistakes, not for content people need too.
+Wrap agent-only notes in a `::agent-only` block, as in [Write a section](/docs/docs-site/get-started#write-a-section). The site renders nothing for `::agent-only`, and search skips it. The Markdown copy, llms-full.txt, and the MCP server keep it. Use it for CLI versions of UI steps and common agent mistakes, not for content people need too.
 
 ### Prompts for coding agents
 
@@ -666,16 +590,7 @@ The docs module turns on `vite-hub/nuxt`'s `comments` option, which turns on the
 - **`@` lists your people.** With [Auth](/docs/auth), it suggests Auth users who may read the thread. Without Auth, it suggests people who wrote in threads you can read.
 - **The Console lists the threads.** Open the app in the [Console](/docs/console) and select **Comments** to see every thread with its page.
 
-`comments: false` turns Comments off, and sets `comments: false` on `vite-hub/nuxt`. The `comments` option of `vite-hub/nuxt` wins: when it turns Comments on, `docs: { comments: false }` has no effect, and setup warns with [`DOCS_COMMENTS_OFF_IGNORED`](/docs/docs-site/diagnostics/docs_comments_off_ignored). To change the Database or leave the overlay out of the pages, pass `vite-hub/nuxt`'s `comments` options:
-
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  docs: {
-    // Or `comments: false`.
-    comments: { database: 'docs', overlay: false },
-  },
-})
-```
+`comments: false` turns Comments off, and sets `comments: false` on `vite-hub/nuxt`. The `comments` option of `vite-hub/nuxt` wins: when it turns Comments on, `docs: { comments: false }` has no effect, and setup warns with [`DOCS_COMMENTS_OFF_IGNORED`](/docs/docs-site/diagnostics/docs_comments_off_ignored). To change the Database or leave the overlay out of the pages, pass `vite-hub/nuxt`'s `comments` options under `docs`, such as `docs: { comments: { database: 'docs', overlay: false } }`.
 
 A site without `vite-hub/nuxt` has no server for threads, so it has no Comments. Setting `comments` to `true` or an object there stops the build with [`DOCS_COMMENTS_VITEHUB_MISSING`](/docs/docs-site/diagnostics/docs_comments_vitehub_missing).
 
