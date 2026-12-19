@@ -1,52 +1,21 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { H3 } from "h3"
 import { kv } from "@vite-hub/kv"
 import { createMemoryLeaseStore } from "@vite-hub/runtime"
-import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { documents } from "../src/collections.ts"
-import { contentHead, contentSource, seo, defineContent, defineContentGitHubWebhookHandler, defineContentRssHandler, defineContentSitemapHandler, registerContentKV, renderContentRss } from "../src/index.ts"
-import { historyWorkspace } from "./history-workspace.ts"
+import { contentHead, contentSource, seo, defineContentGitHubWebhookHandler, defineContentRssHandler, defineContentSitemapHandler, registerContentKV, renderContentRss } from "../src/index.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { markdownPage } from "./support/temp.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
-import type { MockInstance } from "vitest"
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
+const env = useGitHubSourceTest({ prefix: "vitehub-content-rss-" })
+const { fake } = env
 
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
-let warn: MockInstance<typeof console.warn>
-
-const page = (title: string, extra = "") => `---\ntitle: ${title}\n${extra}---\nBody\n`
+const page = (title: string, extra = "") => markdownPage(title, "Body\n", extra)
 const at = (day: number) => `2026-10-${String(day).padStart(2, "0")}T08:00:00.000Z`
-
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-rss-"))
-  enableViteHubTestMode({ root })
-  cleanup.push(async () => {
-    await enableViteHubTestMode({ root }).reset()
-    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-    await rm(root, { recursive: true, force: true })
-  })
-  fake = createFakeGitHub({ owner: "acme", repo: "docs" })
-  vi.stubGlobal("fetch", vi.fn(fake.fetch))
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-  registerContentKV(kv)
-  cleanup.push(() => registerContentKV(undefined))
-})
-
-afterEach(async () => {
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  warn.mockRestore()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
 
 function wellFormed(xml: string): string[] {
   const body = xml.replace(/^<\?xml[^>]*\?>\n/, "")
@@ -73,14 +42,11 @@ const fileHistories = () => fake.requests.filter(request => request.operation ==
 const compares = () => fake.requests.filter(request => request.path.startsWith("/repos/acme/docs/compare/"))
 
 function sourceSite(seo: Record<string, unknown> = { rss: true }) {
-  const content = defineContent({
+  return createContent({
     access: "public",
-    logger: false,
     sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main", root: "content" }), { url: "/docs/:id" }) },
     seo: { site: "https://example.com", sitemap: true, ...seo },
   })
-  cleanup.push(() => content.dispose())
-  return content
 }
 
 describe("seo.rss for github() Sources", () => {
@@ -179,7 +145,7 @@ describe("seo.rss for github() Sources", () => {
     const response = await defineContentSitemapHandler(content).fetch(new Request("https://example.com/sitemap.xml"))
     expect(response.status).toBe(200)
     expect(await response.text()).toContain("<loc>https://example.com/docs/a</loc>")
-    expect(warn.mock.calls.some(([message]) => String(message).includes("could not read the page dates"))).toBe(true)
+    expect(env.warn.mock.calls.some(([message]) => String(message).includes("could not read the page dates"))).toBe(true)
 
     failing = false
     expect(await content.sitemap()).toEqual([{ collection: "docs", id: "a", loc: "https://example.com/docs/a", lastmod: at(1) }])
@@ -366,7 +332,7 @@ describe("page dates after a head move", () => {
     const content = sourceSite({ rss: true, dateLeases })
     expect(await content.sitemap()).toEqual([{ collection: "docs", id: "a", loc: "https://example.com/docs/a" }])
     expect(fileHistories()).toHaveLength(0)
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Lease authority unavailable"))
+    expect(env.warn).toHaveBeenCalledWith(expect.stringContaining("Lease authority unavailable"))
     expect(await content.rss()).toContain(`<pubDate>${new Date(at(1)).toUTCString()}</pubDate>`)
     expect(acquire).toHaveBeenCalledTimes(2)
     expect(fileHistories()).toHaveLength(1)
@@ -383,7 +349,7 @@ describe("page dates after a head move", () => {
     const tasks: Promise<unknown>[] = []
     await content.rss({ waitUntil: task => tasks.push(task) })
     await Promise.all(tasks)
-    expect(warn).toHaveBeenCalled()
+    expect(env.warn).toHaveBeenCalled()
 
     vi.stubGlobal("fetch", vi.fn(fake.fetch))
     expect(await content.rss()).toContain(`<pubDate>${new Date(at(1)).toUTCString()}</pubDate>`)
@@ -417,18 +383,15 @@ describe("page dates after a head move", () => {
 
 describe("seo.rss for collections", () => {
   async function site(rss: unknown = true) {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    return createContent({
       workspace,
-      logger: false,
       collections: {
         posts: documents({ path: "posts/*.md", url: "/blog/:id", fields: { title: z.string(), description: z.string().optional(), seo: seo() } }),
         data: documents({ path: "data/*.json", url: "/data/:id", fields: { title: z.string() } }),
       },
       seo: { site: "https://example.com", rss } as never,
     })
-    cleanup.push(() => content.dispose())
-    return content
   }
   const tick = () => new Promise(resolve => setTimeout(resolve, 5))
 
@@ -462,9 +425,8 @@ describe("seo.rss for collections", () => {
   })
 
   it("keeps limit items and serves /rss.xml from the request origin", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({ workspace, logger: false, collections: { posts: documents({ path: "posts/*.md", url: "/blog/:id", fields: { title: z.string() } }) }, seo: { rss: { limit: 1, description: "News" } } })
-    cleanup.push(() => content.dispose())
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({ workspace, collections: { posts: documents({ path: "posts/*.md", url: "/blog/:id", fields: { title: z.string() } }) }, seo: { rss: { limit: 1, description: "News" } } })
     await content.collection("posts").save("a", { data: { title: "A" }, body: "A\n" })
     await content.publish({ collection: "posts" })
     await tick()

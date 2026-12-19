@@ -1,28 +1,22 @@
 import { readFile } from "node:fs/promises"
 import { H3, HTTPError, HTTPResponse } from "h3"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
 import { documents, singleton } from "../src/collections.ts"
 import { files } from "@vite-hub/source"
 
 import { acceptsMarkdown, contentSource, defineContent, defineContentLlmsHandler, defineContentMarkdownHandler, renderContentLlms, renderContentMarkdownNotFound, renderContentSitemapMarkdown, seo } from "../src/index.ts"
-import { historyWorkspace } from "./history-workspace.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 import type { ContentPlugin } from "comark-content"
 import type { DefineContentSeoOptions } from "../src/index.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
-
 const fixture = async (name: string) => await readFile(new URL(`./fixtures/docs-agent-files/${name}`, import.meta.url), "utf8")
 
 async function site(seoOptions: DefineContentSeoOptions = { site: "https://example.com", llms: { title: "Example", description: "Notes about examples." } }) {
-  const content = defineContent({
-    workspace: await historyWorkspace(cleanup),
+  const content = createContent({
+    workspace: await createHistoryWorkspace(),
     collections: {
       settings: singleton({ path: "settings.json", fields: { title: z.string() }, url: "/settings" }),
       home: singleton({ path: "home.md", fields: { title: z.string() }, url: "/" }),
@@ -32,9 +26,7 @@ async function site(seoOptions: DefineContentSeoOptions = { site: "https://examp
       notes: documents({ path: "notes/*.md", fields: { title: z.string() } }),
     },
     seo: seoOptions,
-    logger: false,
   })
-  cleanup.push(() => content.dispose())
   const posts = content.collection("posts")
   await content.collection("settings").save({ data: { title: "Settings" } })
   await content.collection("home").save({ data: { title: "Home" }, body: "Welcome to [the blog](/blog/hello)." })
@@ -237,8 +229,8 @@ describe("llms files", { timeout: 30_000 }, () => {
 describe("Markdown copies of collections", { timeout: 30_000 }, () => {
   async function guideSite() {
     const phrases = [["Hello", "สวัสดี"], ["Thank you", "ขอบคุณ"]]
-    const content = defineContent({
-      workspace: await historyWorkspace(cleanup),
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
       collections: {
         guide: documents({
           path: "guide/{locale}/*.md",
@@ -254,9 +246,7 @@ describe("Markdown copies of collections", { timeout: 30_000 }, () => {
         }),
       },
       seo: { site: "https://example.com", markdown: { prefix: "/raw" }, llms: { title: "Guide" }, mcp: true },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     const guide = content.collection("guide")
     await guide.save("thai", { data: { title: "Speak Thai" }, body: "Read [the trip](/trip) first.\n\n::phrases\n::\n\n::booking\n::\n" })
     await guide.save("thai", { data: { title: "Hablar tailandés" }, body: "Lee [el viaje](/es/trip).\n" }, { locale: "es" })
@@ -318,9 +308,8 @@ describe("llms files of Sources", { timeout: 30_000 }, () => {
       "about.md": "---\ntitle: About\n---\nAbout us.\n",
       "errors/e1.md": "---\ntitle: E1\nindex: false\n---\nAn error.\n",
     }
-    const content = defineContent({
+    return createContent({
       route: false,
-      logger: false,
       sources: {
         docs: contentSource(files(pages), {
           url: "/:id",
@@ -336,8 +325,6 @@ describe("llms files of Sources", { timeout: 30_000 }, () => {
         mcp: true,
       },
     })
-    cleanup.push(() => content.dispose())
-    return content
   }
 
   it("lists Source pages under the Source label, with the extra sections and details", async () => {
@@ -377,26 +364,22 @@ describe("llms files of Sources", { timeout: 30_000 }, () => {
   })
 
   it("keeps the path of a mounted site in every URL, but not in page paths", async () => {
-    const content = defineContent({
+    const content = createContent({
       route: false,
-      logger: false,
       sources: { docs: contentSource(files({ "guide.md": "---\ntitle: Guide\n---\nBody.\n" }), { url: "/:id" }) },
       seo: { site: "https://example.com/portal/", markdown: { prefix: "/raw" }, llms: true, mcp: true },
     })
-    cleanup.push(() => content.dispose())
     expect(await content.llms({ file: "sitemap.md" })).toContain("- [Guide](https://example.com/portal/raw/guide.md)")
     expect(await content.pages()).toEqual([{ title: "Guide", path: "/guide", url: "https://example.com/portal/guide" }])
     expect(await content.page("/guide")).toMatchObject({ url: "https://example.com/portal/guide" })
   })
 
   it("keeps existing filename-derived Source paths and Markdown URLs", async () => {
-    const content = defineContent({
+    const content = createContent({
       route: false,
-      logger: false,
       sources: { docs: contentSource(files({ "guides/über café.md": "Über", "api & cli.md": "API" }), { url: "/:id" }) },
       seo: { site: "https://example.com", markdown: { prefix: "/raw" }, llms: true },
     })
-    cleanup.push(() => content.dispose())
 
     expect(await content.get("/guides/uber-cafe")).toBeTruthy()
     expect(await content.get("/api-and-cli")).toBeTruthy()
@@ -422,16 +405,14 @@ describe("llms files of Sources", { timeout: 30_000 }, () => {
         })
       },
     }
-    const content = defineContent({
+    const content = createContent({
       route: false,
-      logger: false,
       sources: { docs: contentSource(source, {
         url: ({ key }) => key === "guide.md" ? "/docs/../guide" : key === "logo.svg" ? "/guide/" : `/${key?.split(".")[0]}`,
       }) },
       plugins: [plugin],
       seo: { site: "https://example.com", markdown: true },
     })
-    cleanup.push(() => content.dispose())
     expect(await content.markdown("/guide.md")).toContain("# Published guide")
     expect(await content.page("/guide")).toMatchObject({ title: "Published guide" })
     expect(await content.hasMarkdown("/guide.md")).toBe(true)
@@ -448,9 +429,8 @@ describe("llms files of Sources", { timeout: 30_000 }, () => {
   })
 
   it("gives URL and copy callbacks the adapted Source document", async () => {
-    const content = defineContent({
+    const content = createContent({
       route: false,
-      logger: false,
       sources: { docs: contentSource(files({ "guide.md": "---\nslug: start\n---\nGuide" }, { prefix: "manual" }), {
         url: (document) => {
           try {
@@ -471,15 +451,13 @@ describe("llms files of Sources", { timeout: 30_000 }, () => {
       }) },
       seo: { markdown: true },
     })
-    cleanup.push(() => content.dispose())
     expect(await content.hasMarkdown("/start.md")).toBe(true)
     expect(await content.markdown("/start.md")).toContain("Copy of manual/guide")
   })
 
   it("uses real frontmatter and IDs even when route callbacks catch errors", async () => {
-    const content = defineContent({
+    const content = createContent({
       route: false,
-      logger: false,
       sources: {
         routed: contentSource(files({ "guide.md": "---\nslug: start\n---\nGuide" }), {
           url: (document) => {
@@ -512,7 +490,6 @@ describe("llms files of Sources", { timeout: 30_000 }, () => {
         }),
       },
     })
-    cleanup.push(() => content.dispose())
     expect(await content.markdown("/start.md")).toContain("Guide")
     expect(await content.markdown("/about.md")).toBe("Page about: about")
   })

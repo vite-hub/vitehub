@@ -1,78 +1,28 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import { kv } from "@vite-hub/kv"
-import { createOperationRegistry } from "@vite-hub/internal/operations"
-import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { registerWorkspace } from "@vite-hub/workspace/test"
-
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
-import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
-import { runContentCli } from "../src/cli.ts"
+import { operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { documents, reference } from "../src/collections.ts"
-import { contentSource, defineContent, registerContentKV } from "../src/index.ts"
-import { contentOperations } from "../src/operations.ts"
+import { contentSource, defineContent } from "../src/index.ts"
+import { createContentRpcFetch, invokeContentCli } from "./support/cli.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { createTempDir } from "./support/temp.ts"
+import { createContent, createHistoryWorkspace, registerGitHubWorkspace } from "./support/workspace.ts"
 
 import type { ContentCheckResult, ContentSourceOptions } from "../src/index.ts"
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
-import { historyWorkspace } from "./history-workspace.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
+const { fake } = useGitHubSourceTest({ prefix: "vitehub-content-check-" })
 
 const description = "A description that is long enough for the search rules of the check, at seventy characters or more."
 const page = (title: string, body = "Body\n") => `---\ntitle: ${title}\ndescription: ${description} ${title}\n---\n${body}`
 
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-check-"))
-  enableViteHubTestMode({ root })
-  cleanup.push(async () => {
-    await enableViteHubTestMode({ root }).reset()
-    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-    await rm(root, { recursive: true, force: true })
-  })
-  fake = createFakeGitHub({ owner: "acme", repo: "docs" })
-  vi.stubGlobal("fetch", vi.fn(fake.fetch))
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-  vi.spyOn(console, "warn").mockImplementation(() => {})
-  registerContentKV(kv)
-  cleanup.push(() => registerContentKV(undefined))
-})
-
-afterEach(async () => {
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  vi.restoreAllMocks()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
-
 function server(options: Parameters<typeof defineContent>[0] = {}, schema?: ContentSourceOptions["schema"]) {
-  const content = defineContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main" }), { url: "/:id", ...(schema ? { schema } : {}) }) }, logger: false, ...options })
-  cleanup.push(() => content.dispose())
-  return content
-}
-
-function stream() {
-  let value = ""
-  return {
-    output: () => value,
-    write(chunk: string | Uint8Array) {
-      value += String(chunk)
-      return true
-    },
-  }
+  return createContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main" }), { url: "/:id", ...(schema ? { schema } : {}) }) }, ...options })
 }
 
 async function cli(cwd: string, args: string[], fetch?: typeof globalThis.fetch) {
-  const stdout = stream()
-  const stderr = stream()
-  const code = await runContentCli(["check", ...args], { cwd, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir: cwd, stderr, stdout }, fetch ? { fetch } : {})
-  return { code, stdout: stdout.output(), stderr: stderr.output() }
+  return await invokeContentCli(["check", ...args], { cwd, rootDir: cwd, ...(fetch ? { fetch } : {}) })
 }
 
 describe("content.sources.advance() with the check", { timeout: 30_000 }, () => {
@@ -282,8 +232,7 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
       { key: "hello.md", path: "hello.md", content: page("Hello from Acme", "See [world](/blog/wrld).\n") },
       { key: "world.md", path: "world.md", content: page("World from Acme") },
     ]
-    const content = defineContent({ access: "public", sources: { blog: contentSource({ items: async () => items }, { url: "/blog/:id" }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const content = createContent({ access: "public", sources: { blog: contentSource({ items: async () => items }, { url: "/blog/:id" }) } })
     const result = await content.check()
     expect(result).toMatchObject({ ok: false, errors: 1, sources: [{ source: "blog", sha: null, pages: 2 }] })
     expect(result.findings).toEqual([expect.objectContaining({ path: "hello.md", url: "/blog/hello", line: 5, rule: "link" })])
@@ -300,14 +249,7 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
   it("runs through vitehub content check against the running app", async () => {
     const sha = fake.commit("main", { "guide/index.md": page("Getting started", "Read [the setup](/guide/setup).\n") })
     const content = server()
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const app = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      const { input, operation } = operationRpcRequest(url, init?.body)
-      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
-      return operationRpcResponse(url, result)
-    })
+    const app = createContentRpcFetch(content)
 
     const shown = await cli("/app", ["--sha", sha], app)
     expect(shown.code).toBe(1)
@@ -328,15 +270,7 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
 })
 
 describe("vitehub content check --dir", () => {
-  async function folder(files: Record<string, string>) {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-content-check-dir-"))
-    cleanup.push(() => rm(root, { recursive: true, force: true }))
-    for (const [path, text] of Object.entries(files)) {
-      await mkdir(dirname(join(root, path)), { recursive: true })
-      await writeFile(join(root, path), text)
-    }
-    return root
-  }
+  const folder = (files: Record<string, string>) => createTempDir("vitehub-content-check-dir-", files)
 
   it("exits 1 on errors and prints JSON with --json", async () => {
     const root = await folder({
@@ -400,25 +334,19 @@ describe("content check on collections", { timeout: 30_000 }, () => {
   const strict = { title: z.string().min(5) }
 
   function running(content: unknown, deployed = false) {
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      const { input, operation } = operationRpcRequest(url, init?.body)
-      const access = { mode: deployed ? "user" : "local", sections: "all" } as const
-      return operationRpcResponse(url, await registry.call(operation, input, { app: { access, development: !deployed, user: null, surface: "cli" }, caller: "http" }))
+    return createContentRpcFetch(content, {
+      access: { mode: deployed ? "user" : "local", sections: "all" },
+      development: !deployed,
     })
   }
 
   async function published(titles: Record<string, string>) {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     const before = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
     for (const [id, title] of Object.entries(titles)) await before.collection("posts").save(id, { data: { title } })
     await before.publish()
     before.dispose()
-    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: strict }) }, logger: false })
-    cleanup.push(() => content.dispose())
-    return content
+    return createContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: strict }) } })
   }
 
   it("fails on a published document that does not match its fields", async () => {
@@ -462,16 +390,14 @@ describe("content check on collections", { timeout: 30_000 }, () => {
   })
 
   it("prints a reference with no target as a warning", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({
       workspace,
       collections: {
         authors: documents({ path: "authors/*.json", fields: { name: z.string() } }),
         posts: documents({ path: "posts/*.md", fields: { title: z.string(), author: reference("authors") } }),
       },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     await content.collection("authors").save("ada", { data: { name: "Ada" } })
     await content.collection("posts").save("hello", { data: { title: "Hello", author: "ada" } })
     await content.collection("posts").save("ghosted", { data: { title: "Ghosted", author: "ghost" } })
@@ -487,16 +413,14 @@ describe("content check on collections", { timeout: 30_000 }, () => {
   })
 
   it("points a missing reference to the translation that contains it", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({
       workspace,
       collections: {
         authors: documents({ path: "authors/*.json", fields: { name: z.string() } }),
         posts: documents({ path: "posts/{locale}/*.md", locales: ["en", "es"], fields: { title: z.string(), author: reference("authors") } }),
       },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     await content.collection("authors").save("ada", { data: { name: "Ada" } })
     await content.collection("posts").save("hello", { data: { title: "Hello", author: "ada" } })
     await content.collection("posts").save("hello", { data: { title: "Hola", author: "ghost" } }, { locale: "es" })
@@ -508,28 +432,24 @@ describe("content check on collections", { timeout: 30_000 }, () => {
   })
 
   it("reports only readable collection documents for deployed callers", async () => {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     const authors = documents({ path: "authors/*.json", fields: { name: z.string() } })
-    const before = defineContent({
+    const before = createContent({
       workspace,
       collections: { authors, posts: documents({ path: "posts/*.md", fields: { title: z.string(), author: reference("authors") } }) },
-      logger: false,
     })
-    cleanup.push(() => before.dispose())
     await before.collection("posts").save("visible", { data: { title: "Visible", author: "missing" } })
     await before.collection("posts").save("hidden", { data: { title: "x", author: "hidden-author" } })
     await before.publish()
 
-    const content = defineContent({
+    const content = createContent({
       workspace,
       authorize: ({ action, collection, id }) => action === "read-draft" && collection === "posts" && id !== "hidden",
       collections: {
         authors,
         posts: documents({ path: "posts/*.md", fields: { ...strict, author: reference("authors") } }),
       },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
 
     const app = running(content, true)
     for (const ref of ["draft", "published"] as const) {
@@ -552,10 +472,8 @@ describe("content check on collections", { timeout: 30_000 }, () => {
     fake.commit("main", { "posts/hello.md": "---\ntitle: Hello world\n---\nBody\n" })
     fake.branch("content-pr", "main")
     const sha = fake.commit("content-pr", { "posts/bad.md": "---\ntitle: x\n---\nBody\n" })
-    const workspace = `check-github-${process.pid}`
-    registerWorkspace(workspace, { store: { driver: "github", repo: "acme/docs", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } }, rules: { "**": { write: false } } })
-    const content = defineContent({ workspace, authorize: ({ action, id }) => action === "read-draft" && id !== "bad", collections: { posts: documents({ path: "posts/*.md", fields: strict }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const workspace = registerGitHubWorkspace({ namePrefix: "check-github", repo: "acme/docs" })
+    const content = createContent({ workspace, authorize: ({ action, id }) => action === "read-draft" && id !== "bad", collections: { posts: documents({ path: "posts/*.md", fields: strict }) } })
     const app = running(content)
 
     expect(await cli("/app", [], app)).toMatchObject({ code: 0 })

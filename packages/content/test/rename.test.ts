@@ -1,30 +1,21 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
 import { documents } from "../src/collections.ts"
-import { defineContent } from "../src/index.ts"
-import { historyWorkspace } from "./history-workspace.ts"
-
-const cleanup: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 const fields = { title: z.string().min(1) }
 const hello = { data: { title: "Hello" }, body: "# Hello\n" }
 
 async function setup() {
-  const workspace = await historyWorkspace(cleanup)
-  const content = defineContent({
+  const workspace = await createHistoryWorkspace()
+  const content = createContent({
     workspace,
     collections: {
       posts: documents({ path: "posts/*.md", url: "/blog/:id", fields }),
       docs: documents({ path: "docs/{locale}/*.md", locales: ["en", "es"], fields }),
     },
-    logger: false,
   })
-  cleanup.push(() => content.dispose())
   return { content, docs: content.collection("docs"), posts: content.collection("posts") }
 }
 

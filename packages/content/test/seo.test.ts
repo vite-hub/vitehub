@@ -1,49 +1,19 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { createClient } from "@libsql/client"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { H3 } from "h3"
-import { afterEach, describe, expect, expectTypeOf, it } from "vitest"
+import { describe, expect, expectTypeOf, it, onTestFinished } from "vitest"
 import { z } from "zod"
 
 import { setServedBlobRoute } from "@vite-hub/blob/served"
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { image } from "../../blob/src/reference.ts"
 import { contentHead as clientContentHead } from "../src/client.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { contentHead, contentSource, defineContent, defineContentMarkdownHandler, defineContentRobotsHandler, defineContentSitemapHandler, renderContentSitemap, seo } from "../src/index.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 import type { ContentSeo, DefineContentSeoOptions } from "../src/index.ts"
 
-const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
-const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
-
-afterEach(async () => {
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
-
-async function historyWorkspace(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-seo-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client: client })
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const name = `seo-${++workspaces}`
-  registerWorkspace(name, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: name }) })
-  return name
-}
-
-async function validate(schema: { "~standard": { validate: (value: unknown) => unknown } }, value: unknown): Promise<any> {
+async function validate(schema: { "~standard": { validate: (value: unknown) => unknown } }, value: unknown): Promise<unknown> {
   return await schema["~standard"].validate(value)
 }
 
@@ -77,13 +47,11 @@ describe("seo()", () => {
   })
 
   it("projects a JSON Schema with length hints and the nested image", async () => {
-    const workspace = await historyWorkspace()
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({
       workspace,
       collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string(), seo: seo({ image: image({ store: "media" }) }) } }) },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     const posts = content.collection("posts")
     expect(posts.seo).toBe("seo")
     expect(posts.schema).toMatchObject({
@@ -113,8 +81,8 @@ describe("seo()", () => {
 
 describe("document urls", () => {
   it("maps documents to public URLs with a pattern or a function", async () => {
-    const workspace = await historyWorkspace()
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({
       workspace,
       collections: {
         posts: documents({ path: "posts/**/*.md", fields: { title: z.string(), category: z.string().optional() }, url: "/blog/:category/:id" }),
@@ -122,9 +90,7 @@ describe("document urls", () => {
         home: singleton({ path: "home.md", fields: { title: z.string() }, url: "/" }),
         notes: documents({ path: "notes/*.md", fields: { title: z.string() } }),
       },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     expect(await content.collection("posts").save("2026/hello world", { data: { title: "Hi", category: "news" } })).toMatchObject({ url: "/blog/news/2026/hello%20world" })
     expect(await content.collection("posts").save("draft", { data: { title: "No category" } })).toMatchObject({ url: null })
     expect(await content.collection("pages").save("index", { data: { title: "Home" } })).toMatchObject({ url: "/" })
@@ -188,7 +154,7 @@ describe("contentHead()", () => {
   it("serves Blob images from the route of the generated Blob config, and only from it", () => {
     const blobImage = { data: { seo: { image: { pathname: "og/a b.png" } } } }
     const ogImage = (options: Parameters<typeof contentHead>[1] = {}) => contentHead(blobImage, options).meta.find(tag => tag.property === "og:image")?.content
-    cleanup.push(() => setServedBlobRoute(undefined))
+    onTestFinished(() => setServedBlobRoute(undefined))
     setServedBlobRoute(undefined)
     expect(ogImage()).toBeUndefined()
     setServedBlobRoute({ route: "/_vitehub/blob", store: "default" })
@@ -205,9 +171,8 @@ describe("contentHead()", () => {
     const collection = { seo: "meta", titleField: "headline" }
     expect(contentHead(post, { collection })).toMatchObject({ title: "Launch day", meta: expect.arrayContaining([{ name: "description", content: "Everything that shipped." }]) })
     expect(contentHead({ data: { headline: "Launch" } }, { collection }).title).toBe("Launch")
-    const workspace = await historyWorkspace()
-    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", titleField: "headline", fields: { headline: z.string(), meta: seo() } }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({ workspace, collections: { posts: documents({ path: "posts/*.md", titleField: "headline", fields: { headline: z.string(), meta: seo() } }) } })
     const posts = content.collection("posts")
     expect(posts).toMatchObject({ seo: "meta", titleField: "headline" })
     expect(contentHead(post, { collection: posts }).title).toBe("Launch day")
@@ -233,8 +198,8 @@ describe("contentHead()", () => {
 
 describe("sitemap and robots", { timeout: 30_000 }, () => {
   async function site(seoOptions: DefineContentSeoOptions = { site: "https://example.com", sitemap: true, robots: true }) {
-    const workspace = await historyWorkspace()
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({
       workspace,
       collections: {
         settings: singleton({ path: "settings.json", fields: { title: z.string() } }),
@@ -242,9 +207,7 @@ describe("sitemap and robots", { timeout: 30_000 }, () => {
         posts: documents({ path: "posts/*.md", fields: { title: z.string(), seo: seo() }, url: "/blog/:id" }),
       },
       seo: seoOptions,
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     const posts = content.collection("posts")
     await content.collection("settings").save({ data: { title: "Site" } })
     await content.collection("home").save({ data: { title: "Home" } })
@@ -274,10 +237,9 @@ describe("sitemap and robots", { timeout: 30_000 }, () => {
 
   it("lists the documents of read-only Sources with a url", async () => {
     const reader = (items: Array<{ path: string, content: string }>) => ({ async items() { return items.map(item => ({ key: item.path, ...item })) } })
-    const content = defineContent({
+    const content = createContent({
       access: "public",
       route: false,
-      logger: false,
       sources: {
         guides: contentSource(reader([
           { path: "guides/start.md", content: "---\ntitle: Start\n---\n# Start\n" },
@@ -288,7 +250,6 @@ describe("sitemap and robots", { timeout: 30_000 }, () => {
       },
       seo: { site: "https://example.com", sitemap: true },
     })
-    cleanup.push(() => content.dispose())
     expect(await content.sitemap()).toEqual([
       { collection: "guides", id: "guides/start", loc: "https://example.com/guides/start" },
       { collection: "reference", id: "api", loc: "https://example.com/docs/api" },
@@ -346,13 +307,11 @@ describe("sitemap and robots", { timeout: 30_000 }, () => {
   })
 
   it("does not expose Markdown collections without a public URL", async () => {
-    const content = defineContent({
-      workspace: await historyWorkspace(),
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
       collections: { notes: documents({ path: "notes/*.md", fields: { title: z.string() } }) },
       seo: { markdown: true },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     await content.collection("notes").save("a", { data: { title: "Private note" }, body: "Unrouted." })
     await content.publish({ ids: ["a"], collection: "notes" })
 
@@ -379,16 +338,14 @@ describe("sitemap and robots", { timeout: 30_000 }, () => {
   })
 
   it("finds public Markdown copies past unroutable resolve collisions", async () => {
-    const content = defineContent({
-      workspace: await historyWorkspace(),
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
       collections: {
         notes: documents({ path: "notes/*.md", fields: { title: z.string() } }),
         posts: documents({ path: "posts/*.md", url: "/:id", fields: { title: z.string() } }),
       },
       seo: { markdown: true },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     for (const collection of ["notes", "posts"] as const) {
       await content.collection(collection).save("hello", { data: { title: collection }, body: collection })
       await content.publish({ ids: ["hello"], collection })

@@ -1,67 +1,23 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { kv } from "@vite-hub/kv"
-import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
-import { defineContent, defineContentGitHubWebhookHandler, prewarmContentPage, registerContentKV } from "../src/index.ts"
+import { defineContentGitHubWebhookHandler, prewarmContentPage, registerContentKV } from "../src/index.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { markdownPage as page, pageTitle as title } from "./support/temp.ts"
+import { createContent } from "./support/workspace.ts"
 
-import type { MockInstance } from "vitest"
 import type { ContentGitHubWebhookOptions, ContentPrewarmJob } from "../src/index.ts"
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 
 const url = "https://docs.test/_vitehub/content/github"
 const secret = "webhook-secret"
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
-let warn: MockInstance<typeof console.warn>
-
-const page = (title: string) => `---\ntitle: ${title}\n---\nBody\n`
-
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-webhook-"))
-  enableViteHubTestMode({ root })
-  cleanup.push(async () => {
-    await enableViteHubTestMode({ root }).reset()
-    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-    await rm(root, { recursive: true, force: true })
-  })
-  fake = createFakeGitHub({ owner: "acme", repo: "docs" })
-  vi.stubGlobal("fetch", vi.fn(fake.fetch))
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-  vi.stubEnv("VITEHUB_GITHUB_WEBHOOK_SECRET", secret)
-  vi.stubEnv("FORGES_GITHUB_WEBHOOK_SECRET", "")
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-  registerContentKV(kv)
-  cleanup.push(() => registerContentKV(undefined))
-})
-
-afterEach(async () => {
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  warn.mockRestore()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
+const { fake, warned } = useGitHubSourceTest({ prefix: "vitehub-content-webhook-", webhookSecret: secret })
 
 async function server(options?: ContentGitHubWebhookOptions) {
-  const content = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
-  cleanup.push(() => content.dispose())
+  const content = createContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) } })
   const route = defineContentGitHubWebhookHandler(content, options)
   await content.sources.head("docs")
   return { content, route }
-}
-
-async function title(content: Awaited<ReturnType<typeof server>>["content"], path: string) {
-  return (await content.get(path))?.data.title
-}
-
-function warned(code: string) {
-  return warn.mock.calls.map(([message]) => String(message)).filter(message => message.includes(code))
 }
 
 describe("GitHub push webhook", () => {
@@ -376,8 +332,7 @@ describe("prewarm after a push", () => {
     expect(jobs).toEqual([{ source: "docs", sha: second, key: "about.md", headVersion: 2 }, { source: "docs", sha: second, key: "guide.md", headVersion: 2 }])
     expect(await title(content, "/about")).toBe("About v2")
     const reads = async (prewarm: boolean) => {
-      const other = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
-      cleanup.push(() => other.dispose())
+      const other = createContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) } })
       if (prewarm) for (const job of jobs) await prewarmContentPage(other, job)
       const before = (await other.sources.head("docs")).cache
       expect(await title(other, "/about")).toBe("About v2")
@@ -475,8 +430,7 @@ describe("prewarm after a push", () => {
     expect(await memory(content)).toBeGreaterThan(before)
 
     fake.commit("main", { "guide.md": page("Guide v3") })
-    const other = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
-    cleanup.push(() => other.dispose())
+    const other = createContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) } })
     await other.sources.advance("docs")
     const held = await memory(other)
     await prewarmContentPage(other, { source: "docs", sha: second, key: "guide.md", headVersion: 2 })

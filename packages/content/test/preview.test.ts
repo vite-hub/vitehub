@@ -1,62 +1,33 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { createClient } from "@libsql/client"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { H3, redirect } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import sqliteFullTextSearch from "comark-content/plugins/sqlite-full-text-search"
 
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 import { defineCollectionHandler } from "@vite-hub/source/server"
-
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { shouldBypassCache } from "@vite-hub/internal/runtime/cache-bypass"
 
 import { contentDraftTag } from "../src/client.ts"
 import { documents } from "../src/collections.ts"
 import { sqlite } from "../src/sqlite.ts"
-import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContent, defineContentChangesHandler, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
+import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContentChangesHandler, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
-const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
-const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 const key = Buffer.alloc(32, 7).toString("base64")
 
-afterEach(async () => {
+afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
-
-async function historyWorkspace() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-preview-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client: client })
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const name = `preview-${++workspaces}`
-  registerWorkspace(name, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: name }) })
-  return name
-}
 
 async function setup() {
   vi.stubEnv("VITEHUB_CONTENT_KEY", key)
-  const workspace = await historyWorkspace()
-  const content = defineContent({
+  const workspace = await createHistoryWorkspace()
+  const content = createContent({
     workspace,
     collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }) },
-    logger: false,
   })
-  cleanup.push(() => content.dispose())
   const posts = content.collection("posts")
   await posts.save("hello", { data: { title: "Published" }, body: "# Hello" })
   await content.publish()
@@ -541,17 +512,15 @@ describe("content preview", { timeout: 30_000 }, () => {
   })
   it("lets a frame token read the draft of its one document, and no other draft through any read", async () => {
     vi.stubEnv("VITEHUB_CONTENT_KEY", key)
-    const workspace = await historyWorkspace()
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({
       workspace,
       plugins: [sqliteFullTextSearch({ database: sqlite() })],
       collections: {
         posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }),
         pages: documents({ path: "pages/**/*.md", fields: { title: z.string() } }),
       },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     const posts = content.collection("posts")
     const pages = content.collection("pages")
     await posts.save("a", { data: { title: "A published" }, body: "A" })
@@ -628,12 +597,10 @@ describe("content preview", { timeout: 30_000 }, () => {
 
   it("resolves the shared draft URL in a scoped preview without resolving other drafts", async () => {
     vi.stubEnv("VITEHUB_CONTENT_KEY", key)
-    const content = defineContent({
-      workspace: await historyWorkspace(),
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
       collections: { posts: documents({ path: "posts/*.md", fields: { slug: z.string() }, url: "/blog/:slug" }) },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     const posts = content.collection("posts")
     await posts.save("moved", { data: { slug: "old" } })
     await posts.save("published", { data: { slug: "published" } })
@@ -900,8 +867,7 @@ describe("content preview", { timeout: 30_000 }, () => {
   })
 
   it("is unavailable without collections and leaves Source-only requests unchanged", async () => {
-    const content = defineContent({ access: "public", source: { items: async () => [{ key: "index.md", content: "# Home" }] }, logger: false })
-    cleanup.push(() => content.dispose())
+    const content = createContent({ access: "public", source: { items: async () => [{ key: "index.md", content: "# Home" }] } })
     await expect(content.preview.enable(new Request("https://site.test/"))).rejects.toMatchObject({ code: "CONTENT_COLLECTIONS_UNDEFINED" })
     const request = new Request("https://site.test/", { headers: { cookie: `${contentPreviewCookieName}=v1.1.x` } })
     expect(await content.preview.run(request, () => content.preview.active())).toBe(false)
@@ -910,16 +876,14 @@ describe("content preview", { timeout: 30_000 }, () => {
 
 async function publishedSite() {
   vi.stubEnv("VITEHUB_CONTENT_KEY", key)
-  const workspace = await historyWorkspace()
-  const content = defineContent({
+  const workspace = await createHistoryWorkspace()
+  const content = createContent({
     workspace,
     collections: {
       posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }),
       pages: documents({ path: "pages/**/*.md", fields: { title: z.string() } }),
     },
-    logger: false,
   })
-  cleanup.push(() => content.dispose())
   const posts = content.collection("posts")
   const pages = content.collection("pages")
   await posts.save("a", { data: { title: "A published" }, body: "A body" })

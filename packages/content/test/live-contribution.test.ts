@@ -1,26 +1,19 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { contributeContentRealtime } from "../src/vite.ts"
+import { createTempDir } from "./support/temp.ts"
 
-const roots: string[] = []
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
-
-async function project(options: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-live-"))
-  roots.push(root)
-  await mkdir(join(root, "server"), { recursive: true })
-  await writeFile(join(root, "server/content.ts"), [
-    "import { defineContent } from \"vite-hub/content\"",
-    "import { documents } from \"vite-hub/content/collections\"",
-    `export default defineContent(${options})`,
-    "",
-  ].join("\n"))
-  return root
+function project(options: string): Promise<string> {
+  return createTempDir("vitehub-content-live-", {
+    "server/content.ts": [
+      "import { defineContent } from \"vite-hub/content\"",
+      "import { documents } from \"vite-hub/content/collections\"",
+      `export default defineContent(${options})`,
+      "",
+    ].join("\n"),
+  })
 }
 
 const collections = "workspace: 'site', collections: { posts: documents({ path: 'posts/*.md', fields: {} }) }"

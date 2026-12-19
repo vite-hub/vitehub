@@ -1,16 +1,11 @@
 import { ViteHubError } from "@vite-hub/runtime"
 import { registerWorkspacePlugin } from "@vite-hub/workspace"
 import * as v from "valibot"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { documents, singleton } from "../src/collections.ts"
-import { defineContent, defineContentHandler } from "../src/index.ts"
-import { historyWorkspace } from "./history-workspace.ts"
-
-const cleanup: Array<() => Promise<void> | void> = []
-afterEach(async () => {
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
+import { defineContentHandler } from "../src/index.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 const initial = {
   "posts/first.md": "---\ntitle: First\n---\nHello\n",
@@ -19,20 +14,18 @@ const initial = {
 
 function site(workspace: string, seed?: Record<string, string>) {
   const fields = { title: v.string() }
-  const content = defineContent({
+  return createContent({
     workspace,
     collections: { posts: documents({ path: "posts/*.md", fields }), settings: singleton({ path: "settings.json", fields }) },
     seed,
     access: "public",
     authorize: "console",
   })
-  cleanup.push(() => content.dispose())
-  return content
 }
 
 describe("initial Content files", { timeout: 30_000 }, () => {
   it("starts from one published revision and never restores deleted documents", async () => {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     const content = site(workspace, initial)
     const posts = content.collection("posts")
     const read = async () => (await defineContentHandler(content).fetch(new Request("https://example.test/api/content/get/posts/first"))).json()
@@ -53,7 +46,7 @@ describe("initial Content files", { timeout: 30_000 }, () => {
   })
 
   it("leaves existing drafts alone even before the first publish", async () => {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     await site(workspace).collection("posts").save("draft", { data: { title: "Private" } })
     const posts = site(workspace, initial).collection("posts")
     await expect(posts.get("first")).resolves.toBeNull()
@@ -61,7 +54,7 @@ describe("initial Content files", { timeout: 30_000 }, () => {
   })
 
   it("resolves concurrent first reads to the same revision", async () => {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     const other = { "posts/first.md": "---\ntitle: Alternative\n---\n" }
     const [first, second] = await Promise.all([initial, other].map(seed => site(workspace, seed).collection("posts").get("first")))
     expect(first?.revision).toBeTruthy()
@@ -69,7 +62,7 @@ describe("initial Content files", { timeout: 30_000 }, () => {
   })
 
   it("validates the whole seed before any document is published", async () => {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     const invalid = site(workspace, { ...initial, "settings.json": "{}" })
     await expect(invalid.collection("posts").get("first")).rejects.toMatchObject({ code: "CONTENT_INVALID" })
     await expect(site(workspace).collection("posts").get("first")).resolves.toBeNull()
@@ -78,7 +71,7 @@ describe("initial Content files", { timeout: 30_000 }, () => {
   })
 
   it("retries when the store rejects the first commit without creating either ref", async () => {
-    const workspace = await historyWorkspace(cleanup, {
+    const workspace = await createHistoryWorkspace({
       wrap(store) {
         vi.spyOn(store.history!, "commit").mockRejectedValueOnce(new ViteHubError("WORKSPACE_CONFLICT", "Retry"))
       },
@@ -89,10 +82,10 @@ describe("initial Content files", { timeout: 30_000 }, () => {
   })
 
   it("lets Workspace hooks read the initial revision", async () => {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     const posts = site(workspace, initial).collection("posts")
     let title: string | undefined
-    cleanup.push(registerWorkspacePlugin(workspace, {
+    onTestFinished(registerWorkspacePlugin(workspace, {
       id: "index-first-post",
       hooks: { "write:after": async () => { title = (await posts.get("first"))?.data.title } },
     }))
