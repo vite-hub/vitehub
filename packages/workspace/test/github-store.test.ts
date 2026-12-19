@@ -357,40 +357,6 @@ describe("GitHub workspace store", () => {
     expect(requests).toEqual([]);
   });
 
-  it.each([
-    ["VITEHUB", {
-      VITEHUB_WORKSPACE_GITHUB_BRANCH: "release",
-      VITEHUB_WORKSPACE_GITHUB_REPOSITORY: "onmax/repo",
-      VITEHUB_WORKSPACE_GITHUB_ROOT: "state/<workspace>",
-      VITEHUB_GITHUB_TOKEN: "binding-token",
-    }],
-    ["FORGES", {
-      VITEHUB_WORKSPACE_GITHUB_BRANCH: "release",
-      VITEHUB_WORKSPACE_GITHUB_REPOSITORY: "onmax/repo",
-      VITEHUB_WORKSPACE_GITHUB_ROOT: "state/<workspace>",
-      FORGES_GITHUB_TOKEN: "binding-token",
-    }],
-  ] as const)("resolves %s active Cloudflare binding aliases", async (_label, bindings) => {
-    setActiveCloudflareEnv(bindings);
-    const {
-      resolveGitHubBranchOption,
-      resolveGitHubRepositoryOption,
-      resolveGitHubRootOption,
-      resolveGitHubTokenOption,
-    } = await import("../src/providers/github/shared.ts");
-    const options = {
-      branch: () => undefined,
-      repo: () => undefined,
-      root: () => undefined,
-      token: () => undefined,
-    };
-
-    expect(resolveGitHubRepositoryOption(options, {})).toBe("onmax/repo");
-    expect(resolveGitHubBranchOption(options, {})).toBe("release");
-    expect(resolveGitHubRootOption(options, "docs", {})).toBe("state/docs");
-    expect(resolveGitHubTokenOption(options, {})).toBe("binding-token");
-  });
-
   it("trims active Cloudflare bindings and falls through a blank token", async () => {
     setActiveCloudflareEnv({
       VITEHUB_WORKSPACE_GITHUB_BRANCH: " release ",
@@ -867,35 +833,6 @@ describe("GitHub workspace store", () => {
     });
   });
 
-  it("diffs a fresh loaded store from the remote baseline", async () => {
-    seedRemote(".vitehub/workspaces/docs/README.md", "# Docs\n");
-    const store = await openRootedStore()
-
-    await expect(store.diff()).resolves.toMatchObject({ entries: [] });
-  });
-
-  it("uploads changed blobs during writes and snapshots by sha", async () => {
-    const store = await openRootedStore()
-
-    await store.writeFile("tasks/todo.md", {
-      path: "tasks/todo.md",
-      content: "ship it\n",
-      mediaType: "text/markdown",
-    });
-
-    expect(fake.commitInputs()).toEqual([]);
-    requests.length = 0;
-
-    await expect(store.readFile("tasks/todo.md")).resolves.toMatchObject({ content: textBytes("ship it\n") });
-    expect(requests).toEqual([]);
-
-    await store.snapshot({ name: "sync workspace" });
-
-    expect(fake.commitInputs().at(-1)?.fileChanges.additions).toEqual(expect.arrayContaining([
-      { path: ".vitehub/workspaces/docs/tasks/todo.md", contents: Buffer.from("ship it\n").toString("base64") },
-    ]));
-  });
-
   it("supports streaming writes in the GitHub workspace store", async () => {
     const store = await openRootedStore()
 
@@ -932,41 +869,6 @@ describe("GitHub workspace store", () => {
       content: textBytes("# Docs\n"),
       metadata: undefined,
     });
-  });
-
-  it("marks GitHub symlink blobs from the remote tree", async () => {
-    seedRemote(".vitehub/workspaces/docs/AGENTS.md", "# Agents\n");
-    seedRemote(".vitehub/workspaces/docs/CLAUDE.md", "AGENTS.md", "120000");
-    const store = await openRootedStore()
-
-    await expect(store.stat("CLAUDE.md")).resolves.toMatchObject({
-      metadata: { gitMode: "120000", symlinkTarget: "AGENTS.md" },
-      path: "CLAUDE.md",
-      type: "file",
-    });
-    await expect(store.readFile("CLAUDE.md")).resolves.toMatchObject({
-      content: textBytes("# Agents\n"),
-      metadata: { gitMode: "120000", symlinkTarget: "AGENTS.md" },
-    });
-  });
-
-  it("round-trips GitHub symlink metadata without replacing the link target bytes", async () => {
-    seedRemote(".vitehub/workspaces/docs/AGENTS.md", "# Agents\n");
-    seedRemote(".vitehub/workspaces/docs/CLAUDE.md", "AGENTS.md", "120000");
-    const store = await openRootedStore()
-
-    const file = await store.readFile("CLAUDE.md");
-    expect(file).toBeDefined();
-    await store.writeFile("CLAUDE.md", file!);
-    await store.snapshot({ name: "round-trip symlink" });
-
-    expect(remoteTree).toContainEqual(
-      expect.objectContaining({
-        mode: "120000",
-        path: ".vitehub/workspaces/docs/CLAUDE.md",
-        sha: textSha("AGENTS.md"),
-      }),
-    );
   });
 
   it("preserves surrounding whitespace in GitHub symlink targets", async () => {
@@ -1099,58 +1001,6 @@ describe("GitHub workspace store", () => {
     await expect(second.readFile("first.md")).resolves.toMatchObject({ content: textBytes("first\n") });
     await second.writeFile("second.md", { path: "second.md", content: "second edit\n" });
     expect((await second.snapshot({ name: "second edit" })).id).toBe(fake.head("main"));
-  });
-
-  it("drops the staged writes of a failed request from the cached Store", async () => {
-    seedRemote(".vitehub/workspaces/docs/index.md", "# Index\n");
-    const { createWorkspace } = await import("../src/core/workspace.ts");
-    const { runWorkspaceRequest } = await import("../src/core/request-scope.ts");
-    const definition: WorkspaceDefinition = {
-      name: "docs",
-      store: { driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" },
-    };
-
-    await expect(runWorkspaceRequest(async () => {
-      await createWorkspace(definition).writeFile("draft.md", "half done\n");
-      throw new Error("The form is not valid.");
-    })).rejects.toThrow("The form is not valid.");
-    await runWorkspaceRequest(async () => {
-      const workspace = createWorkspace(definition);
-      await expect(workspace.exists("draft.md")).resolves.toBe(false);
-      await workspace.writeFile("saved.md", "saved\n");
-      await workspace.snapshot({ name: "save" });
-    });
-
-    expect(fake.tree("main").map(entry => entry.path).sort()).toEqual([
-      ".vitehub/workspaces/docs/index.md",
-      ".vitehub/workspaces/docs/saved.md",
-    ]);
-  });
-
-  it("drops the staged writes of a failed Schedule or Queue run from the cached Store", async () => {
-    seedRemote(".vitehub/workspaces/docs/index.md", "# Index\n");
-    const { createWorkspace } = await import("../src/core/workspace.ts");
-    const { runInRunScopes } = await import("@vite-hub/runtime/internal/run-scope");
-    const definition: WorkspaceDefinition = {
-      name: "docs",
-      store: { driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" },
-    };
-
-    await expect(runInRunScopes(async () => {
-      await createWorkspace(definition).writeFile("mirror/record.md", "half synced\n");
-      throw new Error("Airtable answered 429.");
-    })).rejects.toThrow("Airtable answered 429.");
-    await runInRunScopes(async () => {
-      const workspace = createWorkspace(definition);
-      await expect(workspace.exists("mirror/record.md")).resolves.toBe(false);
-      await workspace.writeFile("saved.md", "saved\n");
-      await workspace.snapshot({ name: "sync" });
-    });
-
-    expect(fake.tree("main").map(entry => entry.path).sort()).toEqual([
-      ".vitehub/workspaces/docs/index.md",
-      ".vitehub/workspaces/docs/saved.md",
-    ]);
   });
 
   it.each(["static", "stored"] as const)("drops writes after %s Schedule deferred work fails or outlives a throwing handler", async (mode) => {

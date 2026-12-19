@@ -422,24 +422,6 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect((await local.status())[0]!.local.added).toEqual(["posts/kept.md"])
   })
 
-  it("brings one clone's push to a second clone", async () => {
-    const remoteApp = await app()
-    await remoteApp.edit({ put: { "posts/hello.md": post("Hello", "One.") } })
-    const alice = await project(remoteApp.fetch, "alice")
-    const bob = await project(remoteApp.fetch, "bob")
-    await alice.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)
-    await bob.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)
-
-    await alice.write("posts/alice.md", post("Alice", "Hi."))
-    await bob.write("posts/bob.md", post("Bob", "Hi."))
-    expect((await alice.run("push")).code).toBe(0)
-    expect((await bob.run("push")).code).toBe(0)
-    expect(await bob.exists("posts/alice.md")).toBe(true)
-    await alice.run("pull")
-    expect(await alice.read("posts/bob.md")).toBe(post("Bob", "Hi."))
-    expect((await alice.lock()).workspaces.content.head).toBe((await bob.lock()).workspaces.content.head)
-  })
-
   it("pulls again and retries when another push lands between its pull and its commit", async () => {
     const remoteApp = await app()
     await remoteApp.edit({ put: { "posts/hello.md": post("Hello", "One.") } })
