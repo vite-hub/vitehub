@@ -503,4 +503,11 @@ export interface McpOptions {
    * `Origin`, as most MCP clients send them, are not checked.
    */
   allowedOrigins?: string[]
+  /**
+   * Let MCP `2026-07-28` clients keep `server/discover`, the lists, and `resources/read` for `ttlMs` milliseconds. A route
+   * that needs no sign-in (`auth: false`, or `publicRoute`) marks them public, so shared caches may keep them. A route
+   * that checks tokens or has a `resolveCaller` or `resolveTools` hook marks them private. Set it only when the lists
+   * and resources are the same for each request. Defaults to no caching.
+   */
+  cache?: { ttlMs: number }
 }
