@@ -599,7 +599,7 @@ export function skillsMcp(skills: SkillList): SkillsMcp {
         const inside = folder === root ? "" : `${folder.slice(root.length + 1)}/`
         for (const file of skill.files) {
           if (!file.path.startsWith(inside)) continue
-          const [name, ...rest] = file.path.slice(inside.length).split("/") as [string, ...string[]]
+          const [name = "", ...rest] = file.path.slice(inside.length).split("/")
           const child = uriOf(skill, inside + name)
           if (!children.has(child)) children.set(child, rest.length ? { mimeType: "inode/directory", name, uri: child } : { mimeType: file.mimeType, name, size: file.bytes.byteLength, uri: child })
         }
