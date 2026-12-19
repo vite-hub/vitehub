@@ -1,6 +1,6 @@
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 it("transfers generated process logs across a Workers Durable Object RPC boundary", async () => {
   const bundle = await build({
@@ -81,16 +81,13 @@ it("transfers generated process logs across a Workers Durable Object RPC boundar
     modules: true,
     script: bundle.outputFiles![0]!.text,
   });
-  try {
-    const response = await worker.dispatchFetch("https://example.com/");
-    const events = await response.text();
-    expect(response.status).toBe(200);
-    expect(events).toContain('"data":"output","type":"stdout"');
-    expect(events).toContain('"data":"warning","type":"stderr"');
-    expect(events).toContain('"exitCode":0,"type":"exit"');
-    const exec = await worker.dispatchFetch("https://example.com/exec");
-    expect(await exec.json()).toEqual({ exitCode: 3, stderr: "warning", length: 1024 * 1024 + 1, prefix: "\0A" });
-  } finally {
-    await worker.dispose();
-  }
+  onTestFinished(() => worker.dispose());
+  const response = await worker.dispatchFetch("https://example.com/");
+  const events = await response.text();
+  expect(response.status).toBe(200);
+  expect(events).toContain('"data":"output","type":"stdout"');
+  expect(events).toContain('"data":"warning","type":"stderr"');
+  expect(events).toContain('"exitCode":0,"type":"exit"');
+  const exec = await worker.dispatchFetch("https://example.com/exec");
+  expect(await exec.json()).toEqual({ exitCode: 3, stderr: "warning", length: 1024 * 1024 + 1, prefix: "\0A" });
 }, 30_000);

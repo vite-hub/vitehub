@@ -165,14 +165,4 @@ The file stays after a restart. To check it, restart `pnpm dev` and run only the
 
 These routes let anyone upload. Before real users can upload, add access checks and upload limits.
 
-## Next steps
-
-::card-group
-:::card{title="Upload files" icon="i-lucide-upload" to="/docs/blob/server-api#upload-files"}
-Accept form uploads and check file type and size.
-:::
-
-:::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/blob/hosts"}
-Store files in R2 or S3 so all app instances share them.
-:::
-::
+Next, read [Upload files](/docs/blob/server-api#upload-files) to validate form uploads and limits, or [Blob hosts](/docs/blob/hosts) to store files in R2 or S3 across app instances.
