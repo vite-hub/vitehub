@@ -1,38 +1,9 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
-import { runInNewContext } from "node:vm"
-
-import { Button, Icon, SidebarFooter, Tooltip } from "@vite-hub/ui"
 import { mount } from "@vue/test-utils"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import * as vue from "vue"
-import { compileScript, parse } from "vue/compiler-sfc"
 
-import * as primitiveRail from "../src/primitive-rail.ts"
-
-const NuxtLink = vue.defineComponent({
-  props: { to: String },
-  setup: (props, { slots }) => () => vue.h("a", { href: props.to }, slots.default?.()),
-})
-function loadComponent(name: string, globals: Record<string, unknown> = {}) {
-  const filename = resolve(import.meta.dirname, "../runtime/app/components", `${name}.vue`)
-  const script = compileScript(parse(readFileSync(filename, "utf8"), { filename }).descriptor, { id: filename, inlineTemplate: true }).content
-  const { outputText } = transpileModule(script, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
-  const exports: { default?: vue.Component } = {}
-  const imports: Record<string, unknown> = {
-    vue,
-    "@vite-hub/ui": { Button, Icon, SidebarFooter, Tooltip },
-    "#components": { NuxtLink },
-    "#docs/primitive-rail": primitiveRail,
-    "#docs/navigation": { docsRailEntries: () => [], docsStartPage: () => null },
-    "../composables/headerActions": { docsFilesFooterKey: Symbol(), useDocsHeaderActionsTarget: () => vue.ref(null) },
-    "../utils/docs-search": { prefetchDocsSearch: () => {} },
-  }
-  runInNewContext(outputText, { ...vue, ...globals, exports, require: (id: string) => imports[id] })
-  return exports.default!
-}
+import { loadComponent } from "./load-component.ts"
 
 function mountRail(badge?: { label: string, tooltip: string, to?: string }, labeled = false) {
   const context = {
@@ -73,14 +44,14 @@ afterEach(() => {
 })
 
 it("keeps the docs links and theme control when the sidebar collapses", async () => {
-  const DocsAsideFooter = loadComponent("DocsAsideFooter", {
-    useDocsConfig: () => ({
-      site: { name: "Docs" },
-      github: { url: "https://github.com/vite-hub/vitehub", stars: 1234 },
-      socials: [{ label: "Discord", icon: "i-simple-icons-discord", to: "https://chat.vitehub.dev" }],
-    }),
-  })
-  const view = mount(DocsAsideFooter, { global: { stubs: ["DocsColorModeButton"] } })
+  const DocsAsideFooter = loadComponent("DocsAsideFooter")
+  const config = {
+    site: { name: "Docs" },
+    github: { url: "https://github.com/vite-hub/vitehub", stars: 1234 },
+    socials: [{ label: "Discord", icon: "i-simple-icons-discord", to: "https://chat.vitehub.dev" }],
+  }
+  const DocsFooterLinks = loadComponent("DocsFooterLinks", { useDocsConfig: () => config })
+  const view = mount(DocsAsideFooter, { global: { components: { DocsFooterLinks }, stubs: ["DocsColorModeButton"] } })
   try {
     expect(view.get("a").text()).toBe("1.2K")
     await view.setProps({ stacked: true })
