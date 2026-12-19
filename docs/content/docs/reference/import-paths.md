@@ -204,6 +204,7 @@ the same behavior.
 | `vite-hub/ui/styles/review.css` | Styles for the Comments overlay, connection status, device frames, the Markdown editor, and collaboration carets. Use this alone when your review page only needs these parts. |
 | `vite-hub/ui/styles/workspace.css` | Styles for Workspace parts, including the file tree, code view, and terminal. |
 | `vite-hub/ui/markdown-editor` | `MarkdownEditor` with uploads to Blob. Kept out of the root import, so it loads Tiptap only where you use it. |
+| `vite-hub/ui/editor-preview` | `EditorPreview`, the Markdown editor beside its rendered page. Kept out of the root import for the same reason as the editor. |
 | `vite-hub/ui/workspace` | The workspace parts, `Workspace`, and the `webContainer()` and `render()` runners, outside the root so a chat page never loads CodeMirror or xterm. |
 | `vite-hub/ui/motion` | The motion layer without Vue: `installMotion()` for a page or a shadow root, the spring engine, reduced motion, and `defineMotionEffect()`. |
 | `vite-hub/ui/motion/core` | The same motion layer, where `installMotion(root, { effects })` runs only the effects that you list, such as `pressEffect`, so a small script bundles only those. |
