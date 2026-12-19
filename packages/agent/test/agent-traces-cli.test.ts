@@ -76,6 +76,16 @@ describe("vitehub agent traces", () => {
     expect(out()).toBe("Imported 6 spans into 1 runs (2 spans rejected).\notlp_a\n")
   })
 
+  it("names the line of a JSONL file that is not a JSON object", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-traces-"))
+    directories.push(directory)
+    await writeFile(join(directory, "capture.jsonl"), `${JSON.stringify({ resourceSpans: [] })}\n42\n`)
+    const { context, err, sent } = setup({})
+    expect(await runAgentTracesCli(["import", join(directory, "capture.jsonl")], { ...context, cwd: directory })).toBe(1)
+    expect(err()).toContain("Line 2 is not a JSON object.")
+    expect(sent()).toEqual([])
+  })
+
   it("fails before any call when the file or the id is missing", async () => {
     const { context, err, sent } = setup({})
     expect(await runAgentTracesCli(["import", "/no/such/file.jsonl"], context)).toBe(1)

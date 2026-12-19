@@ -17,6 +17,8 @@ export type AgentTracesCliContext = Pick<ViteHubCliContext, "consoleRoute" | "cw
 
 type Command = "get" | "import" | "list" | "spans"
 
+const commands: Command[] = ["get", "import", "list", "spans"]
+
 interface ParsedArgs {
   agent?: string
   content: boolean
@@ -168,11 +170,7 @@ function failed(parsed: ParsedArgs, context: AgentTracesCliContext, failure: { c
 
 async function readPayloads(path: string): Promise<Array<Record<string, unknown>>> {
   const lines = (await readFile(path, "utf8")).split("\n").filter(line => line.trim())
-  return lines.map((line, index) => {
-    const payload = v.safeParse(contentSchema, JSON.parse(line))
-    if (!payload.success) throw new SyntaxError(`Line ${index + 1} is not a JSON object.`)
-    return payload.output
-  })
+  return lines.map((line, index) => v.parse(contentSchema, JSON.parse(line), { message: `Line ${index + 1} is not a JSON object.` }))
 }
 
 async function runCommand(command: Command, args: string[], context: AgentTracesCliContext): Promise<number> {
@@ -233,7 +231,7 @@ async function runImport(parsed: ParsedArgs, call: Parameters<typeof callOperati
 /** Runs `vitehub agent traces`. `args[0]` is the command: `list`, `get`, `spans`, or `import`. */
 export async function runAgentTracesCli(args: string[], context: AgentTracesCliContext): Promise<number> {
   const [name, ...rest] = args
-  const command = (Object.keys(usages) as Command[]).find(candidate => candidate === name)
+  const command = commands.find(candidate => candidate === name)
   if (!command) {
     context.stderr.write(`${name ? `Unknown traces command: ${name}\n` : ""}Commands: ${Object.keys(usages).join(", ")}\n`)
     return 1

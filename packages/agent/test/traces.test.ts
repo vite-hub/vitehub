@@ -19,6 +19,13 @@ describe("agent trace spans", () => {
     ])
   })
 
+  it("skips observations whose prefix is an Object.prototype member", () => {
+    expect(agentTraceSpans([
+      entry("constructor.start", 1, "2026-12-19T10:00:00.000Z", {}),
+      entry("toString.finish", 2, "2026-12-19T10:00:01.000Z", {}),
+    ])).toEqual([])
+  })
+
   it("keeps content out unless it is asked for", () => {
     const observations = [
       entry("agent.model.call.start", 1, "2026-12-19T10:00:00.000Z", { "model.call.id": "g:1", "input.messages": "secret" }),

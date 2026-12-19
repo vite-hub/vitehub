@@ -69,7 +69,7 @@ export function agentTraceSpans(observations: readonly TraceEventLogEntry[], opt
     const dot = observation.name.lastIndexOf(".")
     const prefix = observation.name.slice(0, dot)
     const suffix = observation.name.slice(dot + 1)
-    const kind = kindByPrefix[prefix]
+    const kind = Object.hasOwn(kindByPrefix, prefix) ? kindByPrefix[prefix] : undefined
     if (!kind || !(startSuffixes.has(suffix) || endSuffixes.has(suffix))) continue
     const attributes = observation.attributes ?? {}
     const identity = text(attributes["otlp.span.id"]) ?? text(attributes["step.id"]) ?? text(attributes["model.call.id"]) ?? prefix
