@@ -1,4 +1,5 @@
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
+import { isUint8ArrayValue } from "../messages.ts"
 
 const OTLP_MAX_BODY_BYTES = 4 * 1024 * 1024
 const OTLP_MAX_SPANS = 512
@@ -100,7 +101,7 @@ function span(value: unknown, resource: Record<string, unknown>): OtlpSpan | und
 
 export function parseOtlpTraces(payload: unknown): OtlpParseResult {
   let body = payload
-  if (typeof payload === "string" || payload instanceof Uint8Array) {
+  if (typeof payload === "string" || isUint8ArrayValue(payload)) {
     const text = typeof payload === "string" ? payload : new TextDecoder().decode(payload)
     if (new TextEncoder().encode(text).byteLength > OTLP_MAX_BODY_BYTES) return failure("payload-too-large", "The OTLP body is larger than 4 MiB.")
     try {

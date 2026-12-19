@@ -145,6 +145,18 @@ describe("ingestOtlpTraces", () => {
     expect(record.observations.find(item => item.name === "agent.step.finish")?.attributes).toMatchObject({ "otlp.span.name": "memory.recall" })
   })
 
+  it("treats span and operation names that match Object.prototype members as unknown spans", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const result = await ingestOtlpTraces(store, payload([
+      span({ name: "constructor", spanId: "00000000000000c1" }),
+      span({ attributes: { "gen_ai.operation.name": "toString" }, name: "lookup", spanId: "00000000000000c2" }),
+    ]))
+    expect(result).toMatchObject({ acceptedSpans: 2, ok: true, rejectedSpans: 0 })
+    const record = await readRun(store, `otlp_${traceId}`)
+    const steps = record.observations.filter(item => item.name === "agent.step.finish")
+    expect(steps.map(item => item.attributes?.["otlp.span.name"])).toEqual(["constructor", "lookup"])
+  })
+
   it("normalizes eve step and approval spans", async () => {
     const store = createMemoryAgentInvocationStore()
     await ingestOtlpTraces(store, payload([

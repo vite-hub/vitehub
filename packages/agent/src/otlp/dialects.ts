@@ -10,7 +10,7 @@ export interface NormalizedOtlpSpan {
 
 const ERROR_MESSAGE_LIMIT = 500
 
-const kindBySpanName: Record<string, OtlpSpanKind> = {
+const kindBySpanName = new Map<string, OtlpSpanKind>(Object.entries({
   "agent.approval": "approval",
   "agent.step": "chat",
   "ai.generateObject": "agent",
@@ -26,15 +26,15 @@ const kindBySpanName: Record<string, OtlpSpanKind> = {
   "claude_code.llm_request": "chat",
   "claude_code.tool": "tool",
   "claude_code.tool.blocked_on_user": "approval",
-}
+} satisfies Record<string, OtlpSpanKind>))
 
-const kindByOperation: Record<string, OtlpSpanKind> = {
+const kindByOperation = new Map<string, OtlpSpanKind>(Object.entries({
   chat: "chat",
   execute_tool: "tool",
   generate_content: "chat",
   invoke_agent: "agent",
   text_completion: "chat",
-}
+} satisfies Record<string, OtlpSpanKind>))
 
 const operationByKind: Partial<Record<OtlpSpanKind, string>> = {
   agent: "invoke_agent",
@@ -70,7 +70,8 @@ const contentAliases: ReadonlyArray<readonly [keyof AgentTelemetryContentPolicy,
 
 function firstOf(attributes: Record<string, unknown>, keys: readonly string[]): unknown {
   for (const key of keys) {
-    if (attributes[key] !== undefined) return attributes[key]
+    const value = Object.hasOwn(attributes, key) ? attributes[key] : undefined
+    if (value !== undefined) return value
   }
 }
 
@@ -84,7 +85,7 @@ function finishReasons(value: unknown): string[] | undefined {
 
 export function otlpSpanKind(span: OtlpSpan): OtlpSpanKind {
   const operation = span.attributes["gen_ai.operation.name"]
-  return kindBySpanName[span.name] ?? (typeof operation === "string" ? kindByOperation[operation] : undefined) ?? "other"
+  return kindBySpanName.get(span.name) ?? (typeof operation === "string" ? kindByOperation.get(operation) : undefined) ?? "other"
 }
 
 export function otlpConversationId(span: OtlpSpan): string | undefined {
