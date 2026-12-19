@@ -63,15 +63,7 @@ export default defineConfig({
 
 `compress: false` and a missing `compress` option turn Compress off. An unknown key, or a value of the wrong type, fails with [`COMPRESS_OPTION_INVALID`](/docs/compress/diagnostics/compress_option_invalid).
 
-## Modes
-
-- `auto`: Node compresses in the server. Cloudflare, Vercel, Netlify, and Deno leave compression to the host. In dev, ViteHub does not compress.
-- `always`: ViteHub compresses in the server on every host, also in dev. Only Node runs zstd. Cloudflare and Deno run only gzip. Vercel and Netlify run brotli and gzip.
-- `off`: ViteHub does not compress, even when other options are set.
-
-In every mode, ViteHub still adds the weak ETag and 304 wrapper while `etag` is `true`. Set `etag: false` to remove it, or set `compress: false` to turn Compress off completely.
-
-Read [Compress hosts](/docs/compress/hosts) for the full table.
+In every mode (`auto`, `always`, and `off`), ViteHub still adds the weak ETag and 304 wrapper while `etag` is `true`. Set `etag: false` to remove it, or `compress: false` to turn Compress off completely. See [Compress hosts](/docs/compress/hosts) for host encodings and dev behavior.
 
 ## Skip one route
 

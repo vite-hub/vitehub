@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest"
 
 import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
@@ -44,18 +44,16 @@ it("sends workflow.failed when an inline run fails", async () => {
   const listener = vi.fn(() => pending)
   const unsubscribe = onRunFailed(listener)
   const wake = vi.fn<(task: Promise<unknown>) => void>()
-  try {
-    await runWithWorkflowRuntimeEvent({ waitUntil: wake }, () => unwrap(workflow.start({}, { id: "inline-1" })))
-    await vi.waitFor(async () => expect((await unwrap(workflow.get("inline-1"))).status).toBe("failed"))
-    expect(listener).toHaveBeenCalledOnce()
-    expect(wake).toHaveBeenCalledOnce()
-    expect(events).toEqual([{ event: "workflow.failed", workflow: "charge-card", runId: "inline-1", error: { message: "card declined", code: "CARD_DECLINED" }, failedAt: expect.any(String) }])
-  }
-  finally {
+  onTestFinished(async () => {
     release()
     await wake.mock.calls[0]?.[0]
     unsubscribe()
-  }
+  })
+  await runWithWorkflowRuntimeEvent({ waitUntil: wake }, () => unwrap(workflow.start({}, { id: "inline-1" })))
+  await vi.waitFor(async () => expect((await unwrap(workflow.get("inline-1"))).status).toBe("failed"))
+  expect(listener).toHaveBeenCalledOnce()
+  expect(wake).toHaveBeenCalledOnce()
+  expect(events).toEqual([{ event: "workflow.failed", workflow: "charge-card", runId: "inline-1", error: { message: "card declined", code: "CARD_DECLINED" }, failedAt: expect.any(String) }])
 })
 
 it("sends workflow.failed once when Cloudflare replays a failed instance", async () => {

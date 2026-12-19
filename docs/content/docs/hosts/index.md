@@ -28,7 +28,7 @@ ViteHub reads `nitro.config.ts` from the Vite root. It uses Nitro's development 
 
 If you set `host` and a variable from step 3 names a different host, the production build fails with [`VITE_HUB_HOST_PROVIDER_CONFLICT`](/docs/development/diagnostics/vite_hub_host_provider_conflict), and dev prints a warning once. Remove `host`, or set `VITEHUB_HOST` to build for another host on purpose.
 
-ViteHub does not detect Cloudflare Pages because the `cloudflare` host builds a Worker. To set host-specific options, call `detectHost()` from `vite-hub`:
+ViteHub does not detect Cloudflare Pages because the `cloudflare` host builds a Worker. Call `detectHost()` from `vite-hub` to set host-specific options; it returns `undefined` when no variable names a host so you can fall back to `"node"`:
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -57,8 +57,6 @@ export default defineConfig({
 ```
 :::
 ::
-
-`detectHost()` returns `undefined` when no variable names a host, so your config can fall back to `"node"`.
 
 | Host | Guide | Production output | Default providers | Rejected when enabled with `true` |
 | --- | --- | --- | --- | --- |
@@ -96,17 +94,6 @@ export async function saveSettings(settings: Record<string, unknown>) {
 
 ## Inspect the output
 
-Development checks discovery and local generation. A production build writes the output for the host. List the generated host files with the CLI:
+Development checks discovery and local generation; a production build writes host output. Run `pnpm build` and `pnpm vitehub inspect output` to list generated files, as shown in [CLI inspect](/docs/cli/inspect#inspect-definitions-and-provider-output).
 
-```bash [Terminal]
-pnpm build
-pnpm vitehub inspect output
-```
-
-## Next steps
-
-- Read [Production deployment](/docs/hosts/production) before you serve traffic.
-- Use [Provider output](/docs/reference/provider-output) for generated host artifacts.
-- Use [File conventions](/docs/reference/file-conventions) for discovery paths.
-- Use [Local development](/docs/development) for local checks.
-- See [vitehub.fyi](https://github.com/vite-hub/vitehub-fyi) for one Nuxt app that runs on Cloudflare Workers, Vercel, and Docker.
+Read [Production deployment](/docs/hosts/production), [Provider output](/docs/reference/provider-output), [File conventions](/docs/reference/file-conventions), and [Local development](/docs/development), or see [vitehub.fyi](https://github.com/vite-hub/vitehub-fyi) for one Nuxt app running on Cloudflare Workers, Vercel, and Docker.
