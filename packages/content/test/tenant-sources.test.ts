@@ -9,7 +9,7 @@ import { z } from "zod"
 
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { documents } from "../src/collections.ts"
-import { defineContent, registerContentKV } from "../src/index.ts"
+import { defineContent, defineContentChangesHandler, defineContentLlmsHandler, defineContentRobotsHandler, defineContentSitemapHandler, registerContentKV } from "../src/index.ts"
 import { historyWorkspace } from "./history-workspace.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
@@ -42,14 +42,15 @@ afterEach(async () => {
 
 const at = (tenant: string | null, path: string) => new Request(`https://${tenant ?? "base"}.test${path}`, { headers: tenant === null ? {} : { "x-site": tenant } })
 
-async function setup() {
+async function setup(seo?: { sitemap: true, robots: true, llms: true }) {
   const content = defineContent({
     access: "public",
     workspace: await historyWorkspace(cleanup),
     tenants: { resolve: ({ request }) => request.headers.get("x-site") },
     sources: { docs: github({ repo: "acme/docs", ref: "main" }) },
     previews: true,
-    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }) },
+    ...seo ? { seo } : {},
     logger: false,
   })
   cleanup.push(() => content.dispose())
@@ -84,5 +85,49 @@ describe("github() refs in the tenant of a request", { timeout: 30_000 }, () => 
     await expect(content.sources.route(at("a", "/tree/main/-/guide"), () => new Response("ok"))).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
     const { token } = await content.tenants.run(at("a", "/"), () => content.sources.sign("main", "docs"))
     expect(token).toMatch(/^r1\./)
+  })
+})
+
+describe("SEO files and changes of the request's tenant", { timeout: 30_000 }, () => {
+  it("lists only the published documents of the host's tenant in sitemap.xml and llms.txt", async () => {
+    const content = await setup({ sitemap: true, robots: true, llms: true })
+    await content.tenant("a").collection("posts").save("only-a", { data: { title: "Only in a" } })
+    await content.tenant("a").publish()
+    const sitemap = async (tenant: string | null) => await (await defineContentSitemapHandler(content).fetch(at(tenant, "/sitemap.xml"))).text()
+    const llms = async (tenant: string | null) => await (await defineContentLlmsHandler(content).fetch(at(tenant, "/llms.txt"))).text()
+
+    expect(await sitemap("a")).toContain("<loc>https://a.test/blog/only-a</loc>")
+    expect(await sitemap("a")).toContain("<loc>https://a.test/blog/hello</loc>")
+    expect(await sitemap("b")).toContain("<loc>https://b.test/blog/hello</loc>")
+    expect(await sitemap("b")).not.toContain("only-a")
+    expect(await sitemap(null)).not.toContain("only-a")
+    expect(await llms("a")).toContain("Only in a")
+    expect(await llms("b")).toContain("In b")
+    expect(await llms("b")).not.toMatch(/In a|Only in a/)
+    expect(await (await defineContentRobotsHandler(content).fetch(at("a", "/robots.txt"))).text()).toContain("Sitemap: https://a.test/sitemap.xml")
+  })
+
+  it("tells a change stream of one host to read again when its tenant publishes, and not when another tenant does", async () => {
+    const content = await setup()
+    const response = await defineContentChangesHandler(content).fetch(at("a", "/api/content/_changes"))
+    const reader = response.body!.getReader()
+    let pending = reader.read()
+    const next = async () => {
+      const chunk = await Promise.race([pending, new Promise<null>(resolve => setTimeout(resolve, 300, null))])
+      if (chunk === null) return null
+      pending = reader.read()
+      return new TextDecoder().decode(chunk.value)
+    }
+    const publish = async (tenant: string, title: string) => {
+      await content.tenant(tenant).collection("posts").save("hello", { data: { title } })
+      await content.tenant(tenant).publish()
+    }
+
+    expect(await next()).toBe("data: refresh\n\n")
+    await publish("b", "In b again")
+    expect(await next()).toBeNull()
+    await publish("a", "In a again")
+    expect(await next()).toBe("data: refresh\n\n")
+    await reader.cancel()
   })
 })

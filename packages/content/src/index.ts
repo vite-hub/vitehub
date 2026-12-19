@@ -41,7 +41,7 @@ import { assertContentReferenceTargets } from "./reference.ts"
 import { contentExtendsRemovedError, contentStoreDefaults, contentStoreTypeOf } from "./store-options.ts"
 import { contentDocumentOperations, contentPublishDueSweep, createContentTenants } from "./tenants.ts"
 import type { ContentTenants } from "./tenants.ts"
-import { contentRequestOperations, contentTenantErrorResponse, createContentTenantRequests } from "./tenant-request.ts"
+import { contentRequestOperations, createContentTenantRequests, serveContentTenant } from "./tenant-request.ts"
 import type { ContentTenantsOptions } from "./tenant-request.ts"
 import { createCollectionHubs } from "./collection-hubs.ts"
 import type { CollectionHubs } from "./collection-hubs.ts"
@@ -1361,20 +1361,12 @@ export function defineContentHandler(
         const dispatch = () => content.handler(request)
         return contentReadResponse(content, await (content.preview ? content.preview.run(request, dispatch) : dispatch()))
       }
-      if (!content.tenants) return await serve()
-      try {
-        return await content.tenants.run(request, serve)
-      }
-      catch (error) {
-        const response = contentTenantErrorResponse(error)
-        if (response) return response
-        throw error
-      }
+      return await serveContentTenant(content, request, serve)
     },
   }
 }
 
-type SeoRuntime = Pick<ContentDocumentsRuntime, "llms" | "markdown" | "robots" | "rss" | "seo" | "sitemap"> & ContentReadAccess
+type SeoRuntime = Pick<ContentDocumentsRuntime, "llms" | "markdown" | "robots" | "rss" | "seo" | "sitemap"> & ContentReadAccess & { tenants?: Pick<ContentTenants, "run"> }
 
 function deferredWork(request: Request): { options: { waitUntil?: (promise: Promise<unknown>) => void }, cacheControl(): string } {
   const waitUntil = getStandardContext(request).waitUntil
@@ -1400,13 +1392,15 @@ function deferredWork(request: Request): { options: { waitUntil?: (promise: Prom
 export function defineContentSitemapHandler(content: SeoRuntime, options: ContentHandlerOptions = {}): ContentHandler {
   return {
     async fetch(request) {
-      if (content.seo?.sitemap !== true) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      const site = content.seo.site ?? new URL(request.url).origin
-      const later = deferredWork(request)
-      const xml = renderContentSitemap(await content.sitemap({ site, ...later.options }))
-      return contentReadResponse(content, new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": later.cacheControl() } }))
+      const seo = content.seo
+      if (seo?.sitemap !== true) return new Response("Not Found", { status: 404 })
+      return await serveContentTenant(content, request, async () => {
+        const denied = await contentReadDenied(content, request, options)
+        if (denied) return denied
+        const later = deferredWork(request)
+        const xml = renderContentSitemap(await content.sitemap({ site: seo.site ?? new URL(request.url).origin, ...later.options }))
+        return contentReadResponse(content, new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": later.cacheControl() } }))
+      })
     },
   }
 }
@@ -1421,11 +1415,13 @@ export function defineContentRssHandler(content: SeoRuntime, options: ContentHan
     async fetch(request) {
       const rss = content.seo?.rss
       if (rss === undefined || rss === false) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      const later = deferredWork(request)
-      const xml = await content.rss({ site: content.seo?.site ?? new URL(request.url).origin, ...later.options })
-      return contentReadResponse(content, new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": later.cacheControl() } }))
+      return await serveContentTenant(content, request, async () => {
+        const denied = await contentReadDenied(content, request, options)
+        if (denied) return denied
+        const later = deferredWork(request)
+        const xml = await content.rss({ site: content.seo?.site ?? new URL(request.url).origin, ...later.options })
+        return contentReadResponse(content, new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": later.cacheControl() } }))
+      })
     },
   }
 }
@@ -1459,14 +1455,16 @@ export function defineContentLlmsHandler(content: SeoRuntime, options: ContentHa
       const url = new URL(request.url)
       const file = (["llms.txt", "llms-full.txt", "sitemap.md"] as const).find(name => url.pathname.endsWith(`/${name}`))
       if (llms === undefined || llms === false || !file) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      const segments = url.pathname.split("/").filter(Boolean)
-      const locale = file === "llms-full.txt" && segments.length > 1 ? segments.at(-2) : undefined
-      const text = await content.llms({ site: content.seo?.site ?? url.origin, file, ...locale === undefined ? {} : { locale } })
-      const headers = new Headers({ "content-type": file === "sitemap.md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8", "cache-control": "public, max-age=0, must-revalidate" })
-      for (const [name, value] of Object.entries(typeof llms === "object" ? llms.headers ?? {} : {})) headers.set(name, value)
-      return contentReadResponse(content, new Response(request.method === "HEAD" ? null : text, { headers }))
+      return await serveContentTenant(content, request, async () => {
+        const denied = await contentReadDenied(content, request, options)
+        if (denied) return denied
+        const segments = url.pathname.split("/").filter(Boolean)
+        const locale = file === "llms-full.txt" && segments.length > 1 ? segments.at(-2) : undefined
+        const text = await content.llms({ site: content.seo?.site ?? url.origin, file, ...locale === undefined ? {} : { locale } })
+        const headers = new Headers({ "content-type": file === "sitemap.md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8", "cache-control": "public, max-age=0, must-revalidate" })
+        for (const [name, value] of Object.entries(typeof llms === "object" ? llms.headers ?? {} : {})) headers.set(name, value)
+        return contentReadResponse(content, new Response(request.method === "HEAD" ? null : text, { headers }))
+      })
     },
   }
 }

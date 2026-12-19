@@ -12,6 +12,7 @@ import { createRequestScope } from "./preview.ts"
 import { parseContentTenantId } from "./tenants.ts"
 
 import type { ContentTenantRuntime } from "./index.ts"
+import type { ContentTenants } from "./tenants.ts"
 
 /** `defineContent({ tenants })` as an object. */
 export interface ContentTenantsOptions {
@@ -89,4 +90,20 @@ export function contentTenantErrorResponse(error: unknown): Response | undefined
   if (!mismatch && !contentErrorDiagnostics.CONTENT_TENANT_ID_INVALID.is(error) && !contentErrorDiagnostics.CONTENT_TENANT_REQUIRED.is(error)) return
   const { code, message, fix } = error
   return Response.json({ error: mismatch ? "forbidden" : "bad_request", code, message, ...(fix ? { fix } : {}) }, { status: mismatch ? 403 : 400, headers: { "cache-control": "private, no-store" } })
+}
+
+/**
+ * Serve a request of a Content reader, such as `/api/content/**` or `/sitemap.xml`, in the tenant of the request, so a
+ * reader mounted without the ViteHub tenants plugin answers for its tenant too. A tenant error answers with its status.
+ */
+export async function serveContentTenant(content: { tenants?: Pick<ContentTenants, "run"> }, request: Request, serve: () => Promise<Response>): Promise<Response> {
+  if (!content.tenants) return await serve()
+  try {
+    return await content.tenants.run(request, serve)
+  }
+  catch (error) {
+    const response = contentTenantErrorResponse(error)
+    if (response) return response
+    throw error
+  }
 }
