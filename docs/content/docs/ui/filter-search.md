@@ -21,11 +21,7 @@ Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub
 import { FilterSearch } from "vite-hub/ui";
 ```
 
-To own the source, add the item with shadcn-vue. It installs to `components/vitehub/filter-search/` and adds `@vite-hub/ui`, which keeps the headless parts:
-
-```bash
-npx shadcn-vue@latest add https://vitehub.dev/r/filter-search.json
-```
+To own the source, run `npx shadcn-vue@latest add https://vitehub.dev/r/filter-search.json`. It installs to `components/vitehub/filter-search/` and adds `@vite-hub/ui` for the headless parts.
 
 ## Usage
 
@@ -62,7 +58,7 @@ const choices = {
 </template>
 ```
 
-Enter sends the text. Escape clears it and cancels a running request. Escape and the clear button call `clear()` on the object you pass. Here, the wrapper clears the composable and resets your filters. `useChoices().clear()` alone resets only its own state. `FilterSearch` never calls `resolve`, so a test with a stub object needs no network.
+Enter sends the text. Escape clears it and cancels a running request. Escape and the clear button call `clear()` on the object you pass. Here, the wrapper clears the composable and resets your filters. `useChoices().clear()` alone resets only its own state. `FilterSearch` accepts any object matching `ChoicesInputSource` (`text`, `status`, `error`, `submit`, `clear`, `abort`) and never calls `resolve`, so a test with a stub object needs no network. After a failed request, **Retry search** submits the same text and returns focus to the input. Every part has a `data-slot` plus `data-empty`, `data-loading`, and `data-error` while they apply.
 
 ## Composition
 
@@ -76,15 +72,6 @@ FilterSearch
     ├── ChoicesInputStatus (hidden live region)
     └── ChoicesInputError (#error)
 ```
-
-## Features
-
-- One prop, `choices`, takes the object from `useChoices()`. Any object with `text`, `status`, `error`, `submit`, `clear`, and `abort` works.
-- A loading icon while `thinking`, and a clear button when there is text. Both icons are slots.
-- The error appears under the input. **Retry search** submits the same text and returns focus to the input. The `#error` slot replaces the message and button.
-- `#leading` and `#trailing` slots for an icon or a filter menu.
-- Every part has a `data-slot`, and `data-empty`, `data-loading`, and `data-error` while they apply, for CSS.
-- No chips. Your filter bar shows the selection, so it matches your page.
 
 ## Headless parts
 
@@ -208,4 +195,4 @@ Renders the error in a `p` with `data-slot="choices-input-error"`, only while th
 
 ## Related
 
-- [Prompt Input](/docs/ui/prompt-input) collects a chat message instead of a filter.
+See [Prompt Input](/docs/ui/prompt-input) to collect a chat message instead of a filter.

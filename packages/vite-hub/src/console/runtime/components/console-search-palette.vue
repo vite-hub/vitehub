@@ -93,6 +93,7 @@ declare global {
 
 const props = defineProps<{
   actions?: ConsoleCommand[]
+  extraGroups?: ConsoleCommandGroup[]
   agentNames?: string[]
   historicalAgentNames?: string[]
   agentsBase: string
@@ -418,6 +419,7 @@ function documentSectionItems(section: ConsoleSectionId): ConsoleCommand[] {
   ]
 }
 const groups = computed<ConsoleCommandGroup[]>(() => [
+  ...props.extraGroups ?? [],
   ...(debouncedSearchTerm.value && documentSections.value.length
     ? [documentGroup.value]
     : []),

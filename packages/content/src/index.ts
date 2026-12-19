@@ -3,6 +3,8 @@ import { readConsoleContentAccess } from "@vite-hub/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { warnDiagnostic } from "./diagnostic-log.ts"
+import { createHeadSync } from "./head-sync.ts"
+import { contentTags, dropTags, publishedTags } from "./tags.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { buildArtifact } from "comark-content"
 import comarkUi from "comark-ui/html"
@@ -36,8 +38,10 @@ import type { ContentSourceRef } from "./source-refs.ts"
 import type { ContentSnapshotTarget } from "./snapshots.ts"
 import { contentMarkdownPreset } from "./html.ts"
 import { collectionPathsOverlap, contentDocumentUrl, documentsRuntimeOf, isContentCollectionDefinition, parseDocumentFile, registerContentCollectionsRuntime } from "./documents.ts"
-import { assertContentReferenceTargets, contentMissingReferences, contentReferences, contentUsedIn } from "./reference.ts"
-import { contentExtendsRemovedError, contentStoreDefaults } from "./store-options.ts"
+import { assertContentReferenceTargets } from "./reference.ts"
+import { contentExtendsRemovedError, contentStoreDefaults, contentStoreTypeOf } from "./store-options.ts"
+import { contentDocumentOperations, createContentTenants } from "./tenants.ts"
+import type { ContentTenants } from "./tenants.ts"
 import type { ContentStoreOptions } from "./store-options.ts"
 import { createContentPreview, createRequestScope } from "./preview.ts"
 import { contentRefTokenParameter } from "./preview-parameters.ts"
@@ -67,27 +71,22 @@ import type {
   ContentResolved,
   ContentResolveOptions,
   ContentPublishResult,
+  ContentInvalidate,
+  ContentPublishCache,
   ContentPullRequest,
   ContentRawDocument,
   ContentReadOptions,
   ContentRef,
   ContentRevisionsOptions,
-  ContentRevision,
   ContentRevisionsResult,
   ContentSingleton,
 } from "./collections-types.ts"
 import type { ContentSourceCommits, ContentSourceInput } from "./content-source.ts"
 import type { ContentSearchSectionsOptions, ContentSourceSearchSection } from "./search-sections.ts"
-import type { ContentCollectionDefinition, ContentFields, DocumentsDefinition, SingletonDefinition } from "./documents.ts"
+import type { ContentCollectionDefinition, DocumentsDefinition, SingletonDefinition } from "./documents.ts"
 import type { ContentPreview } from "./preview.ts"
-import type {
-  ContentPublishDueOptions,
-  ContentPublishDueResult,
-  ContentSchedule,
-  ContentScheduleOptions,
-  ContentSchedulesOptions,
-  ContentUnscheduleOptions,
-} from "./schedules.ts"
+import type { ContentPublishDueOptions, ContentPublishDueResult, ContentSchedule, ContentScheduleOptions, ContentSchedulesOptions, ContentUnscheduleOptions } from "./schedules.ts"
+import type { ContentPurgeTrashOptions, ContentTrashEntry } from "./trash.ts"
 import type { ContentPageMarkdown, ContentPageSummary, ContentPagesOptions } from "./mcp.ts"
 import type { ContentDocumentCopyRenderer, ContentRoutedPage, ContentSitemapEntry, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
 import type { ContentCollectionsRuntime, ContentHistorySource } from "./collections-types.ts"
@@ -109,19 +108,9 @@ export { defineContentChangesHandler } from "./changes.ts"
 export type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 export { contentKeyVariable, contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContentPreviewPlugin } from "./preview.ts"
 export type { ContentPreview, ContentPreviewCookie, ContentPreviewDocument, ContentPreviewEvent, ContentPreviewFrame, ContentPreviewFrameOptions, ContentPreviewHost, ContentPreviewHostLoader, ContentPreviewOptions, ContentPreviewPluginOptions, ContentPreviewToken } from "./preview.ts"
-export { contentScheduleOverdueMs, contentSchedulesRef } from "./defaults.ts"
-export type {
-  ContentDocumentSchedule,
-  ContentPublishDueOptions,
-  ContentPublishDueResult,
-  ContentSchedule,
-  ContentScheduledDocument,
-  ContentScheduleFailure,
-  ContentScheduleOptions,
-  ContentSchedulesOptions,
-  ContentScheduleStatus,
-  ContentUnscheduleOptions,
-} from "./schedules.ts"
+export { contentScheduleOverdueMs, contentSchedulesRef, contentTrashRef } from "./defaults.ts"
+export type { ContentPurgeTrashOptions, ContentTrashEntry } from "./trash.ts"
+export type { ContentDocumentSchedule, ContentPublishDueOptions, ContentPublishDueResult, ContentSchedule, ContentScheduledDocument, ContentScheduleFailure, ContentScheduleOptions, ContentSchedulesOptions, ContentScheduleStatus, ContentUnscheduleOptions } from "./schedules.ts"
 export type { ContentSourceInput, ContentSourceMarkdown, ContentSourceMarkdownPage, ContentSourceOptions, ContentSourceReader, ContentSourceSeo } from "./content-source.ts"
 export { registerContentKV } from "./kv.ts"
 export type { ContentKV } from "./kv.ts"
@@ -134,6 +123,7 @@ export type { ContentPreviewAppConfig, ContentPreviewLink, ContentPreviewLinkAcc
 export type { ContentSourcePull, ContentSourceRef, ContentSourceRefKind } from "./source-refs.ts"
 export type { ContentSourceAccess, ContentSourceAllowReason, ContentSourceDenyReason } from "./source-access.ts"
 export type { ContentStoreOptions } from "./store-options.ts"
+export type { ContentTenants } from "./tenants.ts"
 export { contentSessionTimeouts } from "./defaults.ts"
 export type {
   ContentDocumentSessions,
@@ -222,6 +212,8 @@ export type {
   ContentResolveOptions,
   ContentPublishPreview,
   ContentPublishResult,
+  ContentInvalidate,
+  ContentPublishCache,
   ContentPullRequest,
   ContentRawDocument,
   ContentReadOptions,
@@ -286,6 +278,8 @@ export type ContentAuthorizeContext<TCollection extends string = string> = Conte
   user: ContentUser | null
   /** The invoking Actor when an Agent makes the call, otherwise undefined. */
   actor?: ContentActor
+  /** The tenant of `content.tenant(id)`, or null for the base content. */
+  tenant: string | null
 }
 
 /** What `content.can()` takes. `user` defaults to null, so an Agent without an Auth user passes only `actor`. */
@@ -359,6 +353,13 @@ export type DefineContentOptions<
    * serves the `published` ref.
    */
   collections?: TCollections
+  /**
+   * Drops cached entries by tag after a publish, such as `invalidateTag` from `vite-hub/cache`. Called with the
+   * collection tag and one tag per published document, 100 at a time, and once more for a batch that throws. When this instance sees a new
+   * published head it did not write, such as a merge with `publish: 'pr'`, it runs with the tags of the documents that
+   * changed.
+   */
+  invalidate?: ContentInvalidate
   /** Initial published files by collection path. Applied once when neither draft nor published history exists. */
   seed?: Readonly<Record<string, string>>
   /**
@@ -369,6 +370,8 @@ export type DefineContentOptions<
   authorize?: "console" | ContentAuthorize<CollectionName<TCollections>>
   /** Opt in to `content.render` for callers allowed to see every draft, even those denied by document-level policy. */
   authorizeDraftRender?: (caller: Pick<ContentAuthorizeContext, "user" | "actor">) => boolean | Promise<boolean>
+  /** Separate content per tenant, in Workspace partitions of the Blob + Database store. `content.tenant(id)` opens one. */
+  tenants?: true
   /**
    * Live co-editing of Markdown documents through Realtime. `auto` (default) turns it on when Realtime is enabled and
    * the host has a room authority, such as a Node server or Cloudflare Durable Objects; the room then holds the edit
@@ -398,6 +401,9 @@ export type DefineContentOptions<
   previews?: boolean | { source: string }
 }
 
+/** The document operations of the base content or of one tenant. `tenant` is the tenant id, or null for the base content. */
+export type ContentTenantRuntime<TCollections extends ContentCollections = ContentCollections> = Pick<ContentDocumentsRuntime<TCollections>, "canRenderDraft" | "checkDocuments" | "collections" | "head" | "onChange" | "collection" | "publish" | "supportsScheduling" | "resolve" | "schedule" | "schedules" | "unschedule" | "publishDue" | "trash" | "purgeTrash" | "revisions" | "references" | "usedIn" | "missingReferences" | "sessions" | "can"> & { readonly tenant: string | null }
+
 /** Document operations added by `collections`. */
 export interface ContentDocumentsRuntime<TCollections extends ContentCollections = ContentCollections> extends Pick<ContentCollectionsRuntime, "checkDocuments"> {
   /** Whether the caller has the separate, unrestricted draft render grant. Defaults to false. */
@@ -413,6 +419,8 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   onChange(ref: ContentRef, listener: (revision: string) => void): () => void
   /** Open one collection or singleton to list, read, save, remove, restore, and compare documents. */
   collection<TName extends CollectionName<TCollections>>(name: TName): CollectionOf<TCollections[TName]>
+  /** The cache tags of a collection, and of one document with `id`, for `defineCachedFunction({ tags })`. */
+  tags(collection: CollectionName<TCollections>, id?: string): string[]
   /** Copy draft documents to the `published` ref in one revision. Pass `expect` to publish exactly what was reviewed. */
   publish(options?: ContentPublishOptions<CollectionName<TCollections>>): Promise<ContentPublishResult>
   /** Whether the Workspace store supports scheduled publishing. False for the GitHub store; does not check for a Schedule runner. */
@@ -438,6 +446,16 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
    * runs every minute. Runs are safe to overlap: each publish checks the reviewed digests, and each schedule settles once.
    */
   publishDue(options?: ContentPublishDueOptions): Promise<ContentPublishDueResult>
+  /**
+   * Documents removed from the draft and not restored, in every collection, sorted by path. A record stays after the
+   * deletion is published. Throws `CONTENT_TRASH_UNSUPPORTED` on the GitHub store.
+   */
+  trash(): Promise<ContentTrashEntry[]>
+  /**
+   * Drop the trash records of documents removed longer ago than `olderThan`, such as `"30d"`, and return them. Their
+   * revisions keep the text. Call it from a Schedule Definition to empty the trash on a timer.
+   */
+  purgeTrash(options: ContentPurgeTrashOptions): Promise<ContentTrashEntry[]>
   /** Revisions that saved, removed, restored, or published one document, newest first. */
   revisions(collection: CollectionName<TCollections>, id: string, options?: ContentRevisionsOptions): Promise<ContentRevisionsResult>
   /** Revisions of a singleton defined with `singleton()`. */
@@ -460,6 +478,12 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   readonly sessions: ContentSessions<CollectionName<TCollections>>
   /** Evaluate `defineContent({ authorize })`. Returns false when there is no policy. */
   can(context: ContentCanContext<CollectionName<TCollections>>): Promise<boolean>
+  /** The documents of one tenant, with its own files, history, schedules, and sessions. Throws `CONTENT_TENANT_ID_INVALID`. */
+  tenant(id: string): ContentTenantRuntime<TCollections>
+  /** The documents without a tenant. The document operations of `content` use it. */
+  readonly base: ContentTenantRuntime<TCollections>
+  /** The tenants that have content. */
+  readonly tenants: ContentTenants
   /** Draft preview: a signed cookie that makes every Content read in its requests use the `draft` ref. */
   readonly preview: ContentPreview
   /**
@@ -566,8 +590,6 @@ export type ContentRuntime = Omit<ContentHub<ComarkContent[]>, "list" | "search"
   }
 }
 
-const contentActions: ReadonlySet<string> = new Set<ContentAction>(["read", "read-draft", "write", "publish"])
-
 /** Define the Comark Content runtime served by ViteHub from `server/content.ts`. */
 export function defineContent<
   const TPlugins extends ReadonlyArray<ContentPlugin<any, any>> = [],
@@ -578,7 +600,7 @@ export function defineContent<
   if (options.store !== undefined && options.workspace !== undefined) {
     throw contentErrorDiagnostics.CONTENT_STORE_WORKSPACE_CONFLICT()
   }
-  const { source, sources, collections, seed, store, authorize, authorizeDraftRender, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, ...sharedOptions } = options
+  const { source, sources, collections, seed, store, authorize, authorizeDraftRender, tenants, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, invalidate, ...sharedOptions } = options
   if (previews !== true && previews !== false && (Object(previews) !== previews || typeof previews.source !== "string")) {
     throw contentErrorDiagnostics.CONTENT_R0045({ message: "[vitehub] defineContent({ previews }) must be true, false, or { source: \"<github() Source name>\" }." })
   }
@@ -600,6 +622,7 @@ export function defineContent<
   }
   const defaultStore = options.workspace === undefined && (hasCollections || store !== undefined) ? contentStoreDefaults(store) : undefined
   const workspace = options.workspace ?? defaultStore?.workspace
+  if (tenants !== undefined && store !== undefined && contentStoreTypeOf(store) === "github") throw contentErrorDiagnostics.CONTENT_TENANTS_STORE_UNSUPPORTED()
   if (authorize !== undefined && authorize !== "console" && typeof authorize !== "function") {
     throw contentErrorDiagnostics.CONTENT_AUTHORIZE_INVALID()
   }
@@ -712,28 +735,25 @@ export function defineContent<
    */
   const refScope = createRequestScope<{ target: ContentSourceRef, preview: ContentSourcePreview, view: ComarkContent, query?: string }>(previews !== false)
   const createCollections = collectionEntries[0] && documentsRuntimeOf(collectionEntries[0][1])
-  const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections
-    ? createCollections({
-        workspace: workspace!,
-        collections: Object.fromEntries(collectionEntries),
-        seed,
-        defaultRef: () => preview.active() ? "draft" : "published",
-        previewFrame: () => preview.frame(),
-        live,
-        ...(defaultStore ? { defaultStore: true } : {}),
-        ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
-        async parseMarkdown(name, path, text, schema) {
-          const source: ComarkContentSource = { schema, keys: () => [path], getItem: () => text, getItemRaw: () => text }
-          const instance = createContentInstance(name, source, { ...sharedOptions, cache: false, basePath: "/api/content" })
-          try {
-            return (await instance.get(`${name}/${path}`))?.nodes ?? []
-          }
-          finally {
-            await instance.dispose()
-          }
-        },
-      } satisfies ContentCollectionsOptions)
-    : undefined
+  const collectionsOptions: ContentCollectionsOptions = {
+    workspace: workspace!,
+    collections: Object.fromEntries(collectionEntries),
+    live,
+    ...(defaultStore ? { defaultStore: true } : {}),
+    ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
+    ...(invalidate ? { invalidate } : {}),
+    async parseMarkdown(name, path, text, schema) {
+      const source: ComarkContentSource = { schema, keys: () => [path], getItem: () => text, getItemRaw: () => text }
+      const instance = createContentInstance(name, source, { ...sharedOptions, cache: false, basePath: "/api/content" })
+      try {
+        return (await instance.get(`${name}/${path}`))?.nodes ?? []
+      }
+      finally {
+        await instance.dispose()
+      }
+    },
+  }
+  const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections?.({ ...collectionsOptions, seed, defaultRef: () => preview.active() ? "draft" : "published", previewFrame: () => preview.frame() })
   const collectionInstances: Array<{ instance: ComarkContent, source: ContentHistorySource }> = []
   for (const [name, definition] of collectionEntries) {
     if (Object.hasOwn(inputs, name)) {
@@ -766,28 +786,11 @@ export function defineContent<
     return draft
   }
 
-  const syncing = new Map<ContentRef, Promise<void>>()
-  async function sync(ref: ContentRef): Promise<void> {
-    if (!documentsRuntime) return
-    let pending = syncing.get(ref)
-    if (!pending) {
-      pending = (async () => {
-        const loaded = (ref === "draft" ? draftHub().instances : collectionInstances)
-          .filter(({ instance }) => instance.status !== "created" && instance.status !== "disposed")
-        if (!loaded.length) return
-        const head = await documentsRuntime.head(ref)
-        const stale: Array<Promise<unknown>> = []
-        for (const { instance, source } of loaded) {
-          if (source.loadedRevision !== head) stale.push(instance.refresh())
-        }
-        await Promise.all(stale)
-      })().finally(() => {
-        syncing.delete(ref)
-      })
-      syncing.set(ref, pending)
-    }
-    await pending
-  }
+  const sync = createHeadSync({
+    loaded: ref => ref === "draft" ? draftHub().instances : collectionInstances,
+    head: ref => documentsRuntime!.head(ref),
+    refreshed: async (ref, instance, ids) => { if (ref === "published") await dropTags(invalidate, publishedTags(ids.map(id => ({ collection: instance.name, id })))) },
+  })
   documentsRuntime?.events.onPublish(async (names) => {
     const refreshes: Array<Promise<unknown>> = []
     for (const { instance } of collectionInstances) {
@@ -953,7 +956,19 @@ export function defineContent<
   heads.onMove(warmDates)
   const configuredSite = seo?.site === undefined ? undefined : siteOrigin(seo.site)
   const siteFor = (sitemapOptions: ContentSitemapOptions = {}) => sitemapOptions.site === undefined ? configuredSite : siteOrigin(sitemapOptions.site)
+  const base = {
+    ...contentDocumentOperations(requireDocuments, null, policy, authorizeDraftRender),
+    collections: () => documentsRuntime ? [...documentsRuntime.collections.values()] : [],
+    head: async (ref: ContentRef) => documentsRuntime ? await documentsRuntime.head(ref) : null,
+    collection: (name: string): unknown => requireDocuments().collection(name),
+    publish: async (publishOptions?: ContentPublishOptions) => await withPublishPreviews(await requireDocuments().publish(publishOptions)),
+  }
   const documentCollections = () => [...requireDocuments().collections.values()]
+  const tenantRuntimes = createContentTenants(() => requireDocuments().partitions, (tenant) => {
+    if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
+    const runtime = createCollections({ ...collectionsOptions, live: false, tenant })
+    return contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender)
+  })
   // SAFETY: collection() returns the runtime built from TCollections[TName], whose fields type its documents.
   const documentsApi = {
     preview,
@@ -1030,61 +1045,11 @@ export function defineContent<
         disallow: robots !== null && Object(robots) === robots ? (robots as { disallow?: readonly string[] }).disallow : undefined,
       })
     },
-    collections: () => documentsRuntime ? [...documentsRuntime.collections.values()] : [],
-    head: async ref => documentsRuntime ? await documentsRuntime.head(ref) : null,
-    checkDocuments: (name, revision, canRead) => requireDocuments().checkDocuments(name, revision, canRead),
-    onChange: (ref, listener) => requireDocuments().events.onChange(ref, listener),
-    // SAFETY: Each method forwards its arguments unchanged, so the overloads of ContentSessions hold.
-    sessions: {
-      report: (...args: unknown[]) => Reflect.apply(requireDocuments().sessions.report, undefined, args),
-      acquire: (...args: unknown[]) => Reflect.apply(requireDocuments().sessions.acquire, undefined, args),
-      release: (...args: unknown[]) => Reflect.apply(requireDocuments().sessions.release, undefined, args),
-      list: (collection?: string) => requireDocuments().sessions.list(collection),
-    } as ContentSessions,
-    collection: (name: string): unknown => requireDocuments().collection(name),
-    references: (collection: string, id: string, referenceOptions?: ContentReferencesOptions) => contentReferences(documentCollections(), requireDocuments().collection(collection), id, referenceOptions?.ref),
-    usedIn: (collection: string, id: string, referenceOptions?: ContentReferencesOptions) => contentUsedIn(documentCollections(), requireDocuments().collection(collection).name, id, referenceOptions?.ref),
-    missingReferences: (referenceOptions: ContentMissingReferencesOptions = {}) => contentMissingReferences(documentCollections(), referenceOptions.ref, referenceOptions.collection === undefined ? undefined : [requireDocuments().collection(referenceOptions.collection)]),
-    publish: async (publishOptions?: ContentPublishOptions) => await withPublishPreviews(await requireDocuments().publish(publishOptions)),
-    resolve: (path: string, resolveOptions?: ContentResolveOptions) => requireDocuments().resolve(path, resolveOptions),
-    supportsScheduling: () => requireDocuments().supportsScheduling(),
-    schedule: (scheduleOptions: ContentScheduleOptions) => requireDocuments().schedule(scheduleOptions),
-    schedules: (schedulesOptions?: ContentSchedulesOptions) => requireDocuments().schedules(schedulesOptions),
-    unschedule: (id: string, unscheduleOptions?: ContentUnscheduleOptions) => requireDocuments().unschedule(id, unscheduleOptions),
-    publishDue: (dueOptions?: ContentPublishDueOptions) => requireDocuments().publishDue(dueOptions),
-    revisions: (collectionOrOptions?: string | ContentRevisionsOptions, id?: string | ContentRevisionsOptions, revisionOptions?: ContentRevisionsOptions) => {
-      if (typeof collectionOrOptions !== "string") return requireDocuments().history(collectionOrOptions)
-      return typeof id === "string" ? requireDocuments().revisions(collectionOrOptions, id, revisionOptions) : requireDocuments().revisions(collectionOrOptions, undefined, id)
-    },
-    async canRenderDraft(caller: Pick<ContentAuthorizeContext, "user" | "actor">): Promise<boolean> {
-      return await authorizeDraftRender?.(caller) === true
-    },
-    async can(context: ContentCanContext<CollectionName<TCollections>>): Promise<boolean> {
-      if (context === null || Object(context) !== context || !contentActions.has(context.action)) {
-        throw contentErrorDiagnostics.CONTENT_CAN_INPUT_INVALID({ problem: "content.can() requires { user?, actor?, action: 'read' } or { user?, actor?, collection, action: 'read-draft' | 'write' | 'publish', id? }." })
-      }
-      const { user = null, actor } = context
-      if (user !== null && Object(user) !== user) {
-        throw contentErrorDiagnostics.CONTENT_CAN_INPUT_INVALID({ problem: "content.can() user must be the Auth user object or null." })
-      }
-      if (actor !== undefined && (actor === null || Object(actor) !== actor || String(actor.id) !== actor.id)) {
-        throw contentErrorDiagnostics.CONTENT_CAN_INPUT_INVALID({ problem: "content.can() actor must be an Agent Actor with an id, or undefined." })
-      }
-      if (context.action === "read") {
-        if (context.collection !== undefined || context.id !== undefined) {
-          throw contentErrorDiagnostics.CONTENT_CAN_INPUT_INVALID({ problem: "content.can({ action: 'read' }) takes no collection or id: it asks for the whole /api/content/** route. Use 'read-draft' for one collection." })
-        }
-        if (!policy) return false
-        return await policy({ user, action: "read", ...(actor === undefined ? {} : { actor }) }) === true
-      }
-      const { collection, action, id } = context
-      requireDocuments().collection(collection)
-      if (!policy) return false
-      const decision: ContentAuthorizeContext<CollectionName<TCollections>> = { user, collection, action }
-      if (actor !== undefined) decision.actor = actor
-      if (id !== undefined) decision.id = id
-      return await policy(decision) === true
-    },
+    ...base,
+    base,
+    tenant: (id: string): unknown => tenantRuntimes.tenant(id),
+    tenants: tenantRuntimes.tenants,
+    tags: contentTags,
   } as ContentDocumentsRuntime<TCollections>
   const sourceNames = Object.keys(inputs)
   /**
@@ -1169,7 +1134,7 @@ export function defineContent<
     }
   }
   const reportedDenials = new Set<string>()
-  const readAccess: ContentReadAccess = { route, access, hasPolicy: policy !== undefined, can: async ({ user }) => policy !== undefined && await policy({ user, action: "read" }) === true }
+  const readAccess: ContentReadAccess = { route, access, hasPolicy: policy !== undefined, can: async ({ user }) => policy !== undefined && await policy({ user, action: "read", tenant: null }) === true }
   const previewRoutes: ContentSourcePreviewRoutes = {
     async previewLinks(pull, linkOptions = {}) {
       if (previews === false) throw contentErrorDiagnostics.CONTENT_R0079()

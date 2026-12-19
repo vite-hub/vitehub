@@ -84,6 +84,33 @@ export default defineContent({
 - [Access](/docs/content/configure#access) lists every field that `authorize` gets, and shows how to give Agents less access than their user.
 - [Give editors only the Content section](/docs/content/console#give-editors-only-the-content-section) keeps editors out of other Console sections.
 
+## Tenants
+
+Set `tenants` to keep separate content for each customer of one app. Each tenant has its own files, history, schedules, and editor sessions in the same Blob store and Database. `content.tenant(id)` opens one tenant:
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  tenants: true,
+  collections: { posts },
+})
+```
+
+```ts [server/api/sites/[site]/posts.get.ts]
+import { defineEventHandler, getRouterParam } from 'vite-hub/server'
+import content from '../../../content'
+
+export default defineEventHandler(event =>
+  content.tenant(getRouterParam(event, 'site')!).collection('posts').list(),
+)
+```
+
+- **Blob + Database store only.** The GitHub store has one repository for all content, so `tenants` with `repo` throws `CONTENT_TENANTS_STORE_UNSUPPORTED`.
+- **A tenant starts empty.** `seed` fills only the base content, the content without a tenant. A tenant gets no files from `seed` or from the base. Reading a tenant that has no saves adds no rows.
+- **Top-level calls use the base.** `content.collection()` and the other methods on `content` read and write the base content, also when `tenants` is set. `content.base` is the same runtime. A later release takes the tenant from the request.
+- **Tenant ids** are 1 to 63 lower-case letters, digits, dots, and dashes, as in `acme.example-1`. They start and end with a letter or digit and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
+
+`authorize` gets the `tenant` of the call, or `null` for the base. [Tenants](/docs/content/server-api#tenants) lists the runtime API.
+
 ## GitHub store
 
 Set `repo` to keep documents in a Git repository instead of Blob and the Database. Published content and drafts live on separate branches, and a publish is a commit. Use this store when someone edits content files in a checkout, so local and online edits meet in Git. Without `repo`, the Blob + Database store holds the content, not the files on collection paths. It needs no GitHub access.
@@ -162,6 +189,23 @@ It is a normal pull request: review it, wait for checks, and merge it any way. M
 - **One pull request per document.** You cannot publish a document that an open publish pull request already covers. `publish()` throws `CONTENT_R0017` with the link. Merge or close it first. For publishes from several instances at once, read [Pull request reservations](/docs/cms/limits-and-errors#pull-request-reservations).
 - **A refused pull request leaves nothing behind.** If GitHub refuses to open it, Content deletes the publish branch and throws GitHub's reason.
 - **Publish branches.** Content never deletes a branch after it opens the pull request. Turn on "Automatically delete head branches" in the repository settings, or delete them yourself. `status()` finds pending documents from the `vitehub/publish/` branches and their open pull requests, not from commit messages, so a pull request with a rewritten commit still shows.
+
+## Drop cached pages on publish
+
+Pass `invalidate` to `defineContent()`, so a publish drops the cached functions and handlers that show the published documents. Use `invalidateTag` from `vite-hub/cache`.
+
+```ts [server/content.ts] fragment
+import { invalidateTag } from "vite-hub/cache"
+
+export default defineContent({
+  collections: { posts },
+  invalidate: invalidateTag,
+})
+```
+
+After a publish commit, Content calls `invalidate` with the collection tag and one tag per published document, 100 tags at a time. A rename drops both ids, and a published deletion drops the document tag. A scheduled publish goes through `publish()`, so it drops tags too. If a call throws, Content tries that batch once more. If it fails again, the publish stays a success, Content logs `CONTENT_INVALIDATE_FAILED`, and `result.cache.failed` lists the tags of the batches that are still cached. The Console document action does not show `result.cache`, so a failure there only reaches the log. Put the tags on the cache with [`content.tags()`](/docs/content/server-api#cache-tags), and read the [limits](/docs/guides/cache-server-results#drop-cached-entries-when-content-is-published).
+
+With [pull request mode](#pull-request-mode), nothing is published until the merge. The tags drop when an instance that has already read the collection through `content.get()`, `content.list()`, `content.query()` or the content routes sees the new `branch` head: the collection tag and the tag of each document the merge changed. This also covers other server instances and a push to the branch outside `publish()`. It needs such a read: a site that only serves cached pages drops nothing until one happens, and a new instance has nothing to compare with. If the call fails there, Content logs `CONTENT_INVALIDATE_FAILED` and does not retry. A collection with no changed document drops nothing.
 
 ## Take over the Database
 

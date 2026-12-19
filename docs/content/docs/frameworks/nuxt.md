@@ -21,36 +21,21 @@ On Nuxt 4.7 without `nitro`, or on a Nuxt version before 4.7, module setup stops
 
 Nuxt runs Nitro for you, so do not add `nitro()`.
 
-On Nuxt 4.7, use ViteHub 0.5.1 or newer. ViteHub 0.5.0 rejects Nuxt 4.7 even with Nitro 3. Use this package specifier anywhere a Nuxt 4.7 setup command installs `vite-hub`:
+On Nuxt 4.7, use ViteHub 0.5.1 or newer (ViteHub 0.5.0 rejects Nuxt 4.7 even with Nitro 3). Install `vite-hub` from npm:
 
 ```bash [Terminal]
-pnpm add 'vite-hub@>=0.5.1 <1'
-```
-
-On Nuxt 5, install `vite-hub` from npm:
-
-```bash [Terminal]
-pnpm add vite-hub
+pnpm add 'vite-hub@>=0.5.1 <1' # Nuxt 4.7
+pnpm add vite-hub              # Nuxt 5
 ```
 
 See [Add feature packages](/docs/reference/packages#add-feature-packages) for the features you enable.
 
-Register the module. It takes the same options as `vitehub()`. ViteHub
-detects the [deployment host](/docs/hosts#choose-a-host) from the build.
-
-```ts [nuxt.config.ts]
-import viteHubNuxt from "vite-hub/nuxt"
-
-export default defineNuxtConfig({
-  modules: [viteHubNuxt],
-})
-```
-
-It also reads the top-level `vitehub` key in `nuxt.config.ts`, from the app
-and from each layer. ViteHub merges the two forms one option at a time. Where
-both set the same option, the inline value wins. An array replaces the other
-array. A feature set to `true`, such as `kv: true`, turns the feature on and
-keeps the options that the other form sets:
+Register `"vite-hub/nuxt"` (or its default import) in `modules`. It takes the
+same options as `vitehub()` and detects the
+[deployment host](/docs/hosts#choose-a-host) from the build. It also reads the
+top-level `vitehub` key in `nuxt.config.ts` from the app and each layer,
+merging one option at a time: inline values win, arrays replace arrays, and
+setting a feature to `true` keeps options from the other form:
 
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
@@ -64,54 +49,22 @@ export default defineNuxtConfig({
 
 ## Build the application
 
-Run Nuxt's normal commands. The module sets Nitro's preset from the ViteHub
-host, so do not add `nitro()`. Without `host`, the module takes the host from
-`nitro.preset`, such as `cloudflare-module`. A `nitro.preset` for a different
-host than `host` fails module setup.
-
-```bash [Terminal]
-pnpm nuxt dev
-pnpm nuxt build
-```
+Run `pnpm nuxt dev` and `pnpm nuxt build`. The module sets Nitro's preset from
+the ViteHub host, so do not add `nitro()`. Without `host`, the module takes the
+host from `nitro.preset`, such as `cloudflare-module`. A `nitro.preset` for a
+different host than `host` fails module setup.
 
 ## Server auto-imports
 
-The module follows Nuxt's server auto-imports. When Nuxt auto-imports the
-Nitro and H3 helpers, the module also auto-imports the ViteHub helpers of each
-feature that you turn on, such as `kv`, `db`, `useQueue`, and
-`requireRateLimit`, and `nuxt typecheck` knows their types.
+The module follows Nuxt's server auto-imports: on by default on Nuxt 4.7
+(unless `future.compatibilityVersion` is 5 or `experimental.nitroAutoImports`
+is `false`), and off by default on Nuxt 5. Explicit imports from `vite-hub/*`
+work on both versions.
 
-- **Nuxt 4.7:** server auto-imports are on by default. Nuxt 4.7 sets
-  `experimental.nitroAutoImports` to `true` unless `future.compatibilityVersion`
-  is 5. Set `experimental: { nitroAutoImports: false }` to override that
-  default. If you explicitly enable legacy imports, see [Turn auto-imports off](/docs/frameworks/nuxt-server-auto-imports#turn-auto-imports-off).
-- **Nuxt 5:** server auto-imports are off by default. Server code imports
-  ViteHub helpers from their `vite-hub/*` paths.
-
-Explicit imports from `vite-hub/*` work on both versions. On Nuxt 5, turn on
-Nuxt's own switch to auto-import the helpers. Install `@vite-hub/kv` for this
-example.
-
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: [['vite-hub/nuxt', { kv: true }]],
-  experimental: { nitroAutoImports: true },
-})
-```
-
-```ts [server/api/visits.get.ts] fragment
-export default defineEventHandler(async () => {
-  const [error, visits] = await kv.get('visits')
-  if (error) throw error
-  return { visits: typeof visits === 'number' ? visits : 0 }
-})
-```
-
-When the app or another module already gives a name, such as `db` from
-`server/utils/db.ts`, that source wins and ViteHub logs one warning.
-
-[Nuxt server folders and auto-imports](/docs/frameworks/nuxt-server-auto-imports)
-lists each folder that the module scans and the auto-imports of each feature.
+See [Nuxt server folders and auto-imports](/docs/frameworks/nuxt-server-auto-imports)
+for how to turn auto-imports on or
+[off](/docs/frameworks/nuxt-server-auto-imports#turn-auto-imports-off), name
+conflict rules, scanned folders, and the helpers of each feature.
 
 ## Vue auto-imports
 
@@ -202,19 +155,6 @@ Nuxt reads `runtimeConfig.public` again when the server starts. Env Public
 values do not change after the build. Env checks Server Env when server code
 reads it, not when the server starts.
 
-## Inspect the output
-
-Generated Agent files are in Nuxt's build directory. Other `.vitehub` files
-and the production output use the same paths as a Vite app.
-
-```bash [Terminal]
-find .nuxt/vitehub -maxdepth 4 -type f | sort
-pnpm vitehub inspect output
-```
-
-## Next steps
-
-- Choose a host guide from [Hosts](/docs/hosts).
-- Read [Generated files](/docs/development/generated-files) for the other generated paths.
-- Read [Nuxt server folders and auto-imports](/docs/frameworks/nuxt-server-auto-imports) for each feature's helpers.
-- Read [Import paths](/docs/reference/import-paths) for public imports.
+See [Generated files](/docs/development/generated-files) to inspect
+`.nuxt/vitehub` and build output, [Hosts](/docs/hosts) to choose a host, and
+[Import paths](/docs/reference/import-paths) for public imports.

@@ -10,7 +10,7 @@ import { useConsoleDashboard } from "./console-dashboard";
  * The sidebar of one Console section. It shows in the sidebar of the rail layout of the Console, between the icon rail
  * and the page. From `breakpoint` it is a column that the handle resizes between `minSize` and `maxSize` and that a
  * double click on the handle resets to `defaultSize`, in the unit of the group. With `collapsible`, dragging it narrow
- * collapses it to `collapsedSize`. The size and the collapsed state stay in `localStorage`. Below `breakpoint` it opens
+ * collapses it to `collapsedSize`. The collapsed state and a size the person chose stay in `localStorage`. Below `breakpoint` it opens
  * over the page, beside the icon rail, with `v-model:open`, and closes when the route changes. The `header`, default,
  * and `footer` slots get `collapsed` and `collapse`. `headerClass` replaces the header classes.
  */
@@ -51,8 +51,8 @@ const id = `${dashboard.storageKey}-sidebar-${props.id}`;
 const el = ref<HTMLElement>();
 const drawer = useMediaQuery(props.breakpoint === "md" ? "(max-width: 47.999rem)" : "(max-width: 63.999rem)");
 
-interface Stored { size: number; collapsed: boolean }
-const initial: Stored = { size: props.defaultSize, collapsed: collapsed.value };
+interface Stored { size?: number; collapsed: boolean }
+const initial: Stored = { collapsed: collapsed.value };
 const stored = props.resizable || props.collapsible ? useStorage<Stored>(id, initial) : ref<Stored>(initial);
 
 const isCollapsed = computed({
@@ -64,22 +64,18 @@ const isCollapsed = computed({
   },
 });
 const size = computed({
-  get: () => stored.value?.size ?? props.defaultSize,
-  set(value: number) {
+  get: () => Math.min(props.maxSize, Math.max(props.minSize, stored.value?.size ?? props.defaultSize)),
+  set(value: number | undefined) {
     stored.value = { ...initial, ...stored.value, size: value };
   },
 });
-const previousSize = ref(props.defaultSize);
 const width = computed(() => `${(isCollapsed.value ? props.collapsedSize : size.value) || 0}${dashboard.unit}`);
 const shownCollapsed = computed(() => !drawer.value && isCollapsed.value);
 const dragging = ref(false);
 
 function collapse(value?: boolean) {
   if (!props.collapsible) return;
-  const next = value ?? !isCollapsed.value;
-  if (next && !isCollapsed.value) previousSize.value = size.value;
-  else if (!next && isCollapsed.value) size.value = previousSize.value;
-  isCollapsed.value = next;
+  isCollapsed.value = value ?? !isCollapsed.value;
 }
 
 if (stored.value?.collapsed) collapsed.value = true;
@@ -162,7 +158,7 @@ function onDoubleClick(event: MouseEvent) {
   event.preventDefault();
   event.stopPropagation();
   if (isCollapsed.value) collapse(false);
-  size.value = props.defaultSize;
+  size.value = undefined;
 }
 </script>
 

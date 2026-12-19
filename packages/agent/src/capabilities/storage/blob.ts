@@ -369,6 +369,7 @@ function blobTools(mode: AgentCapabilityMode, options: BlobCapabilityOptions, sc
         icon: "i-lucide-hard-drive-download",
         inputSchema: blobReadInputSchema,
         name: "blob_read",
+        replay: "safe",
         title: "Read Blob storage",
       }),
     }

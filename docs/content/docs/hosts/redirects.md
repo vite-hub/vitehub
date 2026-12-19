@@ -62,43 +62,7 @@ These requests keep their host and scheme:
 - Local names, such as `localhost`, `app.localhost`, or a container name without a dot, and IP addresses, such as a health check to `10.0.0.5`.
 - Preview hosts: `*.workers.dev`, `*.pages.dev`, `*.vercel.app`, `*.netlify.app`, `*.deno.dev`, and `*.deno.net`.
 
-Add your own preview hosts with `previewHosts`. `*.` matches every subdomain.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    redirects: {
-      host: 'example.com',
-      https: true,
-      previewHosts: ['staging.example.com', '*.preview.example.com'],
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      redirects: {
-        host: 'example.com',
-        https: true,
-        previewHosts: ['staging.example.com', '*.preview.example.com'],
-      },
-    }),
-  ],
-})
-```
-:::
-::
+Add your own preview hosts with `previewHosts`, where `*.` matches every subdomain, such as `redirects: { host: 'example.com', https: true, previewHosts: ['staging.example.com', '*.preview.example.com'] }`.
 
 ## Behind a proxy
 
@@ -111,10 +75,8 @@ Each host serves static files, such as prerendered pages, in its own way:
 | Host | Static files |
 | --- | --- |
 | Node, Deno | Nitro serves them, so they redirect like every route. |
-| Cloudflare | Cloudflare serves files before the Worker runs. ViteHub sets `assets.run_worker_first` so the Worker redirects first and then serves the file. The hashed build files, such as `/_nuxt/*`, skip the Worker. With `trailingSlash`, it also sets `assets.html_handling` to the same direction. A key that your Wrangler config sets is kept. |
+| Cloudflare | Cloudflare serves files before the Worker runs. ViteHub sets `assets.run_worker_first` so the Worker redirects first and then serves the file (making each page and file request a Worker request, except hashed build files such as `/_nuxt/*`). With `trailingSlash`, it also sets `assets.html_handling` to the same direction. A key that your Wrangler config sets is kept. |
 | Vercel, Netlify | The host serves them without the server. Both hosts already send `http://` to `https://`. Redirect other hosts to your domain in the host's domain settings. |
-
-On Cloudflare, `run_worker_first` makes each page and file request a Worker request, except the hashed build files.
 
 ## Moved pages
 

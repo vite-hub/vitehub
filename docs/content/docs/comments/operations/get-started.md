@@ -68,8 +68,6 @@ export default defineComments({
 })
 ```
 
-Here, every signed-in user reads and writes. Only an admin deletes the comments of other people.
-
 ## Create the tables
 
 Create the tables that hold the threads:
@@ -100,13 +98,7 @@ pnpm vitehub comments list --json
 pnpm vitehub comments get --thread-id '<id>'
 ```
 
-On a deployed app, the Comments section of the [Console](/docs/console) shows the same threads. It shows only the threads that `authorize` lets you read. Click a row to read the thread, reply, or resolve it.
-
-::details{summary="What the Comments section of the Console does"}
-The list comes from `comments.list` with your sign-in, so it shows only the threads that `authorize` lets you read. Use the chips to filter by open, resolved, mine, or mentions. A page thread links to `<page>?comment=<n>`.
-
-Click a row to open the thread in a side panel. There you read every message, reply, resolve or reopen the thread, and edit or delete your own messages. Type `@` in the reply box to mention someone. The menu finds people with `comments.users`, and a mention shows as a chip. Each change runs the same operation with your sign-in, so `authorize` decides it. When it lets you read but not write, the panel has no reply box. The URL holds the open thread as `?thread=<id>`, so you can share the link. *Open on page* in the panel opens the thread on its page, and *Comment on site* in the header opens the site in comment mode.
-::
+On a deployed app, the Comments section of the [Console](/docs/console) shows the same threads that `authorize` lets you read, with `?thread=<id>` share links (see [Triage in the Console](/docs/comments/configure#triage-in-the-console)).
 
 ### In `vite dev`
 
@@ -114,51 +106,11 @@ You can try comments without sign-in in `vite dev`. Set `console: { auth: false 
 
 A production build never does this. There, a call without sign-in has no user. The policy above refuses it with `COMMENTS_R0009`.
 
-## Use it in the browser
+## The overlay and browser client
 
-Create a client to read and write comments from your pages:
+To read and write threads from your own pages, use `createCommentsClient()` with [`createRestTransport()`](/docs/comments/server-api#rest-transport).
 
-```ts [app/comments.ts]
-import { createCommentsClient, createRestTransport } from 'vite-hub/comments/client'
-
-export const comments = createCommentsClient({
-  transport: createRestTransport(),
-  user: { id: 'ana', name: 'Ana Ruiz' },
-  query: { page: location.pathname },
-})
-```
-
-- `createRestTransport()` sends each call to the [Comments API](/docs/comments/server-api#rest-transport) of your app, with the sign-in of the user. `authorize` decides each call.
-- `query` picks the threads to load. Here, the threads of the current page.
-
-## The overlay
-
-The same `server/comments.ts` also runs the overlay. The overlay lets people comment on any spot of a page.
-
-The overlay does not use the `local` user of `vite dev`. Without sign-in, `authorize` gets `user: null`, like a guest. The policy above refuses guests, so the overlay does not show. To try it on your computer, replace `server/comments.ts` with this version, which lets guests in while you test:
-
-```ts [local-test/server/comments.ts]
-import { defineComments } from 'vite-hub/comments'
-
-export default defineComments({
-  authorize: ({ user, action }) => {
-    // Local test only: guests read and write.
-    if (!user) return action !== 'delete'
-    return action !== 'delete' || user.role === 'admin'
-  },
-})
-```
-
-Your app also needs a page, such as an `index.html` with a heading. Restart the dev server after you add it.
-
-1. Open the page with `?vitehub` at the end of the URL, such as `http://localhost:3000/?vitehub`. A pill named **Comments** shows at the bottom of the page.
-2. Select **Comments**. The pill becomes the Comments toolbar, and the thread list opens.
-3. Press `C`. As a guest, type your name, and select **Comment**.
-4. Click a spot, write, and press <kbd>Enter</kbd>.
-
-The overlay uses the [Comments API](/docs/comments/server-api#http-routes). It runs the same actions and the same `authorize` for the user of the request. To leave the overlay out, set `vitehub({ comments: { overlay: false } })`. The API and the CLI still work. See [Turn comment mode on and off](/docs/comments/configure#turn-comment-mode-on-and-off).
-
-Guests and share-link readers use the same `createRestTransport()`. See [REST transport](/docs/comments/server-api#rest-transport).
+The same `server/comments.ts` also runs the page overlay. Unlike `vite dev` operations, the overlay does not use the `local` user: without sign-in, `authorize` gets `user: null`. To try the overlay as a guest, allow `user: null` as in [Let guests comment](/docs/comments/configure#let-guests-comment), then open `http://localhost:3000/?vitehub` as in [Pin a comment](/docs/comments/get-started#pin-a-comment). To leave the overlay out while keeping the API and CLI, set `vitehub({ comments: { overlay: false } })`. See [Turn comment mode on and off](/docs/comments/configure#turn-comment-mode-on-and-off).
 
 ## Next steps
 

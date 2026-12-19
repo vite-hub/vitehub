@@ -107,3 +107,25 @@ it("takes its own toolbar with content at the start and the end", async () => {
   expect(page(wrapper).attributes("style")).toContain("width: 820px");
   wrapper.unmount();
 });
+
+it("fits the page to the room once per frame, however often the room changes", async () => {
+  let resized = (_entries: { contentRect: { width: number; height: number } }[]) => {};
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class { constructor(callback: typeof resized) { resized = callback; } observe() {} disconnect() {} });
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+  const wrapper = mount(DeviceFrame, { props: { defaultValue: { on: true } }, slots: { default: () => h("iframe", { title: "Page" }) } });
+
+  resized([{ contentRect: { width: 800, height: 852 } }]);
+  await nextTick();
+  expect(frames).toHaveLength(0);
+  resized([{ contentRect: { width: 800, height: 639 } }]);
+  resized([{ contentRect: { width: 800, height: 426 } }]);
+  await nextTick();
+  expect(page(wrapper).attributes("style")).toContain("scale(1)");
+  expect(frames).toHaveLength(1);
+
+  frames[0]!(0);
+  await nextTick();
+  expect(page(wrapper).attributes("style")).toContain("scale(0.5)");
+  wrapper.unmount();
+});

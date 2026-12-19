@@ -17,7 +17,7 @@ icon: i-lucide-code-2
 | `useRealtimeTiptap` from `vite-hub/realtime/vue` | Connect a Vue TipTap editor, fields, presence, saves, and resets. |
 | `connectRealtimeRoom` from `vite-hub/realtime/client` | Join one room for [presence without an editor](/docs/realtime/presence#presence-without-an-editor), in any framework. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module, for a script on [another site](/docs/realtime/presence#from-another-site) that has no bundler. |
-| `useRealtime` from `vite-hub/realtime` | Get a room with `useRealtime(name).room(id)`. Its `refresh()`, `request()`, `notify()`, and `people()` return `[error, data]` ([Requests to a browser](/docs/realtime/presence#requests-to-a-browser), [Notices to every browser](/docs/realtime/presence#notices-to-every-browser)). `capabilities` tells what the room driver supports. |
+| `useRealtime` from `vite-hub/realtime` | Get a room with `useRealtime(name).room(id)`. Its `refresh()`, `request()`, `notify()`, `people()`, `connections()`, and `close()` return `[error, data]` ([Requests to a browser](/docs/realtime/presence#requests-to-a-browser), [Notices to every browser](/docs/realtime/presence#notices-to-every-browser)). `capabilities` tells what the room driver supports. |
 | `isRealtimeAvailable` from `vite-hub/realtime/server` | Check if this build has a room driver ([Builds without Realtime](/docs/realtime/configure#builds-without-realtime)). |
 | `workspaceDocument` from `vite-hub/realtime/server` | The Workspace document adapter, to wrap or combine. |
 | `blobDocument` from `vite-hub/realtime/server` | A document adapter that stores each document as one Blob file ([Blob documents](#blob-documents)). |
@@ -203,18 +203,9 @@ changes stored formatting on the first save, not on every keystroke.
 ### Change the schema safely
 
 TipTap deletes the nodes that its schema does not know from the shared Yjs
-document, for every client and the server. Give the codec a `version`, and
+document, for every client and the server. Give `defineRealtimeEditor()` a `version` string (such as `version: '2'`), and
 change it when a new `extensions()` or codec cannot read the Yjs state of the
 previous one, such as when you remove or rename a node type:
-
-```ts [shared/editor.ts] fragment
-export const pagesEditor = defineRealtimeEditor({
-  version: '2',
-  extensions: () => [/* ... */],
-  fromMarkdown,
-  toMarkdown,
-})
-```
 
 - A Durable Object room restores its Yjs state only when the stored digest and
   the version both match. Otherwise it seeds from the stored Markdown with a
@@ -380,13 +371,7 @@ carets out.
 | `realtime.refresh()` | `POST …?document=refresh` | Reloads the stored digest. If it changed, re-seeds the room and resets clients. Returns `[error, { digest, reseeded }]`. |
 | `realtime.history.checkpoint()` | `POST …?history=checkpoint` | Saves, then records a history entry through the adapter, in one room operation. Returns `[error, checkpoint]`: the save plus `snapshot`. |
 
-Each call returns `[error, data]` and does not throw. `error.code` is a `RealtimeRequestErrorCode` ([Realtime limits and errors](/docs/realtime/limits-and-errors)).
-
-```ts fragment
-const [error, saved] = await realtime.save()
-if (error) console.warn(error.code, error.why)
-else console.log(saved.digest)
-```
+Each call returns `[error, data]` (for example, `const [error, saved] = await realtime.save()`) and does not throw. `error.code` is a `RealtimeRequestErrorCode` ([Realtime limits and errors](/docs/realtime/limits-and-errors)).
 
 Save and checkpoint requests send the client's Yjs state. The server answers
 `409` with `REALTIME_SYNC_PENDING` until it has that state, and the composable

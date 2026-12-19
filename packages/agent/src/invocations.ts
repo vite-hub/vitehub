@@ -1,4 +1,5 @@
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
+import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
@@ -13,12 +14,14 @@ import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
 import { abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
 import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE, createInvocationObservationStream } from "./internal/invocation-observation-stream.ts"
+import { namedTruncationAttributes, utf8ByteLength } from "./internal/invocation-observation-bytes.ts"
 import { agentInvocationJournalContentTraceLogSymbol, agentInvocationJournalTraceLogSymbol } from "./trace.ts"
 import { createInvocationClaimId, failInterruptedAgentInvocations } from "./server/invocation-health.ts"
 import { createAgentStepLog } from "./internal/step-log.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 
 import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
+import type { InlineChatTurn } from "./internal/inline-chat-step-log.ts"
 import type { AgentInvocationStatus } from "./agent-invocation.ts"
 import type { AgentInvocationReference, AgentRunMetadata, AgentRuntimeConfig, AgentRuntimeContext, MaybePromise } from "./types.ts"
 import type { RuntimeDiagnosticError, TraceEvent, TraceEventContentPolicy, TraceEventLog, TraceEventLogEntry, TraceEventPayload } from "@vite-hub/runtime"
@@ -55,6 +58,7 @@ const INPUT_MESSAGES_STRING_LENGTH_FACTOR = 4
 const MAX_AGENT_CONFIGURATION_ITEMS = 32 * 1024
 const MAX_AGENT_CONFIGURATION_COLLECTION_ITEMS = 8 * 1024
 export { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE } from "./internal/invocation-observation-stream.ts"
+export { serializedObservationsByteLength } from "./internal/invocation-observation-bytes.ts"
 export const AGENT_INVOCATION_INPUT_REDACTED_ATTRIBUTE = "vitehub.input.redacted"
 const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
 export const PROMPT_TRUNCATED_ATTRIBUTE = "input.prompt.truncated"
@@ -228,7 +232,7 @@ export interface AgentInvocationStoreUpdateInput {
   timestamp: string
 }
 
-/** One entry of the step log that the model Driver keeps for a Workflow turn. */
+/** One entry of the step log that the model Driver keeps for a Workflow turn or an inline Chat turn. */
 export interface AgentInvocationStep {
   key: string
   value: string
@@ -354,8 +358,8 @@ export interface AgentInvocationsOptions {
   /** Rewrite the error stored on a failed invocation. Return undefined to store no error details. A throwing hook stores no error details. */
   redactError?: (error: NonNullable<AgentInvocationRecord["error"]>) => AgentInvocationRecord["error"]
   /**
-   * Keep a step log for each Workflow turn of a model Driver, so that a Workflow retry of an interrupted turn
-   * continues from its last finished step. While the turn runs, the store holds its model responses and tool
+   * Keep a step log for each Workflow turn and each inline Chat turn of a model Driver, so that a retry of an
+   * interrupted turn continues from its last finished step. While the turn runs, the store holds its model responses and tool
    * results as the Driver received them: `content` and `redact` do not apply. The store drops them when the
    * Invocation ends. Defaults to false.
    */
@@ -425,6 +429,7 @@ interface AgentInvocationBindOptions {
   expectedTraceId?: string
   expectedCursor?: string
   recoverPending?: boolean
+  inlineChatTurn?: InlineChatTurn
 }
 
 interface BoundAgentInvocations extends AgentInvocations {
@@ -439,6 +444,7 @@ interface BoundAgentInvocations extends AgentInvocations {
 
 type AgentInvocationClaimState = "free" | "held" | "missing"
 
+export const sharedChatInvocation: unique symbol = Symbol("vitehub.sharedChatInvocation")
 export const exclusiveAgentInvocation: unique symbol = Symbol("vitehub.exclusiveAgentInvocation")
 /** Marks a queued attempt and whether earlier/later attempts can reuse this Invocation. */
 export const queuedAgentInvocation: unique symbol = Symbol("vitehub.queuedAgentInvocation")
@@ -465,11 +471,11 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   readonly reusedTerminal: boolean
   /**
    * An earlier attempt of this turn reached `running`, so its Driver may have started, even if the record is now `failed`.
-   * An expired claim does not prove that the Driver stopped. Only set when the bind used `driverAtMostOnce`; the Driver must not start.
+   * An expired claim does not prove that the Driver stopped. The Driver must not start when `driverAtMostOnce` guards an interrupted attempt or an inline Chat retry cannot resume its supplied steps.
    */
   readonly driverInterrupted: boolean
   readonly claimStatus?: "owned" | "conflict" | "unavailable"
-  /** The step log of this Workflow turn. Absent unless the journal sets `stepLog` and the store keeps steps. */
+  /** The step log of this Workflow turn or inline Chat turn. Absent unless the journal sets `stepLog` and the store keeps steps. */
   readonly stepLog?: AgentStepLog
   /**
    * Loads the step log of the interrupted attempt and clears {@link driverInterrupted}, so the Driver continues from it.
@@ -487,6 +493,8 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   /**
    * Persists the outcome and releases the claim. A cancellation caused by a webhook queue stop
    * leaves the record open, because the queue runs the delivery again under the same run ID.
+   * A cancellation by the shutdown drain leaves the record of an inline Chat turn with steps open too,
+   * so the retry in the next process can continue from the steps.
    */
   finish(status: Extract<AgentInvocationRecordStatus, "completed" | "failed" | "cancelled">, error?: unknown): Promise<void>
   getWorkflowDispatchAttempted(): Promise<boolean | undefined>
@@ -746,32 +754,6 @@ function isRegExpValue(value: unknown): value is RegExp {
   catch {
     return false
   }
-}
-
-
-function regExpFlags(value: RegExp): string {
-  const flags = [
-    ["hasIndices", "d"],
-    ["global", "g"],
-    ["ignoreCase", "i"],
-    ["multiline", "m"],
-    ["dotAll", "s"],
-    ["unicode", "u"],
-    ["unicodeSets", "v"],
-    ["sticky", "y"],
-  ] as const
-  return flags.filter(([property]) => {
-    try {
-      return Object.getOwnPropertyDescriptor(RegExp.prototype, property)?.get?.call(value) === true
-    }
-    catch {
-      return false
-    }
-  }).map(([, flag]) => flag).join("")
-}
-
-function regExpLastIndex(value: RegExp): unknown {
-  return Object.getOwnPropertyDescriptor(value, "lastIndex")?.value
 }
 
 function normalizedTimestamp(value: Date | string): string {
@@ -1063,10 +1045,7 @@ function boundedObservationValue(
       try { return (value as unknown as Record<string, unknown>)[key] }
       catch { budget.truncated = true; return undefined }
     }
-    const details: Array<[string, unknown]> = [
-      ["name", read("name")],
-      ["message", read("message")],
-    ]
+    const details: Array<[string, unknown]> = [["name", read("name")], ["message", read("message")]]
     if (isAggregateErrorValue(value)) details.push(["errors", read("errors")])
     if (Object.hasOwn(value, "cause")) details.push(["cause", read("cause")])
     try {
@@ -1588,20 +1567,13 @@ function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
   if (unref) unref.call(timer)
 }
 
-function namedTruncationAttributes(attributes: TraceEventLogEntry["attributes"], dropped: readonly string[]) {
-  const recorded = attributes?.[AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE]
-  if (attributes?.[AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE] === true && !Array.isArray(recorded)) return {}
-  return {
-    [AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE]: [...new Set([
-      ...(Array.isArray(recorded) ? recorded.filter(key => typeof key === "string") : []),
-      ...dropped,
-    ])],
-  }
+export interface AgentInvocationObservationBudgetState {
+  bytes?: number
+  serialized?: Map<TraceEventLogEntry, string>
 }
 
 export function byteBoundedObservations(values: readonly TraceEventLogEntry[], limits: Required<AgentInvocationObservationOptions>): { observations: readonly TraceEventLogEntry[], truncated: boolean } {
   const maxBytes = limits.maxBytes
-  const encoder = new TextEncoder()
   let observations = values
   let serialized: string
   try {
@@ -1614,8 +1586,8 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
     })
     serialized = JSON.stringify(observations)
   }
-  if (encoder.encode(serialized).byteLength <= maxBytes) return { observations, truncated: false }
-  const sizes = new Map(observations.map(observation => [observation, encoder.encode(JSON.stringify(observation)).byteLength]))
+  if (utf8ByteLength(serialized) <= maxBytes) return { observations, truncated: false }
+  const sizes = new Map(observations.map(observation => [observation, utf8ByteLength(JSON.stringify(observation))]))
 
   const priority = [...retainedPriorityOutcomes(observations, observations.length)]
     .sort((left, right) => outcomeObservationPriority(left)! - outcomeObservationPriority(right)! || right.sequence - left.sequence)
@@ -1639,13 +1611,13 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
           ...namedTruncationAttributes(observation.attributes, dropped),
         },
       }
-      size = encoder.encode(JSON.stringify(candidate)).byteLength
+      size = utf8ByteLength(JSON.stringify(candidate))
       if (size + 2 > maxBytes) {
         throw agentDiagnostics.AGENT_R0908({ message: "[vitehub] Agent Invocation observation byte capacity reached; increase observations.maxBytes to retain configuration truncation evidence." })
       }
       while (bytes + size + (retained.length ? 1 : 0) > maxBytes && retained.length > 0) {
         const removed = retained.pop()!
-        bytes -= encoder.encode(JSON.stringify(removed)).byteLength + (retained.length ? 1 : 0)
+        bytes -= utf8ByteLength(JSON.stringify(removed)) + (retained.length ? 1 : 0)
       }
     }
     else if (bytes + size + (retained.length ? 1 : 0) > maxBytes && outcomes.has(observation)) {
@@ -1660,7 +1632,7 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
         },
         ...(observation.payload?.visibility === "public" ? { payload: { visibility: "redacted" as const } } : {}),
       }
-      size = encoder.encode(JSON.stringify(candidate)).byteLength
+      size = utf8ByteLength(JSON.stringify(candidate))
       const usageRecord = candidate.attributes?.["usage.record"]
       if (bytes + size + (retained.length ? 1 : 0) > maxBytes && isRuntimeRecord(usageRecord)) {
         const { calls: _calls, raw: _raw, ...summary } = usageRecord
@@ -1669,7 +1641,7 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
           ...namedTruncationAttributes(candidate.attributes, ["usage.record"]),
           "usage.record": summary,
         } }
-        size = encoder.encode(JSON.stringify(candidate)).byteLength
+        size = utf8ByteLength(JSON.stringify(candidate))
         if (bytes + size + (retained.length ? 1 : 0) > maxBytes) {
           const usage = summary.usage
           const cost = summary.cost
@@ -1685,12 +1657,12 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
             ...(scalarUsage ? { usage: scalarUsage } : {}),
             ...(scalarCost ? { cost: scalarCost } : {}),
           } } }
-          size = encoder.encode(JSON.stringify(candidate)).byteLength
+          size = utf8ByteLength(JSON.stringify(candidate))
         }
         if (bytes + size + (retained.length ? 1 : 0) > maxBytes) {
           const { "usage.record": _usage, ...attributes } = candidate.attributes!
           candidate = { ...candidate, attributes }
-          size = encoder.encode(JSON.stringify(candidate)).byteLength
+          size = utf8ByteLength(JSON.stringify(candidate))
         }
       }
     }
@@ -1704,6 +1676,14 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
 export function applyAgentInvocationStoreUpdate(
   record: AgentInvocationRecord,
   input: AgentInvocationStoreUpdateInput,
+): AgentInvocationRecord {
+  return applyAgentInvocationStoreUpdateWithBudget(record, input)
+}
+
+export function applyAgentInvocationStoreUpdateWithBudget(
+  record: AgentInvocationRecord,
+  input: AgentInvocationStoreUpdateInput,
+  budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
   const isAppend = input.appendObservation !== undefined
   const limits = observationLimits(record.observationLimits)
@@ -1756,9 +1736,11 @@ export function applyAgentInvocationStoreUpdate(
     ? configurationAnnotations(input.observation)
     : undefined
   const incomingTitle = observationTitle(input.observation)
-  const latestTitleSequence = record.titleSequence ?? record.observations.reduce((latest, observation) =>
-    observationTitle(observation) ? Math.max(latest, observation.sequence) : latest, -1)
-  const titleUpdated = incomingTitle && input.observation && !duplicateObservation && input.observation.sequence > latestTitleSequence
+  const latestTitleSequence = incomingTitle
+    ? (record.titleSequence ?? record.observations.reduce((latest, observation) =>
+        observationTitle(observation) ? Math.max(latest, observation.sequence) : latest, -1))
+    : -1
+  const titleUpdated = Boolean(incomingTitle && input.observation && !duplicateObservation && input.observation.sequence > latestTitleSequence)
   const title = titleUpdated
     ? incomingTitle
     : record.title
@@ -1778,16 +1760,15 @@ export function applyAgentInvocationStoreUpdate(
   const observations = incoming
     ? record.observations.length < limits.maxCount
       ? (() => {
-          const insertAt = record.observations.findIndex(candidate => candidate.sequence > incoming.sequence)
+          const insertAt = record.observations.length > 0 && record.observations.at(-1)!.sequence <= incoming.sequence
+            ? -1
+            : record.observations.findIndex(candidate => candidate.sequence > incoming.sequence)
           return insertAt < 0
             ? [...record.observations, incoming]
             : [...record.observations.slice(0, insertAt), incoming, ...record.observations.slice(insertAt)]
         })()
       : (() => {
-          const outcomes = retainedPriorityOutcomes(
-            [...record.observations, incoming],
-            limits.maxCount,
-          )
+          const outcomes = retainedPriorityOutcomes([...record.observations, incoming], limits.maxCount)
           if (outcomes.length === 0) outcomes.push(record.observations.at(-1)!)
           const retainedOutcomeIdentities = new Set(outcomes.map(observationIdentity).filter(identity => identity !== undefined))
           const retained = record.observations.filter((observation) => {
@@ -1802,7 +1783,27 @@ export function applyAgentInvocationStoreUpdate(
           ].sort((left, right) => left.sequence - right.sequence)
         })()
     : record.observations
-  const retained = byteBoundedObservations(observations, limits)
+  let retained: { observations: readonly TraceEventLogEntry[], truncated: boolean } | undefined
+  if (budgetState?.bytes !== undefined) {
+    let nextBytes: number | undefined
+    if (!incoming) nextBytes = budgetState.bytes
+    else if (record.observations.length < limits.maxCount) {
+      try {
+        const incomingSerialized = JSON.stringify(incoming)
+        nextBytes = budgetState.bytes + (record.observations.length > 0 ? 1 : 0) + utf8ByteLength(incomingSerialized)
+        if (nextBytes <= limits.maxBytes) budgetState.serialized?.set(incoming, incomingSerialized)
+      }
+      catch {
+        nextBytes = undefined
+      }
+    }
+    if (nextBytes !== undefined && nextBytes <= limits.maxBytes) {
+      budgetState.bytes = nextBytes
+      retained = { observations, truncated: false }
+    }
+    else budgetState.bytes = undefined
+  }
+  retained ??= byteBoundedObservations(observations, limits)
   if (isAppend && retained.truncated) {
     throw agentDiagnostics.AGENT_R0909({ message: "[vitehub] Agent Invocation observation byte capacity reached; evidence was not appended." })
   }
@@ -2565,13 +2566,19 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       if (!bindOptions.deferClaim) await renew()
       const baseTraceLog = context.traceLog || createTraceEventLog()
       const { getSteps, putStep } = store
-      const stepLog = options.stepLog && bindOptions.driverAtMostOnce && getSteps && putStep
+      let stepsRecorded = false
+      const recordStep = async ({ key, value }: AgentInvocationStep) => {
+        const recorded = putStep !== undefined && await boundedStore(() => putStep.call(store, recordId, claimId, { key, value })) === true
+        stepsRecorded ||= recorded
+        return recorded
+      }
+      const stepLog = options.stepLog && (bindOptions.driverAtMostOnce || bindOptions.inlineChatTurn) && getSteps && putStep
         ? createAgentStepLog(recordId, event => observe({
             name: `agent.replay.${event}`,
             sequence: ++observationSequence,
             timestamp: new Date().toISOString(),
             type: "lifecycle",
-          }), (key, value) => boundedStore(() => putStep.call(store, recordId, claimId, { key, value })).then(put => put === true))
+          }), (key, value) => recordStep({ key, value }))
         : undefined
       const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
         let updated = false
@@ -2770,6 +2777,13 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         pendingObservations.push(queuedObservation)
         writeNextObservation()
       }
+      const interruptedSteps = bindOptions.inlineChatTurn?.steps
+      if (interruptedSteps && !stepLog?.resume(interruptedSteps)) {
+        driverInterrupted = true
+      }
+      else if (interruptedSteps) {
+        for (const step of interruptedSteps) await recordStep(step)
+      }
       const releaseClaim = async () => {
         stopHeartbeat()
         if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
@@ -2884,6 +2898,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             runningPersisted = await update({ cancelNotEnforcedBy: cancelNotEnforcedBy ?? null, cancelWarningPending: cancellationDriver?.enforced === false && !driverDispatched, cancelWarningOwnerId: cancellationOwnerId, status: "running", timestamp: new Date().toISOString() })
           }
           const outcome: Pick<AgentInvocationStoreUpdateInput, "status"> = (status === "cancelled" && !cancellation.signal.aborted && isWebhookQueueStop(error))
+            || (status === "cancelled" && stepsRecorded && bindOptions.inlineChatTurn?.retryPending())
             || (status === "failed" && stoppedBeforeDriver)
             ? {}
             : { status }

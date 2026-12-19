@@ -14,7 +14,7 @@ import { hostname, tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { Diagnostic } from "nostics"
 import { z } from "zod"
 import type { StreamEvent } from "../src/messages.ts"
@@ -188,6 +188,7 @@ function runtime(threadId: string, events: unknown[], options: {
     stopSession: vi.fn((_threadId: string) => undefined),
   }
   providerRuntimes.push(value)
+  onTestFinished(() => rm(value.attachmentsDirectory, { force: true, recursive: true }))
   return value
 }
 
@@ -214,6 +215,64 @@ function context(threadId: string, overrides: Record<string, unknown> = {}) {
     },
     ...overrides,
   }
+}
+
+function codexProfileHome(prefix: string) {
+  const profile = `${prefix}-${crypto.randomUUID()}`
+  const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
+  onTestFinished(() => rm(homePath, { force: true, recursive: true }))
+  return { homePath, profile }
+}
+
+function privateCodexOptions(profilePrefix: string) {
+  return {
+    credentialProfile: `${profilePrefix}-${crypto.randomUUID()}`,
+    credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
+    provider: "codex" as const,
+  }
+}
+
+async function abandonedCredentialRoot(owner: { pid?: number, startedAt: string } = { pid: 2_147_483_647, startedAt: "stale process identity" }) {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
+  const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
+  await writeFile(join(root, ".vitehub-owner.json"), `${JSON.stringify({ hostname: hostname(), processNamespace, ...owner })}\n`, { mode: 0o600 })
+  await mkdir(join(root, "home"), { mode: 0o700 })
+  await writeFile(join(root, "home", "auth.json"), "secret", { mode: 0o600 })
+  return root
+}
+
+function writableWorkspace(workspace: unknown) {
+  return { workspace, workspaceDefinition: { mode: "write", name: "docs" }, workspaceMode: "write" }
+}
+
+function defaultWorkspaceSession() {
+  return {
+    close: vi.fn(async () => undefined),
+    commit: vi.fn(async () => undefined),
+    diff: vi.fn(async () => ({ entries: [] })),
+    exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
+    readFile: vi.fn(async () => new Uint8Array()),
+  }
+}
+
+function workspaceSession(): ReturnType<typeof defaultWorkspaceSession>
+function workspaceSession<Overrides extends object>(overrides: Overrides): Omit<ReturnType<typeof defaultWorkspaceSession>, keyof Overrides> & Overrides
+function workspaceSession(overrides: object = {}) {
+  return { ...defaultWorkspaceSession(), ...overrides }
+}
+
+function modifiedWorkspaceSession() {
+  return workspaceSession({ diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })) })
+}
+
+function providerWorkspace<StartSession, Extra extends object = {}>(startSession: StartSession, extra?: Extra) {
+  return { fs: {}, startSession, tools: {}, ...extra }
+}
+
+async function connectMcpClient(mcp: { authorizationHeader: string, endpoint: string }, name = "provider-test") {
+  const client = new McpClient({ name, version: "1" })
+  await client.connect(new StreamableHTTPClientTransport(new URL(mcp.endpoint), { requestInit: { headers: { Authorization: mcp.authorizationHeader } } }))
+  return client
 }
 
 async function collect(value: unknown) {
@@ -917,6 +976,124 @@ describe("Provider Agent Driver", () => {
         for (const call of item.usageRecord?.calls || []) expect(call).toMatchObject({ provider, transport: "gateway" })
       }
     }
+  })
+
+  describe("fallback Drivers", () => {
+    beforeEach(() => {
+      providerRuntimes.length = 0
+      connectHarness.mockClear()
+    })
+    afterEach(() => {
+      providerRuntimes.length = 0
+    })
+    const failed = () => ({ type: "terminal", outcome: "failed", reason: "Every subscription is out of quota." })
+    const answered = () => [
+      { type: "text", id: "assistant_text:message-1:0", text: "ready", phase: "final", messageId: "message-1" },
+      { type: "terminal", outcome: "completed" },
+    ]
+    const launched = () => connectHarness.mock.calls.map(([options]) => options.provider)
+
+    it("runs the next Driver when the first one fails before any output", async () => {
+      const onFallback = vi.fn()
+      const adapter = createProviderAgentAdapter({ provider: "codex", model: "first-model", fallbacks: [{ provider: "claude-code", model: "next-model" }], onFallback })
+      runtime("fallback-next", [failed()])
+      runtime("fallback-next", answered())
+      const events = await collect(await adapter.stream!(context("fallback-next") as never)) as StreamEvent[]
+      expect(launched()).toEqual(["codex", "claude-code"])
+      expect(events.some(item => item.type === "text-delta")).toBe(true)
+      expect(events.some(item => item.type === "error")).toBe(false)
+      expect(onFallback).toHaveBeenCalledExactlyOnceWith({
+        error: expect.objectContaining({ message: expect.stringContaining("out of quota") }),
+        from: { kind: "codex", model: "first-model" },
+        to: { kind: "claude-code", model: "next-model" },
+      })
+
+      runtime("fallback-generate", [failed()])
+      runtime("fallback-generate", answered())
+      await expect(adapter.generate(context("fallback-generate") as never)).resolves.toMatchObject({ text: "ready" })
+    })
+
+    it("gives the next Driver the instructions of the first one unless it sets its own", async () => {
+      for (const [own, expected] of [[undefined, "first instructions"], ["own instructions", "own instructions"]] as const) {
+        const adapter = createProviderAgentAdapter({ provider: "claude-code", instructions: "first instructions", fallbacks: [{ provider: "codex", instructions: own }] })
+        runtime("fallback-instructions", [failed()])
+        runtime("fallback-instructions", answered())
+        await collect(await adapter.stream!(context("fallback-instructions") as never))
+        expect(launchedCodexDeveloperInstructions()).toBe(expected)
+      }
+    })
+
+    it("surfaces the error of the last Driver", async () => {
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }] })
+      runtime("fallback-last", [failed()])
+      runtime("fallback-last", [{ type: "terminal", outcome: "failed", reason: "The last Driver failed." }])
+      await expect(collect(await adapter.stream!(context("fallback-last") as never))).rejects.toThrow("The last Driver failed.")
+      expect(launched()).toEqual(["codex", "claude-code"])
+    })
+
+    it("does not run the next Driver after text was produced", async () => {
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }] })
+      runtime("fallback-output", [{ type: "text", id: "assistant_text:message-1:0", text: "partial", phase: "final", messageId: "message-1" }, failed()])
+      await expect(collect(await adapter.stream!(context("fallback-output") as never))).rejects.toThrow("out of quota")
+      expect(launched()).toEqual(["codex"])
+    })
+
+    it("does not run the next Driver after the provider asked the user a question", async () => {
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }] })
+      runtime("fallback-question", [{ type: "input", id: "question-1", questions: [{ id: "q", question: "Which branch?" }] }, failed()])
+      await expect(collect(await adapter.stream!(context("fallback-question") as never))).rejects.toThrow("out of quota")
+      expect(launched()).toEqual(["codex"])
+    })
+
+    it("starts a new provider session on the next Driver each turn", async () => {
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }] })
+      for (const _turn of [1, 2]) {
+        runtime("fallback-session", [failed()])
+        const next = runtime("fallback-session", answered(), { terminalCursor: "next-cursor" })
+        await collect(await adapter.stream!(context("fallback-session") as never))
+        expect(next.open.mock.calls[0]?.[0].cursor).toBeUndefined()
+      }
+    })
+
+    it("does not resume the first Driver's session after a later Driver answered", async () => {
+      let failing = false
+      const cwd = () => {
+        if (failing) throw new Error("The checkout is gone.")
+        return undefined
+      }
+      const adapter = createProviderAgentAdapter({ provider: "codex", cwd: cwd as never, fallbacks: [{ provider: "claude-code" }] })
+      runtime("fallback-resume", answered(), { terminalCursor: "first-cursor" })
+      await collect(await adapter.stream!(context("fallback-resume") as never))
+      failing = true
+      runtime("fallback-resume", answered())
+      await collect(await adapter.stream!(context("fallback-resume") as never))
+      failing = false
+      const again = runtime("fallback-resume", answered())
+      await collect(await adapter.stream!(context("fallback-resume") as never))
+      expect(launched()).toEqual(["codex", "claude-code", "codex"])
+      expect(again.open.mock.calls[0]?.[0].cursor).toBeUndefined()
+    })
+
+    it("does not run the next Driver after the Invocation timed out", async () => {
+      const onFallback = vi.fn()
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }], onFallback })
+      runtime("fallback-timeout", [failed()], { beforeEvent: () => new Promise(resolve => setTimeout(resolve, 100)) })
+      const run = context("fallback-timeout")
+      await expect(collect(await adapter.stream!({ ...run, input: { ...run.input, timeout: 20 } } as never))).rejects.toThrow()
+      expect(launched()).toEqual(["codex"])
+      expect(onFallback).not.toHaveBeenCalled()
+    })
+
+    it("does not run the next Driver when the caller aborted the Invocation", async () => {
+      const onFallback = vi.fn()
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }], onFallback })
+      const controller = new AbortController()
+      runtime("fallback-abort", [failed()], { beforeEvent: async () => controller.abort() })
+      const run = context("fallback-abort")
+      await expect(collect(await adapter.stream!({ ...run, input: { ...run.input, abortSignal: controller.signal } } as never))).rejects.toThrow()
+      expect(onFallback).not.toHaveBeenCalled()
+      expect(launched()).toEqual(["codex"])
+    })
   })
 
   describe("gateway key list", () => {
@@ -2248,8 +2425,7 @@ describe("Provider Agent Driver", () => {
   })
 
   it("repairs a named profile after an interrupted credential rotation", async () => {
-    const profile = `provider-interrupted-rotation-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
+    const { homePath, profile } = codexProfileHome("provider-interrupted-rotation")
     const credentials = JSON.stringify({ OPENAI_API_KEY: "original" })
     const adapter = createProviderAgentAdapter({ credentialProfile: profile, credentials, provider: "codex" })
 
@@ -2262,54 +2438,40 @@ describe("Provider Agent Driver", () => {
     await adapter.generate(context("thread-interrupted-rotation-repair") as never)
 
     await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
-    await rm(homePath, { force: true, recursive: true })
   })
 
   it("repairs malformed persisted credentials when the external seed is unchanged", async () => {
-    const profile = `provider-malformed-auth-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
+    const { homePath, profile } = codexProfileHome("provider-malformed-auth")
     const credentials = JSON.stringify({ OPENAI_API_KEY: "original" })
     const adapter = createProviderAgentAdapter({ credentialProfile: profile, credentials, provider: "codex" })
 
-    try {
-      runtime("thread-malformed-auth-first", [{ type: "terminal", outcome: "completed" }])
-      await adapter.generate(context("thread-malformed-auth-first") as never)
-      await writeFile(join(homePath, "auth.json"), "{", { mode: 0o600 })
+    runtime("thread-malformed-auth-first", [{ type: "terminal", outcome: "completed" }])
+    await adapter.generate(context("thread-malformed-auth-first") as never)
+    await writeFile(join(homePath, "auth.json"), "{", { mode: 0o600 })
 
-      runtime("thread-malformed-auth-repair", [{ type: "terminal", outcome: "completed" }])
-      await adapter.generate(context("thread-malformed-auth-repair") as never)
+    runtime("thread-malformed-auth-repair", [{ type: "terminal", outcome: "completed" }])
+    await adapter.generate(context("thread-malformed-auth-repair") as never)
 
-      await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
-    }
-    finally {
-      await rm(homePath, { force: true, recursive: true })
-    }
+    await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
   })
 
   it("repairs oversized persisted credentials without reading them", async () => {
-    const profile = `provider-oversized-auth-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
+    const { homePath, profile } = codexProfileHome("provider-oversized-auth")
     const credentials = JSON.stringify({ OPENAI_API_KEY: "original" })
     const adapter = createProviderAgentAdapter({ credentialProfile: profile, credentials, provider: "codex" })
 
-    try {
-      runtime("thread-oversized-auth-first", [{ type: "terminal", outcome: "completed" }])
-      await adapter.generate(context("thread-oversized-auth-first") as never)
-      await writeFile(join(homePath, "auth.json"), "a".repeat(1_048_577), { mode: 0o600 })
+    runtime("thread-oversized-auth-first", [{ type: "terminal", outcome: "completed" }])
+    await adapter.generate(context("thread-oversized-auth-first") as never)
+    await writeFile(join(homePath, "auth.json"), "a".repeat(1_048_577), { mode: 0o600 })
 
-      runtime("thread-oversized-auth-repair", [{ type: "terminal", outcome: "completed" }])
-      await adapter.generate(context("thread-oversized-auth-repair") as never)
+    runtime("thread-oversized-auth-repair", [{ type: "terminal", outcome: "completed" }])
+    await adapter.generate(context("thread-oversized-auth-repair") as never)
 
-      await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
-    }
-    finally {
-      await rm(homePath, { force: true, recursive: true })
-    }
+    await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
   })
 
   it("removes abandoned credential writes when reopening a named profile", async () => {
-    const profile = `provider-abandoned-write-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
+    const { homePath, profile } = codexProfileHome("provider-abandoned-write")
     const abandonedAuth = join(homePath, `.auth.json-${crypto.randomUUID()}.next`)
     const abandonedConfig = join(homePath, `.config.toml-${crypto.randomUUID()}.next`)
     const unrelatedFile = join(homePath, ".auth.json-manual.next")
@@ -2319,222 +2481,64 @@ describe("Provider Agent Driver", () => {
       provider: "codex",
     })
 
-    try {
-      runtime("thread-abandoned-write-first", [{ type: "terminal", outcome: "completed" }])
-      await adapter.generate(context("thread-abandoned-write-first") as never)
-      await writeFile(abandonedAuth, '{"OPENAI_API_KEY":"old"}\n', { mode: 0o600 })
-      await writeFile(abandonedConfig, 'cli_auth_credentials_store = "keyring"\n', { mode: 0o600 })
-      await writeFile(unrelatedFile, "preserve\n", { mode: 0o600 })
+    runtime("thread-abandoned-write-first", [{ type: "terminal", outcome: "completed" }])
+    await adapter.generate(context("thread-abandoned-write-first") as never)
+    await writeFile(abandonedAuth, '{"OPENAI_API_KEY":"old"}\n', { mode: 0o600 })
+    await writeFile(abandonedConfig, 'cli_auth_credentials_store = "keyring"\n', { mode: 0o600 })
+    await writeFile(unrelatedFile, "preserve\n", { mode: 0o600 })
 
-      runtime("thread-abandoned-write-reopen", [{ type: "terminal", outcome: "completed" }])
-      await adapter.generate(context("thread-abandoned-write-reopen") as never)
+    runtime("thread-abandoned-write-reopen", [{ type: "terminal", outcome: "completed" }])
+    await adapter.generate(context("thread-abandoned-write-reopen") as never)
 
-      await expect(access(abandonedAuth)).rejects.toThrow()
-      await expect(access(abandonedConfig)).rejects.toThrow()
-      await expect(readFile(unrelatedFile, "utf8")).resolves.toBe("preserve\n")
-    }
-    finally {
-      await rm(homePath, { force: true, recursive: true })
-    }
+    await expect(access(abandonedAuth)).rejects.toThrow()
+    await expect(access(abandonedConfig)).rejects.toThrow()
+    await expect(readFile(unrelatedFile, "utf8")).resolves.toBe("preserve\n")
   })
 
-  it("updates a credential-store setting after multiline TOML content", async () => {
-    const profile = `provider-multiline-config-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
-    const config = `instructions = """
+  const fileStore = (config: string) => config.replace('"keyring"', '"file"')
+  const prependedFileStore = (config: string) => `cli_auth_credentials_store = "file"\n${config}`
+  const escapedKeyResult = () => 'cli_auth_credentials_store = "file"\nmodel = "gpt-5.6"\n'
+  const profileCredentials = JSON.stringify({ OPENAI_API_KEY: "profile" })
+
+  it.each([
+    ["updates a credential-store setting after multiline TOML content", "multiline", `instructions = """
 [this-is-string-content]
 """
 cli_auth_credentials_store = "keyring"
 
 [projects."/workspace"]
 trust_level = "trusted"
-`
-    await mkdir(homePath, { recursive: true })
-    await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
-    try {
-      const threadId = "thread-multiline-profile-config"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      await createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context(threadId) as never)
-
-      await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(config.replace('"keyring"', '"file"'))
-    }
-    finally {
-      await rm(homePath, { force: true, recursive: true })
-    }
-  })
-
-  it("updates a credential-store setting after a multiline TOML array", async () => {
-    const profile = `provider-multiline-array-config-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
-    const config = `models = [
+`, fileStore, () => profileCredentials],
+    ["updates a credential-store setting after a multiline TOML array", "multiline-array", `models = [
   ["gpt-5.6"],
 ]
 cli_auth_credentials_store = "keyring"
-`
-    await mkdir(homePath, { recursive: true })
-    await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
-    try {
-      const threadId = "thread-multiline-array-profile-config"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      await createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context(threadId) as never)
-
-      await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(config.replace('"keyring"', '"file"'))
-    }
-    finally {
-      await rm(homePath, { recursive: true, force: true })
-    }
-  })
-
-  it("does not rewrite a table-scoped credential-store setting after a multiline array", async () => {
-    const profile = `provider-table-array-config-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
-    const config = `models = [
+`, fileStore, () => profileCredentials],
+    ["does not rewrite a table-scoped credential-store setting after a multiline array", "table-array", `models = [
   "gpt-5.6",
 ]
 [provider]
 cli_auth_credentials_store = "keyring"
-`
-    await mkdir(homePath, { recursive: true })
-    await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
-    try {
-      const threadId = "thread-table-array-profile-config"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      await createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context(threadId) as never)
-
-      await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(`cli_auth_credentials_store = "file"
-${config}`)
-    }
-    finally {
-      await rm(homePath, { recursive: true, force: true })
-    }
-  })
-
-  it("does not carry an array across a table after a quote-bearing multiline value", async () => {
-    const profile = `provider-table-quoted-array-config-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
-    const config = `values = ["""value"""", ]
+`, prependedFileStore, profileCredentials],
+    ["does not carry an array across a table after a quote-bearing multiline value", "table-quoted-array", `values = ["""value"""", ]
 [provider]
 cli_auth_credentials_store = "keyring"
-`
-    await mkdir(homePath, { recursive: true })
-    await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
-    try {
-      const threadId = "thread-table-quoted-array-profile-config"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      await createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context(threadId) as never)
-
-      await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(`cli_auth_credentials_store = "file"
-${config}`)
-    }
-    finally {
-      await rm(homePath, { recursive: true, force: true })
-    }
-  })
-
-  it("ignores multiline delimiters in TOML comments", async () => {
-    const profile = `provider-commented-multiline-config-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
-    const config = `# A documentation example may use """ here.
+`, prependedFileStore, profileCredentials],
+    ["ignores multiline delimiters in TOML comments", "commented-multiline", `# A documentation example may use """ here.
 cli_auth_credentials_store = "keyring"
-`
+`, fileStore, () => profileCredentials],
+    ["updates an escaped basic quoted credential-store key", "escaped", '"cli_auth_credentials_\\u0073tore" = "keyring"\nmodel = "gpt-5.6"\n', escapedKeyResult, () => profileCredentials],
+    ["updates an eight-digit escaped basic quoted credential-store key", "long-escaped", '"cli_auth_credentials_\\U00000073tore" = "keyring"\nmodel = "gpt-5.6"\n', escapedKeyResult, () => profileCredentials],
+    ["replaces a complete multiline credential-store assignment", "multiline-value", 'cli_auth_credentials_store = """key\\\n  ring"""\nmodel = "gpt-5.6"\n', escapedKeyResult, () => profileCredentials],
+  ])("%s", async (_title, label, config, expected, credentials) => {
+    const { homePath, profile } = codexProfileHome(`provider-${label}-config`)
     await mkdir(homePath, { recursive: true })
     await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
-    try {
-      const threadId = "thread-commented-multiline-profile-config"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      await createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context(threadId) as never)
+    const threadId = `thread-${label}-profile-config`
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    await createProviderAgentAdapter({ credentialProfile: profile, credentials, provider: "codex" }).generate(context(threadId) as never)
 
-      await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(config.replace('"keyring"', '"file"'))
-    }
-    finally {
-      await rm(homePath, { recursive: true, force: true })
-    }
-  })
-
-  it("updates an escaped basic quoted credential-store key", async () => {
-    const profile = `provider-escaped-config-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
-    const config = '"cli_auth_credentials_\\u0073tore" = "keyring"\nmodel = "gpt-5.6"\n'
-    await mkdir(homePath, { recursive: true })
-    await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
-    try {
-      const threadId = "thread-escaped-profile-config"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      await createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context(threadId) as never)
-
-      await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe('cli_auth_credentials_store = "file"\nmodel = "gpt-5.6"\n')
-    }
-    finally {
-      await rm(homePath, { recursive: true, force: true })
-    }
-  })
-
-  it("updates an eight-digit escaped basic quoted credential-store key", async () => {
-    const profile = `provider-long-escaped-config-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
-    const config = '"cli_auth_credentials_\\U00000073tore" = "keyring"\nmodel = "gpt-5.6"\n'
-    await mkdir(homePath, { recursive: true })
-    await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
-    try {
-      const threadId = "thread-long-escaped-profile-config"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      await createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context(threadId) as never)
-
-      await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe('cli_auth_credentials_store = "file"\nmodel = "gpt-5.6"\n')
-    }
-    finally {
-      await rm(homePath, { recursive: true, force: true })
-    }
-  })
-
-  it("replaces a complete multiline credential-store assignment", async () => {
-    const profile = `provider-multiline-value-config-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
-    const config = 'cli_auth_credentials_store = """key\\\n  ring"""\nmodel = "gpt-5.6"\n'
-    await mkdir(homePath, { recursive: true })
-    await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
-    try {
-      const threadId = "thread-multiline-value-profile-config"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      await createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context(threadId) as never)
-
-      await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe('cli_auth_credentials_store = "file"\nmodel = "gpt-5.6"\n')
-    }
-    finally {
-      await rm(homePath, { recursive: true, force: true })
-    }
+    await expect(readFile(join(homePath, "config.toml"), "utf8")).resolves.toBe(expected(config))
   })
 
   it("rejects a symlinked named-profile config without changing its target", async () => {
@@ -2592,39 +2596,27 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("rejects an oversized named-profile seed before reading it", async () => {
-    const profile = `provider-oversized-seed-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
+    const { homePath, profile } = codexProfileHome("provider-oversized-seed")
     await mkdir(homePath, { recursive: true })
     await writeFile(join(homePath, ".vitehub-seed.sha256"), "a".repeat(66), { mode: 0o600 })
 
-    try {
-      await expect(createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context("thread-oversized-profile-seed") as never)).rejects.toThrow("profile seed must not exceed 65 bytes")
-    }
-    finally {
-      await rm(homePath, { force: true, recursive: true })
-    }
+    await expect(createProviderAgentAdapter({
+      credentialProfile: profile,
+      credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
+      provider: "codex",
+    }).generate(context("thread-oversized-profile-seed") as never)).rejects.toThrow("profile seed must not exceed 65 bytes")
   })
 
   it("rejects an oversized named-profile config before reading it", async () => {
-    const profile = `provider-oversized-config-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
+    const { homePath, profile } = codexProfileHome("provider-oversized-config")
     await mkdir(homePath, { recursive: true })
     await writeFile(join(homePath, "config.toml"), "a".repeat(1_048_577), { mode: 0o600 })
 
-    try {
-      await expect(createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context("thread-oversized-profile-config") as never)).rejects.toThrow("profile config must not exceed 1048576 bytes")
-    }
-    finally {
-      await rm(homePath, { force: true, recursive: true })
-    }
+    await expect(createProviderAgentAdapter({
+      credentialProfile: profile,
+      credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
+      provider: "codex",
+    }).generate(context("thread-oversized-profile-config") as never)).rejects.toThrow("profile config must not exceed 1048576 bytes")
   })
 
   it("serializes a named Codex credential profile across Agent Drivers", async () => {
@@ -2810,8 +2802,7 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("preserves named profile invocation order across credential resolution", async () => {
-    const profile = `provider-ordered-resolver-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
+    const { homePath, profile } = codexProfileHome("provider-ordered-resolver")
     let finishFirstResolution!: (credentials: string) => void
     const credentials = vi.fn()
       .mockImplementationOnce(() => new Promise<string>(resolve => finishFirstResolution = resolve))
@@ -2831,7 +2822,6 @@ cli_auth_credentials_store = "keyring"
     finishFirstResolution(JSON.stringify({ tokens: { access_token: "old" } }))
     await Promise.all([first, second])
     await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toContain('"access_token":"new"')
-    await rm(homePath, { force: true, recursive: true })
   })
 
   it("removes an invocation-private Codex credential Home after runtime cleanup", async () => {
@@ -2999,16 +2989,7 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("scavenges an invocation-private credential root abandoned by a dead process", async () => {
-    const staleRoot = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
-    const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
-    await writeFile(join(staleRoot, ".vitehub-owner.json"), `${JSON.stringify({
-      hostname: hostname(),
-      pid: 2_147_483_647,
-      processNamespace,
-      startedAt: "stale process identity",
-    })}\n`, { mode: 0o600 })
-    await mkdir(join(staleRoot, "home"), { mode: 0o700 })
-    await writeFile(join(staleRoot, "home", "auth.json"), "secret", { mode: 0o600 })
+    const staleRoot = await abandonedCredentialRoot()
     const threadId = "thread-scavenge-private-credentials"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
@@ -3018,16 +2999,7 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("scavenges an abandoned credential root before using ambient Codex credentials", async () => {
-    const staleRoot = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
-    const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
-    await writeFile(join(staleRoot, ".vitehub-owner.json"), `${JSON.stringify({
-      hostname: hostname(),
-      pid: 2_147_483_647,
-      processNamespace,
-      startedAt: "stale process identity",
-    })}\n`, { mode: 0o600 })
-    await mkdir(join(staleRoot, "home"), { mode: 0o700 })
-    await writeFile(join(staleRoot, "home", "auth.json"), "secret", { mode: 0o600 })
+    const staleRoot = await abandonedCredentialRoot()
     const threadId = "thread-scavenge-before-ambient-codex"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
@@ -3037,16 +3009,7 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("scavenges abandoned credentials before Workspace preparation fails", async () => {
-    const staleRoot = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
-    const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
-    await writeFile(join(staleRoot, ".vitehub-owner.json"), `${JSON.stringify({
-      hostname: hostname(),
-      pid: 2_147_483_647,
-      processNamespace,
-      startedAt: "stale process identity",
-    })}\n`, { mode: 0o600 })
-    await mkdir(join(staleRoot, "home"), { mode: 0o700 })
-    await writeFile(join(staleRoot, "home", "auth.json"), "secret", { mode: 0o600 })
+    const staleRoot = await abandonedCredentialRoot()
     const runContext = context("thread-scavenge-before-workspace-failure", {
       workspace: {
         fs: {},
@@ -3061,18 +3024,8 @@ cli_auth_credentials_store = "keyring"
 
   it("scavenges an invocation-private credential root after its PID is reused", async () => {
     const liveProcess = spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000)"])
-    const spawned = once(liveProcess, "spawn")
-    const staleRoot = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
-    await spawned
-    const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
-    await writeFile(join(staleRoot, ".vitehub-owner.json"), `${JSON.stringify({
-      hostname: hostname(),
-      pid: liveProcess.pid,
-      processNamespace,
-      startedAt: "reused process identity",
-    })}\n`, { mode: 0o600 })
-    await mkdir(join(staleRoot, "home"), { mode: 0o700 })
-    await writeFile(join(staleRoot, "home", "auth.json"), "secret", { mode: 0o600 })
+    await once(liveProcess, "spawn")
+    const staleRoot = await abandonedCredentialRoot({ pid: liveProcess.pid, startedAt: "reused process identity" })
     try {
       const threadId = "thread-scavenge-reused-private-credentials-pid"
       runtime(threadId, [{ type: "terminal", outcome: "completed" }])
@@ -4598,7 +4551,6 @@ cli_auth_credentials_store = "keyring"
         expect.objectContaining({ mimeType: "image/jpeg", name: "second.jpg", sizeBytes: 3 }),
       ],
     }))
-    await rm(second.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("clears a provider cursor when the invocation fails", async () => {
@@ -4749,7 +4701,6 @@ cli_auth_credentials_store = "keyring"
     expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [expect.objectContaining({ mimeType: "image/png", sizeBytes: 3, type: "image" })],
     }))
-    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("sends chat history images to a new provider thread after the current ones", async () => {
@@ -4780,7 +4731,6 @@ cli_auth_credentials_store = "keyring"
         expect.objectContaining({ name: "current.png", sizeBytes: 2 }),
       ],
     }))
-    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("records which images reached the provider and why the others were left out", async () => {
@@ -4863,7 +4813,6 @@ cli_auth_credentials_store = "keyring"
       expect(fetchData).toHaveBeenCalledOnce()
       expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ mimeType: "image/bmp", name: "old.bmp" })] }))
     }
-    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it.each(["claude-code", "codex"] as const)("sends a Teams image declared as image/* with the type its bytes name on %s", async (driver) => {
@@ -4894,7 +4843,6 @@ cli_auth_credentials_store = "keyring"
     expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [expect.objectContaining({ mimeType: "image/jpeg", name: "earlier" }), expect.objectContaining({ mimeType: "image/png", name: "pasted" })],
     }))
-    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("leaves out a current image that Claude Code cannot read instead of failing the turn", async () => {
@@ -4915,7 +4863,6 @@ cli_auth_credentials_store = "keyring"
       "input.attachments.skipped": [{ bytes: 2, mediaType: "image/*", messageId: "m-1", name: "unknown", origin: "current", partId: "attachment-1", reason: "not-inline" }],
     })
     expect(provider.start).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
-    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("records an image type that the provider runtime does not send as image input", async () => {
@@ -4936,12 +4883,11 @@ cli_auth_credentials_store = "keyring"
       "input.attachments.skipped": [{ bytes: 2, mediaType: "image/heic", messageId: "m-1", name: "photo.heic", origin: "current", partId: "attachment-1", reason: "not-inline" }],
     })
     expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ mimeType: "image/heic", name: "photo.heic" })] }))
-    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("records no images as sent when the provider rejects the turn", async () => {
     const threadId = "thread-attachment-report-rejected"
-    const provider = runtime(threadId, [], { onSendTurn: async () => { throw new Error("turn rejected") } })
+    runtime(threadId, [], { onSendTurn: async () => { throw new Error("turn rejected") } })
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const traceLog = createTraceEventLog({ content: "content" })
     const base = context(threadId)
@@ -4953,7 +4899,6 @@ cli_auth_credentials_store = "keyring"
     } as never)).rejects.toThrow("turn rejected")
 
     expect(traceLog.entries().filter(entry => entry.name === "agent.input.attachments")).toEqual([])
-    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("interrupts the turn when cancelled while the attachment record is written", async () => {
@@ -4983,7 +4928,6 @@ cli_auth_credentials_store = "keyring"
 
     await expect(result).rejects.toBe("cancelled")
     expect(provider.interrupt).toHaveBeenCalledOnce()
-    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("leaves earlier images out of a resumed provider thread", async () => {
@@ -5037,7 +4981,6 @@ cli_auth_credentials_store = "keyring"
       ],
       text: "<message role=\"user\">\ninspect this screenshot\n</message>\n<message role=\"user\">\ncompare it with this one\n</message>",
     }))
-    await rm(second.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("requires application-owned resolution for provider attachment URLs", async () => {
@@ -5062,7 +5005,6 @@ cli_auth_credentials_store = "keyring"
     }) as never)
 
     expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({ text: "Inspect the attached image." }))
-    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("does not replay historical approval and input responses on a resumed turn", async () => {
@@ -5329,11 +5271,7 @@ cli_auth_credentials_store = "keyring"
           const response = await fetch(mcp!.endpoint, { body: "{}", headers: authorization ? { authorization } : {}, method: "POST" })
           expect(response.status).toBe(401)
         }
-        const client = new McpClient({ name: "provider-test", version: "1" })
-        const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-          requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-        })
-        await client.connect(transport)
+        const client = await connectMcpClient(mcp!)
         expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(["search"])
         await expect(client.callTool({ arguments: { query: "vitehub" }, name: "search" })).resolves.toMatchObject({
           content: [{ text: '{"echoed":{"query":"vitehub"}}', type: "text" }],
@@ -5379,11 +5317,7 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-tools-inherited-schema"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
-        const client = new McpClient({ name: "provider-test", version: "1" })
-        const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-          requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-        })
-        await client.connect(transport)
+        const client = await connectMcpClient(mcp!)
         try {
           expect((await client.listTools()).tools[0]?.inputSchema).toEqual({
             ...(kind === "zod" ? { $schema: "http://json-schema.org/draft-07/schema#" } : {}),
@@ -5421,11 +5355,7 @@ cli_auth_credentials_store = "keyring"
     })
     runtime("thread-diagnostic", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
-        const client = new McpClient({ name: "provider-test", version: "1" })
-        const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-          requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-        })
-        await client.connect(transport)
+        const client = await connectMcpClient(mcp!)
         try {
           const result = await client.callTool({ arguments: {}, name: "search" })
           expect(result).toMatchObject({
@@ -5457,11 +5387,7 @@ cli_auth_credentials_store = "keyring"
     const policy = vi.fn(() => "require-approval" as const)
     runtime("thread-tool-approval", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
-        const client = new McpClient({ name: "provider-test", version: "1" })
-        const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-          requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-        })
-        await client.connect(transport)
+        const client = await connectMcpClient(mcp!)
         toolCall = client.callTool({ arguments: { recipient: "team@example.com" }, name: "email_send" }).finally(() => client.close())
         await vi.waitFor(() => expect(policy).toHaveBeenCalledOnce())
         await Promise.resolve()
@@ -5511,11 +5437,7 @@ cli_auth_credentials_store = "keyring"
     })
     runtime("thread-tool-inherited-schema", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
-        const client = new McpClient({ name: "provider-test", version: "1" })
-        const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-          requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-        })
-        await client.connect(transport)
+        const client = await connectMcpClient(mcp!)
         toolCall = client.callTool({ arguments: { query: "raw" }, name: "lookup" })
         await toolCall.finally(() => client.close())
       },
@@ -5546,11 +5468,7 @@ cli_auth_credentials_store = "keyring"
     const policy = vi.fn(() => "require-approval" as const)
     runtime("thread-approved-diagnostic", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
-        const client = new McpClient({ name: "provider-test", version: "1" })
-        const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-          requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-        })
-        await client.connect(transport)
+        const client = await connectMcpClient(mcp!)
         toolCall = client.callTool({ arguments: {}, name: "email_send" }).finally(() => client.close())
         await vi.waitFor(() => expect(policy).toHaveBeenCalledOnce())
       },
@@ -5587,11 +5505,7 @@ cli_auth_credentials_store = "keyring"
     const policy = vi.fn(() => "require-approval" as const)
     const provider = runtime("thread-tool-cancel", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
-        const client = new McpClient({ name: "provider-test", version: "1" })
-        const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-          requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-        })
-        await client.connect(transport)
+        const client = await connectMcpClient(mcp!)
         toolCall = client.callTool({ arguments: { recipient: "team@example.com" }, name: "email_send" }, undefined, { signal: controller.signal }).finally(() => client.close())
         await vi.waitFor(() => expect(policy).toHaveBeenCalledOnce())
         controller.abort()
@@ -5621,11 +5535,7 @@ cli_auth_credentials_store = "keyring"
     const execute = vi.fn(async () => undefined)
     runtime("thread-tool-validation-cancel", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
-        const client = new McpClient({ name: "provider-test", version: "1" })
-        const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-          requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-        })
-        await client.connect(transport)
+        const client = await connectMcpClient(mcp!)
         const toolCall = client.callTool({ arguments: {}, name: "delayed" }, undefined, { signal: controller.signal })
         const toolCallResult = toolCall.then(value => ({ value }), error => ({ error }))
         await validationReady
@@ -5676,20 +5586,16 @@ cli_auth_credentials_store = "keyring"
   ])("checks out the pull request with the Agent forge access environment before the Driver starts (mount $mount)", async ({ baseline, mount }) => {
     const threadId = `thread-pull-request-checkout-${mount || "root"}`
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
+    const session = workspaceSession({
       exec: vi.fn(async (command: string, args: string[] = [], _options?: { env?: Record<string, string> }) => ({
         exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
         stderr: "",
         stdout: "",
       })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    })
     const workspace = { fs: {}, startSession: vi.fn(async () => session), tools: {} }
     const access = vi.fn(async () => ({ token: "installation-token" }))
-    const base = context(threadId, { workspace, workspaceDefinition: { mode: "write", name: "docs" }, workspaceMode: "write" })
+    const base = context(threadId, writableWorkspace(workspace))
     base.context.set("pullRequest", {
       pullRequest: {
         head: { ref: "feature", repo: "acme/portal", sha: "a".repeat(40) },
@@ -5745,17 +5651,13 @@ cli_auth_credentials_store = "keyring"
         await expect(access(join(root, ".agents/skills/own-review"))).rejects.toMatchObject({ code: "ENOENT" })
       },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
+    const session = workspaceSession({
       exec: vi.fn(async (command: string, args: string[] = [], options?: { cwd?: string }) => {
         const cwd = options?.cwd?.replace(/^\/workspace/, root) || root
         const result = spawnSync(command, args, { cwd, encoding: "utf8" })
         return { args, command, exitCode: result.status ?? 1, stderr: result.stderr, stdout: result.stdout }
       }),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    })
     const workspace = {
       fs: {},
       materializeSources: vi.fn(async () => ({
@@ -5833,10 +5735,7 @@ cli_auth_credentials_store = "keyring"
 
   it.each([false, true])("passes a managed browser PATH to provider Workspace commands with ChatGPT %s", async (useChatGPT) => {
     const threadId = "thread-provider-workspace-browser-path"
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
+    const session = workspaceSession({
       exec: vi.fn(async (command: string, args: string[] = [], options?: { env?: Record<string, string> }) => ({
         args,
         command,
@@ -5844,8 +5743,7 @@ cli_auth_credentials_store = "keyring"
         stderr: "",
         stdout: options?.env?.PATH || "",
       })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    })
     const workspace = { fs: {}, startSession: vi.fn(async () => session), tools: {} }
     const runContext = context(threadId, {
       tools: {
@@ -5863,9 +5761,7 @@ cli_auth_credentials_store = "keyring"
     provideBrowserRuntimeEnvironment(runContext.context as never, { AGENT_BROWSER_SESSION: "managed", AGENT_BROWSER_SOCKET_DIR: "/managed/socket", PATH: "/managed/bin", LD_LIBRARY_PATH: "/managed/lib", VITEHUB_BROWSER_ACTIVE: "1" })
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
-        const client = new McpClient({ name: "provider-browser-path-test", version: "1" })
-        const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), { requestInit: { headers: { Authorization: mcp!.authorizationHeader } } })
-        await client.connect(transport)
+        const client = await connectMcpClient(mcp!, "provider-browser-path-test")
         await expect(client.callTool({ arguments: { command: "agent-browser" }, name: "workspace_exec" })).resolves.toMatchObject({ content: [{ text: expect.stringContaining('"stdout":"/managed/bin:') }] })
         await client.close()
       },
@@ -5898,19 +5794,17 @@ cli_auth_credentials_store = "keyring"
       if (result.status !== 0) throw new Error(result.stderr)
       return result.stdout.trim()
     }
-    const session = {
-      close: vi.fn(async () => undefined), commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })), readFile: vi.fn(async () => new Uint8Array()),
+    const session = workspaceSession({
       exec: vi.fn(async (command: string, args: string[] = []) => {
         const result = spawnSync(command, args, { cwd: root, encoding: "utf8" })
         return { exitCode: result.status ?? 1, stderr: result.stderr, stdout: result.stdout }
       }),
-    }
-    const workspace = { fs: {}, tools: {}, startSession: vi.fn(async ({ target }: { target: string }) => {
+    })
+    const workspace = providerWorkspace(vi.fn(async ({ target }: { target: string }) => {
       root = target
       await writeFile(join(root, "source.txt"), "plain Workspace source")
       return session
-    }) }
+    }))
     const threadId = `thread-custom-launch-baseline-${provider}`
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn() {
@@ -6000,7 +5894,7 @@ cli_auth_credentials_store = "keyring"
       return result.stdout
     }
     const base = context(threadId)
-    const session = {
+    const session = workspaceSession({
       close: vi.fn(async () => {
         expect(await readFile(`${root}/AGENTS.md`, "utf8")).toBe("native instructions")
         expect(await readFile(`${root}/CLAUDE.md`, "utf8")).toBe("native Claude instructions")
@@ -6008,18 +5902,12 @@ cli_auth_credentials_store = "keyring"
         expect(await readFile(`${root}/.git/info/exclude`, "utf8")).toBe(originalExclude)
         expect(git("rev-list", "--count", "HEAD")).toBe("2\n")
       }),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
       exec: vi.fn(async (command: string, args: string[] = []) => {
         const result = spawnSync(command, args, { cwd: root, encoding: "utf8" })
         return { exitCode: result.status ?? 1, stderr: result.stderr, stdout: result.stdout }
       }),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      tools: {},
-      startSession: vi.fn(async ({ target }: { target: string }) => {
+    })
+    const workspace = providerWorkspace(vi.fn(async ({ target }: { target: string }) => {
         root = target
         git("init", "-q")
         git("remote", "add", "origin", "https://github.com/acme/portal.git")
@@ -6039,8 +5927,7 @@ cli_auth_credentials_store = "keyring"
           repository: { fullName: "acme/portal", name: "portal" },
         })
         return session
-      }),
-    }
+      }))
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn() {
         await writeFile(`${root}/result.txt`, "Agent repair")
@@ -6072,27 +5959,13 @@ cli_auth_credentials_store = "keyring"
         expect(performance.now() - startedAt).toBeLessThan(2_000)
       },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { host: typeof host }) => {
+    const session = workspaceSession()
+    const workspace = providerWorkspace(vi.fn(async (options: { host: typeof host }) => {
         host = options.host
         return session
-      }),
-      tools: {},
-    }
+      }))
 
-    await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
-      workspace,
-      workspaceDefinition: { mode: "write", name: "docs" },
-      workspaceMode: "write",
-    }) as never)
+    await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, writableWorkspace(workspace)) as never)
 
     expect(session.close).toHaveBeenCalledOnce()
   })
@@ -6227,13 +6100,7 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-native-claude-instructions"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     let root = ""
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = workspaceSession()
     const workspace = {
       fs: {},
       materializeSources: vi.fn(async () => ({
@@ -6297,16 +6164,12 @@ cli_auth_credentials_store = "keyring"
           if (change === "delete") await rm(path)
         },
       })
-      const session = {
-        close: vi.fn(async () => undefined),
-        commit: vi.fn(async () => undefined),
+      const session = workspaceSession({
         diff: vi.fn(async () => {
           committed = await readFile(`${root}/${file}`, "utf8").catch(() => undefined)
           return { entries: [] }
         }),
-        exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-        readFile: vi.fn(async () => new Uint8Array()),
-      }
+      })
       const workspace = {
         fs: {},
         materializeSources: vi.fn(async () => ({
@@ -6440,34 +6303,22 @@ cli_auth_credentials_store = "keyring"
       },
     })
     let root = ""
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
+    const session = workspaceSession({
       exec: vi.fn(async (command: string, args: string[]) => {
         if (command === "git" && args.includes("add")) {
           expect(await readFile(`${root}/CLAUDE.md`, "utf8")).toBe("")
         }
         return { exitCode: 0, stderr: "", stdout: "" }
       }),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
+    })
+    const workspace = providerWorkspace(vi.fn(async (options: { target: string }) => {
         root = options.target
         await mkdir(root, { recursive: true })
         await writeFile(`${root}/AGENTS.md`, "workspace instructions")
         return session
-      }),
-      tools: {},
-    }
+      }))
 
-    await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId, {
-      workspace,
-      workspaceDefinition: { mode: "write", name: "docs" },
-      workspaceMode: "write",
-    }) as never)
+    await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId, writableWorkspace(workspace)) as never)
 
     expect(session.exec).toHaveBeenCalled()
   })
@@ -6503,32 +6354,20 @@ cli_auth_credentials_store = "keyring"
         expect(await readFile(join(root, "CLAUDE.md"), "utf8")).toBe("")
       },
     })
-    const session = {
+    const session = workspaceSession({
       close: vi.fn(async () => {
         expect(await readFile(join(root, "CLAUDE.md"), "utf8")).toBe("original instructions")
         await expect(access(promptFile)).rejects.toThrow()
       }),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
+    })
+    const workspace = providerWorkspace(vi.fn(async (options: { target: string }) => {
         root = options.target
         await mkdir(root, { recursive: true })
         await writeFile(join(root, "CLAUDE.md"), "original instructions")
         await writeFile(join(root, "README.md"), "must not be imported")
         return session
-      }),
-      tools: {},
-    }
-    const result = createProviderAgentAdapter({ instructions, provider: "claude-code", providerSettings: { launchArgs: "--verbose" } }).generate(context(threadId, {
-      workspace,
-      workspaceDefinition: { mode: "write", name: "docs" },
-      workspaceMode: "write",
-    }) as never)
+      }))
+    const result = createProviderAgentAdapter({ instructions, provider: "claude-code", providerSettings: { launchArgs: "--verbose" } }).generate(context(threadId, writableWorkspace(workspace)) as never)
     if (state === "failed") await expect(result).rejects.toThrow("provider failed")
     else await result
     expect(session.close).toHaveBeenCalled()
@@ -6545,65 +6384,41 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-symlinked-instructions"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     let root = ""
-    const session = {
+    const session = workspaceSession({
       close: vi.fn(async () => {
         expect((await lstat(`${root}/CLAUDE.md`)).isSymbolicLink()).toBe(true)
         expect(await readlink(`${root}/CLAUDE.md`)).toBe("AGENTS.md")
         expect(await readFile(`${root}/AGENTS.md`, "utf8")).toBe("workspace instructions")
       }),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
+    })
+    const workspace = providerWorkspace(vi.fn(async (options: { target: string }) => {
         root = options.target
         await mkdir(root, { recursive: true })
         await writeFile(`${root}/AGENTS.md`, "workspace instructions")
         await symlink("AGENTS.md", `${root}/CLAUDE.md`)
         return session
-      }),
-      tools: {},
-    }
+      }))
 
-    await createProviderAgentAdapter({ instructions: "generated instructions", provider: "claude-code" }).generate(context(threadId, {
-      workspace,
-      workspaceDefinition: { mode: "write", name: "docs" },
-      workspaceMode: "write",
-    }) as never)
+    await createProviderAgentAdapter({ instructions: "generated instructions", provider: "claude-code" }).generate(context(threadId, writableWorkspace(workspace)) as never)
   })
 
   it("restores the executable mode of a generated instruction entry", async () => {
     const threadId = "thread-executable-instructions"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     let root = ""
-    const session = {
+    const session = workspaceSession({
       close: vi.fn(async () => {
         expect((await lstat(`${root}/AGENTS.md`)).mode & 0o777).toBe(0o755)
       }),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
+    })
+    const workspace = providerWorkspace(vi.fn(async (options: { target: string }) => {
         root = options.target
         await writeFile(`${root}/AGENTS.md`, "workspace instructions")
         await chmod(`${root}/AGENTS.md`, 0o755)
         return session
-      }),
-      tools: {},
-    }
+      }))
 
-    await createProviderAgentAdapter({ instructions: "generated instructions", provider: "codex" }).generate(context(threadId, {
-      workspace,
-      workspaceDefinition: { mode: "write", name: "docs" },
-      workspaceMode: "write",
-    }) as never)
+    await createProviderAgentAdapter({ instructions: "generated instructions", provider: "codex" }).generate(context(threadId, writableWorkspace(workspace)) as never)
   })
 
   it.each(["current", "advanced", "unavailable"])("records the materialized Workspace revision with %s optional history", async (history) => {
@@ -6657,13 +6472,7 @@ cli_auth_credentials_store = "keyring"
         expect(await readFile(join(cwd, "checkout.txt"), "utf8")).toBe("local checkout")
       },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = workspaceSession()
     const materializeSources = vi.fn(async () => ({ bytes: 0, directories: 0, durationMs: 0, files: 0, path: "", sources: [] }))
     const workspace = { fs: {}, materializeSources, startSession: vi.fn(async () => session), tools: {} }
     const resolveCwd = vi.fn(() => cwd)
@@ -6767,13 +6576,7 @@ cli_auth_credentials_store = "keyring"
   ])("skips provider workspace diffs when auto-commit is disabled: %j", async (workspaceDefinition) => {
     const threadId = "thread-workspace-no-auto-commit"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = modifiedWorkspaceSession()
     const workspace = { fs: {}, startSession: vi.fn(async () => session), tools: {} }
 
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
@@ -6791,13 +6594,7 @@ cli_auth_credentials_store = "keyring"
   it("writes successful workspace sessions back before cleanup", async () => {
     const threadId = "thread-workspace"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = modifiedWorkspaceSession()
     const materializeSources = vi.fn(async () => ({
       bytes: 0,
       directories: 0,
@@ -6831,13 +6628,7 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() { instructions = await readFile(`${root}/AGENTS.md`, "utf8") },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = workspaceSession()
     const materializeSources = vi.fn(async () => ({
       bytes: 0,
       directories: 0,
@@ -6915,13 +6706,7 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() { instructions = await readFile(`${root}/AGENTS.md`, "utf8") },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = workspaceSession()
     const workspace = {
       fs: {},
       materializeSources: vi.fn(async ({ path }: { path: string }) => ({
@@ -6999,13 +6784,7 @@ cli_auth_credentials_store = "keyring"
   it("uses the granted access scope when the access context value is overwritten", async () => {
     const threadId = "thread-workspace-forged-access-scope"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = workspaceSession()
     const materializeSources = vi.fn(async (_options: { path: string }) => ({ bytes: 0, directories: 0, durationMs: 0, files: 0, path: "", sources: [] }))
     const workspace = { fs: {}, materializeSources, startSession: vi.fn(async (_options: { paths?: readonly string[] }) => session), tools: {} }
     const runContext = context(threadId, { workspace, workspaceDefinition: { name: "docs" } })
@@ -7025,13 +6804,7 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() { instructions = await readFile(`${root}/AGENTS.md`, "utf8") },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = workspaceSession()
     const materializeSources = vi.fn(async () => ({
       bytes: 0,
       directories: 0,
@@ -7077,21 +6850,11 @@ cli_auth_credentials_store = "keyring"
         await expect(readdir(root)).resolves.toEqual([])
       },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
+    const session = workspaceSession()
+    const workspace = providerWorkspace(vi.fn(async (options: { target: string }) => {
         root = options.target
         return session
-      }),
-      tools: {},
-    }
+      }))
     const runContext = context(threadId, {
       workspace,
       workspaceAutoCommit: true,
@@ -7142,27 +6905,19 @@ cli_auth_credentials_store = "keyring"
         await writeFile(join(root, skillPath), "# Provider edit\n")
       },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
+    const session = workspaceSession({
       diff: vi.fn(async () => {
         await expect(readFile(join(root, skillPath), "utf8")).resolves.toBe("# Provider edit\n")
         return { entries: [] }
       }),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    })
     const source = { content: "# Explicit Source\n", workspacePath: skillPath }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
+    const workspace = providerWorkspace(vi.fn(async (options: { target: string }) => {
         root = options.target
         await mkdir(join(root, skillPath, ".."), { recursive: true })
         await writeFile(join(root, skillPath), source.content)
         return session
-      }),
-      tools: {},
-    }
+      }))
     const runContext = context(threadId, {
       workspace,
       workspaceAutoCommit: true,
@@ -7215,16 +6970,8 @@ cli_auth_credentials_store = "keyring"
         ]
       },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
+    const session = workspaceSession()
+    const workspace = providerWorkspace(vi.fn(async (options: { target: string }) => {
         root = options.target
         for (const [path, content] of Object.entries({
           ".agents/skills/gmail/SKILL.md": "# Gmail\n",
@@ -7237,9 +6984,7 @@ cli_auth_credentials_store = "keyring"
           await writeFile(join(root, path), content)
         }
         return session
-      }),
-      tools: {},
-    }
+      }))
 
     await createProviderAgentAdapter({ provider }).generate(context(threadId, {
       workspace,
@@ -7263,21 +7008,11 @@ cli_auth_credentials_store = "keyring"
         expect(String(connectHarness.mock.lastCall?.[0].settings?.launchArgs ?? "")).not.toContain("--add-dir")
       },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
+    const session = workspaceSession()
+    const workspace = providerWorkspace(vi.fn(async (options: { target: string }) => {
         await symlink(external, `${options.target}/.agents`, "dir")
         return session
-      }),
-      tools: {},
-    }
+      }))
 
     try {
       await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId, { workspace }) as never)
@@ -7297,21 +7032,11 @@ cli_auth_credentials_store = "keyring"
         await expect(readFile(join(input.skillRoots![0]!, "review/SKILL.md"), "utf8")).resolves.toBe("# Review\n")
       },
     })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
+    const session = workspaceSession()
+    const workspace = providerWorkspace(vi.fn(async (options: { target: string }) => {
         await symlink(external, `${options.target}/.agents`, "dir")
         return session
-      }),
-      tools: {},
-    }
+      }))
     const runContext = context(threadId, { workspace })
     runContext.context.set("agent.colocatedSkills", {
       review: { content: "# Review\n", workspacePath: ".agents/skills/review/SKILL.md" },
@@ -7376,13 +7101,7 @@ cli_auth_credentials_store = "keyring"
   it("writes successful streaming Workspace sessions back when UI projection stops at finish", async () => {
     const threadId = "thread-workspace-stream"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = modifiedWorkspaceSession()
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const stream = await adapter.stream!(context(threadId, {
       workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
@@ -7402,13 +7121,7 @@ cli_auth_credentials_store = "keyring"
   it("keeps session materialization and disables writeback for a read-only Workspace", async () => {
     const threadId = "thread-workspace-read"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = modifiedWorkspaceSession()
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const workspace = { fs: {}, startSession: vi.fn(async () => session), tools: {} }
     const runContext = context(threadId, {
@@ -7435,13 +7148,7 @@ cli_auth_credentials_store = "keyring"
   it("does not publish a Workspace diff without a successful commit", async () => {
     const threadId = "thread-workspace-uncommitted"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = modifiedWorkspaceSession()
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const runContext = context(threadId, {
       workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
@@ -7460,13 +7167,7 @@ cli_auth_credentials_store = "keyring"
   it("treats every non-completed terminal state as a failed Workspace run", async () => {
     const threadId = "thread-failed"
     runtime(threadId, [{ type: "terminal", outcome: "failed", reason: "Provider turn interrupted." }])
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = modifiedWorkspaceSession()
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
     await expect(adapter.generate(context(threadId, {
@@ -7484,18 +7185,8 @@ cli_auth_credentials_store = "keyring"
     const provider = runtime(threadId, [{ type: "terminal", outcome: "aborted", reason: "cancelled" }])
     const controller = new AbortController()
     controller.abort("cancelled")
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async () => session),
-      tools: {},
-    }
+    const session = modifiedWorkspaceSession()
+    const workspace = providerWorkspace(vi.fn(async () => session))
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const runtimeCalls = connectHarness.mock.calls.length
 
@@ -7794,11 +7485,7 @@ cli_auth_credentials_store = "keyring"
         reportCloseStarted()
         return new Promise(() => {})
       })
-      const options = {
-        credentialProfile: `cleanup-timeout-${crypto.randomUUID()}`,
-        credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
-        provider: "codex" as const,
-      }
+      const options = privateCodexOptions("cleanup-timeout")
       const result = createProviderAgentAdapter(options).generate(context(threadId) as never)
 
       await closeStarted
@@ -7859,11 +7546,7 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-profile-cleanup-rejection"
     const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     provider.close.mockRejectedValueOnce(new Error("close failed"))
-    const options = {
-      credentialProfile: `cleanup-rejection-${crypto.randomUUID()}`,
-      credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
-      provider: "codex" as const,
-    }
+    const options = privateCodexOptions("cleanup-rejection")
 
     await expect(createProviderAgentAdapter(options).generate(context(threadId) as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
@@ -7873,11 +7556,7 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-profile-valueless-cleanup-rejection"
     const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     provider.close.mockRejectedValueOnce(undefined)
-    const options = {
-      credentialProfile: `valueless-cleanup-rejection-${crypto.randomUUID()}`,
-      credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
-      provider: "codex" as const,
-    }
+    const options = privateCodexOptions("valueless-cleanup-rejection")
 
     await expect(createProviderAgentAdapter(options).generate(context(threadId) as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
@@ -7893,21 +7572,13 @@ cli_auth_credentials_store = "keyring"
       const threadId = "thread-profile-tool-cleanup-timeout"
       const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
         async onSendTurn(mcp) {
-          client = new McpClient({ name: "provider-test", version: "1" })
-          const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-            requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-          })
-          await client.connect(transport)
+          client = await connectMcpClient(mcp!)
           toolCall = client.callTool({ arguments: {}, name: "stalled" }, undefined, { signal: toolCallController.signal }).catch(() => undefined)
           await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
         },
       })
       const execute = vi.fn(() => new Promise<void>(resolve => resolveExecute = resolve))
-      const options = {
-        credentialProfile: `tool-cleanup-timeout-${crypto.randomUUID()}`,
-        credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
-        provider: "codex" as const,
-      }
+      const options = privateCodexOptions("tool-cleanup-timeout")
       const result = createProviderAgentAdapter(options).generate(context(threadId, {
         tools: { stalled: { execute, name: "stalled" } },
       }) as never)
@@ -7938,22 +7609,14 @@ cli_auth_credentials_store = "keyring"
       const threadId = "thread-profile-rejected-provider-stalled-tool"
       const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
         async onSendTurn(mcp) {
-          client = new McpClient({ name: "provider-test", version: "1" })
-          const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-            requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-          })
-          await client.connect(transport)
+          client = await connectMcpClient(mcp!)
           toolCall = client.callTool({ arguments: {}, name: "stalled" }, undefined, { signal: toolCallController.signal }).catch(() => undefined)
           await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
         },
       })
       provider.close.mockRejectedValueOnce(new Error("close failed"))
       const execute = vi.fn(() => new Promise<void>(resolve => resolveExecute = resolve))
-      const options = {
-        credentialProfile: `rejected-provider-stalled-tool-${crypto.randomUUID()}`,
-        credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
-        provider: "codex" as const,
-      }
+      const options = privateCodexOptions("rejected-provider-stalled-tool")
       const result = createProviderAgentAdapter(options).generate(context(threadId, {
         tools: { stalled: { execute, name: "stalled" } },
       }) as never)
@@ -7993,11 +7656,7 @@ cli_auth_credentials_store = "keyring"
       const execute = vi.fn(() => new Promise<void>(resolve => resolveExecute = resolve))
       const provider = runtime(threadId, [], {
         async onSendTurn(mcp) {
-          client = new McpClient({ name: "provider-test", version: "1" })
-          const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
-            requestInit: { headers: { Authorization: mcp!.authorizationHeader } },
-          })
-          await client.connect(transport)
+          client = await connectMcpClient(mcp!)
           toolCall = client.callTool({ arguments: {}, name: "stalled" }, undefined, { signal: toolCallController.signal }).then(() => undefined, () => undefined)
           await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
           await turnPending
@@ -8005,11 +7664,7 @@ cli_auth_credentials_store = "keyring"
       })
       const controller = new AbortController()
       const closeWorkspace = vi.fn(async () => undefined)
-      const options = {
-        credentialProfile: `deferred-tool-cleanup-${crypto.randomUUID()}`,
-        credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
-        provider: "codex" as const,
-      }
+      const options = privateCodexOptions("deferred-tool-cleanup")
       const result = createProviderAgentAdapter(options).generate(context(threadId, {
         input: { abortSignal: controller.signal, prompt: "hello" },
         tools: { stalled: { execute, name: "stalled" } },
@@ -8061,7 +7716,7 @@ cli_auth_credentials_store = "keyring"
       const threadId = "thread-workspace-cleanup-timeout"
       runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       let observedSignal: AbortSignal | undefined
-      const session = {
+      const session = workspaceSession({
         async close(options?: { signal?: AbortSignal }) {
           observedSignal = options?.signal
           if (!observedSignal) throw new Error("Expected bounded Workspace cleanup signal.")
@@ -8071,11 +7726,7 @@ cli_auth_credentials_store = "keyring"
             if (observedSignal!.aborted) abort()
           })
         },
-        commit: vi.fn(async () => undefined),
-        diff: vi.fn(async () => ({ entries: [] })),
-        exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-        readFile: vi.fn(async () => new Uint8Array()),
-      }
+      })
       const adapter = createProviderAgentAdapter({ provider: "codex" })
       const stream = await adapter.stream!(context(threadId, {
         workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
@@ -8307,16 +7958,12 @@ cli_auth_credentials_store = "keyring"
     let finishClose!: () => void
     let lateRoot = ""
     const close = vi.fn(() => new Promise<void>(resolve => finishClose = resolve))
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
+    const workspace = providerWorkspace(vi.fn(async (options: { target: string }) => {
         lateRoot = options.target
         await mkdir(lateRoot, { recursive: true })
         await writeFile(`${lateRoot}/late`, "owned")
         return await new Promise<Record<string, unknown>>(resolve => finishPreparation = resolve)
-      }),
-      tools: {},
-    }
+      }))
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const first = adapter.generate(context(threadId, {
       input: { prompt: "hello", abortSignal: abort.signal },
@@ -8380,13 +8027,7 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-late-start-workspace"
     let finishStartup!: () => void
     const provider = runtime(threadId, [], { onStartSession: () => new Promise<void>(resolve => finishStartup = resolve) })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = workspaceSession()
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const result = adapter.generate(context(threadId, {
       input: { prompt: "hello", abortSignal: abort.signal },
@@ -8436,13 +8077,7 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-close-failure"
     const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     provider.close.mockRejectedValueOnce(new Error("provider close failed"))
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
+    const session = workspaceSession()
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
     await expect(adapter.generate(context(threadId, {

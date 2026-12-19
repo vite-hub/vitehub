@@ -16,6 +16,7 @@ import type {
   AgentToolDefinition,
   AgentToolExecutionContext,
   AgentToolPolicyDecision,
+  AgentToolSchema,
   AgentToolSet,
   AgentToolStepItem,
 } from "./types.ts"
@@ -24,35 +25,80 @@ const approvalPreservingExecutorOwners = new WeakMap<Function, AgentToolPolicyOw
 const budgetWrappedExecutors = new WeakMap<object, (...args: unknown[]) => unknown>()
 const maxModelRuntimeDecisions = 256
 
+function wrapPropertyDescriptor(
+  key: PropertyKey,
+  descriptor: PropertyDescriptor,
+  tool: unknown,
+  bindExecute: boolean,
+): PropertyDescriptor | undefined {
+  const bindMethod = bindExecute && key === "execute"
+  if (descriptor.get || descriptor.set) {
+    return {
+      ...descriptor,
+      get: descriptor.get ? () => {
+        const value: unknown = descriptor.get!.call(tool)
+        return bindMethod && typeof value === "function" ? value.bind(tool) : value
+      } : undefined,
+      set: descriptor.set ? (value: unknown) => { descriptor.set!.call(tool, value) } : undefined,
+    }
+  }
+  if (bindMethod && typeof descriptor.value === "function") {
+    return { ...descriptor, value: descriptor.value.bind(tool) }
+  }
+}
+
+function assignOwnProperty(
+  target: Record<PropertyKey, unknown>,
+  key: PropertyKey,
+  descriptor: PropertyDescriptor,
+  plainPrototype: boolean,
+): void {
+  if (plainPrototype
+    && descriptor.configurable
+    && descriptor.enumerable
+    && descriptor.writable
+    && !descriptor.get
+    && !descriptor.set
+    && key !== "__proto__") {
+    target[key] = descriptor.value
+    return
+  }
+  Object.defineProperty(target, key, descriptor)
+}
+
 function copyWithOverrides<T extends object, Overrides extends object>(tool: T, overrides: Overrides, bindExecute: boolean): Omit<T, keyof Overrides> & Overrides {
-  const descriptors: Record<PropertyKey, PropertyDescriptor> = Object.getOwnPropertyDescriptors(tool)
-  const seen = new Set<PropertyKey>()
-  for (let owner: object | null = tool; owner && owner !== Object.prototype; owner = Object.getPrototypeOf(owner)) {
-    const inherited = Object.getOwnPropertyDescriptors(owner)
-    for (const key of Reflect.ownKeys(inherited)) {
-      if (seen.has(key)) continue
-      seen.add(key)
+  const prototype: object | null = Object.getPrototypeOf(tool)
+  const plainPrototype = prototype === Object.prototype || prototype === null
+  // SAFETY: The copy receives every own descriptor and override before returning as the copied tool shape.
+  const copied = (prototype === Object.prototype ? {} : Object.create(prototype)) as Record<PropertyKey, unknown>
+  if (plainPrototype) {
+    for (const key of Reflect.ownKeys(tool)) {
       if (Object.hasOwn(overrides, key)) continue
-      const descriptor = Object.getOwnPropertyDescriptor(owner, key)!
-      const bindMethod = bindExecute && key === "execute"
-      if (descriptor.get || descriptor.set) {
-        Object.defineProperty(descriptors, key, { configurable: true, enumerable: true, writable: true, value: {
-          ...descriptor,
-          get: descriptor.get ? () => {
-            const value: unknown = descriptor.get!.call(tool)
-            return bindMethod && typeof value === "function" ? value.bind(tool) : value
-          } : undefined,
-          set: descriptor.set ? (value: unknown) => { descriptor.set!.call(tool, value) } : undefined,
-        } })
-      } else if (bindMethod && typeof descriptor.value === "function") {
-        Object.defineProperty(descriptors, key, { configurable: true, enumerable: true, writable: true, value: { ...descriptor, value: descriptor.value.bind(tool) } })
+      const descriptor = Object.getOwnPropertyDescriptor(tool, key)
+      if (!descriptor) continue
+      assignOwnProperty(copied, key, wrapPropertyDescriptor(key, descriptor, tool, bindExecute) ?? descriptor, true)
+    }
+  }
+  else {
+    const seen = new Set<PropertyKey>()
+    for (let owner: object | null = tool; owner && owner !== Object.prototype; owner = Object.getPrototypeOf(owner)) {
+      const isOwn = owner === tool
+      for (const key of Reflect.ownKeys(owner)) {
+        if (seen.has(key)) continue
+        seen.add(key)
+        if (Object.hasOwn(overrides, key)) continue
+        const descriptor = Object.getOwnPropertyDescriptor(owner, key)
+        if (!descriptor) continue
+        const wrapped = wrapPropertyDescriptor(key, descriptor, tool, bindExecute)
+        if (wrapped) Object.defineProperty(copied, key, wrapped)
+        else if (isOwn) Object.defineProperty(copied, key, descriptor)
       }
+    }
   }
+  for (const key of Reflect.ownKeys(overrides)) {
+    const descriptor = Object.getOwnPropertyDescriptor(overrides, key)
+    if (descriptor) assignOwnProperty(copied, key, descriptor, plainPrototype)
   }
-  const copied = Object.create(Object.getPrototypeOf(tool), {
-    ...descriptors,
-    ...Object.getOwnPropertyDescriptors(overrides),
-  })
   const handledBudget = executionBudgetHandledBy(tool)
   if (handledBudget) markExecutionBudgetHandled(copied, handledBudget)
   const policyOwner = agentToolPolicyOwners.get(tool)
@@ -60,7 +106,8 @@ function copyWithOverrides<T extends object, Overrides extends object>(tool: T, 
   if (policyOwner && (!Object.hasOwn(overrides, "execute") || (typeof overrideExecute === "function" && approvalPreservingExecutorOwners.get(overrideExecute) === policyOwner))) {
     agentToolPolicyOwners.set(copied, policyOwner)
   }
-  return copied
+  // SAFETY: The copy carries every own descriptor of the tool and every override, which is the Omit and Overrides intersection.
+  return copied as Omit<T, keyof Overrides> & Overrides
 }
 
 export function copyToolWithOverrides<T extends object, Overrides extends object>(tool: T, overrides: Overrides): Omit<T, keyof Overrides> & Overrides {
@@ -158,13 +205,8 @@ function createApprovalRequest(name: string, input: unknown, reason?: string) {
   }
 }
 
-function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
-  if (!tool.policy || typeof tool.execute !== "function" || agentToolPolicyOwners.has(tool)) {
-    return tool
-  }
-
-  const execute = tool.execute
-  const policy = tool.policy
+function createToolPolicyBinding(tool: AgentToolDefinition, execute: NonNullable<AgentToolDefinition["execute"]>) {
+  const policy = tool.policy!
   const policyOwner: AgentToolPolicyOwner = Object.freeze({ toolName: tool.name })
   const decide = async (input: unknown): Promise<AgentToolPolicyDecision> => typeof policy === "function"
     ? await policy({
@@ -198,42 +240,51 @@ function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
   }
 
   const approvalExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
-      if (!consumeToolApprovalGrant(policyOwner, tool.name, input, context)) {
-        const decision = modelRuntimeDecision(input, context) ?? await decide(input)
+    if (!consumeToolApprovalGrant(policyOwner, tool.name, input, context)) {
+      const decision = modelRuntimeDecision(input, context) ?? await decide(input)
 
-        if (decision === "deny") {
-          throw new ViteHubError("CAPABILITY_DENIED", `[vitehub:runtime] Capability "${tool.name}" was denied.`, {
-            details: { capability: tool.name },
-          })
-        }
-        if (decision === "require-approval") {
-          const approvedInput = structuredClone(input)
-          const approvalRequest = createApprovalRequest(tool.name, structuredClone(approvedInput))
-          pendingToolApproval.attach(approvalRequest, pendingToolApproval.issue({ input: approvedInput, policy: policyOwner, requestId: approvalRequest.id, toolName: tool.name }))
-          throw new ViteHubError("APPROVAL_REQUIRED", `[vitehub:runtime] Approval is required for "${tool.name}".`, {
-            cause: approvalRequest,
-            details: { capability: tool.name, requestId: approvalRequest.id },
-            requestId: approvalRequest.id,
-          })
-        }
-        if (decision === "retryable-failure") {
-          throw agentDiagnostics.AGENT_R0003({ name: tool.name })
-        }
+      if (decision === "deny") {
+        throw new ViteHubError("CAPABILITY_DENIED", `[vitehub:runtime] Capability "${tool.name}" was denied.`, {
+          details: { capability: tool.name },
+        })
       }
-
-      context?.abortSignal?.throwIfAborted()
-      // SAFETY: Only withAgentToolReplay() sets this key, to a function that records the start of the call.
-      await (context as LoggedToolExecutionContext | undefined)?.[toolCallStartKey]?.()
-      const budget = (context as BudgetedToolExecutionContext | undefined)?.[toolExecutionBudgetKey]
-      if (budget) budget.recordToolCall()
-      const chargedContext = executionBudgetHandledBy(tool) && budget
-        ? { ...context, [executionBudgetCharged]: true }
-        : context
-      return await execute.call(tool, input, chargedContext)
+      if (decision === "require-approval") {
+        const approvedInput = structuredClone(input)
+        const approvalRequest = createApprovalRequest(tool.name, structuredClone(approvedInput))
+        pendingToolApproval.attach(approvalRequest, pendingToolApproval.issue({ input: approvedInput, policy: policyOwner, requestId: approvalRequest.id, toolName: tool.name }))
+        throw new ViteHubError("APPROVAL_REQUIRED", `[vitehub:runtime] Approval is required for "${tool.name}".`, {
+          cause: approvalRequest,
+          details: { capability: tool.name, requestId: approvalRequest.id },
+          requestId: approvalRequest.id,
+        })
+      }
+      if (decision === "retryable-failure") {
+        throw agentDiagnostics.AGENT_R0003({ name: tool.name })
+      }
     }
+
+    context?.abortSignal?.throwIfAborted()
+    // SAFETY: Only withAgentToolReplay() sets this key, to a function that records the start of the call.
+    await (context as LoggedToolExecutionContext | undefined)?.[toolCallStartKey]?.()
+    const budget = (context as BudgetedToolExecutionContext | undefined)?.[toolExecutionBudgetKey]
+    if (budget) budget.recordToolCall()
+    const chargedContext = executionBudgetHandledBy(tool) && budget
+      ? { ...context, [executionBudgetCharged]: true }
+      : context
+    return await execute.call(tool, input, chargedContext)
+  }
   approvalPreservingExecutorOwners.set(approvalExecute, policyOwner)
-  const wrapped = copyToolWithOverrides(tool, { execute: approvalExecute, needsApproval })
-  agentToolPolicyOwners.set(wrapped, policyOwner)
+  return { execute: approvalExecute, needsApproval, policyOwner }
+}
+
+function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
+  if (!tool.policy || typeof tool.execute !== "function" || agentToolPolicyOwners.has(tool)) {
+    return tool
+  }
+
+  const binding = createToolPolicyBinding(tool, tool.execute)
+  const wrapped = copyToolWithOverrides(tool, { execute: binding.execute, needsApproval: binding.needsApproval })
+  agentToolPolicyOwners.set(wrapped, binding.policyOwner)
   return wrapped
 }
 
@@ -242,12 +293,15 @@ export function applyAgentToolPolicies<TTools extends Record<string, unknown>>(t
     return tools
   }
 
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    if (!isAgentToolDefinition(tool)) {
-      return [name, tool]
-    }
-    return [name, withToolPolicy(tool)]
-  })) as TTools
+  let changed = false
+  const next: Record<string, unknown> = {}
+  for (const [name, tool] of Object.entries(tools)) {
+    const resolved = isAgentToolDefinition(tool) ? withToolPolicy(tool) : tool
+    if (resolved !== tool) changed = true
+    next[name] = resolved
+  }
+  // SAFETY: Each policy-wrapped entry keeps the shape of its source tool, so the rebuilt record has the caller's tool set type.
+  return changed ? next as TTools : tools
 }
 
 async function finalToolOutput(value: unknown): Promise<unknown> {
@@ -260,17 +314,22 @@ async function finalToolOutput(value: unknown): Promise<unknown> {
 export function withJsonCompatibleToolOutputs<TTools extends AgentToolSet>(tools: TTools): TTools {
   if (!tools || typeof tools !== "object") return tools
 
-  // SAFETY: Each key and definition is preserved; execute retains its call signature while normalizing the output.
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
+  let changed = false
+  const next: Record<string, AgentToolSet[string]> = {}
+  for (const [name, tool] of Object.entries(tools)) {
     if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
-      return [name, tool]
+      next[name] = tool
+      continue
     }
 
     const execute = tool.execute
     const wrappedExecute = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await finalToolOutput(await Reflect.apply(execute, tool, [input, ...args])))
     approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
-    return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
-  })) as TTools
+    next[name] = copyToolWithOverrides(tool, { execute: wrappedExecute })
+    changed = true
+  }
+  // SAFETY: Each key and definition is preserved; execute retains its call signature while normalizing the output.
+  return changed ? next as TTools : tools
 }
 
 /**
@@ -284,12 +343,12 @@ export function withJsonCompatibleToolOutputs<TTools extends AgentToolSet>(tools
 export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools: TTools, budget?: ExecutionBudget): TTools {
   if (!budget || !tools || typeof tools !== "object") return tools
 
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
-      return [name, tool]
-    }
-    if (isExecutionBudgetHandled(tool, budget)) {
-      return [name, tool]
+  let changed = false
+  const next: Record<string, AgentToolSet[string]> = {}
+  for (const [name, tool] of Object.entries(tools)) {
+    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function" || isExecutionBudgetHandled(tool, budget)) {
+      next[name] = tool
+      continue
     }
 
     // SAFETY: The wrapper forwards the caller's arguments as they are, as the other tool wrappers do.
@@ -309,27 +368,39 @@ export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools:
       budget.recordToolCall()
       return await execute.call(tool, input, ...args)
     }
-    approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
+    approvalPreservingExecutorOwners.set(wrappedExecute, policyOwner ?? null)
     const wrappedTool = copyToolWithOverrides(tool, { execute: wrappedExecute })
     budgetWrappedExecutors.set(wrappedTool, wrappedExecute)
-    return [name, wrappedTool]
-  })) as TTools
+    next[name] = wrappedTool
+    changed = true
+  }
+  // SAFETY: Each budget-wrapped entry keeps the shape of its source tool, so the rebuilt record has the caller's tool set type.
+  return changed ? next as TTools : tools
 }
 
 /**
- * Give the tools of a Workflow turn the results that the step log holds, and record the calls that run.
+ * Give the tools of a turn the results that its step log holds, and record the calls that run.
  *
  * A call with a recorded end returns that end and runs nothing. A call that an interrupted attempt started
  * runs again only when the tool sets `replay: "safe"`. The start is recorded after the tool policy allowed
- * the call, so a call that the policy stopped is not reported as interrupted.
+ * the call, so a call that the policy stopped is not reported as interrupted. A call that fails after the
+ * turn was aborted gets no recorded end, because the abort interrupted it. A tool with a `replay` that is
+ * not `"safe"` or `"never"` stops the turn before the model runs, with or without a step log.
  */
 export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, log?: AgentStepLog): TTools {
+  for (const [name, tool] of Object.entries(tools)) {
+    if (tool?.replay !== undefined && tool.replay !== "safe" && tool.replay !== "never") {
+      throw agentDiagnostics.AGENT_R0696({ message: `[vitehub] replay of Agent tool "${name}" must be "safe" or "never".` })
+    }
+  }
   if (!log) return tools
 
-  // SAFETY: Every tool key and field is preserved; execute returns the output of the tool or its recorded output.
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
+  let changed = false
+  const next: Record<string, AgentToolSet[string]> = {}
+  for (const [name, tool] of Object.entries(tools)) {
     if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
-      return [name, tool]
+      next[name] = tool
+      continue
     }
 
     const execute = tool.execute
@@ -353,13 +424,16 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
         return output
       }
       catch (error) {
-        if (started) await call.fail(error)
+        if (started && !context?.abortSignal?.aborted) await call.fail(error)
         throw error
       }
     }
     approvalPreservingExecutorOwners.set(wrappedExecute, policyOwner ?? null)
-    return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
-  })) as TTools
+    next[name] = copyToolWithOverrides(tool, { execute: wrappedExecute })
+    changed = true
+  }
+  // SAFETY: Every tool key and field is preserved; execute returns the output of the tool or its recorded output.
+  return changed ? next as TTools : tools
 }
 
 type AgentToolStepReporter = AgentRuntimeContext["toolStepReporter"]
@@ -421,42 +495,133 @@ export async function reportWorkspaceMaterialization(
   }
 }
 
+function wrapStepReportingExecute(
+  name: string,
+  tool: unknown,
+  execute: NonNullable<AgentToolDefinition["execute"]>,
+  reportToolStep: NonNullable<AgentToolStepReporter>,
+): NonNullable<AgentToolDefinition["execute"]> {
+  return async (input: unknown, ...args: unknown[]) => {
+    const toolCall: AgentToolStepItem = {
+      input,
+      toolCallId: toolCallIdFromExecutionOptions(args[0]) ?? createToolCallId(name),
+      toolName: name,
+    }
+
+    await reportToolStep({ toolCalls: [toolCall] })
+    try {
+      const execution = args[0] as { abortSignal?: AbortSignal } | undefined
+      execution?.abortSignal?.throwIfAborted()
+      const output = await Reflect.apply(execute, tool, [input, ...args])
+      await reportToolStep({ toolResults: [{ ...toolCall, output }] })
+      return output
+    }
+    catch (error) {
+      await reportToolStep({ toolErrors: [{ ...toolCall, output: formatRuntimeDiagnosticError(error) }] })
+      throw error
+    }
+  }
+}
+
 export function withAgentToolStepReporting<TTools extends AgentToolSet>(tools: TTools, reportToolStep?: AgentToolStepReporter): TTools {
   if (!reportToolStep || !tools || typeof tools !== "object") {
     return tools
   }
 
+  let changed = false
+  const next: Record<string, AgentToolSet[string]> = {}
+  for (const [name, tool] of Object.entries(tools)) {
+    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function" || name === "materialize_sources") {
+      next[name] = tool
+      continue
+    }
+
+    const wrappedExecute = wrapStepReportingExecute(name, tool, tool.execute, reportToolStep)
+    approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
+    next[name] = copyToolWithOverrides(tool, { execute: wrappedExecute })
+    changed = true
+  }
   // SAFETY: Every tool key and field is preserved; execute forwards its arguments and returns the original output.
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
-      return [name, tool]
-    }
-    if (name === "materialize_sources") {
-      return [name, tool]
+  return changed ? next as TTools : tools
+}
+
+export interface PrepareAgentToolsOptions {
+  normalizeSchema?: <TSchema extends AgentToolSchema>(schema: TSchema) => TSchema
+  reportToolStep?: AgentToolStepReporter
+}
+
+/**
+ * Apply tool policies, JSON-compatible output normalization, schema conversion,
+ * and optional step reporting in one pass per tool.
+ */
+export function prepareAgentTools<TTools extends AgentToolSet>(tools: TTools, options: PrepareAgentToolsOptions = {}): TTools {
+  if (!tools || typeof tools !== "object") return tools
+
+  let changed = false
+  const next: Record<string, AgentToolSet[string]> = Object.create(null)
+  for (const [name, tool] of Object.entries(tools)) {
+    if (!tool || typeof tool !== "object") {
+      next[name] = tool
+      continue
     }
 
-    const execute = tool.execute
-    const wrappedExecute = async (input: unknown, ...args: unknown[]) => {
-        const toolCall: AgentToolStepItem = {
-          input,
-          toolCallId: toolCallIdFromExecutionOptions(args[0]) ?? createToolCallId(name),
-          toolName: name,
-        }
+    let policyOwner = agentToolPolicyOwners.get(tool)
+    let addedPolicy = false
+    let execute = typeof tool.execute === "function" ? tool.execute : undefined
+    const overrides: Pick<AgentToolDefinition, "execute" | "inputSchema" | "outputSchema"> & {
+      needsApproval?: (input: unknown, options?: { toolCallId?: string }) => Promise<boolean>
+    } = {}
+    let hasOverrides = false
 
-        await reportToolStep({ toolCalls: [toolCall] })
-        try {
-          const execution = args[0] as { abortSignal?: AbortSignal } | undefined
-          execution?.abortSignal?.throwIfAborted()
-          const output = await Reflect.apply(execute, tool, [input, ...args])
-          await reportToolStep({ toolResults: [{ ...toolCall, output }] })
-          return output
-        }
-        catch (error) {
-          await reportToolStep({ toolErrors: [{ ...toolCall, output: formatRuntimeDiagnosticError(error) }] })
-          throw error
+    if (isAgentToolDefinition(tool) && tool.policy && execute && !policyOwner) {
+      const binding = createToolPolicyBinding(tool, execute)
+      policyOwner = binding.policyOwner
+      addedPolicy = true
+      execute = binding.execute
+      overrides.needsApproval = binding.needsApproval
+      hasOverrides = true
+    }
+
+    if (execute) {
+      const innerExecute = execute
+      const jsonExecute: NonNullable<AgentToolDefinition["execute"]> = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await finalToolOutput(await Reflect.apply(innerExecute, tool, [input, ...args])))
+      const finalExecute = options.reportToolStep && name !== "materialize_sources"
+        ? wrapStepReportingExecute(name, tool, jsonExecute, options.reportToolStep)
+        : jsonExecute
+      approvalPreservingExecutorOwners.set(finalExecute, policyOwner ?? null)
+      overrides.execute = finalExecute
+      hasOverrides = true
+    }
+
+    if (options.normalizeSchema) {
+      const inputSchema = tool.inputSchema
+      if (inputSchema) {
+        const normalizedInput = options.normalizeSchema(inputSchema)
+        if (normalizedInput !== inputSchema) {
+          overrides.inputSchema = normalizedInput
+          hasOverrides = true
         }
       }
-    approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
-    return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
-  })) as TTools
+      const outputSchema = tool.outputSchema
+      if (outputSchema) {
+        const normalizedOutput = options.normalizeSchema(outputSchema)
+        if (normalizedOutput !== outputSchema) {
+          overrides.outputSchema = normalizedOutput
+          hasOverrides = true
+        }
+      }
+    }
+
+    if (hasOverrides) {
+      const wrapped = copyToolWithOverrides(tool, overrides)
+      if (addedPolicy && policyOwner) agentToolPolicyOwners.set(wrapped, policyOwner)
+      next[name] = wrapped
+      changed = true
+    }
+    else {
+      next[name] = tool
+    }
+  }
+  // SAFETY: Prepared tools preserve every key and contract while composing policy, output, schema, and reporting wrappers once.
+  return changed ? next as TTools : tools
 }

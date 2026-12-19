@@ -216,7 +216,7 @@
     {
       "ruleId": "design-system/no-arbitrary-values",
       "file": "packages/vite-hub/src/console/runtime/components/console-database-grid.vue",
-      "fingerprint": "0cce1c168fe87a33cf212df0f8e353ccda01d30ccb9218d9fbc82818530a87bc"
+      "fingerprint": "3e169d1b97645c4d084f5ee987eb712ec39fe6c7f6e2fa59379885e379504c36"
     },
     {
       "ruleId": "design-system/no-arbitrary-values",

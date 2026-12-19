@@ -14,7 +14,7 @@ import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
-import { agentTurnQueueRetryLimit, agentTurnQueueSendLimit } from "../src/internal/turn-queue.ts"
+import { agentTurnQueueRetryLimit, agentTurnQueueSendLimit, openAgentTurn } from "../src/internal/turn-queue.ts"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
 import { agentInvocationId } from "../src/invocations.ts"
 import { runQueuedAgentTurn } from "../src/runtime/turn-queue.ts"
@@ -31,16 +31,25 @@ const workflowLoaders = {
   state: () => import("../../workflow/src/runtime/state.ts"),
   workflow: () => import("../../workflow/src/index.ts"),
 }
+let expiryError: (sends: number) => ResultError | undefined = () => undefined
 let sent: Array<{ message: AgentTurnQueueMessage, options: { idempotencyKey: string } }> = []
+let expirations: typeof sent = []
 let sendError: (sends: number) => ResultError | undefined = () => undefined
 
 beforeEach(() => {
+  vi.stubEnv("VITEHUB_SECRET", "test-only-agent-queue-secret-0123456789")
   sent = []
+  expirations = []
+  expiryError = () => undefined
   sendError = () => undefined
   setWorkflowRuntimeConfig({ driver: "vercel" })
   setAgentWorkflowRuntimeLoaders({
     ...workflowLoaders,
     turnQueue: async (message, options) => {
+      if (message.expiresRunId) {
+        expirations.push({ message, options })
+        return [expiryError(expirations.length), { status: "accepted" }]
+      }
       sent.push({ message: JSON.parse(JSON.stringify(message)), options })
       return [sendError(sent.length), { status: "accepted" }]
     },
@@ -48,6 +57,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.useRealTimers()
   setWorkflowRuntimeConfig(undefined)
   installAgentRegistry({ default: {}, metadata: {} })
@@ -326,11 +336,14 @@ it("acknowledges the delivery of a turn that failed", async () => {
 })
 
 it("does not run a completed turn again on a second delivery", async () => {
-  const turn = queuedTurn({ steps: ["Done.", "Again."] })
+  const store = createMemoryAgentInvocationStore()
+  const turn = queuedTurn({ steps: ["Done.", "Again."], store })
   await turn.start()
 
   await turn.deliver()
+  const read = vi.spyOn(store, "get")
   await turn.deliver(2)
+  expect(read).not.toHaveBeenCalled()
 
   expect(turn.model.prompts).toHaveLength(1)
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
@@ -350,7 +363,7 @@ it("does not run a turn that was cancelled before its delivery", async () => {
 it("asks for a new delivery when the store cannot say whether the turn ended", async () => {
   const backing = createMemoryAgentInvocationStore()
   let down = false
-  const turn = queuedTurn({ steps: ["Done."], store: { ...backing, get: async (...args) => down ? Promise.reject(new Error("The store is down.")) : await backing.get(...args) } })
+  const turn = queuedTurn({ steps: ["Done."], store: { ...backing, getSummary: async (...args) => down ? Promise.reject(new Error("The store is down.")) : await backing.getSummary(...args) } })
   await turn.start()
 
   down = true
@@ -372,6 +385,10 @@ it("retries a successful turn until the store confirms completion", async () => 
       ...backing,
       async get(...args) {
         const record = await backing.get(...args)
+        return stale && record?.status === "completed" ? { ...record, status: "running" as const } : record
+      },
+      async getSummary(...args) {
+        const record = await backing.getSummary(...args)
         return stale && record?.status === "completed" ? { ...record, status: "running" as const } : record
       },
     },
@@ -411,6 +428,31 @@ it("asks for a new delivery at once when another delivery still runs the turn", 
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
 })
 
+it("retries the expiry check with the same options before sending the turn once", async () => {
+  expiryError = sends => sends === 1 ? providerFailed() : undefined
+  const turn = queuedTurn({ steps: ["Done."] })
+
+  await withoutResendDelay(turn.start)
+
+  expect(sent).toHaveLength(1)
+  expect(expirations[1]!.message).toEqual(expirations[0]!.message)
+  expect(expirations.map(send => send.options)).toEqual(Array(2).fill({
+    delay: "25h",
+    idempotencyKey: `expire-${sent[0]!.options.idempotencyKey}`,
+    retention: "2d",
+  }))
+})
+
+it("does not dispatch the turn when expiry retries run out", async () => {
+  expiryError = providerFailed
+  const turn = queuedTurn({ steps: ["Unexpected."] })
+
+  await expect(withoutResendDelay(turn.start)).rejects.toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
+
+  expect(expirations).toHaveLength(agentTurnQueueSendLimit)
+  expect(sent).toHaveLength(0)
+})
+
 it("sends the turn again with the same key when the first send fails", async () => {
   sendError = sends => sends === 1 ? providerFailed() : undefined
   const turn = queuedTurn({ steps: ["Done."] })
@@ -418,8 +460,8 @@ it("sends the turn again with the same key when the first send fails", async () 
   const run = await withoutResendDelay(() => runAgentWithContext(turn.agent, { ...runtime(), run: { runId: "nightly-report" } }, { prompt: "hello" }))
 
   expect(run).toMatchObject({ id: "nightly-report", metadata: { mode: "queue" }, status: "queued" })
-  const key = await agentInvocationId("nightly-report", "queued-turn")
-  expect(sent.map(send => send.options.idempotencyKey)).toEqual([key, key])
+  expect(sent.map(send => send.options.idempotencyKey)).toEqual(Array(2).fill(await agentInvocationId("nightly-report", "queued-turn")))
+  expect(sent[1]!.message).toEqual(sent[0]!.message)
   await turn.deliver()
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
 })
@@ -450,7 +492,8 @@ it("records a failed channel delivery under its original run ID when the queue n
   await expect(startAgentInvocation(turn.agent, { ...runtime(), run: { runId } }, { context, prompt: "hello" })).rejects.toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
 
   expect(sent[0]!.message.id).not.toBe(runId)
-  expect(sent[0]!.message.payload.run?.runId).toBe(runId)
+  expect((await openAgentTurn(sent[0]!.message)).run?.runId).toBe(runId)
+  expect(expirations[0]!.message.expiresRunId).toBe(runId)
   await expect(turn.record(runId)).resolves.toMatchObject({ status: "failed" })
   await turn.deliver()
   expect(turn.model.prompts).toHaveLength(0)
@@ -505,7 +548,7 @@ it("sends the turn of a Channel replay to the queue and runs it in the delivery"
   await expect(turn.replay()).resolves.toMatchObject({ failed: 0, items: [{ key: "m1", status: "started" }], processed: 1 })
 
   expect(sent).toHaveLength(1)
-  expect(sent[0]!.message).toMatchObject({ agent: "replayed-turn", payload: { invocationClaimToken: expect.any(String), run: { channelId: "mailbox", runId: channelMessageRunId("mailbox", "m1") } } })
+  expect(sent[0]!.message).toMatchObject({ agent: "replayed-turn", sealed: expect.any(String), payload: {} })
   expect(turn.run).not.toHaveBeenCalled()
   await expect(turn.record()).resolves.toMatchObject({ status: "pending" })
   await expect(turn.replay()).resolves.toMatchObject({ processed: 0, skipped: 1 })
@@ -585,8 +628,8 @@ it("requires a confirmed end before acknowledging successful delivery", async ()
   const store = createMemoryAgentInvocationStore()
   const turn = queuedTurn({ steps: ["Done."], store: {
     ...store,
-    get: async (...args) => {
-      const record = await store.get(...args)
+    getSummary: async (...args) => {
+      const record = await store.getSummary(...args)
       return record?.status === "completed" ? undefined : record
     },
   } })
@@ -646,5 +689,81 @@ it("does not start the Driver after losing the queue claim", async () => {
   await turn.start()
   const signal = AbortSignal.abort()
   await expect(runQueuedAgentTurn({ attempts: 1, payload: sent[0]!.message, signal })).rejects.toBe(signal.reason)
+  expect(turn.model.prompts).toHaveLength(0)
+})
+
+it("schedules another expiry check while a worker still owns the turn", async () => {
+  const filing = hangsOnce("Done.")
+  const turn = queuedTurn({ leaseMs: 3_600_000, run: filing.execute, steps: [] })
+  await turn.start()
+  const first = turn.deliver()
+  await filing.reached
+  try {
+    await runQueuedAgentTurn({ attempts: agentTurnQueueRetryLimit + 1, payload: expirations[0]!.message })
+    expect(expirations).toHaveLength(2)
+    expect(expirations[1]!.message).toEqual(expirations[0]!.message)
+    expect(expirations[1]!.options).toMatchObject({ delay: "5m" })
+    expect(expirations[1]!.options.idempotencyKey).not.toBe(expirations[0]!.options.idempotencyKey)
+  }
+  finally {
+    filing.release()
+    await first
+  }
+  await runQueuedAgentTurn({ attempts: 1, payload: expirations[1]!.message })
+  expect(expirations).toHaveLength(2)
+  expect(filing.execute).toHaveBeenCalledOnce()
+})
+
+it("ends a turn that the queue never delivered without sending its input twice", async () => {
+  const turn = queuedTurn({ steps: ["Unexpected."] })
+  await turn.start()
+  const list = vi.spyOn(turn.store, "list")
+  expect(expirations).toHaveLength(1)
+  expect(expirations[0]!.message.payload.input).toBeUndefined()
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000)
+  await runQueuedAgentTurn({ attempts: 1, payload: expirations[0]!.message })
+  expect(list).not.toHaveBeenCalled()
+  await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
+  await turn.deliver()
+  expect(turn.model.prompts).toHaveLength(0)
+})
+
+it("delivers a Netlify turn through Async Workloads without a Workflow driver", async () => {
+  setWorkflowRuntimeConfig(false)
+  setAgentWorkflowRuntimeLoaders({
+    ...workflowLoaders,
+    turnQueueHost: "netlify",
+    turnQueue: async (message, options) => {
+      sent.push({ message, options })
+      return [undefined, { status: "accepted" }]
+    },
+  })
+  const turn = queuedTurn({ steps: ["Done."] })
+  const invocation = await turn.start()
+  expect(sent).toHaveLength(2)
+  expect(sent[1]!.message).toMatchObject({ host: "netlify", id: invocation.id })
+  await runQueuedAgentTurn({ attempts: 1, payload: sent[1]!.message })
+  expect(turn.model.prompts).toHaveLength(1)
+  await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { status: "completed" } })
+})
+
+it("keeps request data and input out of the queue envelope", async () => {
+  const turn = queuedTurn({ steps: ["Done."] })
+  await startAgentInvocation(turn.agent, { ...runtime(), request: new Request("https://example.com/?token=private-token"), runtimeConfig: { secret: "private-config" } }, { prompt: "private-prompt" })
+  expect(JSON.stringify(sent)).not.toContain("private-")
+  await expect(runQueuedAgentTurn({ attempts: 1, payload: { ...sent[0]!.message, id: "another-turn" } })).rejects.toMatchObject({ code: "ENV_SEAL_WRONG_PURPOSE" })
+  await turn.deliver()
+  expect(turn.model.prompts).toHaveLength(1)
+})
+
+it("rejects plaintext turns and altered expiry targets before dispatch", async () => {
+  const turn = queuedTurn({ steps: ["Unexpected."] })
+  await turn.start()
+  const message = sent[0]!.message
+  await expect(runQueuedAgentTurn({ attempts: 1, payload: { ...message, sealed: undefined, payload: { input: { prompt: "plaintext" } } } })).rejects.toMatchObject({ code: "ENV_SEAL_INVALID" })
+  const expiry = expirations[0]!.message
+  await expect(runQueuedAgentTurn({ attempts: 1, payload: { ...expiry, sealed: undefined } })).rejects.toMatchObject({ code: "ENV_SEAL_INVALID" })
+  await expect(runQueuedAgentTurn({ attempts: 1, payload: { ...expiry, expiresRunId: "different" } })).rejects.toMatchObject({ code: "ENV_SEAL_WRONG_PURPOSE" })
   expect(turn.model.prompts).toHaveLength(0)
 })
