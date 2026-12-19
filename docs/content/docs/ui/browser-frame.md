@@ -11,7 +11,7 @@ icon: i-lucide-app-window
 ::example{name="BrowserFrameExample" flush height=32}
 ::
 
-## Install
+## Installation
 
 ```ts
 import { BrowserFrame } from "vite-hub/ui";
@@ -82,10 +82,10 @@ Renders a `div` with `data-slot="browser-frame"`, `data-viewport`, and `data-rul
 | `url` | `string` | | The text of the address. |
 | `href` | `string` | | The link of Open in a new tab. Without it, the bar has no such button. |
 | `loading` | `boolean` | `false` | Shows a spinner on Reload and disables it. |
-| `controls` | `BrowserFrameControl[]` | `["reload", "address", "viewport", "rulers", "open"]` | The parts of the bar: `dots`, `reload`, `address`, `viewport`, `rulers`, `open`. |
-| `viewport` | `"desktop" \| "mobile"` | - | The size of the page, for `v-model:viewport`. |
+| `controls` | `BrowserFrameControl[]` | `["reload","address","viewport","rulers","open"]` | The parts of the bar: `dots`, `reload`, `address`, `viewport`, `rulers`, `open`. |
+| `viewport` | `"desktop" \| "mobile"` | | The size of the page, for `v-model:viewport`. |
 | `defaultViewport` | `"desktop" \| "mobile"` | `"desktop"` | The first size when you do not bind `viewport`. |
-| `rulers` | `boolean` | - | Shows the rulers, for `v-model:rulers`. |
+| `rulers` | `boolean` | | Shows the rulers, for `v-model:rulers`. |
 | `defaultRulers` | `boolean` | `false` | Shows the rulers at the start when you do not bind `rulers`. |
 | `breakpoints` | `DeviceFrameBreakpoint[]` | | The ticks on the top ruler. Defaults to `DEVICE_FRAME_BREAKPOINTS`. |
 | `label` | `string` | `"Browser"` | The name of the bar. |

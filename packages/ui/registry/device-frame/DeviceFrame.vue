@@ -75,15 +75,30 @@ const within = computed(() => breakpoints.value.filter((band) => band.width <= s
 const stage = useTemplateRef<HTMLElement>("stage");
 const room = ref({ width: 0, height: 0 });
 let observer: ResizeObserver | undefined;
+let frame = 0;
 onMounted(() => {
   local.value = initial(readStored(props.storageKey));
   if (!stage.value || typeof ResizeObserver === "undefined") return;
+  let rect: DOMRectReadOnly | undefined;
+  let measured = false;
   observer = new ResizeObserver(([entry]) => {
-    if (entry) room.value = { width: entry.contentRect.width, height: entry.contentRect.height };
+    rect = entry?.contentRect ?? rect;
+    if (!measured && rect) {
+      measured = true;
+      room.value = { width: rect.width, height: rect.height };
+      return;
+    }
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      if (rect) room.value = { width: rect.width, height: rect.height };
+    });
   });
   observer.observe(stage.value);
 });
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  cancelAnimationFrame(frame);
+});
 watch(() => props.storageKey, () => {
   if (props.modelValue === undefined) local.value = initial(readStored(props.storageKey));
 });

@@ -127,7 +127,7 @@ const router = createRouter({
       name: "vitehub-console-mcp",
       path: "/mcp",
       meta: { consoleSection: "mcp", title: "MCP · ViteHub Console" },
-      props: { project: true },
+      props: { sectionsBase },
     },
     {
       component: ConsoleHome,

@@ -128,6 +128,9 @@ const pages: Record<string, string> = {
   TraceLine: "trace",
   TraceTitle: "trace",
   Workbench: "workbench",
+  PullRequestView: "pull-request-view",
+  TicketView: "ticket-view",
+  ActivityTimeline: "activity-timeline",
 };
 
 const workspacePages: Record<string, string> = {
@@ -176,7 +179,6 @@ describe("UI docs stay in sync with the public components", () => {
     const props = documentedNames(page, "Props");
     const events = documentedNames(page, "Events");
     for (const prop of Object.keys(component.props ?? {})) {
-      if (prop.endsWith("Modifiers")) continue;
       expect(props.has(prop), `${page}.md should document the ${prop} prop of ${name}`).toBe(true);
     }
     const emits = Array.isArray(component.emits) ? component.emits : Object.keys(component.emits ?? {});
