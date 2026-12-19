@@ -379,6 +379,13 @@ export async function syncWorkspaceSources(
     if (!statuses.some(status => status.source === source.key)) runnableSources.push(source)
   }
 
+  for (const source of runnableSources.slice()) {
+    if (source.sync && source.sync.concurrency === "skip" && sourceSyncLocks.has(sourceLockKey(definition, source))) {
+      statuses.push(lockSkippedStatus(source))
+      runnableSources.splice(runnableSources.indexOf(source), 1)
+    }
+  }
+
   if (runnableSources.length === 0) {
     return {
       durationMs: Date.now() - started,

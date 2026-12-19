@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "d5ab26d4-906d-45ca-9a13-0c637bbb3133",
+  "id": "2fca4ac7-037d-424e-b8a4-66d7f01fb929",
   "prevIds": [
-    "0e411531-140c-4e4b-bfd2-fb46b4e22cc6"
+    "caf24114-e88d-485a-a677-90135e61b85a"
   ],
   "ddl": [
     {
@@ -11,55 +11,7 @@
       "entityType": "tables"
     },
     {
-      "name": "console_api_keys",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_comment_counters",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_comment_messages",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_comment_sessions",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_comment_threads",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_invitation_apps",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_mcp_clients",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_mcp_connections",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_member_apps",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_projects",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_site_grants",
-      "entityType": "tables"
-    },
-    {
-      "name": "console_site_links",
-      "entityType": "tables"
-    },
-    {
-      "name": "device_code",
+      "name": "vitehub_content_sessions",
       "entityType": "tables"
     },
     {
@@ -140,6 +92,30 @@
     },
     {
       "name": "vitehub_comment_threads",
+      "entityType": "tables"
+    },
+    {
+      "name": "workspace_history_metadata",
+      "entityType": "tables"
+    },
+    {
+      "name": "workspace_history_objects",
+      "entityType": "tables"
+    },
+    {
+      "name": "workspace_history_partitions",
+      "entityType": "tables"
+    },
+    {
+      "name": "workspace_history_refs",
+      "entityType": "tables"
+    },
+    {
+      "name": "workspace_history_revisions",
+      "entityType": "tables"
+    },
+    {
+      "name": "workspace_history_workspaces",
       "entityType": "tables"
     },
     {
@@ -273,18 +249,8 @@
       "entityType": "columns"
     },
     {
-      "table": "console_api_keys",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "team_id",
+      "table": "vitehub_content_sessions",
+      "name": "workspace",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -293,7 +259,37 @@
       "entityType": "columns"
     },
     {
-      "table": "console_api_keys",
+      "table": "vitehub_content_sessions",
+      "name": "collection",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_content_sessions",
+      "name": "document",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_content_sessions",
+      "name": "session",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_content_sessions",
       "name": "user_id",
       "type": "text",
       "notNull": true,
@@ -303,38 +299,8 @@
       "entityType": "columns"
     },
     {
-      "table": "console_api_keys",
-      "name": "name",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "start",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "key_hash",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "project_ids",
+      "table": "vitehub_content_sessions",
+      "name": "user_name",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -343,48 +309,8 @@
       "entityType": "columns"
     },
     {
-      "table": "console_api_keys",
-      "name": "account_wide",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "false",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "created_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "expires_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "last_used_at",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_counters",
-      "name": "scope",
+      "table": "vitehub_content_sessions",
+      "name": "user_image",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -393,647 +319,7 @@
       "entityType": "columns"
     },
     {
-      "table": "console_comment_counters",
-      "name": "next",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "thread_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "body",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "author_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "author_name",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "author_image",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "actor",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "mentions",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "attachments",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "created_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "edited_at",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "project_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "user_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "grant_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "challenge",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "code_hash",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "token_hash",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "created_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "expires_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "scope",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "n",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "subject_kind",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "subject_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "anchor",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "status",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "resolved_by",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "resolved_at",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "author_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "author_name",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "author_image",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "actor",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "metadata",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "context",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "revision",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "request_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "created_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "updated_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_invitation_apps",
-      "name": "invitation_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_invitation_apps",
-      "name": "project_ids",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_invitation_apps",
-      "name": "project_sections",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_mcp_clients",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_mcp_clients",
-      "name": "sealed",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_mcp_clients",
-      "name": "created_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_mcp_connections",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_mcp_connections",
-      "name": "user_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_mcp_connections",
-      "name": "sealed",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_mcp_connections",
-      "name": "created_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_mcp_connections",
-      "name": "updated_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_member_apps",
-      "name": "member_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_member_apps",
-      "name": "project_ids",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_member_apps",
-      "name": "project_sections",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_projects",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_projects",
-      "name": "team_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_projects",
-      "name": "url",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_projects",
-      "name": "label",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_projects",
-      "name": "key_sealed",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_projects",
-      "name": "public_key",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_projects",
-      "name": "created_by",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_projects",
-      "name": "created_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "project_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_grants",
+      "table": "vitehub_content_sessions",
       "name": "kind",
       "type": "text",
       "notNull": true,
@@ -1043,9 +329,9 @@
       "entityType": "columns"
     },
     {
-      "table": "console_site_grants",
-      "name": "user_id",
-      "type": "text",
+      "table": "vitehub_content_sessions",
+      "name": "acquired_at",
+      "type": "integer",
       "notNull": false,
       "autoincrement": false,
       "default": null,
@@ -1053,68 +339,8 @@
       "entityType": "columns"
     },
     {
-      "table": "console_site_grants",
-      "name": "name",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "roles",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "secret_hash",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "device",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "link_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "created_by",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "created_at",
+      "table": "vitehub_content_sessions",
+      "name": "renewed_at",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
@@ -1123,17 +349,7 @@
       "entityType": "columns"
     },
     {
-      "table": "console_site_grants",
-      "name": "last_seen_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_grants",
+      "table": "vitehub_content_sessions",
       "name": "expires_at",
       "type": "integer",
       "notNull": true,
@@ -1143,259 +359,9 @@
       "entityType": "columns"
     },
     {
-      "table": "console_site_grants",
-      "name": "revoked_at",
+      "table": "vitehub_content_sessions",
+      "name": "last_input_at",
       "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "project_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "kind",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "secret_hash",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "user_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "name",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "roles",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "path",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "created_by",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "created_by_name",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "created_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "expires_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_site_links",
-      "name": "revoked_at",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "device_code",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "user_code",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "user_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "expires_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "status",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "last_polled_at",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "polling_interval",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "client_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "scope",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "client_name",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "device_code",
-      "name": "team_id",
-      "type": "text",
       "notNull": false,
       "autoincrement": false,
       "default": null,
@@ -2903,6 +1869,16 @@
       "entityType": "columns"
     },
     {
+      "table": "session",
+      "name": "impersonated_by",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "user",
       "name": "id",
       "type": "text",
@@ -2969,6 +1945,46 @@
       "notNull": true,
       "autoincrement": false,
       "default": "(cast(unixepoch('subsecond') * 1000 as integer))",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "user",
+      "name": "role",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "user",
+      "name": "banned",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "user",
+      "name": "ban_reason",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "user",
+      "name": "ban_expires",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
       "generated": null,
       "entityType": "columns"
     },
@@ -3473,6 +2489,276 @@
       "entityType": "columns"
     },
     {
+      "table": "workspace_history_metadata",
+      "name": "workspace",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_metadata",
+      "name": "key",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_metadata",
+      "name": "value",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_objects",
+      "name": "workspace",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_objects",
+      "name": "digest",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_objects",
+      "name": "size",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_partitions",
+      "name": "parent",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_partitions",
+      "name": "partition",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_partitions",
+      "name": "workspace",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_refs",
+      "name": "workspace",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_refs",
+      "name": "ref",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_refs",
+      "name": "head",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_refs",
+      "name": "sequence",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "workspace",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "ref",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "parent_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "sequence",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "created_at",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "message",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "metadata",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "files",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "bytes",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "entries",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "committed",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_workspaces",
+      "name": "workspace",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "workspace_history_workspaces",
+      "name": "deleted",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "account",
       "name": "account_userId_idx",
       "columns": [
@@ -3487,305 +2773,15 @@
       "entityType": "indexes"
     },
     {
-      "table": "console_api_keys",
-      "name": "console_api_keys_key_hash_uidx",
+      "table": "vitehub_content_sessions",
+      "name": "vitehub_content_sessions_expiry",
       "columns": [
         {
-          "value": "key_hash",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "console_api_keys_user_idx",
-      "columns": [
-        {
-          "value": "user_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "console_comment_messages_thread",
-      "columns": [
-        {
-          "value": "thread_id",
-          "isExpression": false
-        },
-        {
-          "value": "created_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "console_comment_sessions_code_hash_uidx",
-      "columns": [
-        {
-          "value": "code_hash",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "console_comment_sessions_token_hash_uidx",
-      "columns": [
-        {
-          "value": "token_hash",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "console_comment_sessions_project_idx",
-      "columns": [
-        {
-          "value": "project_id",
+          "value": "workspace",
           "isExpression": false
         },
         {
           "value": "expires_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "console_comment_threads_scope_n",
-      "columns": [
-        {
-          "value": "scope",
-          "isExpression": false
-        },
-        {
-          "value": "n",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "console_comment_threads_scope_request",
-      "columns": [
-        {
-          "value": "scope",
-          "isExpression": false
-        },
-        {
-          "value": "request_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "console_comment_threads_subject",
-      "columns": [
-        {
-          "value": "subject_kind",
-          "isExpression": false
-        },
-        {
-          "value": "subject_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "console_comment_threads_status",
-      "columns": [
-        {
-          "value": "status",
-          "isExpression": false
-        },
-        {
-          "value": "updated_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_mcp_connections",
-      "name": "console_mcp_connections_owner_idx",
-      "columns": [
-        {
-          "value": "user_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_projects",
-      "name": "console_projects_team_idx",
-      "columns": [
-        {
-          "value": "team_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_projects",
-      "name": "console_projects_team_url_uidx",
-      "columns": [
-        {
-          "value": "team_id",
-          "isExpression": false
-        },
-        {
-          "value": "url",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "console_site_grants_secret_hash_uidx",
-      "columns": [
-        {
-          "value": "secret_hash",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "console_site_grants_project_idx",
-      "columns": [
-        {
-          "value": "project_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_site_links",
-      "name": "console_site_links_secret_hash_uidx",
-      "columns": [
-        {
-          "value": "secret_hash",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "console_site_links",
-      "name": "console_site_links_project_idx",
-      "columns": [
-        {
-          "value": "project_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "device_code",
-      "name": "device_code_device_code_uidx",
-      "columns": [
-        {
-          "value": "device_code",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "device_code",
-      "name": "device_code_user_code_uidx",
-      "columns": [
-        {
-          "value": "user_code",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "device_code",
-      "name": "device_code_user_idx",
-      "columns": [
-        {
-          "value": "user_id",
           "isExpression": false
         }
       ],
@@ -4257,267 +3253,38 @@
       "entityType": "indexes"
     },
     {
+      "table": "workspace_history_revisions",
+      "name": "workspace_history_timeline",
+      "columns": [
+        {
+          "value": "workspace",
+          "isExpression": false
+        },
+        {
+          "value": "ref",
+          "isExpression": false
+        },
+        {
+          "value": "committed",
+          "isExpression": false
+        },
+        {
+          "value": "sequence",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "account",
-      "name": "account_user_id_user_id_fk",
+      "name": "fk_account_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
       "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "fk_console_api_keys_team_id_organization_id_fk",
-      "columns": [
-        "team_id"
-      ],
-      "tableTo": "organization",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "fk_console_api_keys_user_id_user_id_fk",
-      "columns": [
-        "user_id"
-      ],
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_comment_counters",
-      "name": "fk_console_comment_counters_scope_console_projects_id_fk",
-      "columns": [
-        "scope"
-      ],
-      "tableTo": "console_projects",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "fk_console_comment_sessions_project_id_console_projects_id_fk",
-      "columns": [
-        "project_id"
-      ],
-      "tableTo": "console_projects",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "fk_console_comment_sessions_user_id_user_id_fk",
-      "columns": [
-        "user_id"
-      ],
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "fk_console_comment_sessions_grant_id_console_site_grants_id_fk",
-      "columns": [
-        "grant_id"
-      ],
-      "tableTo": "console_site_grants",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "fk_console_comment_threads_scope_console_projects_id_fk",
-      "columns": [
-        "scope"
-      ],
-      "tableTo": "console_projects",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_invitation_apps",
-      "name": "fk_console_invitation_apps_invitation_id_invitation_id_fk",
-      "columns": [
-        "invitation_id"
-      ],
-      "tableTo": "invitation",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_mcp_connections",
-      "name": "fk_console_mcp_connections_user_id_user_id_fk",
-      "columns": [
-        "user_id"
-      ],
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_member_apps",
-      "name": "fk_console_member_apps_member_id_member_id_fk",
-      "columns": [
-        "member_id"
-      ],
-      "tableTo": "member",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_projects",
-      "name": "console_projects_team_id_organization_id_fk",
-      "columns": [
-        "team_id"
-      ],
-      "tableTo": "organization",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "fk_console_site_grants_project_id_console_projects_id_fk",
-      "columns": [
-        "project_id"
-      ],
-      "tableTo": "console_projects",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "fk_console_site_grants_user_id_user_id_fk",
-      "columns": [
-        "user_id"
-      ],
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_site_links",
-      "name": "fk_console_site_links_project_id_console_projects_id_fk",
-      "columns": [
-        "project_id"
-      ],
-      "tableTo": "console_projects",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_site_links",
-      "name": "fk_console_site_links_user_id_user_id_fk",
-      "columns": [
-        "user_id"
-      ],
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "device_code",
-      "name": "fk_device_code_user_id_user_id_fk",
-      "columns": [
-        "user_id"
-      ],
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "device_code",
-      "name": "fk_device_code_team_id_organization_id_fk",
-      "columns": [
-        "team_id"
-      ],
-      "tableTo": "organization",
       "columnsTo": [
         "id"
       ],
@@ -4528,7 +3295,7 @@
     },
     {
       "table": "invitation",
-      "name": "invitation_organization_id_organization_id_fk",
+      "name": "fk_invitation_organization_id_organization_id_fk",
       "columns": [
         "organization_id"
       ],
@@ -4543,7 +3310,7 @@
     },
     {
       "table": "invitation",
-      "name": "invitation_inviter_id_user_id_fk",
+      "name": "fk_invitation_inviter_id_user_id_fk",
       "columns": [
         "inviter_id"
       ],
@@ -4558,7 +3325,7 @@
     },
     {
       "table": "member",
-      "name": "member_organization_id_organization_id_fk",
+      "name": "fk_member_organization_id_organization_id_fk",
       "columns": [
         "organization_id"
       ],
@@ -4573,7 +3340,7 @@
     },
     {
       "table": "member",
-      "name": "member_user_id_user_id_fk",
+      "name": "fk_member_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -4588,7 +3355,7 @@
     },
     {
       "table": "oauth_access_token",
-      "name": "oauth_access_token_client_id_oauth_client_client_id_fk",
+      "name": "fk_oauth_access_token_client_id_oauth_client_client_id_fk",
       "columns": [
         "client_id"
       ],
@@ -4603,7 +3370,7 @@
     },
     {
       "table": "oauth_access_token",
-      "name": "oauth_access_token_session_id_session_id_fk",
+      "name": "fk_oauth_access_token_session_id_session_id_fk",
       "columns": [
         "session_id"
       ],
@@ -4618,7 +3385,7 @@
     },
     {
       "table": "oauth_access_token",
-      "name": "oauth_access_token_user_id_user_id_fk",
+      "name": "fk_oauth_access_token_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -4633,7 +3400,7 @@
     },
     {
       "table": "oauth_access_token",
-      "name": "oauth_access_token_refresh_id_oauth_refresh_token_id_fk",
+      "name": "fk_oauth_access_token_refresh_id_oauth_refresh_token_id_fk",
       "columns": [
         "refresh_id"
       ],
@@ -4648,7 +3415,7 @@
     },
     {
       "table": "oauth_client",
-      "name": "oauth_client_user_id_user_id_fk",
+      "name": "fk_oauth_client_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -4663,7 +3430,7 @@
     },
     {
       "table": "oauth_client_resource",
-      "name": "oauth_client_resource_client_id_oauth_client_client_id_fk",
+      "name": "fk_oauth_client_resource_client_id_oauth_client_client_id_fk",
       "columns": [
         "client_id"
       ],
@@ -4678,7 +3445,7 @@
     },
     {
       "table": "oauth_client_resource",
-      "name": "oauth_client_resource_resource_id_oauth_resource_identifier_fk",
+      "name": "fk_oauth_client_resource_resource_id_oauth_resource_identifier_fk",
       "columns": [
         "resource_id"
       ],
@@ -4693,7 +3460,7 @@
     },
     {
       "table": "oauth_consent",
-      "name": "oauth_consent_client_id_oauth_client_client_id_fk",
+      "name": "fk_oauth_consent_client_id_oauth_client_client_id_fk",
       "columns": [
         "client_id"
       ],
@@ -4708,7 +3475,7 @@
     },
     {
       "table": "oauth_consent",
-      "name": "oauth_consent_user_id_user_id_fk",
+      "name": "fk_oauth_consent_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -4723,7 +3490,7 @@
     },
     {
       "table": "oauth_refresh_token",
-      "name": "oauth_refresh_token_client_id_oauth_client_client_id_fk",
+      "name": "fk_oauth_refresh_token_client_id_oauth_client_client_id_fk",
       "columns": [
         "client_id"
       ],
@@ -4738,7 +3505,7 @@
     },
     {
       "table": "oauth_refresh_token",
-      "name": "oauth_refresh_token_session_id_session_id_fk",
+      "name": "fk_oauth_refresh_token_session_id_session_id_fk",
       "columns": [
         "session_id"
       ],
@@ -4753,7 +3520,7 @@
     },
     {
       "table": "oauth_refresh_token",
-      "name": "oauth_refresh_token_user_id_user_id_fk",
+      "name": "fk_oauth_refresh_token_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -4768,7 +3535,7 @@
     },
     {
       "table": "passkey",
-      "name": "passkey_user_id_user_id_fk",
+      "name": "fk_passkey_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -4783,7 +3550,7 @@
     },
     {
       "table": "session",
-      "name": "session_user_id_user_id_fk",
+      "name": "fk_session_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -4797,10 +3564,63 @@
       "entityType": "fks"
     },
     {
-      "table": "console_member_apps",
-      "name": "console_member_apps_pk",
+      "table": "vitehub_content_sessions",
+      "name": "vitehub_content_sessions_pk",
       "columns": [
-        "member_id"
+        "workspace",
+        "collection",
+        "document",
+        "session"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "workspace_history_metadata",
+      "name": "workspace_history_metadata_pk",
+      "columns": [
+        "workspace",
+        "key"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "workspace_history_objects",
+      "name": "workspace_history_objects_pk",
+      "columns": [
+        "workspace",
+        "digest"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "workspace_history_partitions",
+      "name": "workspace_history_partitions_pk",
+      "columns": [
+        "parent",
+        "partition"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "workspace_history_refs",
+      "name": "workspace_history_refs_pk",
+      "columns": [
+        "workspace",
+        "ref"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "workspace_history_revisions_pk",
+      "columns": [
+        "workspace",
+        "id"
       ],
       "nameExplicit": false,
       "entityType": "pks"
@@ -4808,114 +3628,6 @@
     {
       "table": "account",
       "name": "account_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_api_keys",
-      "name": "console_api_keys_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_comment_counters",
-      "name": "console_comment_counters_pk",
-      "columns": [
-        "scope"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_comment_messages",
-      "name": "console_comment_messages_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_comment_sessions",
-      "name": "console_comment_sessions_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_comment_threads",
-      "name": "console_comment_threads_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_invitation_apps",
-      "name": "console_invitation_apps_pk",
-      "columns": [
-        "invitation_id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_mcp_clients",
-      "name": "console_mcp_clients_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_mcp_connections",
-      "name": "console_mcp_connections_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_projects",
-      "name": "console_projects_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_site_grants",
-      "name": "console_site_grants_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "console_site_links",
-      "name": "console_site_links_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "device_code",
-      "name": "device_code_pk",
       "columns": [
         "id"
       ],
@@ -5103,6 +3815,15 @@
       "entityType": "pks"
     },
     {
+      "table": "workspace_history_workspaces",
+      "name": "workspace_history_workspaces_pk",
+      "columns": [
+        "workspace"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
       "table": "oauth_access_token",
       "name": "oauth_access_token_token_unique",
       "columns": [
@@ -5161,6 +3882,15 @@
       "name": "user_email_unique",
       "columns": [
         "email"
+      ],
+      "nameExplicit": false,
+      "entityType": "uniques"
+    },
+    {
+      "table": "workspace_history_partitions",
+      "name": "workspace_history_partitions_workspace_unique",
+      "columns": [
+        "workspace"
       ],
       "nameExplicit": false,
       "entityType": "uniques"
