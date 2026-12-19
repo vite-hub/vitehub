@@ -26,7 +26,7 @@ import { mcpSkillsRoot, mcpSkillsWorkspaceContribution } from "../internal/mcp-s
 import { activeAgentInvocationScope } from "../internal/invocation-scope.ts"
 import { createPluginHooks, getPluginHooks, setPluginHooks } from "../internal/plugin-hooks.ts"
 import { getLoadedPlugins, loadPlugin, setLoadedPlugins } from "../internal/plugin-loader.ts"
-import { definePluginMcp } from "../internal/plugin-mcp.ts"
+import { definePluginMcp, openPluginHostSession } from "../internal/plugin-mcp.ts"
 import { openPluginSource, pluginArchiveKind, resolvePluginSource } from "../internal/plugin-source.ts"
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 
@@ -138,7 +138,10 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     return { components, key, mcp, source: resolvePluginSource(key, source) }
   })
   const opened = new Map<string, Promise<OpenedPluginSource>>()
+  const loadedImmutable = new Map<string, Promise<LoadedPlugin>>()
   const loadedByInvocation = new WeakMap<object, LoadedPlugin[]>()
+  const hostByInvocation = new WeakMap<object, { close: () => Promise<void> }>()
+  const mcpActive = new WeakSet<object>()
   const mcp = definePluginMcp({ servers: new Map(entries.flatMap(entry => entry.mcp ? [[entry.key, entry.mcp]] : [])) })
 
   const capability = defineCapability({
@@ -166,6 +169,25 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       const native = nativePlugins(context.agentDriver)
       const plugins = await Promise.all(entries.map(async ({ components, key, source }) => {
         const cacheKey = `${agent}\0${key}`
+        const immutable = source.kind === "archive" || (source.kind === "source" && source.source.name === "github")
+        if (immutable) {
+          let pendingLoad = loadedImmutable.get(cacheKey)
+          if (!pendingLoad) {
+            pendingLoad = (async () => {
+              let pending = opened.get(cacheKey)
+              if (!pending) {
+                pending = openPluginSource({ agent, dataDir: options.dataDir, key, source })
+                opened.set(cacheKey, pending)
+                pending.catch(() => opened.delete(cacheKey))
+              }
+              return await loadPlugin({ ...await pending, components, key })
+            })()
+            loadedImmutable.set(cacheKey, pendingLoad)
+            pendingLoad.catch(() => loadedImmutable.delete(cacheKey))
+          }
+          const loaded = await pendingLoad
+          return { ...loaded, native: native.get(key), reports: [...loaded.reports] }
+        }
         let pending = opened.get(cacheKey)
         if (!pending) {
           pending = openPluginSource({ agent, dataDir: options.dataDir, key, source })
@@ -176,9 +198,23 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       }))
       for (const plugin of plugins) reportUnmediatedHooks(plugin, context.agentDriver)
       setLoadedPlugins(context.context, plugins)
-      const hooks = createPluginHooks(plugins, { root: activeAgentInvocationScope() === undefined })
+      let sharedHost: ReturnType<typeof openPluginHostSession> | undefined
+      const getHost = () => (sharedHost ??= openPluginHostSession(undefined))
+      const resetHost = () => {
+        sharedHost = undefined
+      }
+      hostByInvocation.set(context.context, {
+        close: async () => {
+          await (await sharedHost?.catch(() => undefined))?.close()
+        },
+      })
+      const hooks = createPluginHooks(plugins, { host: getHost, resetHost, root: activeAgentInvocationScope() === undefined })
       if (hooks) setPluginHooks(context.context, hooks)
-      await mcp.resolve(context)
+      const hasMcp = plugins.some(plugin => !plugin.native?.mcp && plugin.mcp && Object.keys(plugin.mcp.servers).length > 0)
+      if (hasMcp) {
+        mcpActive.add(context.context)
+        await mcp.resolve(context, getHost)
+      }
       loadedByInvocation.set(context.context, plugins)
       await publishPlugins(context, plugins)
     },
@@ -187,7 +223,19 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       return await mcpSkillsWorkspaceContribution(servers, context.workspaceDefinition, context.workspaceMaterializationPaths, context.context.get(colocatedAgentSkillsContextKey), "plugin.skills")
     },
     async close(context) {
-      await Promise.all([mcp.close(context), getPluginHooks(context.context)?.close()])
+      const closers: Promise<unknown>[] = []
+      if (mcpActive.has(context.context)) {
+        mcpActive.delete(context.context)
+        closers.push(mcp.close(context))
+      }
+      const hooks = getPluginHooks(context.context)
+      if (hooks) closers.push(hooks.close())
+      try {
+        await Promise.all(closers)
+      }
+      finally {
+        await hostByInvocation.get(context.context)?.close()
+      }
       const plugins = loadedByInvocation.get(context.context)
       if (plugins?.some(plugin => plugin.reports.length)) await publishPlugins(context, plugins)
     },

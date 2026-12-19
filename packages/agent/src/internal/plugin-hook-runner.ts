@@ -33,6 +33,8 @@ export interface RunPluginHookEventOptions<TEvent extends PluginHookEvent> {
   input: PluginHookInput<TEvent>
   plugins: readonly PluginHookTarget[]
   session: SandboxSession
+  /** Optional per-session cache of prepared plugin roots and data directories. */
+  prepared?: Map<string, Promise<PreparedPlugin>>
   /** Milliseconds for each handler. Default 60 000. */
   timeout?: number
   /** Handlers that run at the same time. Default 4. */
@@ -73,8 +75,11 @@ export interface PluginHookEventRun<TEvent extends PluginHookEvent> {
 }
 
 const stderrLimit = 8192
+const encoder = new TextEncoder()
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true })
+const emptyBytes = new Uint8Array(0)
 
-interface PreparedPlugin {
+export interface PreparedPlugin {
   root: string
   data: string
   realpath: (path: string) => Promise<string>
@@ -83,13 +88,34 @@ interface PreparedPlugin {
 /** Run every handler of one event occurrence across `plugins` and combine their results. */
 export async function runPluginHookEvent<TEvent extends PluginHookEvent>(options: RunPluginHookEventOptions<TEvent>): Promise<PluginHookEventRun<TEvent>> {
   const { event, plugins, session } = options
-  const stdin = JSON.stringify(options.input)
-  const directories = new Map<PluginHookTarget, Promise<PreparedPlugin>>()
-  const prepare = (plugin: PluginHookTarget) => directories.get(plugin) ?? directories.set(plugin, preparePlugin(session, plugin)).get(plugin)!
+  const stdinBytes = encoder.encode(JSON.stringify(options.input))
+  const directories = options.prepared ?? new Map<string, Promise<PreparedPlugin>>()
+  const commands = new Map<string, Promise<string | undefined>>()
+  const prepare = (plugin: PluginHookTarget) => {
+    const cacheKey = `${plugin.root}\0${plugin.dataDir}`
+    let pending = directories.get(cacheKey)
+    if (!pending) {
+      pending = preparePlugin(session, plugin)
+      directories.set(cacheKey, pending)
+      pending.catch(() => {
+        if (directories.get(cacheKey) === pending) directories.delete(cacheKey)
+      })
+    }
+    return pending
+  }
+  const resolveCommand = (plugin: PluginHookTarget, command: string, prepared: PreparedPlugin) => {
+    const cacheKey = `${plugin.root}\0${command}`
+    let pending = commands.get(cacheKey)
+    if (!pending) {
+      pending = resolvePluginCommand(command, plugin.root, prepared.realpath)
+      commands.set(cacheKey, pending)
+    }
+    return pending
+  }
   const jobs = plugins.flatMap(plugin => plugin.handlers.map((handler, index) => ({ plugin, handler, index })))
   const handlers = await mapLimit(jobs, options.concurrency ?? 4, async ({ plugin, handler, index }): Promise<PluginHookHandlerRun<TEvent>> => {
     const started = performance.now()
-    const run = await runHandler(event, plugin, handler, index, () => prepare(plugin), stdin, options)
+    const run = await runHandler(event, plugin, handler, index, () => prepare(plugin), (prepared) => resolveCommand(plugin, handler.command, prepared), stdinBytes, options)
     return { plugin: plugin.key, index, command: handler.command, ...run, durationMs: performance.now() - started }
   })
   const results = handlers.flatMap(handler => handler.outcome.kind === "skipped" ? [] : [handler.outcome])
@@ -100,9 +126,10 @@ export async function runPluginHookEvent<TEvent extends PluginHookEvent>(options
 
 async function preparePlugin(session: SandboxSession, plugin: PluginHookTarget): Promise<PreparedPlugin> {
   if (!session.fs.realpath) throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "cannot resolve real paths" })
-  const realpath = session.fs.realpath.bind(session.fs)
+  const rawRealpath = session.fs.realpath.bind(session.fs)
   await session.fs.mkdir(plugin.dataDir, { recursive: true })
-  const [root, data] = await Promise.all([realpath(plugin.root), realpath(plugin.dataDir)])
+  const [root, data] = await Promise.all([rawRealpath(plugin.root), rawRealpath(plugin.dataDir)])
+  const realpath = (target: string) => target === plugin.root ? Promise.resolve(root) : target === plugin.dataDir ? Promise.resolve(data) : rawRealpath(target)
   return { root, data, realpath }
 }
 
@@ -112,7 +139,8 @@ async function runHandler<TEvent extends PluginHookEvent>(
   handler: PluginHookHandler,
   index: number,
   prepare: () => Promise<PreparedPlugin>,
-  stdin: string,
+  resolveCommand: (prepared: PreparedPlugin) => Promise<string | undefined>,
+  stdinBytes: Uint8Array,
   options: RunPluginHookEventOptions<TEvent>,
 ): Promise<Pick<PluginHookHandlerRun<TEvent>, "outcome" | "exitCode" | "stderr">> {
   const path = ["hooks", event, index]
@@ -125,7 +153,7 @@ async function runHandler<TEvent extends PluginHookEvent>(
   let command: string | undefined
   try {
     prepared = await prepare()
-    command = await resolvePluginCommand(handler.command, plugin.root, prepared.realpath)
+    command = await resolveCommand(prepared)
   }
   catch (error) {
     return fail(error instanceof Error ? error.message : String(error))
@@ -134,7 +162,7 @@ async function runHandler<TEvent extends PluginHookEvent>(
     return { outcome: { kind: "skipped", reports: [{ code: "hooks.handler-invalid", message: `Hook command "${handler.command}" does not resolve to a file in the plugin root.`, path: [...path, "command"] }] }, stderr: "" }
   }
   const args = expandPluginArgs(handler.args, prepared)
-  const exit = await runProcess(command, args, plugin.root, prepared, stdin, options)
+  const exit = await runProcess(command, args, plugin.root, prepared, stdinBytes, options)
   if ("failure" in exit) return fail(exit.failure, [], exit.code, exit.stderr)
   if (exit.code !== 0) return fail(`exited with status ${exit.code}`, [], exit.code, exit.stderr)
   const text = decodeUtf8(exit.stdout)
@@ -151,7 +179,7 @@ async function runProcess<TEvent extends PluginHookEvent>(
   args: string[],
   cwd: string,
   directories: PreparedPlugin,
-  stdin: string,
+  stdinBytes: Uint8Array,
   options: RunPluginHookEventOptions<TEvent>,
 ): Promise<ProcessExit> {
   const signal = options.signal
@@ -178,7 +206,7 @@ async function runProcess<TEvent extends PluginHookEvent>(
     }
     else {
       const writer = child.stdin.getWriter()
-      writer.write(new TextEncoder().encode(stdin)).then(() => writer.close()).catch(() => undefined)
+      writer.write(stdinBytes).then(() => writer.close()).catch(() => undefined)
     }
     const maxOutputBytes = options.maxOutputBytes ?? 1_048_576
     const [stdout, stderr, exit] = await Promise.all([
@@ -206,6 +234,8 @@ async function readCapped(stream: ReadableStream<Uint8Array>, limit: number, exc
     }
     chunks.push(chunk)
   }
+  if (chunks.length === 0) return emptyBytes
+  if (chunks.length === 1 && size <= limit) return chunks[0]!
   const bytes = new Uint8Array(Math.min(size, limit))
   let offset = 0
   for (const chunk of chunks) {
@@ -224,8 +254,9 @@ async function readTail(stream: ReadableStream<Uint8Array>): Promise<string> {
 }
 
 function decodeUtf8(bytes: Uint8Array): string | undefined {
+  if (bytes.byteLength === 0) return ""
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    return utf8Decoder.decode(bytes)
   }
   catch {
     return undefined
@@ -233,6 +264,8 @@ function decodeUtf8(bytes: Uint8Array): string | undefined {
 }
 
 async function mapLimit<TItem, TResult>(items: readonly TItem[], limit: number, run: (item: TItem) => Promise<TResult>): Promise<TResult[]> {
+  if (items.length === 0) return []
+  if (items.length === 1) return [await run(items[0]!)]
   const results: TResult[] = Array.from({ length: items.length })
   let next = 0
   const worker = async () => {

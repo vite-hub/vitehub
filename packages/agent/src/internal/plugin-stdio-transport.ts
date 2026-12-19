@@ -19,6 +19,7 @@ import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { createBoundedTextAccumulator } from "./bounded-text.ts"
+import { shellQuote } from "./pull-request-checkout.ts"
 
 export interface PluginProcessOptions {
   command: string
@@ -41,12 +42,19 @@ export async function resolvePluginCommand(command: string, root: string, realpa
   return await resolveContainedPath(contained, realpath).catch(() => undefined)
 }
 
+const encoder = new TextEncoder()
+
 /** Start a plugin process with stdin open. */
 export async function spawnPluginProcess(session: SandboxSession, options: PluginProcessOptions): Promise<SandboxProcess> {
   if (!session.spawn) throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "cannot start processes" })
+  const env = { ...options.env, PLUGIN_ROOT: options.directories.root, PLUGIN_DATA: options.directories.data }
+  if (options.command.length > 0 && !options.command.startsWith("-")) {
+    const command = `exec ${[options.command, ...options.args].map(shellQuote).join(" ")}`
+    return await session.spawn(command, [], { cwd: options.cwd, env, stdin: true })
+  }
   return await session.spawn("sh", ["-c", "exec \"$0\" \"$@\"", options.command, ...options.args], {
     cwd: options.cwd,
-    env: { ...options.env, PLUGIN_ROOT: options.directories.root, PLUGIN_DATA: options.directories.data },
+    env,
     stdin: true,
   })
 }
@@ -62,7 +70,6 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
   let writer: WritableStreamDefaultWriter<Uint8Array> | undefined
   let closing = false
   let exit: string | undefined
-  const encoder = new TextEncoder()
   const transport: PluginStdioTransport = {
     get exit() {
       return exit

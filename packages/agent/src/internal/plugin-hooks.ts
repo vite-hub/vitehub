@@ -27,7 +27,7 @@
  *   `claudeCodeDriver()`), so ViteHub runs none of them.
  * Reports of failed handlers go to the plugin, and `agentPlugins()` publishes them when the Invocation ends.
  */
-import { buildPluginHookInput } from "@vite-hub/internal/agent-plugins"
+import { buildPluginHookInput, pluginHookEvents } from "@vite-hub/internal/agent-plugins"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { agentInvocationControlId } from "./agent-invocation-control.ts"
@@ -36,13 +36,15 @@ import { openPluginHostSession } from "./plugin-mcp.ts"
 import { projectPluginToolProfile, projectPluginToolResultProfile } from "./plugin-tool-profile.ts"
 
 import type { AgentAdapterRunContext, AgentToolExecutionContext } from "../types.ts"
-import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
+import type { PluginHookEventRun, PreparedPlugin } from "./plugin-hook-runner.ts"
 import type { LoadedPlugin } from "./plugin-loader.ts"
-import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
+import type { PluginHookEvent, PluginHookHandler, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
 export interface PluginHooks {
   /** Whether the Invocation is a root Invocation, which runs `SessionStart` and `Stop`. */
   root: boolean
+  /** Whether any plugin has a handler registered for `event`. */
+  has?: (event: PluginHookEvent) => boolean
   /** Run one event occurrence. `undefined` when no handler runs, which is no opinion. */
   run: <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name">, signal?: AbortSignal) => Promise<PluginHookEventRun<TEvent> | undefined>
   report: (plugin: string, report: PluginReport) => void
@@ -84,26 +86,45 @@ export function getPluginHooks(invocationContext: object): PluginHooks | undefin
 }
 
 /** The hooks of `plugins`, or `undefined` when no plugin has a hook handler. The harness runs those of native plugins. */
-export function createPluginHooks(plugins: readonly LoadedPlugin[], options: { root: boolean }): PluginHooks | undefined {
-  const byKey = new Map(plugins.filter(plugin => plugin.hooks && !plugin.native?.hooks).map(plugin => [plugin.key, plugin]))
-  if (!byKey.size) return
-  let host: ReturnType<typeof openPluginHostSession> | undefined
+export function createPluginHooks(
+  plugins: readonly LoadedPlugin[],
+  options: { root: boolean, host?: () => ReturnType<typeof openPluginHostSession>, resetHost?: () => void },
+): PluginHooks | undefined {
+  const byKey = new Map<string, LoadedPlugin>()
+  const byEvent = new Map<PluginHookEvent, Array<{ handlers: readonly PluginHookHandler[], plugin: LoadedPlugin }>>()
+  for (const plugin of plugins) {
+    if (!plugin.hooks || plugin.native?.hooks) continue
+    byKey.set(plugin.key, plugin)
+    for (const event of pluginHookEvents) {
+      const handlers = Object.hasOwn(plugin.hooks.hooks, event) ? plugin.hooks.hooks[event] : undefined
+      if (!handlers?.length) continue
+      let list = byEvent.get(event)
+      if (!list) {
+        list = []
+        byEvent.set(event, list)
+      }
+      list.push({ handlers, plugin })
+    }
+  }
+  if (!byEvent.size) return
+  let ownedHost: ReturnType<typeof openPluginHostSession> | undefined
+  const preparedCache = new Map<string, Promise<PreparedPlugin>>()
   const report = (plugin: string, entry: PluginReport) => byKey.get(plugin)?.reports.push(entry)
   return {
+    has: event => byEvent.has(event),
     async run(event, fields, signal) {
-      const targets = [...byKey.values()].flatMap((plugin) => {
-        const handlers = Object.hasOwn(plugin.hooks!.hooks, event) ? plugin.hooks!.hooks[event] : undefined
-        return handlers?.length ? [{ handlers, plugin }] : []
-      })
+      const targets = byEvent.get(event)
+      if (!targets?.length) return
       const input = buildPluginHookInput(event, fields).value
-      if (!targets.length || !input) return
+      if (!input) return
       try {
-        host ??= openPluginHostSession(undefined)
-        const { path, session } = await host
+        const hostPromise = options.host ? options.host() : (ownedHost ??= openPluginHostSession(undefined))
+        const { path, session } = await hostPromise
         const run = await runPluginHookEvent({
           event,
           input,
           plugins: targets.map(({ handlers, plugin }) => ({ dataDir: path(plugin.data), handlers, key: plugin.key, root: path(plugin.root) })),
+          prepared: preparedCache,
           session,
           signal,
         })
@@ -113,7 +134,9 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[], options: { r
         return run
       }
       catch (error) {
-        host = undefined
+        preparedCache.clear()
+        if (options.resetHost) options.resetHost()
+        else ownedHost = undefined
         const message = `The ${event} hook handlers could not run: ${error instanceof Error ? error.message : String(error)}`
         for (const { plugin } of targets) report(plugin.key, { code: "hooks.invocation-failed", message, path: ["hooks", event] })
       }
@@ -121,7 +144,7 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[], options: { r
     report,
     root: options.root,
     async close() {
-      await (await host?.catch(() => undefined))?.close()
+      await (await ownedHost?.catch(() => undefined))?.close()
     },
   }
 }
@@ -144,17 +167,19 @@ export interface PluginHookTurnOptions {
 
 export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOptions): PluginHookTurn {
   const common = { cwd: options.cwd, session_id: options.sessionId }
+  const has = (event: PluginHookEvent) => hooks.has ? hooks.has(event) : true
   const run = <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name" | "cwd" | "session_id">) =>
     // SAFETY: `fields` and `common` together are the fields of `event` other than `hook_event_name`.
     hooks.run(event, { ...common, ...fields } as Omit<PluginHookInput<TEvent>, "hook_event_name">, options.signal)
   let continuations = 0
   const review = async (prompt: string): Promise<PluginPromptReview> => {
+    if (!has("UserPromptSubmit")) return { context: [] }
     const result = (await run("UserPromptSubmit", { prompt }))?.result
     if (result?.decision === "deny") return { denied: result.reasons.join("\n") }
     return { context: result?.additionalContext ?? [] }
   }
   const sessionStart = (resumed: boolean) => {
-    if (!hooks.root || !options.newSession || resumed) return
+    if (!hooks.root || !options.newSession || resumed || !has("SessionStart")) return
     let state = sessionStarts.get(options.sessionId)
     if (!state) {
       state = { context: run("SessionStart", {}).then(result => result?.result ?? []), delivered: false }
@@ -176,6 +201,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
     },
     review,
     async beforeTool(call) {
+      if (!has("PreToolUse")) return
       const result = (await run("PreToolUse", {
         tool_input: call.input ?? null,
         tool_name: call.name,
@@ -185,6 +211,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       if (result?.decision === "deny") throw agentDiagnostics.AGENT_PLUGIN_TOOL_DENIED({ reasons: result.reasons.join("\n"), tool: call.name })
     },
     async afterTool(call) {
+      if (!has("PostToolUse")) return []
       const completion = "output" in call
         ? { context: call.context, input: call.input, output: call.output }
         : { context: call.context, error: call.error, input: call.input }
@@ -199,7 +226,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       return result
     },
     async stop() {
-      if (!hooks.root) return
+      if (!hooks.root || !has("Stop")) return
       const stopped = await run("Stop", { continuation_active: continuations > 0 })
       if (stopped?.result.decision !== "continue") {
         continuations = 0
