@@ -593,13 +593,13 @@ describe("skillSettings", () => {
 describe("skillsMcp in the app MCP server", () => {
   const handler = createMcpHandler({ hooks: defineMcpHooks({ skills: skillsMcp([release]) }), name: "app", route: "/mcp", tools: {} })
   const meta = { "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
-  async function call(method: string, params: Record<string, unknown> = {}) {
+  async function call(method: string, params: Record<string, unknown> = {}, app = handler) {
     const request = new Request("https://app.example.com/mcp", {
       body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params: { _meta: meta, ...params } }),
       headers: { "content-type": "application/json", "mcp-method": method, "mcp-protocol-version": "2026-07-28", ...(method === "resources/read" ? { "mcp-name": String(params.uri) } : {}) },
       method: "POST",
     })
-    const response = await handler({ req: request, url: new URL(request.url) } as unknown as H3Event)
+    const response = await app({ req: request, url: new URL(request.url) } as unknown as H3Event)
     return (await response.json() as { error?: { code: number }, result?: Record<string, unknown> })
   }
 
@@ -612,6 +612,15 @@ describe("skillsMcp in the app MCP server", () => {
     expect((await call("skills/get", { uri: "skill://missing" })).error?.code).toBe(-32602)
     expect((await call("resources/list")).result?.resources).toMatchObject(["skill://release/SKILL.md", "skill://release/assets/logo.png", "skill://release/references/checklist.md"].map(uri => ({ uri })))
     expect((await call("resources/read", { uri: "skill://release/references/checklist.md" })).result?.contents).toEqual([{ mimeType: "text/markdown", text: checklist, uri: "skill://release/references/checklist.md" }])
+  })
+
+  it("answers -32603 when the list of skills rejects", async () => {
+    const failing = createMcpHandler({ hooks: defineMcpHooks({ skills: skillsMcp(() => Promise.reject(new Error("store down"))) }), name: "app", route: "/mcp", tools: {} })
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    for (const [method, uri] of [["skills/list", undefined], ["skills/get", "skill://release"], ["resources/directory/read", "skill://release"], ["resources/read", "skill://release/SKILL.md"], ["resources/list", undefined]] as const) {
+      expect((await call(method, uri ? { uri } : {}, failing)).error?.code).toBe(-32603)
+    }
+    error.mockRestore()
   })
 
   it("lists the skill template and reads skill directories", async () => {

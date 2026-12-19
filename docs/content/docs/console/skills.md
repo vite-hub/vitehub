@@ -177,7 +177,7 @@ import { enabledSkills } from './skills'
 export default defineMcpHooks({ skills: skillsMcp(enabledSkills) })
 ```
 
-For another MCP server library, `skillsMcp(skills)` returns MCP Skills extension results (SEP-2640, `io.modelcontextprotocol/skills`) as plain objects for any MCP server library, from the same list or function as `serveSkills()`. This excerpt adds them to an [`h3-mcp`](https://github.com/h3js/mcp) server:
+For another MCP server library, `skillsMcp(skills)` returns the MCP Skills extension results (SEP-2640, `io.modelcontextprotocol/skills`) as plain objects, from the same list or function as `serveSkills()`. This excerpt adds them to an [`h3-mcp`](https://github.com/h3js/mcp) server:
 
 ```ts [server/mcp/skills.ts] fragment
 import { invalidParamsError, mcpMethod, parseParams, requireParamString, type ExtensionPlugin } from 'h3-mcp'

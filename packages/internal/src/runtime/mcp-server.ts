@@ -831,18 +831,20 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     return await out.run(() => prompt.get(input))
   }
   if (skills && method === "skills/list") return await out.run(async () => ({ skills: (await skills.list()).skills }))
-  if (skills && method === "skills/get") {
-    const uri = params.uri
-    if (typeof uri !== "string" || !uri) return out.error(-32602, "skills/get needs a uri.")
-    const [error, found] = await skills.get(uri)
-    return error ? out.error(-32602, error.message) : await out.result({ skill: found.skill })
+  async function skillAnswer<T>(uri: unknown, read: (uri: string) => Promise<McpSkillsAnswer<T>>, send: (data: T) => McpJsonRpcResult): Promise<Response> {
+    if (typeof uri !== "string" || !uri) return await out.error(-32602, `${method} needs a uri.`)
+    let answer: McpSkillsAnswer<T>
+    try {
+      answer = await read(uri)
+    }
+    catch (cause) {
+      return await out.failed(cause)
+    }
+    const [error, found] = answer
+    return error ? await out.error(-32602, error.message) : await out.result(send(found))
   }
-  if (skills?.directory && method === "resources/directory/read") {
-    const uri = params.uri
-    if (typeof uri !== "string" || !uri) return out.error(-32602, "resources/directory/read needs a uri.")
-    const [error, found] = await skills.directory(uri)
-    return error ? out.error(-32602, error.message) : await out.result({ resources: found.resources })
-  }
+  if (skills && method === "skills/get") return await skillAnswer(params.uri, uri => skills.get(uri), found => ({ skill: found.skill }))
+  if (skills?.directory && method === "resources/directory/read") return await skillAnswer(params.uri, skills.directory.bind(skills), found => ({ resources: found.resources }))
   if (hasResources && method === "resources/list") {
     return await out.run(async () => {
       const listed = await Promise.all(resources.map(async (resource): Promise<McpListedResource[]> => {
