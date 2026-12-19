@@ -167,7 +167,17 @@ Your own pages use the same object:
 
 ## Serve skills over MCP
 
-`skillsMcp(skills)` returns MCP Skills extension results (SEP-2640, `io.modelcontextprotocol/skills`) as plain objects for any MCP server library, from the same list or function as `serveSkills()`. This excerpt adds them to an [`h3-mcp`](https://github.com/h3js/mcp) server:
+The [app MCP server](/docs/mcp) serves the skills when `server/mcp.ts` passes `skillsMcp()` as `skills`. It answers `skills/list`, `skills/get` and `resources/directory/read`, adds the skill files to `resources/list` and `resources/read` and the `skill://{+path}` template to `resources/templates/list`, and announces the extension with `directoryRead: true`:
+
+```ts [server/mcp.ts] fragment
+import { defineMcpHooks } from 'vite-hub/mcp'
+import { skillsMcp } from 'vite-hub/skills'
+import { enabledSkills } from './skills'
+
+export default defineMcpHooks({ skills: skillsMcp(enabledSkills) })
+```
+
+For another MCP server library, `skillsMcp(skills)` returns the MCP Skills extension results (SEP-2640, `io.modelcontextprotocol/skills`) as plain objects, from the same list or function as `serveSkills()`. This excerpt adds them to an [`h3-mcp`](https://github.com/h3js/mcp) server:
 
 ```ts [server/mcp/skills.ts] fragment
 import { invalidParamsError, mcpMethod, parseParams, requireParamString, type ExtensionPlugin } from 'h3-mcp'
@@ -198,8 +208,9 @@ export const skillsExtension: ExtensionPlugin = {
 | `get(uri)` | `[error, data]` with the `skills/get` result for `skill://<name>` or `skill://<name>/SKILL.md`. |
 | `resources()` | Every skill file for `resources/list`. The `SKILL.md` of a skill has its `description`. |
 | `read(uri)` | `[error, data]` with the `resources/read` result for `skill://<name>/<path>`: `text` for a text file, base64 `blob` for bytes. |
+| `directory(uri)` | `[error, data]` with the `resources/directory/read` result for `skill://<name>` or a folder inside it: each file with its `size`, each folder with `mimeType: "inode/directory"`. |
 
-`list()`, `get()` and `read()` results carry `resultType: "complete"`, `ttlMs: 0` and `cacheScope: "private"`, so clients always fetch fresh data. Use `mcpSkills.read(uri)` in your `resources/read` handler, and answer `resources/list` with `{ resultType: 'complete', ttlMs: 0, cacheScope: 'private', resources: await mcpSkills.resources() }`. Answer `SKILL_NOT_FOUND` from `get()` or `read()` with the JSON-RPC error `-32602`.
+`list()`, `get()`, `read()` and `directory()` results carry `resultType: "complete"`, `ttlMs: 0` and `cacheScope: "private"`, so clients always fetch fresh data. Use `mcpSkills.read(uri)` in your `resources/read` handler, and answer `resources/list` with `{ resultType: 'complete', ttlMs: 0, cacheScope: 'private', resources: await mcpSkills.resources() }`. Answer `SKILL_NOT_FOUND` from `get()`, `read()` or `directory()` with the JSON-RPC error `-32602`.
 
 A nested skill stays part of the enclosing skill, archive and manifest included, and also gets its own entry, such as `skill://release/nested/SKILL.md`. Shared files keep one URI and appear once in `resources/list`.
 
