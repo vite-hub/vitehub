@@ -765,7 +765,7 @@ Each call with a `vitehub login` key acts on one team, and the Console reads you
 vitehub --team beta apps list
 ```
 
-A key made in the Console (**Account settings** > **API keys**) is bound to one team and refuses `--team` for another team; see [API key operations](/docs/console/account/keys) for project-scoped key limits.
+A key made in the Console (**Account settings** > **API keys**) is bound to one team and refuses `--team` for another team; see [API key operations](/docs/console/account/keys) for project-scoped key limits. A key made in the Console can name some projects of the team: it then opens only those and cannot link or unlink projects. A key of the CLI login keeps such a limit too, when it has one.
 
 ::warning
 A leaked login key reaches every team that you are in, with your role in each. Revoke it in **Account settings** > **API keys**, or run `vitehub logout`. It expires after 90 days. Deleting its default team deletes the key. For CI, make a key in the Console, so that it reaches one team.

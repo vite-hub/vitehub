@@ -150,7 +150,21 @@ Open **Reports** and select **Weekly sales** to see the summary, orders and reve
 
 Choose `layout: 'entries'` when readers need to compare several items without opening each one. The first column gives each entry its heading. The other columns appear as label and value pairs below it. Console skips empty fields, keeps line breaks and searches all columns. Wide pages fit two columns of entries. On a phone the label sits above the value.
 
-Use plain text columns, set `layout: 'entries'` on `view`, and omit `detail`, as in the component example below. The plugin only needs a list operation.
+Use plain text columns and omit `detail`. The plugin only needs a list operation. For example, replace the `view` in the reports plugin with this one.
+
+```ts
+const view = {
+  kind: 'operation-view',
+  layout: 'entries',
+  operation: 'reports.list',
+  columns: [
+    { key: 'title', label: 'Report' },
+    { key: 'owner', label: 'Owner' },
+    { key: 'status', label: 'Status' },
+  ],
+  notice: 'Reports come from `reports.list`.',
+} as const
+```
 
 ## Reuse a Vue component
 

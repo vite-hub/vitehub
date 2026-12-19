@@ -23,7 +23,7 @@ Put `--team <id or slug>` before `apps` in a CLI command to select the source te
 
 ## Move an app to Trash
 
-`archive_app` and `vitehub apps archive <id>` move an app to [Trash](/docs/console/account/trash) without confirmation, keeping its key, hosted comments, and URL. `apps.link` on a URL in Trash fails with `409` and `CONSOLE_PROJECT_IN_TRASH`. See [Trash operations](/docs/console/account/trash) to restore or delete forever.
+`archive_app` and `vitehub apps archive <id>` move an app to [Trash](/docs/console/account/trash) without confirmation, keeping its key, hosted comments, and URL. The app leaves the lists of the team, and the Console sends it no call. `apps.link` on a URL in Trash fails with `409` and `CONSOLE_PROJECT_IN_TRASH`. See [Trash operations](/docs/console/account/trash) to restore or delete forever.
 
 ## Move an app to another team
 

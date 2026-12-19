@@ -381,7 +381,14 @@ Run one with: vitehub choices run server/utils/forecast-choices.ts "<text>"
 pnpm vitehub choices run server/utils/forecast-choices.ts "nord parts except vak supply" [--inspect]
 ```
 
-Without `--inspect`, it prints the selection JSON shown in the [Choices tutorial](/docs/choices/get-started).
+The first command's output, with the offline gateway of the [Choices tutorial](/docs/choices/get-started):
+
+```json [Output]
+{
+  "supplier": { "exclude": ["vak"], "include": ["nord"] },
+  "chart": { "confidence": 0, "ranked": [{ "probability": 0.1, "value": "line" }, { "probability": 0.1, "value": "bar" }], "value": null }
+}
+```
 
 | Option | Meaning |
 | --- | --- |
