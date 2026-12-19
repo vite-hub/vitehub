@@ -102,6 +102,30 @@ function portalChannel(options: Omit<NonNullable<Parameters<typeof channelAdapte
   })
 }
 
+type WorkflowTurn = Parameters<typeof runAgentWorkflowDefinition>[1]
+
+function runWorkflowTurn(turn: Partial<WorkflowTurn> & { id: string }, run: Parameters<typeof runAgentWorkflowDefinition>[2]) {
+  return runAgentWorkflowDefinition({} as never, { driver: "vercel", name: turn.id, payload: {}, ...turn }, run)
+}
+
+async function uiMessageStream<T = unknown>(agent: Parameters<typeof streamAgentInline>[0], text: string) {
+  const messages = [createMessage({ role: "user", text })]
+  return await streamAgentInline(agent, unknownRuntime(), { messages }, { output: "ui-message-stream" }) as ReadableStream<T>
+}
+
+function setWorkflowLoaders(driver: string, useWorkflow: (name: string) => unknown) {
+  setAgentWorkflowRuntimeLoaders({
+    state: async () => ({
+      getInlineWorkflowDefinitions: () => new Map(),
+      getWorkflowRuntimeConfig: () => ({ driver }),
+      getWorkflowRuntimeRegistry: () => undefined,
+      registerInlineWorkflowDefinition: vi.fn(),
+      runWithWorkflowRuntimeEvent: (_event: unknown, callback: () => unknown) => callback(),
+    }) as never,
+    workflow: async () => ({ useWorkflow }) as never,
+  })
+}
+
 function restoreWorkflowRuntimeLoaders() {
   setAgentWorkflowRuntimeLoaders({
     state: () => import("@vite-hub/workflow/runtime/state"),
@@ -149,6 +173,13 @@ async function collectStream<T>(stream: AsyncIterable<T>) {
 async function getWorkflowRun(name: string, id: string) {
   const [error, run] = await useWorkflow(name).get(id)
   if (error) throw error
+  return run
+}
+
+async function completedWorkflowRun(tasks: Promise<unknown>[], name: string, id: string) {
+  await Promise.all(tasks)
+  const run = await getWorkflowRun(name, id)
+  expect(run).toMatchObject({ status: "completed" })
   return run
 }
 
@@ -2863,9 +2894,11 @@ describe("agent message protocol", () => {
     }), "portal.webhook", {})).rejects.toMatchObject({ statusCode: 401 })
   })
 
-  it("does not treat an inherited Standard Schema marker as trigger validation", async () => {
-    const validate = vi.fn(() => ({ value: { payload: "forged" } }))
-    const inheritedSchema = Object.create({ "~standard": { validate } })
+  it.each<[string, string, (validate: () => unknown) => unknown]>([
+    ["does not treat an inherited Standard Schema marker as trigger validation", "forged", validate => Object.create({ "~standard": { validate } })],
+    ["rejects an inherited Standard Schema marker getter", "validated", validate => Object.create({ get "~standard"() { return { validate } } })],
+  ])("%s", async (_title, validated, createSchema) => {
+    const validate = vi.fn(() => ({ value: { payload: validated } }))
     const received: unknown[] = []
     const agent = defineAgent({
       channels: {
@@ -2873,34 +2906,7 @@ describe("agent message protocol", () => {
           messages: false,
           triggers: {
             webhook: defineChannelTrigger({
-              input: inheritedSchema as never,
-              invoke: (_context, input) => {
-                received.push(input)
-                return { input: { prompt: "accepted" } }
-              },
-            }),
-          },
-        }),
-      },
-      driver: { run: context => context.prompt },
-    })
-
-    await expect(runAgentTrigger(agent, unknownRuntime(), "portal.webhook", { payload: "raw" })).resolves.toBe("accepted")
-    expect(received).toEqual([{ payload: "raw" }])
-    expect(validate).not.toHaveBeenCalled()
-  })
-
-  it("rejects an inherited Standard Schema marker getter", async () => {
-    const validate = vi.fn(() => ({ value: { payload: "validated" } }))
-    const schema = Object.create({ get "~standard"() { return { validate } } })
-    const received: unknown[] = []
-    const agent = defineAgent({
-      channels: {
-        portal: channelAdapter("portal", {
-          messages: false,
-          triggers: {
-            webhook: defineChannelTrigger({
-              input: schema as never,
+              input: createSchema(validate) as never,
               invoke: (_context, input) => {
                 received.push(input)
                 return { input: { prompt: "accepted" } }
@@ -4219,46 +4225,15 @@ describe("agent message protocol", () => {
     })
   })
 
-  it("adds GitHub webhook defaults to delivery triggers", async () => {
+  it.each<[string, Partial<Parameters<typeof github>[0]>]>([
+    ["adds GitHub webhook defaults to delivery triggers", { triggers: { webhook: { invoke: () => ({ input: { prompt: "github" } }) } } }],
+    ["attaches GitHub webhook defaults to pull request comment events", { pullRequest: true }],
+  ])("%s", async (_title, options) => {
     const agent = defineAgent({
       channels: {
         github: github({
           app: { webhookSecret: "secret-token" },
-          triggers: {
-            webhook: {
-              invoke: () => ({ input: { prompt: "github" } }),
-            },
-          },
-          webhooks: { path: "/api/github/webhook" },
-        }),
-      },
-      driver: { run: () => "ok" },
-    })
-
-    await expect(resolveAgentTriggers(agent, unknownRuntime({ capabilities: {}, runtimeConfig: {} }))).resolves.toMatchObject({
-      "github.webhook": {
-        channelId: "github",
-        source: "channel",
-        webhooks: [{
-          channelId: "github",
-          id: "github",
-          method: "POST",
-          path: "/api/github/webhook",
-          provider: "github",
-          secretHeader: "x-hub-signature-256",
-          secret: expect.any(Function),
-          signature: "github",
-        }],
-      },
-    })
-  })
-
-  it("attaches GitHub webhook defaults to pull request comment events", async () => {
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          app: { webhookSecret: "secret-token" },
-          pullRequest: true,
+          ...options,
           webhooks: { path: "/api/github/webhook" },
         }),
       },
@@ -7892,9 +7867,7 @@ describe("agent message protocol", () => {
       driver: { run: () => new StreamResult() },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "First user request" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "First user request")
     const events = await collectStream(stream)
 
     expect(events).toContainEqual({ data: { title: "Native UI title", type: "title" }, id: "title", type: "data-title" })
@@ -7916,9 +7889,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Explain critical overstock for CD Europe" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Explain critical overstock for CD Europe")
     const reader = stream.getReader()
 
     await expect(reader.read()).resolves.toEqual({
@@ -7961,9 +7932,7 @@ describe("agent message protocol", () => {
           }),
         }) },
     })
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Explain critical overstock" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Explain critical overstock")
     const reader = stream.getReader()
 
     await reader.read()
@@ -8121,9 +8090,7 @@ describe("agent message protocol", () => {
           }),
         }) },
     })
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Explain critical overstock" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Explain critical overstock")
     const reader = stream.getReader()
 
     await expect(reader.read()).resolves.toMatchObject({
@@ -8155,9 +8122,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Explain critical overstock" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Explain critical overstock")
     const messages = await collectStream(readUIMessageStream({ stream: stream as ReadableStream<never> }))
 
     expect(messages.at(-1)?.parts).toContainEqual({
@@ -8214,9 +8179,7 @@ describe("agent message protocol", () => {
       driver: { run: () => new HybridResult() },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Explain inventory" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Explain inventory")
     const events = await collectStream(stream)
 
     expect(events).toContainEqual({ data: { value: "decorated" }, type: "data-extension" })
@@ -8531,9 +8494,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Explain availability" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<never>
+    const stream = await uiMessageStream<never>(agent, "Explain availability")
     const messages = await collectStream(readUIMessageStream({ stream }))
 
     expect(messages.at(-1)?.parts).toEqual([
@@ -8847,9 +8808,7 @@ describe("agent message protocol", () => {
           },
         }) },
     })
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Check inventory" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Check inventory")
     const reader = stream.getReader()
 
     sourceController.enqueue({ messageId: "message-1", type: "start" })
@@ -9030,9 +8989,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Check inventory." })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Check inventory.")
     const reader = stream.getReader()
 
     sourceController.enqueue({ messageId: "message-1", type: "start" })
@@ -9092,9 +9049,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Check inventory." })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Check inventory.")
     const reader = stream.getReader()
 
     await reader.read()
@@ -9120,9 +9075,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Check inventory." })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Check inventory.")
     const reader = stream.getReader()
 
     await reader.read()
@@ -9147,9 +9100,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Check inventory." })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Check inventory.")
     for await (const _event of stream) {}
 
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ activeTools: ["inventory search"] }))
@@ -9171,9 +9122,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Check inventory." })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Check inventory.")
     const reader = stream.getReader()
 
     expect(execute).not.toHaveBeenCalled()
@@ -9304,9 +9253,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Check inventory." })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Check inventory.")
     const chunks = await collectStream(stream)
 
     expect(aborted).toHaveBeenCalledOnce()
@@ -9330,9 +9277,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Check inventory." })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Check inventory.")
     const reader = stream.getReader()
     await reader.read()
     await reader.cancel()
@@ -9357,9 +9302,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Check inventory." })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Check inventory.")
     await expect((async () => {
       for await (const _chunk of stream) {}
     })()).rejects.toThrow("stream failed")
@@ -9428,9 +9371,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Investigate the issue." })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Investigate the issue.")
     for await (const _chunk of stream) {}
 
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({
@@ -9458,9 +9399,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Investigate the issue." })],
-    }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await uiMessageStream(agent, "Investigate the issue.")
     for await (const _chunk of stream) {}
 
     expect(execute).toHaveBeenCalledTimes(2)
@@ -9495,9 +9434,7 @@ describe("agent message protocol", () => {
         }) },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Explain availability" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<never>
+    const stream = await uiMessageStream<never>(agent, "Explain availability")
     const messages = await collectStream(readUIMessageStream({ stream }))
 
     expect(messages.at(-1)?.parts).toEqual([
@@ -10132,9 +10069,7 @@ describe("agent message protocol", () => {
       } },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Explain availability" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<never>
+    const stream = await uiMessageStream<never>(agent, "Explain availability")
     await Promise.resolve()
     await Promise.resolve()
 
@@ -10159,9 +10094,7 @@ describe("agent message protocol", () => {
         })() },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Explain availability" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<never>
+    const stream = await uiMessageStream<never>(agent, "Explain availability")
     const messages = await collectStream(readUIMessageStream({ stream }))
 
     expect(messages.at(-1)?.parts.filter(part => part.type === "data-title")).toEqual([
@@ -10180,9 +10113,7 @@ describe("agent message protocol", () => {
         })() },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Weather?" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<never>
+    const stream = await uiMessageStream<never>(agent, "Weather?")
     const messages = await collectStream(readUIMessageStream({ stream }))
 
     expect(messages.at(-1)?.parts.filter(part => part.type === "data-weather")).toEqual([
@@ -10200,9 +10131,7 @@ describe("agent message protocol", () => {
         })() },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "Status?" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<never>
+    const stream = await uiMessageStream<never>(agent, "Status?")
     const messages = await collectStream(readUIMessageStream({ stream }))
 
     expect(messages.at(-1)?.parts.filter(part => part.type === "data-progress")).toEqual([])
@@ -10401,26 +10330,18 @@ describe("agent message protocol", () => {
     ])
   })
 
-  it("converts generate-only text results into ViteHub stream events", async () => {
-    const agent = {
-      generate: vi.fn(async () => ({ finishReason: "stop", text: "generated text" })),
-      name: "generate-only-agent",
-    }
-
-    const stream = await streamAgentInline(adapterDefinition(agent), {} as never, {
-      messages: [createMessage({ role: "user", text: "hello" })],
-    })
-    const events = await collectStream(stream as AsyncIterable<unknown>)
-
-    expect(events).toEqual([
+  it.each<[string, unknown, unknown[]]>([
+    ["converts generate-only text results into ViteHub stream events", { finishReason: "stop", text: "generated text" }, [
       { text: "generated text", type: "text-delta" },
       { reason: "stop", type: "finish" },
-    ])
-  })
-
-  it("converts generate-only string results into ViteHub stream events", async () => {
+    ]],
+    ["converts generate-only string results into ViteHub stream events", "generated string", [
+      { text: "generated string", type: "text-delta" },
+      { type: "finish" },
+    ]],
+  ])("%s", async (_title, generated, expected) => {
     const agent = {
-      generate: vi.fn(async () => "generated string"),
+      generate: vi.fn(async () => generated),
       name: "generate-only-agent",
     }
 
@@ -10429,10 +10350,7 @@ describe("agent message protocol", () => {
     })
     const events = await collectStream(stream as AsyncIterable<unknown>)
 
-    expect(events).toEqual([
-      { text: "generated string", type: "text-delta" },
-      { type: "finish" },
-    ])
+    expect(events).toEqual(expected)
   })
 
   it("selects chat history from the current idle-timeout session", async () => {
@@ -10486,9 +10404,13 @@ describe("agent message protocol", () => {
     ])
   })
 
-  it("omits chat thinking fallback metadata when the placeholder is unset", async () => {
+  it.each<[string, Parameters<typeof chat>[0], unknown]>([
+    ["omits chat thinking fallback metadata when the placeholder is unset", undefined, undefined],
+    ["preserves disabled chat thinking fallback metadata", { fallbackStreamingPlaceholderText: null }, { thinkingFallback: null }],
+    ["disables chat thinking fallback metadata for empty placeholder arrays", { fallbackStreamingPlaceholderText: [] }, { thinkingFallback: null }],
+  ])("%s", async (_title, options, metadata) => {
     const agent = defineAgent({
-      capabilities: [chat()],
+      capabilities: [chat(options)],
       driver: { run: () => "ok" },
     })
 
@@ -10497,35 +10419,7 @@ describe("agent message protocol", () => {
     })
 
     if ("response" in invocation) throw new Error("Expected chat trigger invocation input.")
-    expect(invocation.metadata).toBeUndefined()
-  })
-
-  it("preserves disabled chat thinking fallback metadata", async () => {
-    const agent = defineAgent({
-      capabilities: [chat({ fallbackStreamingPlaceholderText: null })],
-      driver: { run: () => "ok" },
-    })
-
-    const invocation = await resolveAgentTriggerInvocation(agent, unknownRuntime(), "chat.message", {
-      messages: [createMessage({ role: "user", text: "hello" })],
-    })
-
-    if ("response" in invocation) throw new Error("Expected chat trigger invocation input.")
-    expect(invocation.metadata).toEqual({ thinkingFallback: null })
-  })
-
-  it("disables chat thinking fallback metadata for empty placeholder arrays", async () => {
-    const agent = defineAgent({
-      capabilities: [chat({ fallbackStreamingPlaceholderText: [] })],
-      driver: { run: () => "ok" },
-    })
-
-    const invocation = await resolveAgentTriggerInvocation(agent, unknownRuntime(), "chat.message", {
-      messages: [createMessage({ role: "user", text: "hello" })],
-    })
-
-    if ("response" in invocation) throw new Error("Expected chat trigger invocation input.")
-    expect(invocation.metadata).toEqual({ thinkingFallback: null })
+    expect(invocation.metadata).toEqual(metadata)
   })
 
   it("converts async stream events to AI SDK UI message streams", async () => {
@@ -10540,9 +10434,7 @@ describe("agent message protocol", () => {
         })() },
     })
 
-    const stream = await streamAgentInline(agent, unknownRuntime(), {
-      messages: [createMessage({ role: "user", text: "hello" })],
-    }, { output: "ui-message-stream" }) as ReadableStream<never>
+    const stream = await uiMessageStream<never>(agent, "hello")
     const messages = await collectStream(readUIMessageStream({ stream }))
 
     expect(messages.at(-1)?.parts.map(part => part.type)).toEqual(["data-title", "text", "tool-search"])
@@ -10923,11 +10815,7 @@ describe("agent message protocol", () => {
         status: "running",
       })
       await expect(invocations.getByRunId(run.id, "support-agent")).resolves.toBeUndefined()
-      await Promise.all(waitUntilTasks)
-      const completedRun = await getWorkflowRun("support-agent", run.id)
-      expect(completedRun).toMatchObject({
-        status: "completed",
-      })
+      const completedRun = await completedWorkflowRun(waitUntilTasks, "support-agent", run.id)
       expect(completedRun.result).toEqual("received hello")
       await expect(invocations.getByRunId(run.id, "support-agent")).resolves.toMatchObject({ status: "completed" })
       const record = await invocations.getByRunId(run.id, "support-agent")
@@ -11117,23 +11005,12 @@ describe("agent message protocol", () => {
         code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
         data: { acknowledgement: "unknown", operation: "run", driver: "openworkflow" },
       })
-      setAgentWorkflowRuntimeLoaders({
-        state: async () => ({
-          getInlineWorkflowDefinitions: () => new Map(),
-          getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" }),
-          getWorkflowRuntimeRegistry: () => undefined,
-          registerInlineWorkflowDefinition: vi.fn(),
-          runWithWorkflowRuntimeEvent: (_event: unknown, callback: () => unknown) => callback(),
-        }) as never,
-        workflow: async () => ({
-          useWorkflow: () => ({
-            start: async (_payload: unknown, options: { id?: string }) => {
-              providerRunId = options.id || ""
-              throw failure
-            },
-          }),
-        }) as never,
-      })
+      setWorkflowLoaders("openworkflow", () => ({
+        start: async (_payload: unknown, options: { id?: string }) => {
+          providerRunId = options.id || ""
+          throw failure
+        },
+      }))
       await expect(runAgentWithContext(defineAgent({
         driver: { run: () => "unreachable" },
         invocations,
@@ -11153,20 +11030,9 @@ describe("agent message protocol", () => {
         code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
         data: { acknowledgement: "unknown", operation: "create", driver: "cloudflare" },
       })
-      setAgentWorkflowRuntimeLoaders({
-        state: async () => ({
-          getInlineWorkflowDefinitions: () => new Map(),
-          getWorkflowRuntimeConfig: () => ({ driver: "cloudflare" }),
-          getWorkflowRuntimeRegistry: () => undefined,
-          registerInlineWorkflowDefinition: vi.fn(),
-          runWithWorkflowRuntimeEvent: (_event: unknown, callback: () => unknown) => callback(),
-        }) as never,
-        workflow: async () => ({
-          useWorkflow: (name: string) => name.startsWith("vitehub-agent-invocation-recovery-")
-            ? { start: startRecovery }
-            : { start: async () => { throw failure } },
-        }) as never,
-      })
+      setWorkflowLoaders("cloudflare", (name: string) => name.startsWith("vitehub-agent-invocation-recovery-")
+        ? { start: startRecovery }
+        : { start: async () => { throw failure } })
       await expect(runAgentWithContext(defineAgent({
         driver: { run: () => "unreachable" },
         invocations,
@@ -11305,18 +11171,7 @@ describe("agent message protocol", () => {
     it("does not terminalize a parent journal when a fresh Workflow start fails", async () => {
       const failure = new Error("fresh provider start failed")
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-      setAgentWorkflowRuntimeLoaders({
-        state: async () => ({
-          getInlineWorkflowDefinitions: () => new Map(),
-          getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" }),
-          getWorkflowRuntimeRegistry: () => undefined,
-          registerInlineWorkflowDefinition: vi.fn(),
-          runWithWorkflowRuntimeEvent: (_event: unknown, callback: () => unknown) => callback(),
-        }) as never,
-        workflow: async () => ({
-          useWorkflow: () => ({ start: async () => { throw failure } }),
-        }) as never,
-      })
+      setWorkflowLoaders("openworkflow", () => ({ start: async () => { throw failure } }))
       const agent = defineAgent({
         driver: { run: () => "unreachable" },
         invocations,
@@ -11334,20 +11189,9 @@ describe("agent message protocol", () => {
 
     it("records a successful fresh Workflow under the child run ID", async () => {
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
-      setAgentWorkflowRuntimeLoaders({
-        state: async () => ({
-          getInlineWorkflowDefinitions: () => new Map(),
-          getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" }),
-          getWorkflowRuntimeRegistry: () => undefined,
-          registerInlineWorkflowDefinition: vi.fn(),
-          runWithWorkflowRuntimeEvent: (_event: unknown, callback: () => unknown) => callback(),
-        }) as never,
-        workflow: async () => ({
-          useWorkflow: (name: string) => name.startsWith("vitehub-agent-invocation-recovery-")
-            ? { start: async () => [undefined, { id: "recovery", driver: "openworkflow", status: "queued" }] }
-            : { start: async () => [undefined, { id: "child-run", driver: "openworkflow", status: "queued" }] },
-        }) as never,
-      })
+      setWorkflowLoaders("openworkflow", (name: string) => name.startsWith("vitehub-agent-invocation-recovery-")
+        ? { start: async () => [undefined, { id: "recovery", driver: "openworkflow", status: "queued" }] }
+        : { start: async () => [undefined, { id: "child-run", driver: "openworkflow", status: "queued" }] })
       const agent = defineAgent({
         driver: { run: () => "unreachable" },
         invocations,
@@ -11364,24 +11208,13 @@ describe("agent message protocol", () => {
     it("uses a distinct OpenWorkflow ID for fresh durable Channel recovery", async () => {
       let providerRunId: string | undefined
       let payloadRunId: string | undefined
-      setAgentWorkflowRuntimeLoaders({
-        state: async () => ({
-          getInlineWorkflowDefinitions: () => new Map(),
-          getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" }),
-          getWorkflowRuntimeRegistry: () => undefined,
-          registerInlineWorkflowDefinition: vi.fn(),
-          runWithWorkflowRuntimeEvent: (_event: unknown, callback: () => unknown) => callback(),
-        }) as never,
-        workflow: async () => ({
-          useWorkflow: () => ({
-            start: async (payload: { run?: { runId?: string } }, options: { id?: string }) => {
-              payloadRunId = payload.run?.runId
-              providerRunId = options.id
-              return [undefined, { id: options.id || "missing", driver: "openworkflow", status: "queued" }]
-            },
-          }),
-        }) as never,
-      })
+      setWorkflowLoaders("openworkflow", () => ({
+        start: async (payload: { run?: { runId?: string } }, options: { id?: string }) => {
+          payloadRunId = payload.run?.runId
+          providerRunId = options.id
+          return [undefined, { id: options.id || "missing", driver: "openworkflow", status: "queued" }]
+        },
+      }))
       const agent = defineAgent({
         driver: { run: () => "unreachable" },
         name: "durable-recovery-agent",
@@ -11437,30 +11270,19 @@ describe("agent message protocol", () => {
       let deferredRecovery: unknown
       let recoveryAttempts = 0
       let recoveryAvailable = true
-      setAgentWorkflowRuntimeLoaders({
-        state: async () => ({
-          getInlineWorkflowDefinitions: () => new Map(),
-          getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" }),
-          getWorkflowRuntimeRegistry: () => undefined,
-          registerInlineWorkflowDefinition: vi.fn(),
-          runWithWorkflowRuntimeEvent: (_event: unknown, callback: () => unknown) => callback(),
-        }) as never,
-        workflow: async () => ({
-          useWorkflow: (name: string) => name.startsWith("vitehub-agent-invocation-recovery-")
-            ? {
-                start: async (payload: unknown) => {
-                  recoveryAttempts++
-                  if (!recoveryAvailable || recoveryAttempts < 3) throw new Error("recovery provider unavailable")
-                  deferredRecovery = payload
-                  return [undefined, { id: "recovery", driver: "openworkflow", status: "queued" }]
-                },
-              }
-            : {
-                name,
-                start: async () => [undefined, { id: `${name}-${initialStatus}-before-worker`, driver: "openworkflow", status: initialStatus }],
-              },
-        }) as never,
-      })
+      setWorkflowLoaders("openworkflow", (name: string) => name.startsWith("vitehub-agent-invocation-recovery-")
+        ? {
+            start: async (payload: unknown) => {
+              recoveryAttempts++
+              if (!recoveryAvailable || recoveryAttempts < 3) throw new Error("recovery provider unavailable")
+              deferredRecovery = payload
+              return [undefined, { id: "recovery", driver: "openworkflow", status: "queued" }]
+            },
+          }
+        : {
+            name,
+            start: async () => [undefined, { id: `${name}-${initialStatus}-before-worker`, driver: "openworkflow", status: initialStatus }],
+          })
       const run = await runAgentWithContext(defineAgent({
         driver: { run: () => "unreachable" },
         invocations,
@@ -11519,11 +11341,7 @@ describe("agent message protocol", () => {
         prompt: "hello",
       }) as { id: string }
 
-      await Promise.all(waitUntilTasks)
-      const completedRun = await getWorkflowRun("support-agent-abort-signal", run.id)
-      expect(completedRun).toMatchObject({
-        status: "completed",
-      })
+      const completedRun = await completedWorkflowRun(waitUntilTasks, "support-agent-abort-signal", run.id)
       expect(completedRun.result).toEqual(false)
     })
 
@@ -12259,24 +12077,14 @@ describe("agent message protocol", () => {
       new ViteHubError("AGENT_OUTPUT_SCHEMA_INVALID", "output failed schema validation"),
     ])("marks permanent Agent Workflow failures as non-retryable", async (failure) => {
 
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "terminal-agent-failure",
-        name: "agent",
-        payload: {},
-        driver: "cloudflare",
-      }, async () => { throw failure })).rejects.toMatchObject({ isRetryable: false })
+      await expect(runWorkflowTurn({ id: "terminal-agent-failure", name: "agent", driver: "cloudflare" }, async () => { throw failure })).rejects.toMatchObject({ isRetryable: false })
     })
 
     it("preserves permanent failure classification through finish failures", async () => {
       const providerFailure = Object.assign(new Error("invalid provider request"), { name: "AI_APICallError", statusCode: 400 })
       const failure = new AggregateError([providerFailure, new Error("fallback delivery failed")])
 
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "terminal-aggregate-failure",
-        name: "agent",
-        payload: {},
-        driver: "cloudflare",
-      }, async () => { throw failure })).rejects.toMatchObject({ isRetryable: false })
+      await expect(runWorkflowTurn({ id: "terminal-aggregate-failure", name: "agent", driver: "cloudflare" }, async () => { throw failure })).rejects.toMatchObject({ isRetryable: false })
     })
 
     it("leaves transient provider failures retryable at safe inner seams", async () => {
@@ -12285,12 +12093,7 @@ describe("agent message protocol", () => {
         statusCode: 503,
       })
 
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "transient-agent-failure",
-        name: "agent",
-        payload: {},
-        driver: "cloudflare",
-      }, async () => { throw failure })).rejects.toBe(failure)
+      await expect(runWorkflowTurn({ id: "transient-agent-failure", name: "agent", driver: "cloudflare" }, async () => { throw failure })).rejects.toBe(failure)
       expect(failure).not.toHaveProperty("isRetryable")
     })
 
@@ -12303,12 +12106,7 @@ describe("agent message protocol", () => {
         name: "AI_RetryError",
       })
 
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "exhausted-transient-provider-failure",
-        name: "agent",
-        payload: {},
-        driver: "cloudflare",
-      }, async () => { throw failure })).rejects.toMatchObject({ isRetryable: false })
+      await expect(runWorkflowTurn({ id: "exhausted-transient-provider-failure", name: "agent", driver: "cloudflare" }, async () => { throw failure })).rejects.toMatchObject({ isRetryable: false })
     })
 
     it("normalizes noncloneable Agent results before Workflow completion", async () => {
@@ -12363,34 +12161,19 @@ describe("agent message protocol", () => {
         content: [{ data: new URL("https://example.com/attachment.png"), mediaType: "image/png", type: "file" }],
         role: "assistant",
       }]
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "ai-sdk-result",
-        name: "ai-sdk-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => result)).resolves.toMatchObject({
+      await expect(runWorkflowTurn({ id: "ai-sdk-result" }, async () => result)).resolves.toMatchObject({
         finishReason: "stop",
         text: "portable text",
         usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
         warnings: [],
       })
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "ai-sdk-result",
-        name: "ai-sdk-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => result)).resolves.not.toHaveProperty("raw.initialResponseMessages")
+      await expect(runWorkflowTurn({ id: "ai-sdk-result" }, async () => result)).resolves.not.toHaveProperty("raw.initialResponseMessages")
     })
 
     it("keeps bounded journal recovery inside Workflow completion", async () => {
       const recovery = deferred<void>()
       let completed = false
-      const result = runAgentWorkflowDefinition({} as never, {
-        id: "source-run",
-        name: "source-run",
-        payload: { run: { origin: "portal", runId: "source-run" } },
-        driver: "vercel",
-      }, async (_agent, context) => {
+      const result = runWorkflowTurn({ id: "source-run", payload: { run: { origin: "portal", runId: "source-run" } } }, async (_agent, context) => {
         expect(context.run?.origin).toBe("portal")
         registerAgentInvocationRecovery(context, recovery.promise)
         return "done"
@@ -12573,12 +12356,7 @@ describe("agent message protocol", () => {
       const recovery = deferred<void>()
       const failure = new Error("driver failed")
       let completed = false
-      const result = runAgentWorkflowDefinition({} as never, {
-        id: "failed-source-run",
-        name: "failed-source-run",
-        payload: { run: { origin: "portal", runId: "failed-source-run" } },
-        driver: "vercel",
-      }, async (_agent, context) => {
+      const result = runWorkflowTurn({ id: "failed-source-run", payload: { run: { origin: "portal", runId: "failed-source-run" } } }, async (_agent, context) => {
         registerAgentInvocationRecovery(context, recovery.promise)
         throw failure
       }).finally(() => { completed = true })
@@ -12593,12 +12371,7 @@ describe("agent message protocol", () => {
       const background = deferred<void>()
       let completed = false
 
-      const result = runAgentWorkflowDefinition({} as never, {
-        id: "background-source-run",
-        name: "background-source-run",
-        payload: {},
-        driver: "vercel",
-      }, async (_agent, context) => {
+      const result = runWorkflowTurn({ id: "background-source-run" }, async (_agent, context) => {
         context.waitUntil(background.promise)
         return "done"
       }).finally(() => { completed = true })
@@ -12644,12 +12417,7 @@ describe("agent message protocol", () => {
       const recovery = deferred<void>()
       let completed = false
 
-      const result = runAgentWorkflowDefinition({} as never, {
-        id: "invocation-recovery-run",
-        name: "invocation-recovery-run",
-        payload: {},
-        driver: "vercel",
-      }, async (_agent, context) => {
+      const result = runWorkflowTurn({ id: "invocation-recovery-run" }, async (_agent, context) => {
         registerAgentInvocationRecovery(context, recovery.promise)
         return "done"
       }).finally(() => { completed = true })
@@ -12719,87 +12487,45 @@ describe("agent message protocol", () => {
     })
 
     it("rejects Agent result envelopes with no portable fields", async () => {
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "unsupported-result",
-        name: "unsupported-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => ({ raw: new Map() }))).rejects.toMatchObject({
+      await expect(runWorkflowTurn({ id: "unsupported-result" }, async () => ({ raw: new Map() }))).rejects.toMatchObject({
         isRetryable: false,
         message: "Agent Workflow results must contain only JSON-compatible values.",
       })
     })
 
-    it("rejects lossy custom outputs that share Agent result keys", async () => {
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "custom-result",
-        name: "custom-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => ({ samples: new Uint8Array([1, 2]), text: "portable text" }))).rejects.toMatchObject({
-        isRetryable: false,
-      })
-    })
+    class CustomResult {
+      samples = new Uint8Array([1, 2])
+      text = "portable text"
+    }
 
-    it("rejects custom outputs that collide with AI SDK implementation keys", async () => {
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "custom-ai-sdk-key",
-        name: "custom-ai-sdk-key",
-        payload: {},
-        driver: "vercel",
-      }, async () => ({
+    it.each<[string, string, unknown]>([
+      ["rejects lossy custom outputs that share Agent result keys", "custom-result", { samples: new Uint8Array([1, 2]), text: "portable text" }],
+      ["rejects custom outputs that collide with AI SDK implementation keys", "custom-ai-sdk-key", {
         _output: new Map([["secret", 1]]),
         initialResponseMessages: [],
         steps: [],
         text: "portable text",
         totalUsage: {},
-      }))).rejects.toMatchObject({
-        isRetryable: false,
-      })
-    })
-
-    it("rejects lossy custom outputs containing only Agent result keys", async () => {
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "custom-result-keys",
-        name: "custom-result-keys",
-        payload: {},
-        driver: "vercel",
-      }, async () => ({ raw: new Uint8Array([1]), text: "portable text" }))).rejects.toMatchObject({
-        isRetryable: false,
-      })
-    })
-
-    it("rejects lossy custom result instances that share Agent result keys", async () => {
-      class CustomResult {
-        samples = new Uint8Array([1, 2])
-        text = "portable text"
-      }
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "custom-result-instance",
-        name: "custom-result-instance",
-        payload: {},
-        driver: "vercel",
-      }, async () => new CustomResult())).rejects.toMatchObject({ isRetryable: false })
+      }],
+      ["rejects lossy custom outputs containing only Agent result keys", "custom-result-keys", { raw: new Uint8Array([1]), text: "portable text" }],
+      ["rejects lossy custom result instances that share Agent result keys", "custom-result-instance", new CustomResult()],
+      ["rejects undefined array entries that JSON would change", "undefined-result", [undefined]],
+      ["rejects sparse arrays whose custom properties mask missing indices", "sparse-result", Object.assign(Array(1), { note: "not an array entry" })],
+      ["rejects negative zero that JSON would change", "negative-zero-result", -0],
+      ["rejects custom output instances with non-JSON prototypes", "prototype-result", /portable/],
+      ["rejects provider result markers inherited from a custom prototype", "inherited-marker-result", Object.assign(Object.create({ output: "inherited provider output" }), { text: "visible text" })],
+    ])("%s", async (_title, id, result) => {
+      await expect(runWorkflowTurn({ id }, async () => result)).rejects.toMatchObject({ isRetryable: false })
     })
 
     it("marks result property access failures as non-retryable", async () => {
       const result = Object.defineProperty({}, "value", { enumerable: true, get: () => { throw new Error("getter failed") } })
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "throwing-result",
-        name: "throwing-result",
-        payload: {},
-        driver: "cloudflare",
-      }, async () => result)).rejects.toMatchObject({ isRetryable: false })
+      await expect(runWorkflowTurn({ id: "throwing-result", driver: "cloudflare" }, async () => result)).rejects.toMatchObject({ isRetryable: false })
     })
 
     it("preserves repeated references in JSON-compatible outputs", async () => {
       const shared = { score: 1 }
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "repeated-result",
-        name: "repeated-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => ({ first: shared, second: shared }))).resolves.toEqual({
+      await expect(runWorkflowTurn({ id: "repeated-result" }, async () => ({ first: shared, second: shared }))).resolves.toEqual({
         first: { score: 1 },
         second: { score: 1 },
       })
@@ -12809,21 +12535,7 @@ describe("agent message protocol", () => {
       const result = Object.defineProperty({ score: 1 }, "toJSON", {
         value: () => ({ score: 2 }),
       })
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "custom-json-result",
-        name: "custom-json-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => result)).resolves.toEqual({ score: 1 })
-    })
-
-    it("rejects undefined array entries that JSON would change", async () => {
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "undefined-result",
-        name: "undefined-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => [undefined])).rejects.toMatchObject({ isRetryable: false })
+      await expect(runWorkflowTurn({ id: "custom-json-result" }, async () => result)).resolves.toEqual({ score: 1 })
     })
 
     it("observes Workflow background failures while the invocation is pending", async () => {
@@ -12837,12 +12549,7 @@ describe("agent message protocol", () => {
       process.on("unhandledRejection", unhandled)
 
       try {
-        const workflow = runAgentWorkflowDefinition({} as never, {
-          id: "background-rejection",
-          name: "background-rejection",
-          payload: {},
-          driver: "vercel",
-        }, async (_agent, context) => {
+        const workflow = runWorkflowTurn({ id: "background-rejection" }, async (_agent, context) => {
           context.waitUntil(task)
           markRegistered()
           await run
@@ -12858,45 +12565,6 @@ describe("agent message protocol", () => {
       finally {
         process.off("unhandledRejection", unhandled)
       }
-    })
-
-    it("rejects sparse arrays whose custom properties mask missing indices", async () => {
-      const result = Array(1) as unknown[] & { note?: string }
-      result.note = "not an array entry"
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "sparse-result",
-        name: "sparse-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => result)).rejects.toMatchObject({ isRetryable: false })
-    })
-
-    it("rejects negative zero that JSON would change", async () => {
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "negative-zero-result",
-        name: "negative-zero-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => -0)).rejects.toMatchObject({ isRetryable: false })
-    })
-
-    it("rejects custom output instances with non-JSON prototypes", async () => {
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "prototype-result",
-        name: "prototype-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => /portable/)).rejects.toMatchObject({ isRetryable: false })
-    })
-
-    it("rejects provider result markers inherited from a custom prototype", async () => {
-      const result = Object.assign(Object.create({ output: "inherited provider output" }), { text: "visible text" })
-      await expect(runAgentWorkflowDefinition({} as never, {
-        id: "inherited-marker-result",
-        name: "inherited-marker-result",
-        payload: {},
-        driver: "vercel",
-      }, async () => result)).rejects.toMatchObject({ isRetryable: false })
     })
 
     it("serializes Response results before Workflow completion", async () => {
@@ -12917,11 +12585,7 @@ describe("agent message protocol", () => {
       })
       const run = await runAgentWithContext(agent, taskRuntime("vercel", waitUntilTasks, { agentIdentity: { name: "portable-response" } }), { prompt: "hello" }) as { id: string }
 
-      await Promise.all(waitUntilTasks)
-      const completedRun = await getWorkflowRun("portable-response", run.id)
-      expect(completedRun).toMatchObject({
-        status: "completed",
-      })
+      const completedRun = await completedWorkflowRun(waitUntilTasks, "portable-response", run.id)
       expect(completedRun.result).toMatchObject({
         raw: {
           body: { data: "cG9ydGFibGUgcmVzcG9uc2U=", encoding: "base64", mediaType: "Text/Plain" },
@@ -12982,11 +12646,7 @@ describe("agent message protocol", () => {
         }),
       }), { prompt: "hello" }) as { id: string }
 
-      await Promise.all(waitUntilTasks)
-      const completedRun = await getWorkflowRun("request-url", run.id)
-      expect(completedRun).toMatchObject({
-        status: "completed",
-      })
+      const completedRun = await completedWorkflowRun(waitUntilTasks, "request-url", run.id)
       expect(completedRun.result).toMatchObject({
         method: "GET",
         tenant: null,
@@ -13033,11 +12693,7 @@ describe("agent message protocol", () => {
         },
       }) as { id: string }
 
-      await Promise.all(waitUntilTasks)
-      const completedRun = await getWorkflowRun("portable-attachments", run.id)
-      expect(completedRun).toMatchObject({
-        status: "completed",
-      })
+      const completedRun = await completedWorkflowRun(waitUntilTasks, "portable-attachments", run.id)
       expect(completedRun.result).toEqual([
         { data: "data:image/jpeg;base64,AQID", mediaType: "image/jpeg", type: "image" },
         { data: "data:audio/mpeg;base64,BAUG", mediaType: "audio/mpeg", type: "audio" },
@@ -13107,11 +12763,7 @@ describe("agent message protocol", () => {
           prompt: "inspect storage",
         }) as { id: string }
 
-        await Promise.all(waitUntilTasks)
-        const completedRun = await getWorkflowRun("portable-storage", run.id)
-        expect(completedRun).toMatchObject({
-          status: "completed",
-        })
+        const completedRun = await completedWorkflowRun(waitUntilTasks, "portable-storage", run.id)
         expect(completedRun.result).toMatchObject({
           blobs: { items: [{ pathname: "workflow/input.jpg" }] },
           schema: { database: "default", schema: { meals: true } },
@@ -13174,11 +12826,7 @@ describe("agent message protocol", () => {
           prompt: "/history",
         }) as { id: string }
 
-        await Promise.all(waitUntilTasks)
-        const completedRun = await getWorkflowRun("portable-console", run.id)
-        expect(completedRun).toMatchObject({
-          status: "completed",
-        })
+        const completedRun = await completedWorkflowRun(waitUntilTasks, "portable-console", run.id)
         expect(completedRun.result).toEqual("https://example.test/linked-invocation")
         expect(resolve).toHaveBeenCalledWith(expect.objectContaining({
           request: expect.objectContaining({ url: "https://example.test/portal/api/agent" }),
@@ -13201,11 +12849,7 @@ describe("agent message protocol", () => {
           runtime: agentWorkflow("capability-boundary"),
         }), taskRuntime("vercel", waitUntilTasks), {}) as { id: string }
 
-        await Promise.all(waitUntilTasks)
-        const completedRun = await getWorkflowRun("capability-boundary", run.id)
-        expect(completedRun).toMatchObject({
-          status: "completed",
-        })
+        const completedRun = await completedWorkflowRun(waitUntilTasks, "capability-boundary", run.id)
         expect(completedRun.result).toEqual([])
         expect(loadConsole).not.toHaveBeenCalled()
       } finally {
@@ -13257,11 +12901,7 @@ describe("agent message protocol", () => {
 
       const run = await runAgentWithContext(agent, taskRuntime("vercel", waitUntilTasks, { runtimeConfig: { region: "iad" } }), { prompt: "hello" }) as { id: string }
 
-      await Promise.all(waitUntilTasks)
-      const completedRun = await getWorkflowRun("summary-run-events", run.id)
-      expect(completedRun).toMatchObject({
-        status: "completed",
-      })
+      const completedRun = await completedWorkflowRun(waitUntilTasks, "summary-run-events", run.id)
       expect(completedRun.result).toEqual("done")
       expect(resolveStore).toHaveBeenCalledTimes(2)
       expect(innerRunId).toBe(run.id)
@@ -13451,11 +13091,7 @@ describe("agent message protocol", () => {
         capabilities: { custom: {} },
       }), { prompt: "hello" }) as { id: string }
 
-      await Promise.all(waitUntilTasks)
-      const completedRun = await getWorkflowRun("browser", run.id)
-      expect(completedRun).toMatchObject({
-        status: "completed",
-      })
+      const completedRun = await completedWorkflowRun(waitUntilTasks, "browser", run.id)
       expect(completedRun.result).toEqual("received hello")
     })
 
@@ -13563,11 +13199,7 @@ describe("agent message protocol", () => {
       })
       const run = await runAgentWithContext(agent, taskRuntime("vercel", waitUntilTasks), { prompt: "hello" }) as { id: string }
 
-      await Promise.all(waitUntilTasks)
-      const completedRun = await getWorkflowRun("reviewer", run.id)
-      expect(completedRun).toMatchObject({
-        status: "completed",
-      })
+      const completedRun = await completedWorkflowRun(waitUntilTasks, "reviewer", run.id)
       expect(completedRun.result).toEqual("received hello")
     })
 
@@ -13753,11 +13385,7 @@ describe("agent message protocol", () => {
       })
       const run = await runAgentWithContext(agent, taskRuntime("cloudflare-agents", waitUntilTasks, { cloudflare: { env: { NUXT_SITE: "explicit.nuxt.com" } } }), {}) as { id: string }
 
-      await Promise.all(waitUntilTasks)
-      const completedRun = await getWorkflowRun("explicit-cloudflare-env-agent", run.id)
-      expect(completedRun).toMatchObject({
-        status: "completed",
-      })
+      const completedRun = await completedWorkflowRun(waitUntilTasks, "explicit-cloudflare-env-agent", run.id)
       expect(completedRun.result).toEqual("explicit.nuxt.com")
     })
 
@@ -13776,11 +13404,7 @@ describe("agent message protocol", () => {
           driver: "cloudflare",
           status: "running",
         })
-        await Promise.all(waitUntilTasks)
-        const completedRun = await getWorkflowRun("cloudflare-agent", run.id)
-        expect(completedRun).toMatchObject({
-          status: "completed",
-        })
+        const completedRun = await completedWorkflowRun(waitUntilTasks, "cloudflare-agent", run.id)
         expect(completedRun.result).toEqual("nuxt.com")
       })
     })
