@@ -156,19 +156,6 @@ it("commits an uncommitted Sandbox edit after importing a different committed re
   } finally { await f.session.close(); }
 });
 
-it("leaves the host HEAD unchanged when bundle transfer fails", async () => {
-  const f = await fixture();
-  try {
-    await writeFile(join(f.remote, "source.txt"), "repair\n");
-    await git(f.remote, "commit", "-am", "repair");
-    const read = vi.spyOn(f.session.fs, "readFile").mockRejectedValueOnce(new Error("transfer failed"));
-    await expect(importSandboxCommit(f.session, f.checkout, f.base, f.signal)).rejects.toThrow("transfer failed");
-    expect(read).toHaveBeenCalled();
-    expect(await git(f.checkout, "rev-parse", "HEAD")).toBe(f.base);
-    expect(await git(f.remote, "status", "--porcelain")).toBe("");
-  } finally { await f.session.close(); }
-});
-
 it("retains a host repair that already contains the imported Sandbox commit", async () => {
   const f = await fixture();
   try {

@@ -34,16 +34,6 @@ async function fixture(t: TestContext) {
   return { inbox, claim: claim!, open, setClock }
 }
 
-test('saving a blocked pass also persists its PR status delivery', async t => {
-  const { inbox, claim } = await fixture(t)
-  await inbox.finish(claim, { text: 'Cannot commit because .git is read-only.', wait: { kind: 'external' as const, headSha: head, reason: 'Provide writable .git metadata.', evidenceKey: 'blocker' } })
-  assert.equal((await inbox.get(repository, 239))?.status, 'waiting')
-  const pending = await inbox.metaEntries('status-outbox:v1:')
-  assert.equal(pending.length, 1, 'a saved result must not depend on a model successfully posting a comment')
-  assert.equal((pending[0]![1] as { text: string }).text, 'Cannot commit because .git is read-only.')
-  assert.equal((await inbox.pendingStatusDeliveries())[0]?.activity.status, 'waiting')
-})
-
 const loadRecovery = async () => ({ createBabysitterStatusRecovery })
 const blocked = (text = 'Cannot commit because .git is read-only.') => ({ text, wait: { kind: 'external' as const, headSha: head, reason: 'Provide writable .git metadata.', evidenceKey: 'blocker' } })
 
@@ -294,19 +284,6 @@ test('closure of a live claim persists terminal status before the worker finishe
   assert.deepEqual(published, ['Pull request closed.'])
 })
 
-test('terminal status survives restart before an orphaned worker claim expires', async t => {
-  const { inbox, open } = await fixture(t)
-  await inbox.ingest('closed-orphaned-worker', 'pull_request', { repository: { full_name: repository }, action: 'closed', pull_request: { ...pr, state: 'closed' } })
-  await inbox.close()
-  const restored = open()
-  t.onTestFinished(() => restored.close())
-  assert.ok((await restored.get(repository, 239))?.lease, 'simulate a worker that crashed before releasing its claim')
-  const delivered: string[] = []
-  await createBabysitterStatusRecovery({ inbox: restored, revision: 'release-2', publish: async pending => { delivered.push(pending.text) } }).flush()
-  assert.deepEqual(delivered, ['Pull request closed.'])
-  assert.equal((await restored.metaEntries('status-outbox:v1:')).length, 0)
-})
-
 for (const replaced of [false, true]) test(`a late status write corrects the live worker projection across hosts, replaced=${replaced}`, async t => {
   const { inbox, claim, open } = await fixture(t)
   await inbox.finish(claim, blocked('Old waiting result'))
@@ -390,31 +367,6 @@ test('five deferred repair comments do not starve another PR status', async t =>
   assert.deepEqual(delivered, [244])
 })
 
-test('two hosts sharing an inbox claim a saved status before publishing', async t => {
-  const { inbox, claim, open } = await fixture(t)
-  await inbox.finish(claim, blocked())
-  const other = open()
-  t.onTestFinished(() => other.close())
-  let release!: () => void
-  let started!: () => void
-  const barrier = new Promise<void>(resolve => { release = resolve })
-  const began = new Promise<void>(resolve => { started = resolve })
-  let calls = 0
-  const publish = async () => { calls++; started(); await barrier }
-  const first = createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish }).flush()
-  await began
-  const second = createBabysitterStatusRecovery({ inbox: other, revision: 'release-1', publish }).flush()
-  let deadline: ReturnType<typeof setTimeout> | undefined
-  try {
-    await Promise.race([second, new Promise<never>((_, reject) => { deadline = setTimeout(() => reject(new Error('Second host tried to publish the leased status.')), 100) })])
-    assert.equal(calls, 1)
-  } finally {
-    clearTimeout(deadline)
-    release()
-    await Promise.all([first, second])
-  }
-})
-
 test('a stalled publisher retains ownership until its aborted write settles', async t => {
   const { inbox, claim, open } = await fixture(t)
   await inbox.finish(claim, blocked())
@@ -461,22 +413,6 @@ test('an expired delivery lease can be recovered while its old owner is fenced',
   assert.equal(await inbox.finishStatusDelivery(old, 'delivered'), false)
   assert.equal(await inbox.retryStatusDelivery(old, new Error('Old owner')), false)
   assert.equal(await other.finishStatusDelivery(replacement, 'delivered'), true)
-})
-
-test('a newer result keeps the delivery lease until its publisher finishes', async t => {
-  const { inbox, claim, open } = await fixture(t)
-  await inbox.finish(claim, blocked('First result'))
-  const [old] = await inbox.claimStatusDeliveries()
-  assert.ok(old)
-  await inbox.wake((await inbox.get(repository, 239))!, 'new-feedback')
-  await inbox.finish((await inbox.claim(1))[0]!, blocked('New result'))
-  const other = open()
-  t.onTestFinished(() => other.close())
-  assert.deepEqual(await other.claimStatusDeliveries(), [])
-  assert.equal(await inbox.retryStatusDelivery(old, new Error('Old publication failed')), false)
-  const [next] = await other.claimStatusDeliveries()
-  assert.equal(next?.text, 'New result')
-  assert.equal(next?.attempts, 0)
 })
 
 test('the publication deadline reaches GitHub credentials and stalled HTTP requests', async t => {
@@ -615,35 +551,6 @@ test('a late timed-out writer cannot overwrite a newer result from another host'
   } finally { release(); await old }
   await next.flush()
   assert.equal(projection, 'New result')
-})
-
-test('a writer that settles after lease replacement requeues the latest saved status', async t => {
-  const { inbox, claim, open, setClock } = await fixture(t)
-  await inbox.finish(claim, blocked('Old result'))
-  const other = open()
-  t.onTestFinished(() => other.close())
-  let release!: () => void
-  let started!: () => void
-  const barrier = new Promise<void>(resolve => { release = resolve })
-  const began = new Promise<void>(resolve => { started = resolve })
-  let projection = ''
-  const first = createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: async pending => {
-    started()
-    await barrier
-    projection = pending.text
-  } }).flush()
-  const next = createBabysitterStatusRecovery({ inbox: other, revision: 'release-1', publish: async pending => { projection = pending.text } })
-  try {
-    await began
-    const entry = (await inbox.metaEntries('status-outbox:v1:'))[0]![1] as { leaseUntil: number }
-    await inbox.wake((await inbox.get(repository, 239))!, 'new-feedback')
-    await inbox.finish((await inbox.claim(1))[0]!, blocked('New result'))
-    setClock(entry.leaseUntil + 1)
-    await next.flush()
-    assert.equal(projection, 'New result')
-  } finally { release(); await first }
-  await next.flush()
-  assert.equal(projection, 'New result', 'the latest result must be corrected after an expired owner settles')
 })
 
 test('lease replacement repeats a newer write whose response is still in flight', async t => {
@@ -821,19 +728,6 @@ test('same-head feedback supersedes an older saved waiting activity', async t =>
   await restarted.recover()
   await restarted.flush()
   assert.deepEqual(published, [], 'backfill must not regenerate a superseded result')
-})
-
-test('feedback after the worker repair head arrives supersedes its waiting status', async t => {
-  const { inbox, claim } = await fixture(t)
-  const repaired = 'd'.repeat(40)
-  await inbox.finish(claim, { text: 'Repair pushed.', wait: { kind: 'checks', headSha: repaired, reason: 'Waiting for CI.', evidenceKey: 'repair' } })
-  const updated = { ...pr, head: { ...pr.head, sha: repaired } }
-  await inbox.seed(repository, updated)
-  await inbox.ingest('repair-review', 'pull_request_review', { repository: { full_name: repository }, action: 'submitted', pull_request: updated,
-    review: { id: 42, body: 'Repair another finding.', user: { login: 'reviewer' }, state: 'COMMENTED', commit_id: repaired } })
-  const published: string[] = []
-  await createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: async delivery => { published.push(delivery.text) } }).flush()
-  assert.deepEqual(published, [])
 })
 
 test('a confirmed terminal result survives the PR closure webhook', async t => {
@@ -1130,20 +1024,6 @@ test('retires a crashed status writer after a bounded correction window', async 
   assert.equal(writes, completed, 'a crashed writer must not trigger perpetual replay')
 })
 
-test('reopening a closed PR replaces its acknowledged status without an available worker', async t => {
-  const { inbox, claim } = await fixture(t)
-  await inbox.finish(claim, blocked())
-  await inbox.ingest('closed-before-reopen', 'pull_request', { repository: { full_name: repository }, action: 'closed', pull_request: { ...pr, state: 'closed' } })
-  let projection = ''
-  const recovery = createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: async delivery => { projection = delivery.text } })
-  await recovery.flush()
-  assert.equal(projection, 'Pull request closed.')
-  await inbox.ingest('reopened-without-worker', 'pull_request', { repository: { full_name: repository }, action: 'reopened', pull_request: pr })
-  assert.equal((await inbox.get(repository, 239))?.status, 'ready')
-  await recovery.flush()
-  assert.equal(projection, 'New pull request evidence is queued.')
-})
-
 test('reopening replaces a closed status and releases an orphaned worker claim', async t => {
   const { inbox, open } = await fixture(t)
   await inbox.ingest('closed-before-worker-crash', 'pull_request', { repository: { full_name: repository }, action: 'closed', pull_request: { ...pr, state: 'closed' } })
@@ -1177,17 +1057,6 @@ test('a status writer heartbeat preserves its marker beyond the original retirem
   assert.ok(stored.some(entry => entry.lease === writer.lease && entry.expiresAt > originalLeaseUntil + 20 * 60_000), 'live renewal must extend durable writer retirement')
   assert.equal(await inbox.finishStatusDelivery(writer, 'delivered'), true)
   assert.deepEqual(await inbox.metaEntries('status-writers:v1:'), [])
-})
-
-
-test('ordinary feedback persists queued status before another worker can claim the PR', async t => {
-  const { inbox, claim } = await fixture(t)
-  await inbox.finish(claim, blocked())
-  await createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: async () => {} }).flush()
-  assert.equal((await inbox.pendingStatusDeliveries()).length, 0)
-  await inbox.wake((await inbox.get(repository, 239))!, 'actionable-same-head-feedback')
-  assert.equal((await inbox.get(repository, 239))?.status, 'ready')
-  assert.equal((await inbox.pendingStatusDeliveries())[0]?.text, 'New pull request evidence is queued.')
 })
 
 

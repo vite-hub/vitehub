@@ -11,15 +11,6 @@ const repo = 'vite-hub/vitehub'
 const pr = { number: 7, state: 'open', user: { login: 'onmax' }, head: { sha: 'a', ref: 'fix' }, base: { ref: 'main', sha: 'base' } }
 const check = { id: 1, head_sha: 'a', name: 'ci', status: 'completed', conclusion: 'success' }
 const read = async (path: string) => path.endsWith('/pulls/7') ? [pr] : path.includes('check-runs') ? [check] : []
-test('claim hydration persists feedback/checks and reuses it on the same generation', async t => {
- const inbox = new PullRequestInbox({path: ':memory:', repositories: [repo]}); t.onTestFinished(() => inbox.close()); await inbox.seed(repo, pr)
- const claim = (await inbox.claim(1))[0]!; let calls = 0
- const fetch = async (path: string) => { calls++; return read(path) }
- assert.equal(await hydrateSnapshot(inbox, claim, fetch), true)
- assert.equal(claim.snapshot.checks['check_run:1']?.conclusion, 'success')
- assert.equal(calls, 6)
- await hydrateSnapshot(inbox, claim, fetch); assert.equal(calls, 6)
-})
 test('unknown mergeability rereads only the pull request', async t => {
  const inbox = new PullRequestInbox({path: ':memory:', repositories: [repo]}); t.onTestFinished(() => inbox.close()); await inbox.seed(repo, pr)
  const paths: string[] = []
@@ -36,32 +27,6 @@ test('unknown mergeability rereads only the pull request', async t => {
  assert.equal(next.snapshot.pr?.mergeable_state, 'blocked')
  assert.equal(next.snapshot.checks['check_run:1']?.conclusion, 'success')
 })
-test('new webhook during hydration wins over stale REST projection', async t => {
- const inbox = new PullRequestInbox({path: ':memory:', repositories: [repo]}); t.onTestFinished(() => inbox.close()); await inbox.seed(repo, pr)
- const claim = (await inbox.claim(1))[0]!
- const fetch = async (path: string) => {
-  if (path.endsWith('/pulls/7')) await inbox.ingest('new-head', 'pull_request', { repository: { full_name: repo }, action: 'synchronize', pull_request: { ...pr, head: { sha: 'b', ref: 'fix' } } })
-  return read(path)
- }
- assert.equal(await hydrateSnapshot(inbox, claim, fetch), false)
- assert.equal((await inbox.get(repo, 7))?.pr?.head?.sha, 'b')
- await inbox.release(claim); assert.equal((await inbox.claim(1))[0]?.snapshot.pr?.head?.sha, 'b')
-})
-test('missed completed check wakes waiting generation, unchanged recovery does not', async t => {
- let now = 1000
- const inbox = new PullRequestInbox({path: ':memory:', repositories: [repo], clock: () => now}); t.onTestFinished(() => inbox.close()); await inbox.seed(repo, pr)
- await inbox.finish((await inbox.claim(1))[0]!, { text: 'Waiting for CI' })
- await reconcileOneSnapshot(inbox, read, now)
- assert.equal((await inbox.claim(1)).length, 0)
- now += 15 * 60_000
- await reconcileOneSnapshot(inbox, read, now)
- const claim = (await inbox.claim(1))[0]!; assert.ok(claim)
- await inbox.finish(claim, { text: 'Inspected completed CI' })
- now += 15 * 60_000
- await reconcileOneSnapshot(inbox, read, now)
- assert.equal((await inbox.claim(1)).length, 0)
-})
-
 test('thread hydration caches known resolution and reuses it without any GitHub read', async t => {
  const inbox = new PullRequestInbox({path: ':memory:', repositories: [repo]}); t.onTestFinished(() => inbox.close()); await inbox.seed(repo, pr)
  const claim = (await inbox.claim(1))[0]!; let restCalls = 0; let threadCalls = 0

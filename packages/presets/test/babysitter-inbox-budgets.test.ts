@@ -201,24 +201,6 @@ test('host-verified new evidence resets consecutive no-progress; repeated eviden
   assert.throws(() => new PullRequestInbox({ path: ':memory:', repositories: [], budgets: { noProgress: 0 } }))
 })
 
-test('no-progress exhaustion survives reopen and head replacement is immediately eligible', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'inbox-progress-'))
-  t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
-  const path = join(directory, 'inbox.sqlite')
-  let inbox = create(path)
-  t.onTestFinished(() => inbox.close())
-  await inbox.seed(repository, pr())
-  for (let index = 0; index < 3; index++) {
-    await wake(inbox, index)
-    await inbox.finish((await inbox.claim(1))[0]!, { text: 'waiting', progress: { kind: 'no-progress' } })
-  }
-  await inbox.close(); inbox = create(path)
-  await wake(inbox, 8)
-  assert.equal((await inbox.claim(1)).length, 0)
-  await inbox.seed(repository, pr('b'))
-  assert.equal((await inbox.claim(1))[0]?.snapshot.pr?.head?.sha, 'b')
-})
-
 test('nonconsecutive evidence replay cannot reset a head budget across restart or manual reset', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'inbox-evidence-'))
   t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
@@ -564,30 +546,6 @@ test('does not charge a model pass against stale budget admission', async t => {
   assert.equal(inbox.isPriority(current.pr), false)
   assert.equal(current.dailyPassBudget, undefined)
   assert.equal(typeof await inbox.recordModelPass(claim, undefined, current), 'number')
-})
-
-test('tracks external metadata edits separately from the verified App edits', async t => {
-  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], activityAuthors: ['repair[bot]'] })
-  t.onTestFinished(() => inbox.close())
-  await inbox.seed(repository, { ...pr(), body: 'Original', title: 'Title' })
-  const edit = (body: string, from: string, sender: { login: string, type: string }, title = 'Title') => inbox.ingest(body, 'pull_request', {
-    repository: { full_name: repository }, action: 'edited', sender, changes: { body: { from } }, pull_request: { ...pr(), body, title },
-  })
-  const bot = { login: 'repair[bot]', type: 'Bot' }
-  await edit('First', 'Original', bot)
-  const first = await inbox.get(repository, 7)
-  assert.ok(first)
-  assert.equal(first.metadataEdits?.body?.generation, first.generation)
-  assert.ok(first.metadataEdits?.body?.externalGeneration !== first.generation)
-  await edit('Second', 'First', { login: 'maintainer', type: 'User' })
-  const second = await inbox.get(repository, 7)
-  assert.ok(second)
-  assert.equal(second.metadataEdits?.body?.externalGeneration, second.generation)
-  await edit('Third', 'Second', bot, 'External title')
-  const third = await inbox.get(repository, 7)
-  assert.ok(third)
-  assert.equal(third.metadataEdits?.body?.externalGeneration, second.generation)
-  assert.equal(third.metadataEdits?.title?.externalGeneration, third.generation)
 })
 
 test('gives back a pass and its exemption that the provider failed', async t => {

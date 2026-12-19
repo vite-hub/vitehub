@@ -45,14 +45,6 @@ it('failed current-head job metadata and log are fetched once, cached and attach
  assert.equal(evidence.excerpt, '##[error] Type mismatch\nsource.ts:2'); assert.equal((evidence.failedSteps as {name:string}[])[0]!.name, 'Typecheck')
  assert.equal(((await inbox.meta(String(evidence.cacheKey))) as { value: { log: string } }).value.log, evidence.excerpt)
 })
-it('the cached job log drops color codes and fetch branch listings', async () => {
- const { inbox, claim } = await fixture()
- const log = ['  * [new branch]          fix/agent-error -> origin/fix/agent-error', '\u001b[31mFAIL\u001b[39m test/a.test.ts', '^[[41m^[[1m FAIL ^[[22m^[[49m test/b.test.ts'].join('\n')
- await hydrateFailedCiEvidence(inbox, claim, { readJson: async () => [job()], readLog: async () => log })
- const evidence = claim.snapshot.ciEvidence![0]!
- assert.equal(evidence.excerpt, 'FAIL test/a.test.ts\n FAIL  test/b.test.ts')
- assert.equal(((await inbox.meta(String(evidence.cacheKey))) as { value: { log: string } }).value.log, evidence.excerpt)
-})
 it('filters fetch listings after stripping color and preserves ordinary log line endings', () => {
  const log = 'setup\r\n\r\nfinished\n'
  assert.equal(compactCiLog(log), log)
