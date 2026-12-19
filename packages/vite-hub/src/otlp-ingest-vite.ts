@@ -8,7 +8,7 @@ import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
 import type { AgentTelemetryContentOptions } from "@vite-hub/agent"
-import type { Plugin } from "vite"
+import type { Plugin, UserConfig } from "vite"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -59,10 +59,10 @@ function resolveIngest(options: true | OtlpIngestOptions, root: string) {
  * `observability.otlp.ingest`: the routes `POST <base><path>/v1/traces`, `/v1/logs`, and `/v1/metrics`. The runtime
  * handler decides each request. See `console/runtime/server/otlp-ingest.ts`.
  */
-export function otlpIngestVitePlugin(options: true | OtlpIngestOptions): Plugin & { config: (config: object) => Promise<void> } {
+export function otlpIngestVitePlugin(options: true | OtlpIngestOptions): Plugin & { config: (config: UserConfig) => Promise<void> } {
   return {
     name: "vite-hub/otlp-ingest",
-    async config(config: object) {
+    async config(config: UserConfig) {
       const projectRoot = Reflect.get(config, VITEHUB_PROJECT_ROOT)
       const root = typeof projectRoot === "string" ? resolve(projectRoot) : resolveViteHubProjectRoot(Reflect.get(config, "root") || process.cwd())
       const { authorizeFile, path, settings } = resolveIngest(options, root)
