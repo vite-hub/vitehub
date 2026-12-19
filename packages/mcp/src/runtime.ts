@@ -34,6 +34,8 @@ export interface McpHandlerOptions {
   serverInfo?: McpServerInfoOptions
   /** The default export of `server/mcp.ts`. */
   hooks?: McpHooks<unknown>
+  /** Origins besides the origin of the request whose browser requests the server answers. `mcp.allowedOrigins` sets it. */
+  allowedOrigins?: readonly string[]
   /** Checks the access token of a request. Present when `mcpOAuth()` protects the server. */
   verify?: (request: Request) => Promise<McpVerifyResult>
   /**
@@ -46,6 +48,12 @@ export interface McpHandlerOptions {
    * resources with `access: "public"`. `mcp.auth: "optional"` sets it.
    */
   optional?: boolean
+  /**
+   * How long MCP `2026-07-28` clients may keep `server/discover`, the lists, and `resources/read`, in milliseconds.
+   * A route without `verify` marks the results public, so shared caches may keep them; a route with `verify` keeps them
+   * private. `mcp.cache.ttlMs` sets it. Defaults to `0`.
+   */
+  cacheTtlMs?: number
 }
 
 const defaultInstructions = "This is the MCP server of the app. Each tool says what it does. A failed call says what went wrong."
@@ -433,6 +441,8 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const prompts = Object.entries(options.prompts ?? {}).map(([name, definition]) => ({ definition, listed: listedPrompt(name, definition) }))
   const resources = Object.entries(options.resources ?? {}).map(([name, definition]) => ({ definition, name }))
   const declaredScopes = [...new Set(tools.flatMap(tool => tool.definition.scopes ?? []))]
+  const perRequest = options.verify || options.hooks?.resolveTools || options.hooks?.resolveCaller
+  const cache = options.cacheTtlMs ? { cacheScope: perRequest ? "private" as const : "public" as const, ttlMs: options.cacheTtlMs } : undefined
   const serve = async (event: H3Event, inProcess?: McpServeAs): Promise<Response> => {
     const request = event.req
     const hooks = options.hooks
@@ -488,8 +498,10 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
     const onRequest = hooks?.onRequest?.bind(hooks)
     return serveMcp(request, {
       instructions,
+      ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
       ...(onRequest ? { observe: (observed: McpObservedRequest) => onRequest({ ...observed, event, caller: hooks?.resolveCaller ? resolved?.caller : caller }) } : {}),
       serverInfo: resolveServerInfo(serverInfo, request),
+      ...(cache ? { cache } : {}),
       tools: requestTools,
       ...(caller ? { principal: JSON.stringify([caller.user.id, caller.clientId]) } : {}),
       prompts: visible(prompts).map(prompt => toMcpPrompt(prompt.listed, prompt.definition, scope)),
