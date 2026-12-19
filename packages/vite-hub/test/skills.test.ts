@@ -605,12 +605,28 @@ describe("skillsMcp in the app MCP server", () => {
 
   it("answers skills/list and skills/get, lists and reads the skill files, and announces the extension", async () => {
     const { result: discover } = await call("server/discover")
-    expect(discover?.capabilities).toMatchObject({ extensions: { "io.modelcontextprotocol/skills": {} }, resources: {} })
+    expect(discover?.capabilities).toMatchObject({ extensions: { "io.modelcontextprotocol/skills": { directoryRead: true } }, resources: {} })
     const listed = await skillsMcp([release]).list()
     expect((await call("skills/list")).result).toMatchObject({ cacheScope: "private", resultType: "complete", skills: listed.skills, ttlMs: 0 })
     expect((await call("skills/get", { uri: "skill://release" })).result?.skill).toEqual(listed.skills[0])
     expect((await call("skills/get", { uri: "skill://missing" })).error?.code).toBe(-32602)
     expect((await call("resources/list")).result?.resources).toMatchObject(["skill://release/SKILL.md", "skill://release/assets/logo.png", "skill://release/references/checklist.md"].map(uri => ({ uri })))
     expect((await call("resources/read", { uri: "skill://release/references/checklist.md" })).result?.contents).toEqual([{ mimeType: "text/markdown", text: checklist, uri: "skill://release/references/checklist.md" }])
+  })
+
+  it("lists the skill template and reads skill directories", async () => {
+    expect((await call("resources/templates/list")).result?.resourceTemplates).toEqual([{ name: "io.modelcontextprotocol/skills", uriTemplate: "skill://{+path}" }])
+    expect((await call("resources/directory/read", { uri: "skill://release" })).result).toMatchObject({
+      cacheScope: "private",
+      resources: [
+        { mimeType: "text/markdown", name: "SKILL.md", size: release.files.find(file => file.path === "SKILL.md")?.bytes.byteLength, uri: "skill://release/SKILL.md" },
+        { mimeType: "inode/directory", name: "assets", uri: "skill://release/assets" },
+        { mimeType: "inode/directory", name: "references", uri: "skill://release/references" },
+      ],
+      ttlMs: 0,
+    })
+    expect((await call("resources/directory/read", { uri: "skill://release/references/" })).result?.resources).toEqual([{ mimeType: "text/markdown", name: "checklist.md", size: new TextEncoder().encode(checklist).byteLength, uri: "skill://release/references/checklist.md" }])
+    expect((await call("resources/directory/read", { uri: "skill://release/SKILL.md" })).error?.code).toBe(-32602)
+    expect((await call("resources/directory/read", { uri: "skill://missing" })).error?.code).toBe(-32602)
   })
 })

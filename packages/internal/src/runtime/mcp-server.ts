@@ -257,6 +257,8 @@ export interface McpSkills {
   resources(): Promise<readonly McpListedResource[]>
   /** The contents of a skill file for `resources/read` when no resource of the server has the URI. */
   read(uri: string): Promise<McpSkillsAnswer<{ contents: readonly McpResourceContents[] }>>
+  /** The children of a skill directory for `resources/directory/read`. With it, the extension announces `directoryRead`. */
+  directory?(uri: string): Promise<McpSkillsAnswer<{ resources: readonly unknown[] }>>
 }
 
 /** What one request may see: the server identity and the tools, prompts, and resources of the caller. */
@@ -835,6 +837,12 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     const [error, found] = await skills.get(uri)
     return error ? out.error(-32602, error.message) : await out.result({ skill: found.skill })
   }
+  if (skills?.directory && method === "resources/directory/read") {
+    const uri = params.uri
+    if (typeof uri !== "string" || !uri) return out.error(-32602, "resources/directory/read needs a uri.")
+    const [error, found] = await skills.directory(uri)
+    return error ? out.error(-32602, error.message) : await out.result({ resources: found.resources })
+  }
   if (hasResources && method === "resources/list") {
     return await out.run(async () => {
       const listed = await Promise.all(resources.map(async (resource): Promise<McpListedResource[]> => {
@@ -862,7 +870,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         ...(resource.description ? { description: resource.description } : {}),
         ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
         ...(resource._meta ? { _meta: resource._meta } : {}),
-      })),
+      })).concat(skills ? [{ uriTemplate: "skill://{+path}", name: mcpSkillsExtension }] : []),
     })
   }
   if (hasResources && method === "resources/read") {
@@ -879,7 +887,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     tools: { listChanged: false },
     ...(prompts.length ? { prompts: { listChanged: false } } : {}),
     ...(hasResources ? { resources: { subscribe: false, listChanged: false } } : {}),
-    ...(skills ? { extensions: { [mcpSkillsExtension]: {} } } : {}),
+    ...(skills ? { extensions: { [mcpSkillsExtension]: skills.directory ? { directoryRead: true } : {} } } : {}),
   }
   if (stateless && method === "server/discover") {
     return await out.result({

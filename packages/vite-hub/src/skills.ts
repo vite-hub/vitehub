@@ -535,6 +535,14 @@ export interface McpSkillResult {
   cacheScope: "private"
 }
 
+/** A child of a skill directory in `resources/directory/read`: a file, or a directory with `mimeType` `inode/directory`. */
+export interface McpSkillDirectoryEntry {
+  uri: string
+  name: string
+  mimeType: string
+  size?: number
+}
+
 /** The answer of `resources/read` for a skill file: `text` for a text file, else base64 `blob`. */
 export interface McpSkillContents extends McpSkillResult {
   contents: [{ uri: string, mimeType: string, text: string } | { uri: string, mimeType: string, blob: string }]
@@ -552,6 +560,8 @@ export interface SkillsMcp {
   resources: () => Promise<McpSkillResource[]>
   /** The result of `resources/read` for `skill://<skill-path>/<path>`. */
   read: (uri: string) => Promise<Result<McpSkillContents, "SKILL_NOT_FOUND">>
+  /** The result of `resources/directory/read` for `skill://<skill-path>` or a folder inside it. */
+  directory: (uri: string) => Promise<Result<McpSkillResult & { resources: McpSkillDirectoryEntry[] }, "SKILL_NOT_FOUND">>
 }
 
 const uriOf = (skill: Skill, path: string) => `skill://${skill.path ?? skill.name}/${path}`
@@ -580,6 +590,24 @@ function base64(bytes: Uint8Array & { toBase64?(): string }): string {
 export function skillsMcp(skills: SkillList): SkillsMcp {
   return {
     extension: "io.modelcontextprotocol/skills",
+    async directory(uri) {
+      const children = new Map<string, McpSkillDirectoryEntry>()
+      const folder = uri.replace(/\/+$/, "")
+      for (const skill of await resolveSkills(skills)) {
+        const root = uriOf(skill, "").slice(0, -1)
+        if (folder !== root && !folder.startsWith(`${root}/`)) continue
+        const inside = folder === root ? "" : `${folder.slice(root.length + 1)}/`
+        for (const file of skill.files) {
+          if (!file.path.startsWith(inside)) continue
+          const [name, ...rest] = file.path.slice(inside.length).split("/") as [string, ...string[]]
+          const child = uriOf(skill, inside + name)
+          if (!children.has(child)) children.set(child, rest.length ? { mimeType: "inode/directory", name, uri: child } : { mimeType: file.mimeType, name, size: file.bytes.byteLength, uri: child })
+        }
+        if (children.size) break
+      }
+      if (!children.size) return [skillErrors.SKILL_NOT_FOUND({ uri }), undefined]
+      return [undefined, { ...mcpResult, resources: [...children.values()].sort((a, b) => a.uri < b.uri ? -1 : 1) }]
+    },
     async get(uri) {
       const skill = (await resolveSkills(skills)).find(entry => uri === uriOf(entry, skillFile) || uri === uriOf(entry, "").slice(0, -1))
       if (!skill) return [skillErrors.SKILL_NOT_FOUND({ uri }), undefined]
