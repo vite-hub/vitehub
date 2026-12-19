@@ -10,7 +10,7 @@ export * from "./components/message-parts.ts";
 export * from "./components/agent-session.ts";
 export * from "./components/document-header.ts";
 export * from "./components/document-editor.ts";
-export { Workbench, type WorkbenchEmits, type WorkbenchExposed, type WorkbenchProps, type WorkbenchSlots, type WorkbenchSurface } from "./components/workbench.ts";
+export { Workbench, type WorkbenchEmits, type WorkbenchExposed, type WorkbenchLocation, type WorkbenchPlace, type WorkbenchProps, type WorkbenchSlots, type WorkbenchSurface } from "./components/workbench.ts";
 export * from "./components/pull-request-view.ts";
 export * from "./components/ticket-view.ts";
 export * from "./components/activity-timeline.ts";

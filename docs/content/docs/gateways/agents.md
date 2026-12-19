@@ -70,14 +70,7 @@ export default defineAgent({
 })
 ```
 
-```ts [server/agents/review/agent.ts]
-import { defineAgent, opencodeDriver } from 'vite-hub/agent'
-import { openrouter } from 'vite-hub/gateways'
-
-export default defineAgent({
-  driver: opencodeDriver({ model: 'qwen/qwen3.7-plus', gateway: openrouter(), permissions: 'allow-all' }),
-})
-```
+With `openrouter()`, pass the vendor-prefixed ID, such as `opencodeDriver({ model: 'qwen/qwen3.7-plus', gateway: openrouter(), permissions: 'allow-all' })`.
 
 ## Give a model Driver a gateway model
 

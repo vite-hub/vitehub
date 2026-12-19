@@ -13,19 +13,13 @@ icon: i-lucide-network
 
 ## Installation
 
-Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the component. In Vue with Vite, import it from `vite-hub/ui`:
+Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports `FileTree`. Import `useFileTree` and `useFileTreeSelection` (and `FileTree` in Vue with Vite) from `vite-hub/ui`:
 
 ```ts
-import { FileTree } from "vite-hub/ui";
+import { FileTree, useFileTree, useFileTreeSelection } from "vite-hub/ui";
 ```
-
-Import `useFileTree` and `useFileTreeSelection` from `vite-hub/ui`, also in Nuxt.
 
 ## Usage
-
-```ts
-import { FileTree } from "vite-hub/ui";
-```
 
 ```vue
 <template>
@@ -37,12 +31,6 @@ import { FileTree } from "vite-hub/ui";
 ```
 
 With `paths`, the component creates the Pierre model and cleans it up on unmount. A new `paths` array resets the paths. A new `options` object creates a new model.
-
-## Features
-
-- Builds folders from a flat list of paths.
-- Pierre handles search, selection, keyboard navigation, and Git status.
-- With `useFileTree()`, your code holds the model.
 
 ## Selected File
 
@@ -148,6 +136,4 @@ The ref updates only when the selection changes.
 
 ## Related
 
-- [Diff](/docs/ui/diff) shows the change of the selected file.
-- [Code view](/docs/ui/code-view) shows the selected file's contents.
-- [Code review block](/docs/ui/blocks/code-review) connects a tree to a diff.
+See [Diff](/docs/ui/diff), [Code view](/docs/ui/code-view), and [Code review block](/docs/ui/blocks/code-review).

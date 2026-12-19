@@ -111,7 +111,9 @@ function writableFacade(workspace: ReturnType<typeof createWorkspace>): Writable
   } as never
   const facade: WritableWorkspaceFacade = {
     capabilities: async () => await workspace.capabilities?.() ?? { conditionalWrites: false },
+    deletePartition: async partition => await workspace.deletePartition(partition),
     diff: async options => await workspace.diff(options),
+    listPartitions: async options => await workspace.listPartitions(options),
     fs: {
       appendFile: async (path, content) => {
         const current = await workspace.readFile(path).catch(() => "")

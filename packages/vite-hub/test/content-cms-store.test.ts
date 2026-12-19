@@ -74,6 +74,7 @@ describe("Content default store on libSQL", () => {
       "CREATE TABLE `vitehub_content_sessions`",
       "CREATE TABLE `workspace_history_metadata`",
       "CREATE TABLE `workspace_history_objects`",
+      "CREATE TABLE `workspace_history_partitions`",
       "CREATE TABLE `workspace_history_refs`",
       "CREATE TABLE `workspace_history_revisions`",
       "CREATE TABLE `workspace_history_workspaces`",

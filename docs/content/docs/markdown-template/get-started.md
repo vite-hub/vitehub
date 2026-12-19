@@ -17,8 +17,6 @@ You need Node.js 24.15 or newer and pnpm. Set `"type": "module"` in `package.jso
 ```bash [commands/install]
 pnpm add @vite-hub/markdown-template
 ```
-
-The renderer takes a full template string and a `data` object. It escapes scalar values as Markdown text.
 ::
 
 ::tutorial-step{title="Render a document"}
@@ -71,7 +69,5 @@ Status: ready
 - Preview checked
 ```
 
-To keep a template in its own file, import a `*.template.md` file. `vitehub()` loads it automatically.
-
-Next, read [Markdown templates](/docs/markdown-template) for conditions, file imports, and migration. [Agent Instructions](/docs/agents/instructions) shows how to use rendered Markdown as lasting Agent guidance.
+To keep a template in its own file, import a `*.template.md` file ([Server API](/docs/markdown-template/server-api#import-a-template-file)). Next, see [Template syntax](/docs/markdown-template/syntax), [Migrate](/docs/markdown-template/migrate), and [Agent Instructions](/docs/agents/instructions).
 ::

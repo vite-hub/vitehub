@@ -10,7 +10,7 @@ icon: i-lucide-boxes
 
 ## Add feature packages
 
-Every feature except Env, Source, and Logs lives in its own package. If you enable a feature and its package is missing, the build stops and prints one install command for every package the feature needs, including packages already brought in by another dependency:
+If you enable a feature and its package is missing, the build stops and prints one install command for every package the feature needs, including packages already brought in by another dependency:
 
 ```text [output/missing-package.txt]
 [vitehub] The agent feature needs @vite-hub/agent. The workflow feature needs @vite-hub/workflow. Install them in your app with: pnpm add @vite-hub/agent @vite-hub/workflow
@@ -91,7 +91,7 @@ Some hosts and providers add an SDK, and the build names it in the same error. O
 
 ## Update ViteHub
 
-Keep `vite-hub` and every `@vite-hub/*` package on the same release. `pnpm vitehub update` moves them all to the latest release, or to a pkg.pr.new preview. See [Update ViteHub packages](/docs/cli/project#update-vitehub-packages).
+Run `pnpm vitehub update` to move `vite-hub` and every `@vite-hub/*` package to the same release or a pkg.pr.new preview. See [Update ViteHub packages](/docs/cli/project#update-vitehub-packages).
 
 ## Install one package without `vite-hub`
 
