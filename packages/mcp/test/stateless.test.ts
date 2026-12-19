@@ -126,6 +126,12 @@ describe("MCP 2026-07-28 requests", () => {
     })
   })
 
+  it("names the server in the _meta of every result", async () => {
+    const serverInfo = { "io.modelcontextprotocol/serverInfo": { name: "drops", title: "drops", version: "1" } }
+    expect((await post(server(), "tools/list")).body.result?._meta).toEqual(serverInfo)
+    expect((await post(server(), "prompts/get", { name: "héllo" }, { "mcp-name": `=?base64?${Buffer.from("héllo").toString("base64")}?=` })).body.result?._meta).toEqual(serverInfo)
+  })
+
   it.each([
     ["no _meta", { _meta: undefined }, {}, -32602, 400],
     ["no client capabilities", { _meta: { "io.modelcontextprotocol/protocolVersion": version } }, {}, -32602, 400],
