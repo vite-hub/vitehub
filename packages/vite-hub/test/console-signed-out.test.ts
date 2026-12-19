@@ -81,7 +81,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it("shows the deployed commit subject as text inside Build details", async () => {
+it("shows the deployed commit subject in the deployment widget", async () => {
   const { info } = useConsoleProjects()
   const previous = info.value
   const subject = "Fix the app greeting"
@@ -103,9 +103,8 @@ it("shows the deployed commit subject as text inside Build details", async () =>
     await vi.waitFor(() => expect(root.querySelector("[aria-label=Primitives]")).not.toBeNull())
     expect(root.querySelector("main h1")?.textContent).toBe("Demo")
     expect(root.querySelector(".vitehub-page-header")).toBeNull()
-    const build = root.querySelector("main details")
-    expect(build?.querySelector("summary")?.textContent).not.toContain(subject)
-    expect(build?.querySelector("dl")?.textContent).toContain(subject)
+    expect(root.querySelector('[aria-labelledby="console-home-deployment"]')?.textContent).toContain(subject)
+    expect(root.querySelector(".vitehub-overview__kpis")?.textContent).not.toContain(subject)
   }
   finally {
     app.unmount()
