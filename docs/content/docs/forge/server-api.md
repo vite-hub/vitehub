@@ -177,7 +177,7 @@ The tag is a claim from the page. Check it against the Forge before you act on i
 
 ## Read the ticket of a pull request
 
-`@vite-hub/forge/tickets` reads the ticket that a pull request implements, with one shape for every tracker, so a page can show the ticket and its history without tracker code. `githubTickets()` is the adapter for GitHub Issues.
+`@vite-hub/forge/tickets` reads the ticket that a pull request implements, with one shape for every tracker, so a page can show the ticket and its history without tracker code. `githubTickets()` is the adapter for GitHub Issues, and `linearTickets()` is the adapter for Linear.
 
 ```ts [server/api/pulls/[number]/ticket.get.ts]
 import { defineEventHandler, getRouterParam, HTTPError } from 'vite-hub/server'
@@ -206,6 +206,7 @@ export default defineEventHandler(async (event) => {
 | Call | Returns |
 | --- | --- |
 | `githubTickets(provider)` | A `TicketProvider` for GitHub Issues, from a `forges` provider. Its `source` is `"github"`, and the key of a ticket is `owner/name#number`. |
+| `linearTickets({ apiKey })` | A `TicketProvider` for Linear. Pass `accessToken` for an OAuth token, and `fetch` to replace the global one. Its `source` is `"linear"`, and the key of a ticket is the identifier, such as `NOR-142`. |
 | `tickets.get(ref)` | The `Ticket`, or `undefined` when the tracker has no such ticket or the credentials cannot see it. On GitHub, the number of a pull request is not a ticket. |
 | `tickets.events(ref)` | `TicketEvent[]`, oldest first: `opened`, `state`, `assignment`, `label`, `comment` or `other`, each with `at`, `actor` and a `summary`. |
 | `tickets.forPullRequest(pull)` | The `TicketRef` of each ticket that the pull request implements. On GitHub, the issues that the pull request closes. |
@@ -216,6 +217,12 @@ export default defineEventHandler(async (event) => {
 A `Ticket` has `ref`, `sourceName`, `url`, `title`, `description` (Markdown), `state`, `states`, `assignees`, `priority`, `labels`, `checklist`, `pullRequests`, `createdAt` and `updatedAt`. A state has an `id`, a `name` and a `type`: `backlog`, `unstarted`, `started`, `completed` or `canceled`. Use `type` to style a state, because each tracker has its own names. On GitHub the states are `open`, `completed`, `not_planned` and `duplicate`, the checklist is the task list (`- [ ]`) of the issue body outside code blocks and HTML comments, which `description` also holds, and `priority` is absent.
 
 GitHub lists the pull requests that close an issue only with a token. With an anonymous provider, `pullRequests` is empty and `forPullRequest()` rejects. `events()` reads the issue and its timeline, `get()` reads the issue and the pull requests that close it, and `setState()` reads the issue to check that it is not a pull request, so each call sends two requests. `setChecklistItem()` reads the body and writes it back, so an edit of the body between the two is lost.
+
+### Linear
+
+`linearTickets({ apiKey })` calls Linear's GraphQL API with plain `fetch`. The `states` of a ticket are the states of its team in workflow order, and Linear's triage state has the type `backlog`. `priority` maps Linear's urgent, high, medium and low, and a ticket with no priority has none. The checklist is the task list of the description, as on GitHub. `pullRequests` are the GitHub pull requests attached to the issue, with no `ref`, because Linear stores only their URL and title. `get()` sends one request, and `setState()` sends one without checking the id, so Linear rejects an id that is not a state of the team.
+
+`forPullRequest()` needs the pull request's branch, title and URL, which a `ThreadRef` does not hold. Pass the `forges` provider as `provider`, and it reads the Linear keys in the branch and the title, such as `nor-142-month-range`, and the issues that have the pull request's URL as an attachment. Without `provider` it rejects with `UnsupportedOperationError`. A rejected credential is a `TokenRevokedError`, a refusal is a `ForbiddenError`, and a rate limit is a `RateLimitedError` with `resetAt`. The credential is never in an error.
 
 ## Public imports
 

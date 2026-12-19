@@ -72,11 +72,12 @@ For Gitea, `useForge()` uses `VITEHUB_GITEA_WEBHOOK_SECRET` (or `FORGES_GITEA_WE
 
 ## Tickets
 
-`@vite-hub/forge/tickets` reads the ticket that a pull request implements, with one shape for every tracker. `githubTickets(provider)` is the adapter for GitHub Issues. See [Read the ticket of a pull request](https://vitehub.dev/docs/forge/server-api#read-the-ticket-of-a-pull-request).
+`@vite-hub/forge/tickets` reads the ticket that a pull request implements, with one shape for every tracker. `githubTickets(provider)` is the adapter for GitHub Issues, and `linearTickets({ apiKey })` is the adapter for Linear. See [Read the ticket of a pull request](https://vitehub.dev/docs/forge/server-api#read-the-ticket-of-a-pull-request).
 
 | Call | Returns |
 | --- | --- |
 | `githubTickets(provider)` | A `TicketProvider` for GitHub Issues, from a `forges` provider. Its `source` is `"github"`, and the key of a ticket is `owner/name#number`. |
+| `linearTickets({ apiKey, provider? })` | A `TicketProvider` for Linear. Pass `accessToken` for an OAuth token. Its `source` is `"linear"`, and the key of a ticket is the identifier, such as `NOR-142`. `forPullRequest()` needs `provider`, a `forges` provider that reads the pull request, and finds the Linear keys in its branch and title, and the issues that attach its URL. |
 | `tickets.get(ref)` | The `Ticket`, or `undefined` when the tracker has no such ticket or the credentials cannot see it. On GitHub, the number of a pull request is not a ticket. |
 | `tickets.events(ref)` | `TicketEvent[]`, oldest first: `opened`, `state`, `assignment`, `label`, `comment` or `other`, each with `at`, `actor` and a `summary`. |
 | `tickets.forPullRequest(pull)` | The `TicketRef` of each ticket that the pull request implements. On GitHub, the issues that the pull request closes. |
@@ -133,6 +134,7 @@ To add a tracker, return a `TicketProvider`: `source`, `name`, `capabilities`, `
 | `FORGE_R0007` | `githubBranchRuleDetails()` got branch rules that are not complete GitHub rulesets or classic protection. |
 | `FORGE_R0009` | A GitHub-only helper got a reference that is not a numbered pull request, or an empty input. |
 | `FORGE_ARCHIVE_TOO_LARGE` | `readForgeArchive()` read more than `maxBytes`. It stops the download at the limit. |
+| `FORGE_LINEAR_CREDENTIAL_MISSING` | `linearTickets()` received neither `apiKey` nor `accessToken`. |
 | `FORGE_RESPONSE_INVALID` | A Forge request returned missing or invalid data. Read the error message for the specific problem. |
 | `FORGE_UNSUPPORTED` | The `forge` value of a Forge connection is not `github`, `gitlab`, `forgejo`, or `gitea`. |
 
