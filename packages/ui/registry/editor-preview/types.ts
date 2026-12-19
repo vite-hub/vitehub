@@ -2,7 +2,7 @@ import type { Editor } from "@tiptap/vue-3";
 import type { BrowserFrameViewport } from "../browser-frame/types.ts";
 import type { MarkdownEditorError, MarkdownEditorProps } from "../markdown-editor/types.ts";
 
-export interface EditorPreviewProps extends Pick<MarkdownEditorProps, "accept" | "extensions" | "upload"> {
+export interface EditorPreviewProps extends Pick<MarkdownEditorProps, "accept" | "components" | "extensions" | "field" | "upload"> {
   modelValue?: string;
   defaultValue?: string;
   hoveredPath?: string;
