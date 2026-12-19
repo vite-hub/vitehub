@@ -280,6 +280,12 @@
       "description": "A page at a phone's, a tablet's, or any size, with a device toolbar above it."
     },
     {
+      "name": "browser-frame",
+      "type": "registry:component",
+      "title": "Browser frame",
+      "description": "A page in a browser window: a bar with reload, the address, a desktop and phone switch, pixel rulers, and open in a new tab."
+    },
+    {
       "name": "code-block",
       "type": "registry:component",
       "title": "Code block",
@@ -622,6 +628,12 @@
       "description": "A page shown at the size of an iPhone."
     },
     {
+      "name": "example-browser-frame",
+      "type": "registry:block",
+      "title": "Browser frame example",
+      "description": "A page in a browser window with window dots, rulers, and a phone switch."
+    },
+    {
       "name": "example-code-block",
       "type": "registry:block",
       "title": "Code block example",
@@ -842,6 +854,24 @@
       "type": "registry:component",
       "title": "Document header",
       "description": "A document title, actions and metadata, with secondary fields that expand on request."
+    },
+    {
+      "name": "pull-request-view",
+      "type": "registry:component",
+      "title": "Pull request view",
+      "description": "A pull request: title, state, branches, checks, reviewers and labels, with a review box that emits the verdict."
+    },
+    {
+      "name": "ticket-view",
+      "type": "registry:component",
+      "title": "Ticket view",
+      "description": "A ticket of any tracker: its state among the ordered states, people, labels, linked pull requests and a checklist."
+    },
+    {
+      "name": "activity-timeline",
+      "type": "registry:component",
+      "title": "Activity timeline",
+      "description": "Events from several sources in one list, merged by time and grouped by day."
     },
     {
       "name": "workbench",
