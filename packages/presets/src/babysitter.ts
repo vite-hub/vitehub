@@ -651,7 +651,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
       driver: (driver === "codex" ? codexDriver : claudeCodeDriver)({
         permissions: "allow-edits-unattended",
         instructions: {
-          template: babysitterInstructions,
+          template: babysitterInstructions(codeReview !== false),
         },
         output: { schema: babysitterPassResultSchema },
       }),
