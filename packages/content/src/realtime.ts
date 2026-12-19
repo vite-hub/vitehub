@@ -1,6 +1,6 @@
 import { RealtimeDocumentConflict } from "@vite-hub/realtime"
 import { isWorkspaceConflict } from "@vite-hub/workspace/internal/files"
-import { HTTPError } from "h3"
+import { HTTPError } from "nitro/h3"
 
 import { contentEditorRealtime, loadComarkEditor } from "./editor-codec.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
