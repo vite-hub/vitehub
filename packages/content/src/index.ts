@@ -221,6 +221,7 @@ export type {
   ContentPullRequest,
   ContentRawDocument,
   ContentReadOptions,
+  ContentRebaseResult,
   ContentRef,
   ContentRenameOptions,
   ContentRevisionsOptions,

@@ -145,8 +145,12 @@ export default defineContent({
 ```
 
 - **Reads merge.** Inside a tenant, `list()`, `get()`, `resolve()`, search, and `/api/content/**` return the base document unless the tenant has one at the same path. A document only the tenant has is its own.
-- **A save overrides.** Saving a base document in a tenant writes the whole document to the tenant's draft. `ifDigest` takes the base digest. The file records the base digest it started from in its metadata `base`.
-- **`status()` names the origin.** Inside a tenant, each document of the collection has `origin`: `base`, `override`, or `own`.
+- **A save overrides.** Saving a base document in a tenant writes the whole document to the tenant's draft. `ifDigest` takes the base digest. The file records the base digest it started from in its metadata `base`, and a publish keeps it.
+- **`remove()` hides.** Removing a base document in a tenant hides it for that tenant only, as an empty file with the metadata `hidden`. It does not go to the trash.
+- **`revert()` shows the base again.** `revert(id)` drops the tenant's override or hide from its draft and returns the base document.
+- **`rebase()` takes base changes.** The override keeps winning when the base changes. `rebase(id)` merges the base changes since the override started into it: fields one by one, a Markdown body word by word. When both sides changed the same field or words, it returns `{ conflicts }`, such as `[{ field: 'title' }]` or `[{ body: true }]`, and saves nothing. Otherwise it saves the merge to the draft and returns `{ document }`.
+- **Each one is a draft commit.** A hide, an override, a revert, and a rebase publish and roll back like any other edit. `publish()` names each change as readers see it: a published hide is a `delete`, and a published revert is an `update`, or an `add` after a hide.
+- **`status()` names the origin.** Inside a tenant, each document of the collection has `origin`: `base`, `override`, or `own`, and `hidden`. A base document also has `base: { digest, changed }`: the base digest that the override or hide started from, and whether the base changed since. A published hide has `state: 'published'` with `draft` and `published` both `null`.
 - **A base publish reaches every tenant.** Tenants read the new base documents on their next read. Content does not loop over tenants.
 - **Seed files follow the repository.** A changed seed file of the collection reaches the base, and so every tenant that does not override it, on the next deploy. An editor's change or deletion of the base file stays.
 - **`tenants` is required.** `tenants: 'override'` without `tenants` in `defineContent()` throws `CONTENT_OVERRIDES_TENANTS_REQUIRED`.

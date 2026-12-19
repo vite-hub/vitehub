@@ -16,7 +16,7 @@ const page = (title: string, body = "") => `---\ntitle: ${title}\n---\n${body}`
 const at = (tenant: string, path: string) => new Request(`https://${tenant}.test${path}`, { headers: { "x-site": tenant } })
 
 function site(workspace: string, seed?: Record<string, string>) {
-  const fields = { title: z.string() }
+  const fields = { title: z.string(), summary: z.string().optional() }
   const content = defineContent({
     workspace,
     tenants: { resolve: ({ request }) => request.headers.get("x-site") },
@@ -121,6 +121,95 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     expect((await next.base.collection("posts").get("news"))?.data.title).toBe("Seed news")
     expect((await next.tenant("a").collection("pages").get("about"))?.data.title).toBe("Seed about, new")
     expect((await next.tenant("b").collection("pages").get("about"))?.data.title).toBe("About b")
+  })
+
+  it("keeps the base digest of an override through a tenant publish", async () => {
+    const { content, workspace } = await setup()
+    const a = content.tenant("a").collection("pages")
+    const base = await a.get("about")
+    await a.save("about", { data: { title: "About a" } })
+    await content.tenant("a").publish()
+
+    const history = openWorkspaceFiles(workspace as never, { mode: "write", partition: "a" }).history!
+    const view = await history.open((await history.head({ ref: "published" }))!.id)
+    expect((await view.stat("pages/about.md")).metadata).toEqual({ base: base!.digest })
+  })
+
+  it("hides a base document in one tenant, through a publish, and reverts the hide", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    await a.remove("about")
+
+    expect(await a.get("about", { ref: "draft" })).toBeNull()
+    expect(await a.status("about")).toMatchObject({ state: "deleted", hidden: true, origin: "base" })
+    await content.tenant("a").publish()
+
+    expect(await a.get("about")).toBeNull()
+    expect((await a.list()).items.map(item => item.id)).toEqual(["contact"])
+    expect(await content.tenant("a").resolve("/about")).toBeNull()
+    expect(await a.status("about")).toMatchObject({ state: "published", hidden: true, draft: null, published: null })
+    expect((await a.status()).map(status => [status.id, status.hidden ?? false])).toEqual([["about", true], ["contact", false]])
+    await expect(a.remove("about")).rejects.toMatchObject({ code: "CONTENT_NOT_FOUND" })
+    expect((await content.tenant("b").collection("pages").get("about"))?.data.title).toBe("Base about")
+    expect((await content.base.collection("pages").get("about"))?.data.title).toBe("Base about")
+
+    expect(await a.revert("about")).toMatchObject({ id: "about", data: { title: "Base about" } })
+    expect(await a.get("about", { ref: "draft" })).toMatchObject({ data: { title: "Base about" } })
+    await content.tenant("a").publish()
+    expect((await a.get("about"))?.data.title).toBe("Base about")
+    expect(await a.status("about")).toMatchObject({ state: "published", hidden: false, origin: "base" })
+  })
+
+  it("reverts an override to the base document", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    await a.save("about", { data: { title: "About a" } })
+    await content.tenant("a").publish()
+
+    await a.revert("about")
+    await content.tenant("a").publish()
+    expect((await a.get("about"))?.data.title).toBe("Base about")
+    expect(await a.status("about")).toMatchObject({ origin: "base" })
+  })
+
+  it("rebases an override on a changed base, field by field", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    const started = await a.get("about")
+    await a.save("about", { data: { title: "About a" }, body: "From the base." })
+    expect((await a.status("about"))?.base).toEqual({ digest: started!.digest, changed: false })
+
+    const base = content.base.collection("pages")
+    await base.save("about", { data: { title: "Base about", summary: "New summary" }, body: "From the base, edited." })
+    await content.base.publish()
+    const next = await base.get("about")
+    expect((await a.get("about", { ref: "draft" }))?.data.title).toBe("About a")
+    expect((await a.status("about"))?.base).toEqual({ digest: started!.digest, changed: true })
+
+    const rebased = await a.rebase("about")
+    expect(rebased).toMatchObject({ document: { data: { title: "About a", summary: "New summary" }, body: "From the base, edited." } })
+    expect(await a.get("about", { ref: "draft" })).toMatchObject({ data: { title: "About a", summary: "New summary" } })
+    expect((await a.status("about"))?.base).toEqual({ digest: next!.digest, changed: false })
+  })
+
+  it("returns the conflicts of a rebase without writing", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    const saved = await a.save("about", { data: { title: "About a" } })
+    await content.base.collection("pages").save("about", { data: { title: "Base about, new" } })
+    await content.base.publish()
+
+    expect(await a.rebase("about")).toEqual({ conflicts: [{ field: "title" }] })
+    expect((await a.get("about", { ref: "draft" }))?.digest).toBe(saved.digest)
+    expect((await a.status("about"))?.base?.changed).toBe(true)
+  })
+
+  it("refuses to revert or rebase a document the base does not have", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("pages")
+    await a.save("team", { data: { title: "Team of a" } })
+    await expect(a.revert("team")).rejects.toMatchObject({ code: "CONTENT_OVERRIDE_BASE_MISSING" })
+    await expect(a.rebase("team")).rejects.toMatchObject({ code: "CONTENT_OVERRIDE_BASE_MISSING" })
   })
 
   it("needs tenants in defineContent", () => {
