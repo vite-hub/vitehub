@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
-import { createContentEvents, type ContentEvents } from "./publish-event.ts"
+import { createContentEvents, withBasePublishes, type ContentEvents } from "./publish-event.ts"
 import { array, defineCollection } from "@vite-hub/source"
 import { ViteHubError } from "@vite-hub/runtime"
 import { isWorkspaceConflict, registerWorkspacePlugin, resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
@@ -832,6 +832,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       baseFiles.set(opened.key, snapshot)
       return snapshot
     },
+    onPublish: listener => [...collections.values()].some(collection => collection.overridable) ? events.onChange("published", listener) : () => {},
   }
 
   /**
@@ -2645,7 +2646,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     revisions: documentRevisions,
     history: contentHistory,
     comarkSource: name => comarkSource(name),
-    events,
+    events: options.base ? withBasePublishes(events, options.base) : events,
     head: headId,
     sourceHead: async ref => options.base ? (await refState(ref)).opened?.key ?? null : await headId(ref),
     base,

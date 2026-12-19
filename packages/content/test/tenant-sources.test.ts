@@ -130,4 +130,31 @@ describe("SEO files and changes of the request's tenant", { timeout: 30_000 }, (
     expect(await next()).toBe("data: refresh\n\n")
     await reader.cancel()
   })
+  it("tells a change stream of a tenant to read again when the base publishes a document that the tenant reads", async () => {
+    const content = defineContent({
+      access: "public",
+      workspace: await historyWorkspace(cleanup),
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string() }, url: "/p/:id", tenants: "override" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    await content.base.collection("pages").save("about", { data: { title: "Base about" } })
+    await content.base.publish()
+    const response = await defineContentChangesHandler(content).fetch(at("a", "/api/content/_changes"))
+    const reader = response.body!.getReader()
+    let pending = reader.read()
+    const next = async () => {
+      const chunk = await Promise.race([pending, new Promise<null>(resolve => setTimeout(resolve, 300, null))])
+      if (chunk === null) return null
+      pending = reader.read()
+      return new TextDecoder().decode(chunk.value)
+    }
+
+    expect(await next()).toBe("data: refresh\n\n")
+    await content.base.collection("pages").save("about", { data: { title: "Base about, new" } })
+    await content.base.publish()
+    expect(await next()).toBe("data: refresh\n\n")
+    await reader.cancel()
+  })
 })

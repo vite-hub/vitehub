@@ -33,6 +33,8 @@ export interface ContentBaseRevision {
 /** Reads the base content for tenant runtimes. Undefined before the base publishes. */
 export interface ContentBaseReader {
   published(): Promise<ContentBaseRevision | undefined>
+  /** Calls `listener` with the new revision after the base publishes on this server, until the returned function runs. */
+  onPublish(listener: (revision: string) => void): () => void
 }
 
 /** The tenant's revision with each base document at a path that the tenant does not have. */

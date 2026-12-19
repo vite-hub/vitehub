@@ -106,7 +106,7 @@ export default defineContent({
 - **Reads merge.** Inside a tenant, `list()`, `get()`, `resolve()`, search, and `/api/content/**` return the base document unless the tenant has one at the same path. A document only the tenant has is its own.
 - **A save overrides.** Saving a base document in a tenant writes the whole document to the tenant's draft. `ifDigest` takes the base digest. The file records the base digest it started from in its metadata `base`.
 - **`status()` names the origin.** Inside a tenant, each document of the collection has `origin`: `base`, `override`, or `own`.
-- **A base publish reaches every tenant.** Tenants read the new base documents on their next read. Content does not loop over tenants.
+- **A base publish reaches every tenant.** Tenants read the new base documents on their next read, and their change streams on this server read again. Content does not loop over tenants.
 - **Seed files follow the repository.** A changed seed file of the collection reaches the base, and so every tenant that does not override it, on the next deploy. An editor's change or deletion of the base file stays.
 - **`tenants` is required.** `tenants: 'override'` without `tenants` in `defineContent()` throws `CONTENT_OVERRIDES_TENANTS_REQUIRED`.
 
