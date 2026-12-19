@@ -63,26 +63,7 @@ async function save() {
 </template>
 ```
 
-Key the editor component by `path`, so another document joins another room.
-
-## Change the carets
-
-Pass `carets` options to change the carets. `selectionRender` returns the attributes for a remote selection. `render` builds the caret element. Options you leave out keep the default.
-
-```ts fragment
-import { useEditor } from "@tiptap/vue-3";
-import { useRealtimeTiptap } from "vite-hub/realtime/vue";
-
-const realtime = useRealtimeTiptap("docs", path, {
-  carets: {
-    selectionRender: user => ({
-      class: "ProseMirror-yjs-selection",
-      style: `background-color: color-mix(in oklab, ${user.color} 18%, transparent)`,
-    }),
-  },
-});
-const editor = useEditor({ extensions: realtime.extensions.value });
-```
+Key the editor component by `path`, so another document joins another room. To customize remote carets or selections with `carets.render` or `carets.selectionRender` (omitted options keep defaults), see [Realtime carets](/docs/realtime/server-api#carets).
 
 ## What to keep
 
@@ -92,7 +73,4 @@ const editor = useEditor({ extensions: realtime.extensions.value });
 
 ## Components used
 
-- [Avatar stack](/docs/ui/avatar-stack)
-- [Connection status](/docs/ui/connection-status)
-- [Sync status](/docs/ui/sync-status)
-- [Carets](/docs/ui/carets)
+Uses [Avatar stack](/docs/ui/avatar-stack), [Connection status](/docs/ui/connection-status), [Sync status](/docs/ui/sync-status), and [Carets](/docs/ui/carets).

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { assertFeaturePackages, isPackageInstalled, missingFeaturePackagesError, type FeatureHostPackages } from "../src/internal/optional-owners.ts"
 
 vi.mock("../src/internal/optional-owners.ts", async importOriginal => {
@@ -159,6 +159,12 @@ const deniedGeneratedOwnerPackageNames = new Set(["@vite-hub/bundle", "@vite-hub
 const generatedOwnerPackageCases = Object.keys({ ...frameworkPackageManifest.dependencies, ...frameworkPackageManifest.peerDependencies })
   .filter(name => name.startsWith("@vite-hub/"))
   .map(name => [name, deniedGeneratedOwnerPackageNames.has(name) ? "deny" : "resolve"] as const)
+
+async function tempRoot(prefix: string): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  return root
+}
 
 function ownerPackageImportSpecifier(name: string): string {
   const manifest: unknown = JSON.parse(readFileSync(fileURLToPath(import.meta.resolve(`${name}/package.json`)), "utf8"))
@@ -426,28 +432,23 @@ describe("vitehub", () => {
   })
 
   it("leaves Workflow out of the Agent Console unless the app sets workflow", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-agent-workflow-"))
-    try {
-      const plugin = dependencyPluginByName(
-        vitehub({ agent: true, comments: false, console: { auth: false }, host: "node" }),
-        "vite-hub/console",
-      )
-      const config: Record<string, unknown> = { root }
+    const root = await tempRoot("vitehub-console-agent-workflow-")
+    const plugin = dependencyPluginByName(
+      vitehub({ agent: true, comments: false, console: { auth: false }, host: "node" }),
+      "vite-hub/console",
+    )
+    const config: Record<string, unknown> = { root }
 
-      await callHook(plugin.config, [config, { command: "serve", mode: "development" }])
+    await callHook(plugin.config, [config, { command: "serve", mode: "development" }])
 
-      expect(config.nitro).toMatchObject({
-        handlers: expect.arrayContaining([
-          expect.objectContaining({ route: "/_vitehub/**" }),
-        ]),
-      })
-      await expect(readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")).resolves.toContain(
-        `installConsoleSections(${JSON.stringify(root)}, ["setup","env","agents","skills","usage","channels"])`,
-      )
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(config.nitro).toMatchObject({
+      handlers: expect.arrayContaining([
+        expect.objectContaining({ route: "/_vitehub/**" }),
+      ]),
+    })
+    await expect(readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")).resolves.toContain(
+      `installConsoleSections(${JSON.stringify(root)}, ["setup","env","agents","skills","usage","channels"])`,
+    )
   })
 
   it("takes no options", () => {
@@ -489,67 +490,56 @@ describe("vitehub", () => {
   })
 
   it("derives Console KV registration from the resolved Vite KV configuration", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-kv-"))
-    try {
-      for (const [name, kv] of [["omitted", undefined], ["disabled", false]] as const) {
-        const inactiveRoot = join(root, name)
-        const inactive = dependencyPluginByName(
-          vitehub({ comments: false, console: { auth: false }, kv, host: "node" }),
-          "vite-hub/console",
-        )
-        const inactiveConfig: Record<string, unknown> = { root: inactiveRoot }
-        await callHook(inactive.config, [inactiveConfig, { command: "serve", mode: "development" }])
-        await callHook(inactive.configResolved, [inactiveConfig])
-
-        const inactiveGenerated = await readFile(join(inactiveRoot, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
-        expect(inactiveGenerated).not.toContain('"kv"')
-        expect(inactiveConfig.nitro).not.toMatchObject({
-          handlers: expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/api/kv" })]),
-        })
-      }
-
-      const named = dependencyPluginByName(
-        vitehub({ comments: false, console: { auth: false }, kv: true, host: "node" }),
+    const root = await tempRoot("vitehub-console-kv-")
+    for (const [name, kv] of [["omitted", undefined], ["disabled", false]] as const) {
+      const inactiveRoot = join(root, name)
+      const inactive = dependencyPluginByName(
+        vitehub({ comments: false, console: { auth: false }, kv, host: "node" }),
         "vite-hub/console",
       )
-      const namedConfig: Record<string, unknown> = { root }
-      await callHook(named.config, [namedConfig, { command: "serve", mode: "development" }])
-      expect(namedConfig.nitro).toMatchObject({
-        handlers: expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/**" })]),
-      })
-      await callHook(named.configResolved, [namedConfig])
+      const inactiveConfig: Record<string, unknown> = { root: inactiveRoot }
+      await callHook(inactive.config, [inactiveConfig, { command: "serve", mode: "development" }])
+      await callHook(inactive.configResolved, [inactiveConfig])
 
-      const generated = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
-      expect(generated).toContain('"kv"')
-      expect(namedConfig.nitro).toMatchObject({
-        handlers: expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/**" })]),
+      const inactiveGenerated = await readFile(join(inactiveRoot, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
+      expect(inactiveGenerated).not.toContain('"kv"')
+      expect(inactiveConfig.nitro).not.toMatchObject({
+        handlers: expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/api/kv" })]),
       })
+    }
 
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const named = dependencyPluginByName(
+      vitehub({ comments: false, console: { auth: false }, kv: true, host: "node" }),
+      "vite-hub/console",
+    )
+    const namedConfig: Record<string, unknown> = { root }
+    await callHook(named.config, [namedConfig, { command: "serve", mode: "development" }])
+    expect(namedConfig.nitro).toMatchObject({
+      handlers: expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/**" })]),
+    })
+    await callHook(named.configResolved, [namedConfig])
+
+    const generated = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
+    expect(generated).toContain('"kv"')
+    expect(namedConfig.nitro).toMatchObject({
+      handlers: expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/**" })]),
+    })
   })
 
   it("derives Console Blob stores from the resolved Vite Blob configuration", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-blob-stores-"))
-    try {
-      const plugin = dependencyPluginByName(
-        vitehub({ blob: true, comments: false, console: { auth: false }, host: "node" }),
-        "vite-hub/console",
-      )
-      const config: Record<string, unknown> = { root }
-      await callHook(plugin.config, [config, { command: "serve", mode: "development" }])
-      config[VITEHUB_FEATURES] = { blob: { stores: { archive: { driver: "memory" }, media: { driver: "memory" } } } }
-      await callHook(plugin.configResolved, [config])
+    const root = await tempRoot("vitehub-console-blob-stores-")
+    const plugin = dependencyPluginByName(
+      vitehub({ blob: true, comments: false, console: { auth: false }, host: "node" }),
+      "vite-hub/console",
+    )
+    const config: Record<string, unknown> = { root }
+    await callHook(plugin.config, [config, { command: "serve", mode: "development" }])
+    config[VITEHUB_FEATURES] = { blob: { stores: { archive: { driver: "memory" }, media: { driver: "memory" } } } }
+    await callHook(plugin.configResolved, [config])
 
-      const generated = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
-      expect(generated).toContain('installConsoleBlob(')
-      expect(generated).toContain('["archive","media"]')
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const generated = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
+    expect(generated).toContain('installConsoleBlob(')
+    expect(generated).toContain('["archive","media"]')
   })
 
   it("installs the Cache section and its operations only when cache is set", async () => {
@@ -578,29 +568,24 @@ describe("vitehub", () => {
   })
 
   it("shows the local sections whose operation runtimes are installed", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-setup-operations-"))
-    try {
-      await writeFile(join(root, "package.json"), '{"type":"module"}\n')
-      await mkdir(join(root, "server"), { recursive: true })
-      await writeFile(join(root, "server/content.ts"), [
-        "import { defineContent } from 'vite-hub/content'",
-        "import { documents } from 'vite-hub/content/collections'",
-        "export const content = defineContent({ collections: { posts: documents({ path: 'posts/*.md', fields: {} }) } })",
-        "export default content",
-      ].join("\n"))
-      const plugin = dependencyPluginByName(vitehub({ blob: true, database: true, host: "node", workspace: true }), "vite-hub/console")
-      const config = { root, [VITEHUB_FEATURES]: { database: { connection: { url: "file::memory:" } } } }
-      await callHook(plugin.config, [config, { command: "serve", mode: "development" }])
-      await callHook(plugin.configResolved, [config])
-      const generated = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
-      expect(generated).toContain(`installConsoleBlob(${JSON.stringify(root)}, vitehubConsoleBlob, ["default"])`)
-      expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"], vitehubConsoleMigrationStatus)`)
-      expect(generated).toContain(`installConsoleDocuments(${JSON.stringify(root)}, { "content":`)
-      expect(generated).toContain(`installConsoleSections(${JSON.stringify(root)}, ["content","setup","env","workspaces","blob","databases"])`)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempRoot("vitehub-setup-operations-")
+    await writeFile(join(root, "package.json"), '{"type":"module"}\n')
+    await mkdir(join(root, "server"), { recursive: true })
+    await writeFile(join(root, "server/content.ts"), [
+      "import { defineContent } from 'vite-hub/content'",
+      "import { documents } from 'vite-hub/content/collections'",
+      "export const content = defineContent({ collections: { posts: documents({ path: 'posts/*.md', fields: {} }) } })",
+      "export default content",
+    ].join("\n"))
+    const plugin = dependencyPluginByName(vitehub({ blob: true, database: true, host: "node", workspace: true }), "vite-hub/console")
+    const config = { root, [VITEHUB_FEATURES]: { database: { connection: { url: "file::memory:" } } } }
+    await callHook(plugin.config, [config, { command: "serve", mode: "development" }])
+    await callHook(plugin.configResolved, [config])
+    const generated = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
+    expect(generated).toContain(`installConsoleBlob(${JSON.stringify(root)}, vitehubConsoleBlob, ["default"])`)
+    expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"], vitehubConsoleMigrationStatus)`)
+    expect(generated).toContain(`installConsoleDocuments(${JSON.stringify(root)}, { "content":`)
+    expect(generated).toContain(`installConsoleSections(${JSON.stringify(root)}, ["content","setup","env","workspaces","blob","databases"])`)
   })
 
   it("keeps an application KV route beside the Console RPC route", async () => {
@@ -625,22 +610,17 @@ describe("vitehub", () => {
   })
 
   it("resolves app Auth for a production Console and keeps the Console RPC route", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-auth-"))
-    try {
-      await writeFile(join(root, "package.json"), "{}\n")
-      integrationMocks.resolveAuthViteConfig.mockReturnValueOnce({ access: { routes: [] } })
-      const plugin = dependencyPluginByName(vitehub({ agent: true, auth: true, console: true, host: "node" }), "vite-hub/console")
-      const config: { nitro?: { handlers?: Array<{ route?: string }> }, root: string } = { root }
+    const root = await tempRoot("vitehub-console-auth-")
+    await writeFile(join(root, "package.json"), "{}\n")
+    integrationMocks.resolveAuthViteConfig.mockReturnValueOnce({ access: { routes: [] } })
+    const plugin = dependencyPluginByName(vitehub({ agent: true, auth: true, console: true, host: "node" }), "vite-hub/console")
+    const config: { nitro?: { handlers?: Array<{ route?: string }> }, root: string } = { root }
 
-      await callHook(plugin.config, [config, { command: "build", mode: "production" }])
+    await callHook(plugin.config, [config, { command: "build", mode: "production" }])
 
-      expect(integrationMocks.resolveAuthViteConfig).toHaveBeenCalledWith(undefined, root, { serverDirs: undefined })
-      const routes = config.nitro?.handlers?.map(handler => handler.route)
-      expect(routes).toContain("/_vitehub/**")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(integrationMocks.resolveAuthViteConfig).toHaveBeenCalledWith(undefined, root, { serverDirs: undefined })
+    const routes = config.nitro?.handlers?.map(handler => handler.route)
+    expect(routes).toContain("/_vitehub/**")
   })
 
   it("adds no Auth owner for the Console alone", () => {
@@ -648,47 +628,42 @@ describe("vitehub", () => {
   })
 
   it("omits implicitly disabled Netlify Workflow from the standalone Console", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-netlify-workflow-"))
-    try {
-      await writeFile(join(root, "package.json"), "{}\n")
-      const implicit = dependencyPluginByName(
-        vitehub({ agent: { invocations: false }, console: { auth: false, authorize: hostManagedAuthorize }, host: "netlify" }),
-        "vite-hub/console",
-      )
-      const implicitConfig: { nitro?: { handlers?: Array<{ route?: string }> }; root: string } = { root }
-      await callHook(implicit.config, [implicitConfig, { command: "serve", mode: "development" }])
+    const root = await tempRoot("vitehub-console-netlify-workflow-")
+    await writeFile(join(root, "package.json"), "{}\n")
+    const implicit = dependencyPluginByName(
+      vitehub({ agent: { invocations: false }, console: { auth: false, authorize: hostManagedAuthorize }, host: "netlify" }),
+      "vite-hub/console",
+    )
+    const implicitConfig: { nitro?: { handlers?: Array<{ route?: string }> }; root: string } = { root }
+    await callHook(implicit.config, [implicitConfig, { command: "serve", mode: "development" }])
 
-      expect(implicitConfig).toMatchObject({
-        nitro: {
-          handlers: expect.arrayContaining([
-            expect.objectContaining({ route: "/_vitehub/**" }),
-          ]),
-        },
-      })
+    expect(implicitConfig).toMatchObject({
+      nitro: {
+        handlers: expect.arrayContaining([
+          expect.objectContaining({ route: "/_vitehub/**" }),
+        ]),
+      },
+    })
 
-      const explicit = dependencyPluginByName(
-        vitehub({
-          agent: { invocations: false },
-          console: { auth: false, authorize: hostManagedAuthorize },
-          host: "netlify",
-          workflow: { driver: "vercel" },
-        }),
-        "vite-hub/console",
-      )
-      const explicitConfig: { nitro?: { handlers?: Array<{ route?: string }> }; root: string } = { root }
-      await callHook(explicit.config, [explicitConfig, { command: "serve", mode: "development" }])
+    const explicit = dependencyPluginByName(
+      vitehub({
+        agent: { invocations: false },
+        console: { auth: false, authorize: hostManagedAuthorize },
+        host: "netlify",
+        workflow: { driver: "vercel" },
+      }),
+      "vite-hub/console",
+    )
+    const explicitConfig: { nitro?: { handlers?: Array<{ route?: string }> }; root: string } = { root }
+    await callHook(explicit.config, [explicitConfig, { command: "serve", mode: "development" }])
 
-      expect(explicitConfig).toMatchObject({
-        nitro: {
-          handlers: expect.arrayContaining([
-            expect.objectContaining({ route: "/_vitehub/**" }),
-          ]),
-        },
-      })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(explicitConfig).toMatchObject({
+      nitro: {
+        handlers: expect.arrayContaining([
+          expect.objectContaining({ route: "/_vitehub/**" }),
+        ]),
+      },
+    })
   })
 
   it("keeps dependency discovery for an explicitly inlined workerd service", async () => {
@@ -1046,25 +1021,17 @@ describe("vitehub", () => {
     expect(ownerModules.contentVite).toBeDefined()
     expect(ownerModules.cmsVite).toBeDefined()
     const forms = ownerModules.formsVite
-    try {
-      ownerModules.formsVite = undefined
-      expect(pluginNames(vitehub({ database: false, host: "node" }))).toContain("vite-hub/optional-owner-entries")
-    }
-    finally {
-      ownerModules.formsVite = forms
-    }
+    onTestFinished(() => { ownerModules.formsVite = forms })
+    ownerModules.formsVite = undefined
+    expect(pluginNames(vitehub({ database: false, host: "node" }))).toContain("vite-hub/optional-owner-entries")
   })
 
   it("checks Sync entries when only the Sync owner is absent", () => {
     expect(ownerModules.formsVite).toBeDefined()
     const sync = ownerModules.syncVite
-    try {
-      ownerModules.syncVite = undefined
-      expect(pluginNames(vitehub({ database: false, host: "node" }))).toContain("vite-hub/optional-owner-entries")
-    }
-    finally {
-      ownerModules.syncVite = sync
-    }
+    onTestFinished(() => { ownerModules.syncVite = sync })
+    ownerModules.syncVite = undefined
+    expect(pluginNames(vitehub({ database: false, host: "node" }))).toContain("vite-hub/optional-owner-entries")
   })
 
   it("keeps the request error logger when evlog is disabled", () => {
@@ -1147,28 +1114,23 @@ describe("vitehub", () => {
   })
 
   it("keeps the Workspace Shell loader only when the app installs the Shell package", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-shell-"))
-    try {
-      for (const installed of [false, true]) {
-        const appRoot = join(root, installed ? "with-shell" : "without-shell")
-        await mkdir(appRoot, { recursive: true })
-        await writeFile(join(appRoot, "package.json"), JSON.stringify({ name: "app", private: true, type: "module" }))
-        if (installed) {
-          const shellRoot = join(appRoot, "node_modules/@vite-hub/shell")
-          await mkdir(shellRoot, { recursive: true })
-          await writeFile(join(shellRoot, "package.json"), JSON.stringify({ name: "@vite-hub/shell", exports: { "./package.json": "./package.json" } }))
-        }
-
-        const shellPlugin = (vitehub({ host: "cloudflare", agent: true }).flat() as Plugin[]).find(plugin => plugin.name === "vite-hub/workspace-shell")
-        if (shellPlugin) await callHook(shellPlugin.config, [{ root: appRoot }, { command: "build", mode: "production" }])
-
-        expect(integrationMocks.hubAgent).toHaveBeenLastCalledWith(expect.objectContaining({
-          workspaceDependencyRuntimeImports: installed ? { shellWorkspace: "vite-hub/shell/workspace" } : {},
-        }))
+    const root = await tempRoot("vitehub-workspace-shell-")
+    for (const installed of [false, true]) {
+      const appRoot = join(root, installed ? "with-shell" : "without-shell")
+      await mkdir(appRoot, { recursive: true })
+      await writeFile(join(appRoot, "package.json"), JSON.stringify({ name: "app", private: true, type: "module" }))
+      if (installed) {
+        const shellRoot = join(appRoot, "node_modules/@vite-hub/shell")
+        await mkdir(shellRoot, { recursive: true })
+        await writeFile(join(shellRoot, "package.json"), JSON.stringify({ name: "@vite-hub/shell", exports: { "./package.json": "./package.json" } }))
       }
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
+
+      const shellPlugin = (vitehub({ host: "cloudflare", agent: true }).flat() as Plugin[]).find(plugin => plugin.name === "vite-hub/workspace-shell")
+      if (shellPlugin) await callHook(shellPlugin.config, [{ root: appRoot }, { command: "build", mode: "production" }])
+
+      expect(integrationMocks.hubAgent).toHaveBeenLastCalledWith(expect.objectContaining({
+        workspaceDependencyRuntimeImports: installed ? { shellWorkspace: "vite-hub/shell/workspace" } : {},
+      }))
     }
   })
 
@@ -1319,7 +1281,6 @@ describe("vitehub", () => {
     expect(integrationMocks.hubAgent).toHaveBeenLastCalledWith(expect.objectContaining({
       providers: { state: { url: "libsql://state.example.test" } },
     }))
-
   })
 
   it("resolves only package-owned imports from generated modules", async () => {
@@ -1488,12 +1449,8 @@ describe("vitehub", () => {
         return nextResolve(specifier, context)
       },
     })
-    try {
-      pluginAliases(plugin)
-    }
-    finally {
-      hooks.deregister()
-    }
+    onTestFinished(() => { hooks.deregister() })
+    pluginAliases(plugin)
     expect(lookups).toEqual([])
   })
 
@@ -1643,26 +1600,22 @@ describe("vitehub", () => {
     const settings = dependencyPluginByName(plugins, "vite-hub/deployment-settings")
     const deployment = dependencyPluginByName(plugins, "vite-hub/deployment-host")
     const output = dependencyPluginByName(plugins, "vite-hub/deployment-output")
-    try {
-      vi.stubEnv("NITRO_PRESET", nitroPreset)
-      vi.stubEnv("SERVER_PRESET", nitroPreset)
-      for (const initialPreset of [undefined, nitroPreset]) {
-        const config = {
-          [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
-          command: "build",
-          nitro: { preset: initialPreset },
-        }
-        await callHook(settings.config, [config, { command: "build", mode: "production" }])
-        expect(config.nitro.preset).toBe(nitroPreset)
-        await callHook(deployment.config, [config, { command: "build", mode: "production" }])
-        expect(config.nitro.preset).toBe(nitroPreset)
-        expect(config.nitro).toHaveProperty("kv.cache.driver", kvCacheDriver)
-        expect(config.nitro).toHaveProperty("$development.kv.cache.driver", kvCacheDriver)
-        expect(() => callHook(output.configResolved, [config])).not.toThrow()
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    vi.stubEnv("NITRO_PRESET", nitroPreset)
+    vi.stubEnv("SERVER_PRESET", nitroPreset)
+    for (const initialPreset of [undefined, nitroPreset]) {
+      const config = {
+        [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
+        command: "build",
+        nitro: { preset: initialPreset },
       }
-    }
-    finally {
-      vi.unstubAllEnvs()
+      await callHook(settings.config, [config, { command: "build", mode: "production" }])
+      expect(config.nitro.preset).toBe(nitroPreset)
+      await callHook(deployment.config, [config, { command: "build", mode: "production" }])
+      expect(config.nitro.preset).toBe(nitroPreset)
+      expect(config.nitro).toHaveProperty("kv.cache.driver", kvCacheDriver)
+      expect(config.nitro).toHaveProperty("$development.kv.cache.driver", kvCacheDriver)
+      expect(() => callHook(output.configResolved, [config])).not.toThrow()
     }
   })
 
@@ -2109,14 +2062,10 @@ describe("vitehub", () => {
     vi.stubEnv("S3_ACCESS_KEY_ID", "test-key")
     vi.stubEnv("S3_SECRET_ACCESS_KEY", "test-secret")
     vi.stubEnv("S3_BUCKET", "assets")
-    try {
-      integrationMocks.hubBlob.mockClear()
-      vitehub({ host: preset, blob: true })
-      expect(integrationMocks.hubBlob.mock.lastCall?.[0]).not.toHaveProperty("driver")
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    integrationMocks.hubBlob.mockClear()
+    vitehub({ host: preset, blob: true })
+    expect(integrationMocks.hubBlob.mock.lastCall?.[0]).not.toHaveProperty("driver")
   })
 
   it.each([
@@ -2125,34 +2074,29 @@ describe("vitehub", () => {
     ["cloudflare", true],
     ["cloudflare", false],
   ] as const)("resolves the Blob driver with the %s host in development (explicit=%s)", async (preset, explicit) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-blob-app-driver-"))
-    try {
-      const plugins = vitehub({ host: preset, blob: explicit ? { driver: "vercel" } : true })
-      const args = integrationMocks.hubBlob.mock.lastCall
-      if (!args) throw new Error("Expected the Blob plugin to be installed.")
-      const { hubBlob } = await import("../../blob/src/vite.ts")
-      const blob = hubBlob(...args)
-      if (blob.config && typeof blob.config !== "function") blob.config.order = "post"
-      await resolveConfig({
-        configFile: false,
-        logLevel: "silent",
-        plugins: [
-          dependencyPluginByName(plugins, "vite-hub/deployment-host"),
-          blob,
-        ],
-        root,
-      }, "serve")
+    const root = await tempRoot("vitehub-blob-app-driver-")
+    const plugins = vitehub({ host: preset, blob: explicit ? { driver: "vercel" } : true })
+    const args = integrationMocks.hubBlob.mock.lastCall
+    if (!args) throw new Error("Expected the Blob plugin to be installed.")
+    const { hubBlob } = await import("../../blob/src/vite.ts")
+    const blob = hubBlob(...args)
+    if (blob.config && typeof blob.config !== "function") blob.config.order = "post"
+    await resolveConfig({
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        dependencyPluginByName(plugins, "vite-hub/deployment-host"),
+        blob,
+      ],
+      root,
+    }, "serve")
 
-      const store = explicit
-        ? { driver: "vercel" }
-        : preset === "cloudflare" ? { driver: "cloudflare", localFallback: { driver: "fs" } } : { driver: "fs" }
-      expect(blob.api.getConfig().blob).toMatchObject({ store })
-      const [inspector] = blob.vitehub.inspect!().definitions!
-      expect(await inspector?.list()).toMatchObject([{ fields: [{ label: "Development", value: explicit ? "`vite dev` uses the configured `vercel` driver." : expect.stringContaining("Local.") }] }])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const store = explicit
+      ? { driver: "vercel" }
+      : preset === "cloudflare" ? { driver: "cloudflare", localFallback: { driver: "fs" } } : { driver: "fs" }
+    expect(blob.api.getConfig().blob).toMatchObject({ store })
+    const [inspector] = blob.vitehub.inspect!().definitions!
+    expect(await inspector?.list()).toMatchObject([{ fields: [{ label: "Development", value: explicit ? "`vite dev` uses the configured `vercel` driver." : expect.stringContaining("Local.") }] }])
   })
 
   it("preserves a configured Netlify Blob store name", () => {
@@ -2300,40 +2244,36 @@ describe("vitehub", () => {
     await mkdir(appRoot, { recursive: true })
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "@acme/My App" }))
 
-    try {
-      const config = await applyDeploymentConfig(
-        { host: "cloudflare", blob: true, queue: true, rateLimit: true, sandbox: { tasks: true } },
-        { root: appRoot },
-      )
-      expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "acme-my-app", driver: "cloudflare" }, queue: { namePrefix: "acme-my-app-", driver: "cloudflare" }, rateLimit: { namespace: "acme-my-app", driver: "durable-object" }, sandbox: { name: "acme-my-app-sandbox", driver: "cloudflare" } },
-        nitro: { cloudflare: { wrangler: { name: "acme-my-app" } } },
-      })
+    onTestFinished(() => rm(root, { recursive: true }))
+    const config = await applyDeploymentConfig(
+      { host: "cloudflare", blob: true, queue: true, rateLimit: true, sandbox: { tasks: true } },
+      { root: appRoot },
+    )
+    expect(config).toMatchObject({
+      [VITEHUB_FEATURES]: { blob: { bucketName: "acme-my-app", driver: "cloudflare" }, queue: { namePrefix: "acme-my-app-", driver: "cloudflare" }, rateLimit: { namespace: "acme-my-app", driver: "durable-object" }, sandbox: { name: "acme-my-app-sandbox", driver: "cloudflare" } },
+      nitro: { cloudflare: { wrangler: { name: "acme-my-app" } } },
+    })
 
-      const configuredRateLimit = await applyDeploymentConfig(
-        {
-          host: "cloudflare",
-          rateLimit: { projectRoot: "packages/policies", scanDirs: ["rules"] },
-        },
-        { root: appRoot },
-      )
-      expect(getResolvedFeatureOptions(configuredRateLimit, "rateLimit")).toEqual({
-        driver: "durable-object",
-        namespace: "acme-my-app",
-        projectRoot: "packages/policies",
-        scanDirs: ["rules"],
-      })
+    const configuredRateLimit = await applyDeploymentConfig(
+      {
+        host: "cloudflare",
+        rateLimit: { projectRoot: "packages/policies", scanDirs: ["rules"] },
+      },
+      { root: appRoot },
+    )
+    expect(getResolvedFeatureOptions(configuredRateLimit, "rateLimit")).toEqual({
+      driver: "durable-object",
+      namespace: "acme-my-app",
+      projectRoot: "packages/policies",
+      scanDirs: ["rules"],
+    })
 
-      await rm(join(root, "package.json"))
-      const fallback = await applyDeploymentConfig(
-        { host: "cloudflare", queue: true },
-        { root: appRoot },
-      )
-      expect(getResolvedFeatureOptions(fallback, "queue")).toMatchObject({ namePrefix: "api-" })
-    }
-    finally {
-      await rm(root, { recursive: true })
-    }
+    await rm(join(root, "package.json"))
+    const fallback = await applyDeploymentConfig(
+      { host: "cloudflare", queue: true },
+      { root: appRoot },
+    )
+    expect(getResolvedFeatureOptions(fallback, "queue")).toMatchObject({ namePrefix: "api-" })
   })
 
   it("names the Cloudflare resources after the linked project when the app sets another name", async () => {
@@ -2346,22 +2286,18 @@ describe("vitehub", () => {
       targets: { cloudflare: { account: { id: "acc-1" }, linkedAt: "2026-11-28T00:00:00.000Z", project: { name: "shop-live" }, verified: true } },
     }))
 
-    try {
-      const config = await applyDeploymentConfig(
-        { name: "shop-renamed", host: "cloudflare", blob: true, queue: true, rateLimit: true, sandbox: { tasks: true } },
-        { root },
-      )
-      expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "shop-live" }, queue: { namePrefix: "shop-live-" }, rateLimit: { namespace: "shop-live" }, sandbox: { name: "shop-live-sandbox" } },
-        nitro: { cloudflare: { wrangler: { name: "shop-live" } } },
-      })
+    onTestFinished(() => rm(root, { recursive: true }))
+    const config = await applyDeploymentConfig(
+      { name: "shop-renamed", host: "cloudflare", blob: true, queue: true, rateLimit: true, sandbox: { tasks: true } },
+      { root },
+    )
+    expect(config).toMatchObject({
+      [VITEHUB_FEATURES]: { blob: { bucketName: "shop-live" }, queue: { namePrefix: "shop-live-" }, rateLimit: { namespace: "shop-live" }, sandbox: { name: "shop-live-sandbox" } },
+      nitro: { cloudflare: { wrangler: { name: "shop-live" } } },
+    })
 
-      const node = await applyDeploymentConfig({ name: "shop-renamed", host: "node", rateLimit: true }, { root })
-      expect(getResolvedFeatureOptions(node, "rateLimit")).toMatchObject({ namespace: "shop-renamed" })
-    }
-    finally {
-      await rm(root, { recursive: true })
-    }
+    const node = await applyDeploymentConfig({ name: "shop-renamed", host: "node", rateLimit: true }, { root })
+    expect(getResolvedFeatureOptions(node, "rateLimit")).toMatchObject({ namespace: "shop-renamed" })
   })
 
   it("uses the CLI project link for a nested Vite root and keeps the exact Worker name", async () => {
@@ -2398,18 +2334,14 @@ describe("vitehub", () => {
 
     it("uses the Workers Builds override ahead of the link even with a matching explicit name", async () => {
       const root = await mkdtemp(join(tmpdir(), "vitehub-linked-"))
-      try {
-        await mkdir(join(root, ".vitehub"))
-        await writeFile(join(root, "package.json"), JSON.stringify({ name: "shop" }))
-        await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: "shop-live" } }))
-        process.env.WRANGLER_CI_OVERRIDE_NAME = "shop-preview"
-        const config = await applyDeploymentConfig({ name: "shop-preview", host: "cloudflare", blob: true }, { root })
-        expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { name: "shop-preview" } } })
-        expect(getResolvedFeatureOptions(config, "blob")).toMatchObject({ bucketName: "shop-preview" })
-      }
-      finally {
-        await rm(root, { recursive: true })
-      }
+      onTestFinished(() => rm(root, { recursive: true }))
+      await mkdir(join(root, ".vitehub"))
+      await writeFile(join(root, "package.json"), JSON.stringify({ name: "shop" }))
+      await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: "shop-live" } }))
+      process.env.WRANGLER_CI_OVERRIDE_NAME = "shop-preview"
+      const config = await applyDeploymentConfig({ name: "shop-preview", host: "cloudflare", blob: true }, { root })
+      expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { name: "shop-preview" } } })
+      expect(getResolvedFeatureOptions(config, "blob")).toMatchObject({ bucketName: "shop-preview" })
     })
 
     it("uses the connected Worker for every Cloudflare resource default", async () => {

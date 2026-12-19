@@ -12,29 +12,7 @@ Nitro caches the result of a server function or a route with `defineCachedFuncti
 
 ## Turn on the cache
 
-Set `cache: true`. ViteHub then keeps the cache in the store of the host: Workers KV on Cloudflare, Vercel Runtime Cache on Vercel, Deno KV on Deno, and a folder in `.vitehub/data/cache` on Node and in development.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { cache: true },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ cache: true })],
-})
-```
-:::
-::
+Set `cache: true` in your ViteHub config. ViteHub then keeps the cache in the store of the host: Workers KV on Cloudflare, Vercel Runtime Cache on Vercel, Deno KV on Deno, and a folder in `.vitehub/data/cache` on Node and in development.
 
 On Cloudflare, the build needs the id of a KV namespace. To keep the cache in the app's KV store on any host, set `cache: { driver: 'kv' }`. See [Nitro cache in KV](/docs/kv/configure#nitro-cache-in-kv) and the [`cache` option](/docs/reference/config-options#vite-integration-options).
 
@@ -104,10 +82,8 @@ export const getPost = defineCachedFunction(
 )
 ```
 
-`content.tags("posts", id)` is the collection tag plus the tag of that document. A publish drops the collection tag and the tag of each published document, so the next call runs again. See [Drop cached pages on publish](/docs/cms/configure#drop-cached-pages-on-publish).
+`content.tags("posts", id)` is the collection tag plus the tag of that document. A publish drops the collection tag and the tag of each published document, so the next call runs again (subject to the same Cloudflare KV propagation and `cache` mount rules above). See [Drop cached pages on publish](/docs/cms/configure#drop-cached-pages-on-publish).
 
-- Cloudflare KV can take up to 60 seconds to show the new tag record, so a cached page can stay old that long after a publish.
-- Without the `cache` mount, tags live in one server instance's memory. A publish on one instance does not drop entries on another.
 - Tags belong to the whole app: every `defineContent()` in it shares them, so two Content instances with a collection of the same name drop each other's entries. Give such collections different names.
 - Pages that route rules cache with `isr`, `swr` or `prerender` are not dropped. Content only drops entries cached with `vite-hub/cache`.
 
