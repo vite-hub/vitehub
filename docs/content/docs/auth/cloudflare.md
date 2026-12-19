@@ -7,13 +7,7 @@ icon: i-simple-icons-betterauth
 navigation.kind: Guide
 ---
 
-Set `host: 'cloudflare'` in `vitehub()`, and add `server/auth.ts` with `defineAuth()`. The file turns Auth on. ViteHub mounts Better Auth at `/api/auth/**`. To keep users and sessions in D1, add `database: true` and `database: authDatabase()`, and ViteHub adds the tables and their migration. For social sign-in with no database, use the `stateless()` preset.
-
-## What Better Auth, Workers, and D1 are
-
-[Better Auth](https://better-auth.com) is a TypeScript auth framework for sign-in methods, OAuth providers, sessions, and plugins. You put its options in `server/auth.ts`. ViteHub mounts the routes, guards pages, and supplies the signing secret. See [Auth hosts](/docs/auth/hosts) for who owns what.
-
-[Cloudflare Workers](https://developers.cloudflare.com/workers/) runs your server code on Cloudflare. [Cloudflare D1](https://developers.cloudflare.com/d1/) is a SQLite-style database that a Worker reads through a binding. The `cloudflare` host writes the Worker, its `wrangler.json`, and the D1 binding.
+Set `host: 'cloudflare'` in `vitehub()`, and add `server/auth.ts` with `defineAuth()`. The file turns Auth on and mounts Better Auth at `/api/auth/**` (see [Auth hosts](/docs/auth/hosts) for who owns what). To keep users and sessions in Cloudflare D1, add `database: true` and `database: authDatabase()`, and ViteHub adds the tables and their migration. For social sign-in with no database, use the `stateless()` preset.
 
 ## Choose where sessions live
 
@@ -21,10 +15,6 @@ Set `host: 'cloudflare'` in `vitehub()`, and add `server/auth.ts` with `defineAu
 | --- | --- | --- |
 | Cloudflare D1 | You need email and password, revocable sessions, or plugins that add tables. | You create the database and apply the generated migration. |
 | `stateless()` cookies | Users sign in only with social providers, and there is no database. | You cannot revoke one session. Email and password fails with `AUTH_C0046`. |
-
-::warning
-Do not deploy the default Auth setup without one of these. It keeps users and sessions in memory, and a Worker loses them.
-::
 
 ## Set up Better Auth with D1
 
@@ -63,20 +53,7 @@ On the `cloudflare` host, `database: true` picks the D1 driver. `vitehub()` incl
 
 ### Connect Better Auth to the database
 
-```ts [server/auth.ts]
-import { admin } from 'better-auth/plugins'
-import { defineAuth } from 'vite-hub/auth'
-import { authDatabase } from 'vite-hub/auth/database'
-
-export default defineAuth({
-  appName: 'My app',
-  database: authDatabase(),
-  emailAndPassword: { enabled: true },
-  plugins: [admin()],
-})
-```
-
-`authDatabase()` is the Better Auth adapter for the `default` Database, using each request's D1 binding. ViteHub adds these tables: `user`, `session`, `account`, `verification`, the fields of `admin()` when `server/auth.ts` calls it, and the `jwks` and `oauth*` tables of [MCP OAuth](/docs/auth/configure#sign-mcp-clients-in). With no Database Definition, ViteHub uses an implicit `default` Database with the D1 binding `DB`. To name the D1 database, add `server/databases/default.ts`, and the Auth tables move into it:
+Configure `server/auth.ts` with `authDatabase()` as shown in [Keep users in the app Database](/docs/auth/configure#keep-users-in-the-app-database). With no Database Definition, ViteHub uses an implicit `default` Database with the D1 binding `DB`. To name the D1 database, add `server/databases/default.ts`:
 
 ```ts [server/databases/default.ts]
 import { defineDatabase } from 'vite-hub/database'
@@ -87,35 +64,13 @@ export default defineDatabase({
 })
 ```
 
-See [Keep users in the app Database](/docs/auth/configure#keep-users-in-the-app-database) for the tables and options, and [Database configuration](/docs/database/configure) for all Database options.
-
-### Generate the migration
-
-```bash [Terminal]
-pnpm vitehub database generate
-pnpm vitehub database migrate
-```
-
-`generate` writes the table SQL to `server/databases/default/migrations/`. `migrate` applies it to the local dev SQLite file. `pnpm vitehub inspect definitions --kind database` lists the tables, with `@vite-hub/auth/vite` as their plugin.
+Generate the migration SQL in `server/databases/default/migrations/` and apply it locally with `pnpm vitehub database generate` and `pnpm vitehub database migrate`. See [Database configuration](/docs/database/configure) for all Database options.
 
 ## How to run Better Auth locally
 
 In dev, the `cloudflare` host uses the local SQLite file `.vitehub/data/database/sqlite.db` instead of D1. It uses the real D1 database only when the Definition sets `cloudflare.http`. If `VITEHUB_SECRET` is not set, dev generates one in `.vitehub/env/secret`, so sessions survive a restart.
 
-```bash [Terminal]
-pnpm dev
-```
-
-In another terminal, sign up and read the session back:
-
-```bash [Terminal]
-curl -i -c cookies.txt -X POST http://localhost:3000/api/auth/sign-up/email \
-  -H 'content-type: application/json' \
-  -d '{"name":"Ada Lovelace","email":"ada@example.com","password":"correct-horse-battery-staple"}'
-curl -i -b cookies.txt http://localhost:3000/api/auth/get-session
-```
-
-The first response is `200` with a `set-cookie` header. The second returns the user and session. Use the port of your `dev` script. [Create your first Auth session](/docs/auth/get-started) explains each request.
+Start the server with `pnpm dev`, then sign up and read the session as in [Create your first Auth session](/docs/auth/get-started#create-and-verify-one-session).
 
 ## Deploy Better Auth to Cloudflare
 
@@ -145,94 +100,26 @@ Auth reads `VITEHUB_SECRET` from each request's Cloudflare bindings. `BETTER_AUT
 
 ### Get the first admin
 
-Store the admin's GitHub account as `VITEHUB_ADMINS`, such as `github:22072217`. Find the numeric id with `gh api users/<login> --jq .id`. When that account signs in, it gets the `admin` role of `admin()`:
+Store `VITEHUB_ADMINS` (or `VITEHUB_ADMIN_CLAIM` from `vitehub auth claim`) as a Worker secret:
 
 ```bash [Terminal]
 pnpm exec wrangler secret put VITEHUB_ADMINS --config .output/server/wrangler.json
 ```
 
-Then sign in to the app with GitHub. Without GitHub sign-in, run `vitehub auth claim` and store the value it prints as `VITEHUB_ADMIN_CLAIM`. Read [Give the first admin role](/docs/auth/configure#give-the-first-admin-role).
+See [Give the first admin role](/docs/auth/configure#give-the-first-admin-role) for entry formats and claim codes.
 
 ## Use cookie sessions without D1
 
-For social sign-in only, skip the database. `stateless()` keeps each session in an encrypted cookie, so it works across Workers that share the same secret.
+For social sign-in with no database, set `host: 'cloudflare'` and configure `stateless()` as shown in [Sessions without a database](/docs/auth/configure#sessions-without-a-database).
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'cloudflare',
-    env: {
-      server: {
-        auth: {
-          github: {
-            clientId: env({ source: env.source('GITHUB_CLIENT_ID') }),
-            clientSecret: env({ secret: true, source: env.source('GITHUB_CLIENT_SECRET') }),
-          },
-        },
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    host: 'cloudflare',
-    env: {
-      server: {
-        auth: {
-          github: {
-            clientId: env({ source: env.source('GITHUB_CLIENT_ID') }),
-            clientSecret: env({ secret: true, source: env.source('GITHUB_CLIENT_SECRET') }),
-          },
-        },
-      },
-    },
-  })],
-})
-```
-:::
-::
-
-```ts [server/auth.ts]
-import { defineAuth } from 'vite-hub/auth'
-import { stateless } from 'vite-hub/auth/presets'
-
-export default defineAuth(({ env, requestOrigin }) => ({
-  baseURL: requestOrigin,
-  preset: stateless({ maxAge: '7d' }),
-  socialProviders: {
-    github: {
-      clientId: env.auth.github.clientId,
-      clientSecret: env.auth.github.clientSecret.unseal(),
-    },
-  },
-}))
-```
-
-Store `GITHUB_CLIENT_SECRET` and `VITEHUB_SECRET` with `wrangler secret put`. The build lists required secrets in `secrets.required` in `wrangler.json`, and Wrangler stops the deploy if one is missing. See [Sessions without a database](/docs/auth/configure#sessions-without-a-database) for what the host sets and which options fail with it.
+Store `GITHUB_CLIENT_SECRET` and `VITEHUB_SECRET` with `wrangler secret put`. The build lists required secrets in `secrets.required` in `wrangler.json`, and Wrangler stops the deploy if one is missing.
 
 ## Limits worth knowing
 
 - D1 allows 50 queries per Worker invocation on Workers Free and 1,000 on Workers Paid. A database holds 500 MB on Free and 10 GB on Paid. See [D1 limits](https://developers.cloudflare.com/d1/platform/limits/).
 - Wrangler applies D1 migrations, not `vitehub database migrate`. Run `wrangler d1 migrations apply` after each schema change, before the new Worker gets traffic.
-- `session.onRefresh` needs a Better Auth `database` or `secondaryStorage` adapter. With `stateless()`, it fails with `AUTH_C0042`.
-- A `stateless()` cookie holds the user and the provider tokens. Large tokens can pass browser or proxy header limits.
-- Rotating `VITEHUB_SECRET` signs out every session.
 
-See [Auth limits and errors](/docs/auth/limits-and-errors) for all error codes.
+See [Auth limits and errors](/docs/auth/limits-and-errors) for all error codes and session limits.
 
 ## Move the same Auth to another host
 
