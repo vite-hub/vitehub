@@ -726,7 +726,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
   const revisionViews = new BoundedCache<Promise<WorkspaceRevisionView>>(16)
   const inflightHeads = new Map<string, Promise<WorkspaceRevision | null>>()
-  const events = createContentEvents()
+  const events = createContentEvents(options.tenant ?? null)
   const history = createCollectionHistory(options, isDocumentPath)
 
   /** The digest of a document's text, as the Store of the Workspace reports digests: SHA-256, or the Git blob sha on GitHub. */
