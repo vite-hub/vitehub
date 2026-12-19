@@ -151,6 +151,16 @@ describe("start and pull", () => {
     expect(store.getState().rows).toHaveLength(12)
   })
 
+  it("pulls again while the server has more changes", async () => {
+    const h = setup()
+    const { store } = h.open()
+    await store.refresh()
+    h.server.pageSize = 1
+    seed(h, [{ id: "a", ownerId: "ada", title: "1" }, { id: "b", ownerId: "ada", title: "2" }, { id: "c", ownerId: "ada", title: "3" }])
+    await store.refresh()
+    expect(store.getState().rows.map(row => row.id)).toEqual(["a", "b", "c"])
+  })
+
   it("keeps the queue and shows the error when the caller may not sync", async () => {
     const h = setup()
     const { store, browser } = h.open()
