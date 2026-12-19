@@ -279,7 +279,11 @@ finding above P2; each pass reports the class in `automatedReview`.
 `reviewConvergencePushes` (default `false`) asks each pass from that many
 review-driven pushes on to fix a recurring finding class at its root.
 `ignoreAssessedBotThreads` (default `false`) stops assessed bot-only review
-threads from blocking a direct merge or waking the PR. `dailyPassBudget` (default
+threads from blocking a direct merge or waking the PR. `codeReview` (default
+`false`) has each pass review the commit it leaves with a read-only reviewer
+subagent and fix the valid P0 and P1 findings, without posting the review on
+GitHub; `{ maxRounds, instructions }` caps the rounds per pass (default `3`)
+and replaces the exported `codeReviewInstructions`. `dailyPassBudget` (default
 `16`, `false` disables it) limits the model passes per PR in a rolling 24
 hours. A PR that reached it parks until its oldest pass is 24 hours old, and
 health lists it with `resumeAt`. A person's new feedback, the first failing
