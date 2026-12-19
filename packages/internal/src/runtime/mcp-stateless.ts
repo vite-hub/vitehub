@@ -18,7 +18,7 @@ const metaKeys = {
   version: "io.modelcontextprotocol/protocolVersion",
 } as const
 
-const cacheableMethods = new Set(["server/discover", "tools/list", "prompts/list", "resources/list", "resources/templates/list", "resources/read"])
+const cacheableMethods = new Set(["server/discover", "tools/list", "prompts/list", "resources/list", "resources/templates/list", "resources/read", "skills/list", "skills/get", "resources/directory/read"])
 const nameParams = new Map([["prompts/get", "name"], ["resources/read", "uri"], ["tools/call", "name"]])
 const errorStatuses: Readonly<Record<number, number>> = { [-32601]: 404, [-32020]: 400, [-32021]: 400, [-32022]: 400 }
 const answerTimeMs = 10 * 60_000

@@ -243,6 +243,25 @@ export function mcpMethodRpcCode(error: unknown): number | undefined {
  */
 export type McpToolsResolver = (method: "tools/list" | "tools/call") => Promise<readonly McpTool[]>
 
+/** The id that `initialize` and `server/discover` announce under `capabilities.extensions` for {@link McpSkills}. */
+export const mcpSkillsExtension = "io.modelcontextprotocol/skills"
+
+type McpSkillsAnswer<T> = readonly [error: { message: string }, data: undefined] | readonly [error: undefined, data: T]
+
+/** The MCP Skills extension, such as `skillsMcp()` of `vite-hub/skills`. Only `skills`, `skill`, and `contents` of each result are sent. */
+export interface McpSkills {
+  /** The result of `skills/list`. */
+  list(): Promise<{ skills: readonly unknown[] }>
+  /** The result of `skills/get`, or an error for an unknown URI. */
+  get(uri: string): Promise<McpSkillsAnswer<{ skill: unknown }>>
+  /** The skill files, listed after the resources of the server in `resources/list`. */
+  resources(): Promise<readonly McpListedResource[]>
+  /** The contents of a skill file for `resources/read` when no resource of the server has the URI. */
+  read(uri: string): Promise<McpSkillsAnswer<{ contents: readonly McpResourceContents[] }>>
+  /** The children of a skill directory for `resources/directory/read`. With it, the extension announces `directoryRead`. */
+  directory?(uri: string): Promise<McpSkillsAnswer<{ resources: readonly unknown[] }>>
+}
+
 /** What one request may see: the server identity and the tools, prompts, and resources of the caller. */
 export interface McpServer {
   serverInfo: McpServerInfo
@@ -252,6 +271,8 @@ export interface McpServer {
   prompts?: readonly McpPrompt[]
   /** With resources, `initialize` advertises the `resources` capability. */
   resources?: readonly McpResource[]
+  /** With skills, the server answers `skills/list` and `skills/get`, lists the skill files as resources, and announces the extension. */
+  skills?: McpSkills
   /** The scopes of the caller's access token. Without them, as for a session, no scope check applies. */
   scopes?: readonly string[]
   /** The `WWW-Authenticate` value of a `403` for a call that lacks `scopes`, so the client asks for them. */
@@ -792,6 +813,8 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   if (names.size !== tools.length) return await out.error(-32603, "Two tools of this server have the same name.", 500)
   const prompts = server.prompts ?? []
   const resources = server.resources ?? []
+  const skills = server.skills
+  const hasResources = resources.length > 0 || skills !== undefined
 
   if (prompts.length && method === "prompts/list") {
     return await out.result({
@@ -810,7 +833,22 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     if (!input) return out.error(-32602, `Invalid arguments for ${prompt.name}: expected an object of strings.`)
     return await out.run(() => prompt.get(input))
   }
-  if (resources.length && method === "resources/list") {
+  if (skills && method === "skills/list") return await out.run(async () => ({ skills: (await skills.list()).skills }))
+  async function skillAnswer<T>(uri: unknown, read: (uri: string) => Promise<McpSkillsAnswer<T>>, send: (data: T) => McpJsonRpcResult): Promise<Response> {
+    if (typeof uri !== "string" || !uri) return await out.error(-32602, `${method} needs a uri.`)
+    let answer: McpSkillsAnswer<T>
+    try {
+      answer = await read(uri)
+    }
+    catch (cause) {
+      return await out.failed(cause)
+    }
+    const [error, found] = answer
+    return error ? await out.error(-32602, error.message) : await out.result(send(found))
+  }
+  if (skills && method === "skills/get") return await skillAnswer(params.uri, uri => skills.get(uri), found => ({ skill: found.skill }))
+  if (skills?.directory && method === "resources/directory/read") return await skillAnswer(params.uri, skills.directory.bind(skills), found => ({ resources: found.resources }))
+  if (hasResources && method === "resources/list") {
     return await out.run(async () => {
       const listed = await Promise.all(resources.map(async (resource): Promise<McpListedResource[]> => {
         if (resource.uri !== undefined) {
@@ -825,10 +863,10 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         }
         return await resource.list?.() ?? []
       }))
-      return { resources: listed.flat() }
+      return { resources: [...listed.flat(), ...skills ? await skills.resources() : []] }
     })
   }
-  if (resources.length && method === "resources/templates/list") {
+  if (hasResources && method === "resources/templates/list") {
     return await out.result({
       resourceTemplates: resources.filter(resource => resource.uriTemplate !== undefined).map(resource => ({
         uriTemplate: resource.uriTemplate,
@@ -837,14 +875,14 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         ...(resource.description ? { description: resource.description } : {}),
         ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
         ...(resource._meta ? { _meta: resource._meta } : {}),
-      })),
+      })).concat(skills ? [{ uriTemplate: "skill://{+path}", name: mcpSkillsExtension }] : []),
     })
   }
-  if (resources.length && method === "resources/read") {
+  if (hasResources && method === "resources/read") {
     const uri = params.uri
     if (typeof uri !== "string" || !uri) return out.error(-32602, "resources/read needs a uri.")
     return await out.run(async () => {
-      const contents = await readResource(server, uri)
+      const contents = await readResource(server, uri) ?? (skills ? (await skills.read(uri))[1]?.contents : undefined)
       if (!contents) throw Object.assign(internalErrorDiagnostics.INTERNAL_MCP_RESOURCE_NOT_FOUND({ uri }), { data: { uri } })
       return { contents }
     })
@@ -853,7 +891,8 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   const capabilities = {
     tools: { listChanged: false },
     ...(prompts.length ? { prompts: { listChanged: false } } : {}),
-    ...(resources.length ? { resources: { subscribe: false, listChanged: false } } : {}),
+    ...(hasResources ? { resources: { subscribe: false, listChanged: false } } : {}),
+    ...(skills ? { extensions: { [mcpSkillsExtension]: skills.directory ? { directoryRead: true } : {} } } : {}),
   }
   if (stateless && method === "server/discover") {
     return await out.result({
