@@ -125,13 +125,37 @@ Each trace becomes one run with id `otlp_<traceId>` and origin `otlp`. Sending t
 
 Set `observability.otlp.ingest` in `vitehub()` to let a tool send traces to the app. It needs `agent` and `console`.
 
-```ts [vite.config.ts]
-vitehub({
-  agent: true,
-  console: true,
-  observability: { otlp: { ingest: true } },
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    agent: true,
+    console: true,
+    observability: { otlp: { ingest: true } },
+  },
 })
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      agent: true,
+      console: true,
+      observability: { otlp: { ingest: true } },
+    }),
+  ],
+})
+```
+:::
+::
 
 The route is `POST /_vitehub/otlp/v1/traces`. `/v1/logs` and `/v1/metrics` answer `200 {}` and discard the body. Point the tool at the app with the JSON protocol:
 

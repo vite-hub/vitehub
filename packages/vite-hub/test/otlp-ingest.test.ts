@@ -9,6 +9,7 @@ import { installConsoleInvocations } from "../src/console/runtime/server/invocat
 import { createOtlpIngestHandler } from "../src/console/runtime/server/otlp-ingest.ts"
 import { otlpIngestVitePlugin } from "../src/otlp-ingest-vite.ts"
 
+import type { UserConfig } from "vite"
 import type { OtlpIngestHandlerOptions } from "../src/console/runtime/server/otlp-ingest.ts"
 
 const capture = readFileSync(new URL("./fixtures/otlp/claude-code.jsonl", import.meta.url), "utf8").split("\n").filter(Boolean)
@@ -153,7 +154,7 @@ describe("observability.otlp.ingest handler", () => {
 
 describe("otlpIngestVitePlugin", () => {
   it("mounts the three routes below the app base and validates options", async () => {
-    const config: { nitro?: { handlers?: Array<{ route?: string, method?: string }> } } = {}
+    const config: UserConfig = {}
     await otlpIngestVitePlugin({ path: "/_vitehub/otlp", token }).config(config)
     expect(config.nitro?.handlers?.map(handler => `${handler.method} ${handler.route}`)).toEqual([
       "POST /_vitehub/otlp/v1/traces",
