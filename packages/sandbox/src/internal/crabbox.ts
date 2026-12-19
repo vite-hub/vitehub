@@ -641,7 +641,10 @@ async function acquireRemoteState(
     ...releaseCommands.map((command) => `  ${command}`),
     `  rm -f -- ${shellQuote(owner)}`,
     "}",
-    "trap release_vitehub_state EXIT HUP INT TERM",
+    "trap release_vitehub_state EXIT",
+    "trap 'exit 129' HUP",
+    "trap 'exit 130' INT",
+    "trap 'exit 143' TERM",
   ];
   for (const lock of locks) {
     script.push(
