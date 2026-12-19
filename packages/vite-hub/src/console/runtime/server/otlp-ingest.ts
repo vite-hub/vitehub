@@ -37,7 +37,7 @@ export interface OtlpIngestHandlerOptions {
   token?: string
 }
 
-function reply(status: number, body: object, headers: Record<string, string> = {}): Response {
+function reply(status: number, body: Record<string, unknown>, headers: Record<string, string> = {}): Response {
   return Response.json(body, { headers: { "cache-control": "no-store", ...headers }, status })
 }
 
