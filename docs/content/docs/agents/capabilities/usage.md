@@ -14,17 +14,7 @@ It reads what the provider or Agent Driver reports and estimates missing cost fr
 
 ## Configure usage
 
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { usage } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  driver: { model: 'anthropic/claude-sonnet-4.5' },
-  capabilities: [usage()],
-})
-```
-
-Read it in a finish hook. The extension equals `event.invocation.usage`.
+Add `usage()` and read it in a finish hook. The extension equals `event.invocation.usage`:
 
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
@@ -73,13 +63,7 @@ A provider-reported cost is used as is. For tokens without cost, Models.dev esti
 
 Pricing is best effort. A missing provider or model, an unavailable catalog, a timeout, an invalid rate, or a pricing callback error never changes the record or fails the run.
 
-`pricing: false` gives tokens without estimates; provider-reported cost stays. `metadata.pricing` shows whether pricing is on, which the Console reads before the cost is recorded.
-
-```ts
-import { usage } from 'vite-hub/agent/capabilities'
-
-capabilities: [usage({ pricing: false })]
-```
+`usage({ pricing: false })` gives tokens without estimates; provider-reported cost stays. `metadata.pricing` shows whether pricing is on (`vitehub agent get <name> --json`), which the Console reads before the cost is recorded.
 
 For your own rates or provider mapping, pass a `pricing` function that returns the exact USD amount as a decimal string; ViteHub derives the display value.
 
@@ -105,18 +89,7 @@ export default defineAgent({
 
 It gets the model, execution provider, transport, response metadata, Agent Run metadata, and token usage. Return `undefined` for no price. It must be deterministic, since it can run while a stream is read.
 
-When your code adds usage later, `modelsDevPricing()` uses the same prices. Options: `catalogUrl` (default `https://models.dev/api.json`), `maxAge` (milliseconds, default one hour), `timeout` (milliseconds, default `10000`), and a custom `fetch`.
-
-```ts
-import { modelsDevPricing } from 'vite-hub/agent/capabilities'
-
-const pricing = modelsDevPricing()
-```
-
-## Requirements
-
-- The provider or Driver reports token usage. Otherwise the record stays empty and no cost is estimated.
-- Models.dev pricing needs network access to the catalog, or it is skipped.
+When your code adds usage later, `modelsDevPricing()` from `vite-hub/agent/capabilities` uses the same prices. Options: `catalogUrl` (default `https://models.dev/api.json`), `maxAge` (milliseconds, default one hour), `timeout` (milliseconds, default `10000`), and a custom `fetch`.
 
 ## Security and approval
 
@@ -131,22 +104,10 @@ Default pricing downloads the public Models.dev catalog without sending prompts,
 | Provider-backed | Normalizes and prices the Driver's usage. The OpenRouter setting does not apply. |
 | Custom-run-backed | Normalizes and prices the `driver.run` usage. |
 
-## Verify usage
-
-1. With a model that reports tokens, the extension equals `event.invocation.usage`.
-2. Without provider cost, a matching Models.dev entry adds a cost with `source: 'models.dev'`.
-3. With missing or failing pricing, the run still succeeds with raw usage.
-4. `vitehub agent get support --json` shows `pricing: true` in `usage` metadata, or `false` with `pricing: false`.
-
 ## Options
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `pricing` | `AgentUsagePricing \| false` | `modelsDevPricing()` | Estimates cost, or `false` to turn estimates off. |
 
-## Related pages
-
-- [Agent Invocations](/docs/agents/invocations)
-- [Runtime events](/docs/reference/events)
-- [Custom Capabilities](/docs/agents/capabilities/custom)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See [Agent Invocations](/docs/agents/invocations), [Runtime events](/docs/reference/events), [Custom Capabilities](/docs/agents/capabilities/custom), and [Official Capabilities](/docs/agents/capabilities/official).

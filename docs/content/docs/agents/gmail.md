@@ -84,21 +84,7 @@ Gmail accepts only the 102 colors of its [label palette](https://developers.goog
 
 Colors are not case-sensitive. A label without `color` keeps its Gmail color.
 
-To hide unmanaged labels from the Gmail sidebar, set `hideUnmanagedLabels: true`:
-
-```ts
-import { gmail } from 'vite-hub/channels/adapters'
-
-gmail({
-  hideUnmanagedLabels: true,
-  labels: {
-    'GitHub/Bots': { color: { textColor: '#000000', backgroundColor: '#cccccc' } },
-    'Work': { color: { textColor: '#000000', backgroundColor: '#fad165' } },
-  },
-})
-```
-
-`channels sync` then sets `labelListVisibility: labelHide` on each undeclared user label. Labels stay on their messages and in search. Parents of declared nested labels (`GitHub` for `GitHub/Bots`) and system labels such as `INBOX` do not change. To show a hidden label again, declare it or show it in Gmail.
+To hide unmanaged labels from the Gmail sidebar, set `hideUnmanagedLabels: true` in `gmail()`. `channels sync` then sets `labelListVisibility: labelHide` on each undeclared user label. Labels stay on their messages and in search. Parents of declared nested labels (`GitHub` for `GitHub/Bots`) and system labels such as `INBOX` do not change. To show a hidden label again, declare it or show it in Gmail.
 
 ## Message data and methods
 
@@ -192,24 +178,11 @@ The push route returns HTTP 503 until `pubsubAudience`, `pubsubServiceAccount`, 
 
 Access tokens stay in process memory, never in the State Adapter (where the Channel keeps its state).
 
-To call Gmail through another credential owner, pass a `client` function. It receives `{ method, path, query, body }`, with `path` relative to `https://gmail.googleapis.com/gmail/v1/users/me/`, and returns the JSON response body. Query values have Gmail API types: repeated parameters such as `historyTypes` or `labelIds` are arrays, and flags such as `includeSpamTrash` are booleans. For an HTTP error, it throws an error with a numeric `status`.
-
-```ts fragment
-gmail({
-  client: request => broker.call('gmail', request),
-})
-```
+To call Gmail through another credential owner, pass a `client` function (`gmail({ client: request => broker.call('gmail', request) })`). It receives `{ method, path, query, body }`, with `path` relative to `https://gmail.googleapis.com/gmail/v1/users/me/`, and returns the JSON response body. Query values have Gmail API types: repeated parameters such as `historyTypes` or `labelIds` are arrays, and flags such as `includeSpamTrash` are booleans. For an HTTP error, it throws an error with a numeric `status`.
 
 ### Call Gmail through a Connection
 
-To keep the Google grant in a [Connection](/docs/connections/get-started) instead of a refresh token in Server Env, pass the Connection name. The Channel then needs no `clientId`, `clientSecret`, or `refreshToken`. Push still needs the `pubsub*` settings.
-
-```ts [server/lib/inbox.ts] fragment
-export const inbox = gmail({
-  connection: 'google',
-  labels: { /* ... */ },
-})
-```
+To keep the Google grant in a [Connection](/docs/connections/get-started) instead of a refresh token in Server Env, pass the Connection name with `gmail({ connection: 'google', labels })`. The Channel then needs no `clientId`, `clientSecret`, or `refreshToken`. Push still needs the `pubsub*` settings.
 
 ```ts [server/connections/google.ts] fragment
 import { useServerEnv } from 'vite-hub/env'
@@ -321,33 +294,21 @@ The Channel verifies Google OIDC and the Pub/Sub envelope before it reads or wri
 
 The first push or poll only stores the cursor; [replay](#replay-past-mail) reads earlier mail. When the credentials change to another mailbox, its first push or poll stores a new cursor, because history IDs of two mailboxes cannot be compared. Gmail keeps history for about a week. When the stored history is gone, the Channel reads the last two days of Inbox mail and continues from the current history.
 
-One process at a time reads the mailbox. A push during a sync makes the running sync read once more.
-
-A sync stops after 4 minutes. It saves its checkpoint and frees the mailbox, and the next push or poll continues. A sync that hangs, for example on a request without a timeout, stops renewing its mailbox lock at 4 minutes and loses it within a minute. A process that stops in the middle of a sync also frees the mailbox within a minute. Then the next sync reads the mailbox, and the late writes of the hung sync fail.
+One process at a time reads the mailbox. A sync stops after 4 minutes. It saves its checkpoint and frees the mailbox, and the next push or poll continues. A sync that hangs, for example on a request without a timeout, stops renewing its mailbox lock at 4 minutes and loses it within a minute. A process that stops in the middle of a sync also frees the mailbox within a minute. Then the next sync reads the mailbox, and the late writes of the hung sync fail.
 
 A push or poll that finds no new mail sends 3 State requests, which are Durable Object requests on Cloudflare: one takes the mailbox lock and reads the cursor, one marks the sync as started, and one writes the result and releases the lock. A push that the stored cursor already covers sends none, or one in a new process. A sync with new mail adds one request for each page and one for each message. Repeated pushes skip completed messages, which needs an Invocation journal: configure `invocations` or enable the [Console](/docs/console). An inline run stays retryable until its terminal status is stored; if the process is lost, the retry starts when the claim expires.
 
-A push waits for the Invocations that its sync starts, and stops between messages after about 5 seconds. For large bursts, use a [Workflow runtime](/docs/agents/invocations) so each message starts a durable run and the push answers sooner. Keep the [poll](#poll-without-pubsub) as a safety net: it reads mail when Pub/Sub stops sending a notification again.
+For large bursts, use a [Workflow runtime](/docs/agents/invocations) so each message starts a durable run and the push answers sooner. Keep the [poll](#poll-without-pubsub) as a safety net: it reads mail when Pub/Sub stops sending a notification again.
 
 Only the Inbox of one mailbox is watched. Mail that a Gmail filter moves past the Inbox starts no Invocation.
 
 ## Failed messages
 
-A failed message does not block later mail. When a message keeps failing (Gmail cannot return it, its body fetch times out, or its Invocation cannot start), the Channel retries it on the next `maxAttempts` syncs (default 5). Then it records the message as skipped in State and lets the cursor move on.
-
-```ts
-import { gmail } from 'vite-hub/channels/adapters'
-
-gmail({ maxAttempts: 3 })
-```
+A failed message does not block later mail. When a message keeps failing (Gmail cannot return it, its body fetch times out, or its Invocation cannot start), the Channel retries it on the next `maxAttempts` syncs (default 5, configured with `gmail({ maxAttempts: 3 })`). Then it records the message as skipped in State and lets the cursor move on.
 
 During retries, the sync stops at a failed fetch, and the cursor stays at a failed Invocation. OAuth token refresh failures and HTTP 401, 403, and 429 errors are account problems, not message attempts. A failed Invocation is normally terminal: the next sync does not rerun it, and the Console shows it. If a Connection error fails an inline Invocation, the next sync retries that Invocation, including its Driver and hooks, without charging a message attempt.
 
-`vitehub channels status` shows sync health and messages:
-
-```sh
-pnpm vitehub channels status labeller gmail --url https://mail.example.com
-```
+Run `pnpm vitehub channels status labeller gmail --url https://mail.example.com` to inspect sync health and messages:
 
 | Field | Value |
 | --- | --- |
@@ -374,13 +335,7 @@ export default defineEventHandler(async () => {
 
 It returns `undefined` when no Agent of the app uses the Channel. When more than one Agent uses it, pass `{ agent: 'labeller' }`. Like `pollGmailChannel()`, it reads the State of the webhook route, and outside a host request it takes `runtime` for Server Env and Cloudflare bindings.
 
-To retry a skipped message, replay it. It leaves `skipped` when its Invocation starts:
-
-```sh
-pnpm vitehub channels replay --agent labeller --channel gmail --ids 18f2c0a1b2c3d4e5 --url https://mail.example.com
-```
-
-Repeat `--ids` for several messages. Add `--force` if the last attempt left a failed Invocation.
+To retry a skipped message, [replay it](#replay-past-mail) with `--ids <id>` (repeatable) and add `--force` if the last attempt left a failed Invocation. It leaves `skipped` when its Invocation starts.
 
 ## Replay past mail
 

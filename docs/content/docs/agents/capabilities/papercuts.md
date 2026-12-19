@@ -13,24 +13,7 @@ Your app stores reports through a `report` callback or a `backend`. No Server Pr
 
 ## Configure papercut reports
 
-Pass a callback that stores each report:
-
-```ts [server/agents/support.ts] fragment
-import { defineAgent } from 'vite-hub/agent'
-import { papercuts } from 'vite-hub/agent/capabilities'
-import { reports } from '../storage/reports'
-
-export default defineAgent({
-  capabilities: [
-    papercuts({
-      report: event => reports.put(event.papercut.id, event.papercut),
-    }),
-  ],
-  driver: { model: 'openai/gpt-5.1-mini' },
-})
-```
-
-Or send them to PostHog with the built-in backend:
+Send reports to PostHog with the built-in backend:
 
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
@@ -46,9 +29,9 @@ export default defineAgent({
 })
 ```
 
-## Agent-visible tool contract
+Or pass `report: event => reports.put(event.papercut.id, event.papercut)` to store reports yourself.
 
-This comes from the real Capability at docs build time.
+## Agent-visible tool contract
 
 ::agent-capability-tools{name="papercuts"}
 ::
@@ -130,8 +113,7 @@ interface Papercut {
 }
 ```
 
-Optional `title`, `description`, `severity`, `category`, `consoleUrl`, `sourceMetadata`, and `reproduction` fields serve custom backends.
-The tool returns `{ id, reported: true }`, or the repeat result above. Telemetry records the owning `capability.id`, timing, and result, never the message.
+Optional `title`, `description`, `severity`, `category`, `consoleUrl`, `sourceMetadata`, and `reproduction` fields serve custom backends. Telemetry records the owning `capability.id`, timing, and result, never the message.
 
 ### Durable delivery
 
@@ -155,12 +137,6 @@ Add a Capability directive to the Driver Instructions so the model knows when to
 Report a tool, command, or permission that failed outside your control, and guidance that is missing or wrong. Do not report your own mistakes or expected results. When the result says the problem is already known, do not report it again. Continue the user's task after a report.
 ::
 ```
-
-## Requirements
-
-- A `report` callback or a `backend` with a `report` function.
-- `cli`, when set, is a boolean.
-- `posthogPapercuts()` needs an `apiKey`.
 
 ## Security and approval
 
@@ -207,10 +183,4 @@ With `cli: true`, compatible Drivers and the Agent Dev Loop get the `papercuts` 
 | `distinctId` | `string` | Agent name, then `"vitehub-agent"` | PostHog `distinct_id`. |
 | `fetch` | `typeof fetch` | `globalThis.fetch` | Custom fetch implementation. |
 
-## Related pages
-
-- [OTLP](/docs/agents/capabilities/otlp)
-- [Agent instructions](/docs/agents/instructions)
-- [Observability](/docs/agents/observability)
-- [Custom capabilities](/docs/agents/capabilities/custom)
-- [Official capabilities](/docs/agents/capabilities/official)
+See [OTLP](/docs/agents/capabilities/otlp), [Agent instructions](/docs/agents/instructions), [Observability](/docs/agents/observability), [Custom capabilities](/docs/agents/capabilities/custom), and [Official capabilities](/docs/agents/capabilities/official).

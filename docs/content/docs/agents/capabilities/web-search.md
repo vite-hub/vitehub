@@ -14,27 +14,9 @@ icon: i-lucide-search
 
 ## Configure web search
 
-Use model mode when the provider supports native web search.
+Use `webSearch({ mode: 'model' })` when the provider supports native web search.
 
-```ts [server/agents/research.ts] fragment
-import { defineAgent } from 'vite-hub/agent'
-import { webSearch } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  driver: { model },
-  capabilities: [
-    webSearch({ mode: 'model' }),
-  ],
-})
-```
-
-Use tool mode to choose the search provider. For a new install with AI SDK 7, use `@agntn/web@^0.9.1` on Node.js 26 or newer.
-
-```bash [Terminal]
-pnpm add @agntn/web@^0.9.1
-```
-
-Existing Node.js 24 apps can keep `@agntn/web@0.5.x` and their pnpm allowance for its AI SDK 6 peer when upgrading ViteHub. For a new app on Node.js 24, use model mode with a provider that supports native web search.
+Use tool mode to choose the search provider. For a new install with AI SDK 7, install `@agntn/web@^0.9.1` on Node.js 26 or newer (`pnpm add @agntn/web@^0.9.1`). Existing Node.js 24 apps can keep `@agntn/web@0.5.x` and their pnpm allowance for its AI SDK 6 peer when upgrading ViteHub. For a new app on Node.js 24, use model mode with a provider that supports native web search.
 
 ```ts [server/agents/research.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
@@ -89,12 +71,6 @@ Tool mode rejects input properties not listed here.
 | `url` | `string` | required | Non-empty page URL to read. |
 | `maxTokens` | `number` | reader default | Maximum normalized content size. The tool returns an error if the selected reader cannot apply this limit. |
 
-## Requirements
-
-- `mode: 'model'` or `mode: 'tool'`.
-- Model mode: a model-backed Driver (the part that runs the model) whose provider supports the `openai.web_search` tool.
-- Tool mode: a compatible `@agntn/web` version as described above and one provider with its credential.
-
 ## Security and approval
 
 Both modes send queries to an external service. The credential stays in server code; the Agent sees only inputs and results.
@@ -128,7 +104,4 @@ To test the error path, call `web_search` in tool mode without `@agntn/web`. It 
 | `provider.apiKey` | `string \| { unseal() } \| function` | environment | Credential, when required. |
 | `provider.baseURL` | `string` | provider default | Override the provider endpoint. |
 
-## Related pages
-
-- [fetch()](/docs/agents/capabilities/fetch)
-- [Official capabilities](/docs/agents/capabilities/official)
+See [`fetch()`](/docs/agents/capabilities/fetch) and [Official capabilities](/docs/agents/capabilities/official).
