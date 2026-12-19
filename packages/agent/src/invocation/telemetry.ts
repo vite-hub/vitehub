@@ -183,7 +183,7 @@ export function agentCapabilityTelemetry(
     : [])
 }
 
-interface AgentTelemetryContentPolicy {
+export interface AgentTelemetryContentPolicy {
   content: boolean
   inputs: boolean
   outputs: boolean
@@ -196,7 +196,7 @@ interface AgentTelemetryContentPolicy {
   tools: boolean
 }
 
-function agentTelemetryContentPolicy(content: AgentTelemetryContentOptions | boolean | undefined): AgentTelemetryContentPolicy {
+export function agentTelemetryContentPolicy(content: AgentTelemetryContentOptions | boolean | undefined): AgentTelemetryContentPolicy {
   const options = typeof content === "boolean"
     ? { content, errors: content, messages: content, systemInstructions: content, toolCalls: content, tools: content }
     : content || {}

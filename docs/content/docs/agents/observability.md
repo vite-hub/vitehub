@@ -115,6 +115,12 @@ Delivery is at least once. A crash after the destination accepts but before the 
 
 Links in events and reports use `vitehub({ publicUrl })`. Without it, events have no `session_url`. Quota checks, app routing, and deployment revision labels stay in your app configuration.
 
+## Store traces from other tools
+
+`ingestOtlpTraces(store, payload, { content })` turns an OTLP JSON trace into Invocation records, so the Console can show runs from tools such as Claude Code, the AI SDK, or any GenAI exporter. It reads GenAI, AI SDK, and Claude Code spans, and keeps models, token counts, finish reasons, tool names, and approval decisions.
+
+Each trace becomes one run with id `otlp_<traceId>` and origin `otlp`. Sending the same trace again does not add duplicates. Prompts, tool arguments, user identity, and everything it does not recognize are dropped. `content` takes the same [categories](/docs/agents/capabilities/otlp) as the exporter. A request with more than 512 spans is rejected. Attributes past 64 per span and strings past 64 KiB are cut.
+
 ## Check behavior
 
 Observability records what happened. Use [Test an Agent](/docs/agents/testing) for fixed contracts and [Evals](/docs/agents/evals) for model behavior. Set up [Invocation storage](/docs/agents/invocation-storage) when the Console or an exporter needs stored records.

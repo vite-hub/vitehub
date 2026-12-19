@@ -1,0 +1,247 @@
+import { readFileSync } from "node:fs"
+import { describe, expect, it } from "vitest"
+
+import { ingestOtlpTraces } from "../src/index.ts"
+import { createMemoryAgentInvocationStore } from "../src/server.ts"
+
+const capturePath = "/home/maxi/vitehub-tracing-gap/claude-code-otlp/otlp.jsonl"
+const traceId = "0af7651916cd43dd8448eb211c80319c"
+
+type Attribute = Record<string, boolean | number | string>
+
+function anyValue(value: boolean | number | string | string[]) {
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(item => ({ stringValue: item })) } }
+  if (typeof value === "boolean") return { boolValue: value }
+  if (typeof value === "number") return Number.isInteger(value) ? { intValue: String(value) } : { doubleValue: value }
+  return { stringValue: value }
+}
+
+function span(input: { attributes?: Record<string, boolean | number | string | string[]>, end?: number, name: string, parent?: string, spanId: string, start?: number, status?: { code: number, message?: string }, traceId?: string }) {
+  return {
+    attributes: Object.entries(input.attributes ?? {}).map(([key, value]) => ({ key, value: anyValue(value) })),
+    endTimeUnixNano: String(BigInt(input.end ?? 2000) * 1_000_000n + 1_700_000_000_000_000_000n),
+    name: input.name,
+    ...(input.parent ? { parentSpanId: input.parent } : {}),
+    spanId: input.spanId,
+    startTimeUnixNano: String(BigInt(input.start ?? 1000) * 1_000_000n + 1_700_000_000_000_000_000n),
+    ...(input.status ? { status: input.status } : {}),
+    traceId: input.traceId ?? traceId,
+  }
+}
+
+function payload(spans: ReturnType<typeof span>[], resource: Attribute = { "service.name": "demo" }) {
+  return {
+    resourceSpans: [{
+      resource: { attributes: Object.entries(resource).map(([key, value]) => ({ key, value: anyValue(value) })) },
+      scopeSpans: [{ spans }],
+    }],
+  }
+}
+
+function capturedBodies(): string[] {
+  return readFileSync(capturePath, "utf8").split("\n").filter(Boolean)
+    .map(line => JSON.parse(line) as { body: string, url: string })
+    .filter(entry => entry.url === "/v1/traces")
+    .map(entry => entry.body)
+}
+
+const readRun = async (store: ReturnType<typeof createMemoryAgentInvocationStore>, id: string) => {
+  const record = await store.get(id)
+  if (!record) throw new Error(`missing run ${id}`)
+  return record
+}
+
+describe("ingestOtlpTraces", () => {
+  it("replays a Claude Code capture into one run per trace without duplicates or identity", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const bodies = capturedBodies()
+    const results = []
+    for (const body of bodies) results.push(await ingestOtlpTraces(store, body))
+    expect(results.every(result => result.ok)).toBe(true)
+    const runIds = [...new Set(results.flatMap(result => result.ok ? result.runIds : []))]
+    expect(runIds).toHaveLength(3)
+    expect(runIds.every(id => id.startsWith("otlp_"))).toBe(true)
+
+    const records = await Promise.all(runIds.map(id => readRun(store, id)))
+    const counts = records.map(record => record.observations.length)
+    for (const record of records) {
+      expect(record.origin).toBe("otlp")
+      expect(record.threadId).toBeTruthy()
+    }
+    const names = new Set(records.flatMap(record => record.observations.map(item => item.name)))
+    expect(names).toContain("agent.invocation.start")
+    expect(names).toContain("agent.model.call.finish")
+    expect(names).toContain("agent.tool.finish")
+    expect(names).toContain("agent.approval.decision")
+    const chats = records.flatMap(record => record.observations).filter(item => item.name === "agent.model.call.finish")
+    expect(chats.some(item => typeof item.attributes?.["gen_ai.usage.input_tokens"] === "number")).toBe(true)
+    expect(chats.some(item => typeof item.attributes?.["gen_ai.request.model"] === "string")).toBe(true)
+
+    for (const body of bodies) await ingestOtlpTraces(store, body)
+    const again = await Promise.all(runIds.map(id => readRun(store, id)))
+    expect(again.map(record => record.observations.length)).toEqual(counts)
+
+    const stored = JSON.stringify(again)
+    for (const forbidden of ["user.email", "user.id", "user.account_uuid", "organization.id", "user_prompt", "full_command"]) {
+      expect(stored).not.toContain(forbidden)
+    }
+  })
+
+  it("normalizes GenAI semantic convention spans", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const result = await ingestOtlpTraces(store, JSON.stringify(payload([
+      span({ attributes: { "gen_ai.agent.name": "support", "gen_ai.conversation.id": "conv-1", "gen_ai.operation.name": "invoke_agent" }, end: 5000, name: "invoke_agent support", spanId: "00000000000000a1", start: 1000 }),
+      span({
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.provider.name": "openai",
+          "gen_ai.request.model": "gpt-x",
+          "gen_ai.response.finish_reasons": ["stop"],
+          "gen_ai.usage.cache_creation.input_tokens": 2,
+          "gen_ai.usage.cache_read.input_tokens": 3,
+          "gen_ai.usage.input_tokens": 10,
+          "gen_ai.usage.output_tokens": 4,
+        },
+        end: 3000,
+        name: "chat gpt-x",
+        parent: "00000000000000a1",
+        spanId: "00000000000000a2",
+        start: 1500,
+      }),
+      span({ attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.call.id": "call-1", "gen_ai.tool.name": "lookup" }, end: 4000, name: "execute_tool lookup", parent: "00000000000000a1", spanId: "00000000000000a3", start: 3100 }),
+    ])))
+    expect(result).toMatchObject({ acceptedSpans: 3, ok: true, rejectedSpans: 0, runIds: [`otlp_${traceId}`] })
+    const record = await readRun(store, `otlp_${traceId}`)
+    expect(record).toMatchObject({ agentName: "support", origin: "otlp", status: "completed", threadId: "conv-1" })
+    const chat = record.observations.find(item => item.name === "agent.model.call.finish")
+    expect(chat?.attributes).toMatchObject({
+      "gen_ai.provider.name": "openai",
+      "gen_ai.request.model": "gpt-x",
+      "gen_ai.response.finish_reasons": ["stop"],
+      "gen_ai.usage.cache_creation.input_tokens": 2,
+      "gen_ai.usage.cache_read.input_tokens": 3,
+      "gen_ai.usage.input_tokens": 10,
+      "gen_ai.usage.output_tokens": 4,
+    })
+    expect(record.observations.find(item => item.name === "agent.tool.finish")?.attributes).toMatchObject({ "gen_ai.tool.call.id": "call-1", "gen_ai.tool.name": "lookup" })
+  })
+
+  it("normalizes AI SDK spans and keeps unknown spans as other steps", async () => {
+    const store = createMemoryAgentInvocationStore()
+    await ingestOtlpTraces(store, payload([
+      span({ attributes: { "ai.telemetry.functionId": "writer" }, end: 5000, name: "ai.generateText", spanId: "00000000000000b1" }),
+      span({
+        attributes: { "ai.model.id": "claude-x", "ai.model.provider": "anthropic", "ai.response.finishReason": "stop", "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 },
+        name: "ai.generateText.doGenerate",
+        parent: "00000000000000b1",
+        spanId: "00000000000000b2",
+      }),
+      span({ attributes: { "ai.toolCall.id": "t1", "ai.toolCall.name": "search" }, name: "ai.toolCall", parent: "00000000000000b1", spanId: "00000000000000b3" }),
+      span({ name: "memory.recall", parent: "00000000000000b1", spanId: "00000000000000b4" }),
+    ]))
+    const record = await readRun(store, `otlp_${traceId}`)
+    expect(record.agentName).toBe("writer")
+    expect(record.observations.find(item => item.name === "agent.model.call.finish")?.attributes).toMatchObject({
+      "gen_ai.provider.name": "anthropic",
+      "gen_ai.request.model": "claude-x",
+      "gen_ai.response.finish_reasons": ["stop"],
+      "gen_ai.usage.input_tokens": 12,
+      "gen_ai.usage.output_tokens": 5,
+    })
+    expect(record.observations.find(item => item.name === "agent.tool.finish")?.attributes).toMatchObject({ "gen_ai.tool.name": "search" })
+    expect(record.observations.find(item => item.name === "agent.step.finish")?.attributes).toMatchObject({ "otlp.span.name": "memory.recall" })
+  })
+
+  it("normalizes eve step and approval spans", async () => {
+    const store = createMemoryAgentInvocationStore()
+    await ingestOtlpTraces(store, payload([
+      span({ attributes: { "gen_ai.operation.name": "invoke_agent" }, end: 5000, name: "invoke_agent eve", spanId: "00000000000000c1" }),
+      span({ attributes: { "gen_ai.request.model": "m", "gen_ai.usage.input_tokens": 1 }, name: "agent.step", parent: "00000000000000c1", spanId: "00000000000000c2" }),
+      span({ attributes: { "approval.decision": "approved" }, name: "agent.approval", parent: "00000000000000c1", spanId: "00000000000000c3" }),
+      span({ name: "invoke_workflow", parent: "00000000000000c1", spanId: "00000000000000c4" }),
+    ]))
+    const record = await readRun(store, `otlp_${traceId}`)
+    const names = record.observations.map(item => item.name)
+    expect(names).toContain("agent.model.call.finish")
+    expect(names).toContain("agent.approval.decision")
+    expect(record.observations.find(item => item.name === "agent.approval.decision")?.attributes).toMatchObject({ "approval.decision": "approved" })
+    expect(names).toContain("agent.step.finish")
+  })
+
+  it("marks the run failed when the root span errors and caps the message", async () => {
+    const store = createMemoryAgentInvocationStore()
+    await ingestOtlpTraces(store, payload([
+      span({ attributes: { "gen_ai.operation.name": "invoke_agent" }, name: "invoke_agent", spanId: "00000000000000d1", status: { code: 2, message: "x".repeat(900) } }),
+    ]))
+    const record = await readRun(store, `otlp_${traceId}`)
+    expect(record.status).toBe("failed")
+    const error = record.observations.find(item => item.name === "agent.invocation.error")
+    expect(String(error?.attributes?.["error.message"])).toHaveLength(500)
+
+    const full = createMemoryAgentInvocationStore()
+    await ingestOtlpTraces(full, payload([
+      span({ attributes: { "gen_ai.operation.name": "invoke_agent" }, name: "invoke_agent", spanId: "00000000000000d1", status: { code: 2, message: "x".repeat(900) } }),
+    ]), { content: { errors: true } })
+    const unbounded = (await readRun(full, `otlp_${traceId}`)).observations.find(item => item.name === "agent.invocation.error")
+    expect(String(unbounded?.attributes?.["error.message"]).length).toBeGreaterThan(500)
+  })
+
+  it("keeps content out unless a category allows it", async () => {
+    const attributes = {
+      "gen_ai.input.messages": "hello there",
+      "gen_ai.operation.name": "chat",
+      "gen_ai.output.messages": "general reply",
+      "gen_ai.system_instructions": "be terse",
+      "gen_ai.tool.call.arguments": "tool args",
+    }
+    const spans = () => payload([span({ attributes, name: "chat m", spanId: "00000000000000e1" })])
+    const off = createMemoryAgentInvocationStore()
+    await ingestOtlpTraces(off, spans())
+    const offText = JSON.stringify(await readRun(off, `otlp_${traceId}`))
+    for (const secret of ["hello there", "general reply", "be terse", "tool args"]) expect(offText).not.toContain(secret)
+
+    const messages = createMemoryAgentInvocationStore()
+    await ingestOtlpTraces(messages, spans(), { content: { messages: true } })
+    const text = JSON.stringify(await readRun(messages, `otlp_${traceId}`))
+    expect(text).toContain("hello there")
+    expect(text).toContain("general reply")
+    expect(text).not.toContain("be terse")
+    expect(text).not.toContain("tool args")
+  })
+
+  it("dedupes repeated span ids inside one payload", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const repeated = span({ name: "chat m", spanId: "00000000000000f1" })
+    const result = await ingestOtlpTraces(store, payload([repeated, repeated]))
+    expect(result).toMatchObject({ acceptedSpans: 1, ok: true })
+    expect((await readRun(store, `otlp_${traceId}`)).observations).toHaveLength(2)
+  })
+
+  it("rejects malformed payloads and spans past the limits", async () => {
+    const store = createMemoryAgentInvocationStore()
+    expect(await ingestOtlpTraces(store, "{not json")).toMatchObject({ code: "invalid-json", ok: false })
+    expect(await ingestOtlpTraces(store, "[]")).toMatchObject({ code: "invalid-payload", ok: false })
+    expect(await ingestOtlpTraces(store, "x".repeat(4 * 1024 * 1024 + 1))).toMatchObject({ code: "payload-too-large", ok: false })
+
+    const many = Array.from({ length: 513 }, (_, index) => span({ name: "s", spanId: index.toString(16).padStart(16, "0") }))
+    expect(await ingestOtlpTraces(store, payload(many))).toMatchObject({ code: "too-many-spans", ok: false })
+
+    const invalid = payload([
+      span({ name: "bad trace", spanId: "00000000000000aa", traceId: "0".repeat(32) }),
+      span({ name: "short trace", spanId: "00000000000000ab", traceId: "abc" }),
+      span({ name: "bad span", spanId: "xyz" }),
+      span({ name: "good", spanId: "00000000000000ac" }),
+    ])
+    expect(await ingestOtlpTraces(store, invalid)).toMatchObject({ acceptedSpans: 1, ok: true, rejectedSpans: 3 })
+  })
+
+  it("bounds attribute counts and string lengths", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const attributes = Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`extra.${index}`, "v"]))
+    await ingestOtlpTraces(store, payload([
+      span({ attributes: { ...attributes, "gen_ai.request.model": "m".repeat(100_000), "gen_ai.operation.name": "chat" }, name: "chat", spanId: "0000000000000101" }),
+    ]))
+    const chat = (await readRun(store, `otlp_${traceId}`)).observations.find(item => item.name === "agent.model.call.finish")
+    expect(String(chat?.attributes?.["gen_ai.request.model"] ?? "").length).toBeLessThanOrEqual(64 * 1024)
+  })
+})
