@@ -6206,6 +6206,11 @@
           "name": "open",
           "type": "boolean | undefined",
           "required": false
+        },
+        {
+          "name": "pinned",
+          "type": "boolean | undefined",
+          "required": false
         }
       ],
       "events": [
@@ -6229,7 +6234,8 @@
         "data-dismissed",
         "data-expanded",
         "data-motion-panel",
-        "data-open"
+        "data-open",
+        "data-pinned"
       ],
       "types": [
         "PrimitiveRailProps",
