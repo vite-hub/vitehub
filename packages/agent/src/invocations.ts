@@ -1,6 +1,7 @@
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
+import { registerAgentInvocationsStore } from "./internal/invocation-store.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
 import { searchableAgentInvocationText } from "./invocations/search.ts"
@@ -3309,6 +3310,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
   }
   const streamSql = chatStreamSqlSource(options.store)
   if (streamSql) registerChatStreamSql(invocations, streamSql)
+  registerAgentInvocationsStore(invocations, options.store)
   return invocations
 }
 

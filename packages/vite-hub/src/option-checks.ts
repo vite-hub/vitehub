@@ -93,7 +93,7 @@ const nestedOptionKeys: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["compress", new Set(["mode", "etag", "encodings", "threshold", "exclude", "static"])],
   ["logs", new Set(["source", "maxEntries", "maxEntryBytes"])],
   ["sandbox", new Set(["driver", "tasks"])],
-  ["observability", new Set(["service", "environment", "posthog", "evlog", "papercuts", "maxPending", "browserErrors"])],
+  ["observability", new Set(["service", "environment", "posthog", "evlog", "papercuts", "maxPending", "browserErrors", "otlp"])],
 ])
 
 /** The allowed keys for option objects that ViteHub checks, or undefined if their keys are not checked here. */

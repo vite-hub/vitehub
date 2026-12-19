@@ -177,6 +177,14 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The MCP server needs Auth, so that only signed-in MCP clients call its tools.",
       fix: "Set `auth` in `vitehub()` and add `mcpOAuth()` from `vite-hub/auth/mcp` to server/auth.ts, or set `mcp: { auth: false }` to let anyone call every tool.",
     },
+    VITE_HUB_OTLP_INGEST_INVALID: {
+      why: ({ reason }: { reason: string }) => `[vitehub] observability.otlp.ingest is not valid: ${reason}`,
+      fix: "Set `observability.otlp.ingest` to `true`, or to an object with `path`, `token`, `authorize`, `content`, `maxBytes`, and `maxSpans`.",
+    },
+    VITE_HUB_OTLP_INGEST_NEEDS_CONSOLE: {
+      why: "[vitehub] observability.otlp.ingest stores traces in the Console invocation journal.",
+      fix: "Set `agent` and `console` in `vitehub()`, or remove `observability.otlp.ingest`.",
+    },
     VITE_HUB_PACKAGE_VERSION_UNSUPPORTED: {
       why: ({ installed }: { installed: string }) => `${installed} ViteHub packages of another release do not work with this vite-hub. The app can build and then fail at runtime, or run the code of the other release.`,
       fix: ({ install }: { install: string }) => `Install the ViteHub packages of the same release as vite-hub: \`pnpm add ${install}\`. When pnpm \`overrides\`, \`resolutions\`, or the lockfile pin a @vite-hub package, change them to the same release too, then install again.`,

@@ -42,6 +42,7 @@ export const siteEntryReservedNames: ReadonlySet<string> = new Set([
   "host",
   "i",
   "mcp",
+  "otlp",
   "page",
   "ready",
   "realtime",

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
 import { ingestOtlpTraces } from "../src/index.ts"
-import { createMemoryAgentInvocationStore } from "../src/server.ts"
+import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 
 const capture = readFileSync(new URL("./fixtures/otlp/claude-code.jsonl", import.meta.url), "utf8").split("\n").filter(Boolean)
 const traceId = "0af7651916cd43dd8448eb211c80319c"
@@ -261,5 +261,15 @@ describe("ingestOtlpTraces", () => {
     ]))
     const chat = (await readRun(store, `otlp_${traceId}`)).observations.find(item => item.name === "agent.model.call.finish")
     expect(String(chat?.attributes?.["gen_ai.request.model"] ?? "").length).toBeLessThanOrEqual(64 * 1024)
+  })
+})
+
+describe("ingestOtlpTraces with a journal", () => {
+  it("writes into the store of an Agent journal and honours maxSpans", async () => {
+    const journal = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const spans = [span({ attributes: { "gen_ai.operation.name": "invoke_agent" }, name: "agent", spanId: "00f067aa0ba902b7" }), span({ name: "chat", parent: "00f067aa0ba902b7", spanId: "00f067aa0ba902b8" })]
+    expect(await ingestOtlpTraces(journal, payload(spans), { maxSpans: 1 })).toMatchObject({ code: "too-many-spans", ok: false })
+    expect(await ingestOtlpTraces(journal, payload(spans))).toMatchObject({ acceptedSpans: 2, ok: true })
+    expect((await journal.get(`otlp_${traceId}`))?.origin).toBe("otlp")
   })
 })

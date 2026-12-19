@@ -85,6 +85,7 @@ import { viteHubServedSkillsPlugin } from "./skills/vite.ts"
 import { viteHubDurabilityPlugin } from "./durability/vite.ts"
 import { viteHubEventLoopPlugin, type EventLoopWarningOptions } from "./event-loop-vite.ts"
 import { browserErrorsVitePlugin } from "./browser-errors-vite.ts"
+import { otlpIngestVitePlugin } from "./otlp-ingest-vite.ts"
 import { logsVitePlugin } from "./logs-vite.ts"
 import { observabilityVitePlugin, type LogsOptions, type ObservabilityOptions } from "./observability-vite.ts"
 import { resolveConsoleSectionIds } from "./console/runtime/sections.ts"
@@ -1619,7 +1620,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const configuredQueue = queueConfigObject(options.queue)
   assertQueueDriverHost(configuredQueue?.driver, plan.host)
   const observability = options.observability === true ? {} : options.observability || undefined
-  const { browserErrors, ...observabilityOptions } = observability ?? {}
+  const { browserErrors, otlp, ...observabilityOptions } = observability ?? {}
   const logs = options.logs === true ? {} : options.logs || undefined
   const telemetry = Boolean(observabilityOptions.service)
   const workflowEnabled = Boolean(options.workflow)
@@ -1732,6 +1733,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (evlogRegistered) plugins.push(observabilityVitePlugin(observabilityOptions, { agent: options.agent, hosting: plan.nitroPreset }))
   if (logs) plugins.push(logsVitePlugin(logs))
   if (browserErrors) plugins.push(browserErrorsVitePlugin())
+  if (otlp?.ingest) {
+    if (!(configuredConsole && options.agent)) throw viteHubErrorDiagnostics.VITE_HUB_OTLP_INGEST_NEEDS_CONSOLE()
+    plugins.push(otlpIngestVitePlugin(otlp.ingest))
+  }
   const errorReport = options.errorReport !== false
   if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin(errorReport))
   plugins.push(resultErrorVitePlugin(errorReport))

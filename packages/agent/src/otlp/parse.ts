@@ -99,7 +99,8 @@ function span(value: unknown, resource: Record<string, unknown>): OtlpSpan | und
   }
 }
 
-export function parseOtlpTraces(payload: unknown): OtlpParseResult {
+export function parseOtlpTraces(payload: unknown, options: { maxSpans?: number } = {}): OtlpParseResult {
+  const maxSpans = Math.min(options.maxSpans ?? OTLP_MAX_SPANS, OTLP_MAX_SPANS)
   let body = payload
   if (typeof payload === "string" || isUint8ArrayValue(payload)) {
     const text = typeof payload === "string" ? payload : new TextDecoder().decode(payload)
@@ -123,7 +124,7 @@ export function parseOtlpTraces(payload: unknown): OtlpParseResult {
     for (const scopeSpans of Array.isArray(resourceSpans.scopeSpans) ? resourceSpans.scopeSpans : []) {
       if (!isRuntimeRecord(scopeSpans) || !Array.isArray(scopeSpans.spans)) continue
       total += scopeSpans.spans.length
-      if (total > OTLP_MAX_SPANS) return failure("too-many-spans", "The OTLP request has more than 512 spans.")
+      if (total > maxSpans) return failure("too-many-spans", `The OTLP request has more than ${maxSpans} spans.`)
       for (const raw of scopeSpans.spans) {
         const parsed = span(raw, resource)
         if (parsed) spans.push(parsed)
