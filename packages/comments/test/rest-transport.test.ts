@@ -1,5 +1,5 @@
 import { H3 } from "h3"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createCommentsClient, createMemoryOutboxStore, createRestTransport } from "../src/client.ts"
 import { defineCommentSubject } from "../src/index.ts"
@@ -128,30 +128,27 @@ describe("createRestTransport", () => {
     let now = Date.now()
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
     const first = client()
-    try {
-      const screenshot = new File(["image"], "shot.png", { type: "image/png" })
-      await first.create({ subject, anchor, body: "Screenshot", files: [screenshot] })
-      await vi.waitFor(() => expect(first.outbox.entries[0]?.error?.status).toBe(429))
-      expect(files.size).toBe(1)
+    onTestFinished(() => clock.mockRestore())
+    const screenshot = new File(["image"], "shot.png", { type: "image/png" })
+    await first.create({ subject, anchor, body: "Screenshot", files: [screenshot] })
+    await vi.waitFor(() => expect(first.outbox.entries[0]?.error?.status).toBe(429))
+    expect(files.size).toBe(1)
 
-      now += 60_000
-      const reloaded = client()
-      await reloaded.outbox.retry()
-      await vi.waitFor(() => expect(reloaded.threads[0]?.messages[0]?.attachments).toEqual(["files/1/shot.png"]))
-      expect(files.size).toBe(1)
-      const threadId = reloaded.threads[0]!.id
+    now += 60_000
+    const reloaded = client()
+    await reloaded.outbox.retry()
+    await vi.waitFor(() => expect(reloaded.threads[0]?.messages[0]?.attachments).toEqual(["files/1/shot.png"]))
+    expect(files.size).toBe(1)
+    const threadId = reloaded.threads[0]!.id
 
-      now += 60_000
-      await reloaded.reply({ threadId, body: "Follow-up" })
-      await vi.waitFor(() => expect(reloaded.outbox.entries[0]?.error?.status).toBe(0))
-      expect((await reloaded.refresh())[0]?.messages.map(message => message.body)).toEqual(["Screenshot", "Follow-up"])
-      await reloaded.outbox.retry()
-      await vi.waitFor(() => expect(reloaded.outbox.entries).toHaveLength(0))
-      expect(reply).toHaveBeenCalledTimes(2)
-      expect((await rest.get({ threadId }))?.messages).toHaveLength(2)
-    } finally {
-      clock.mockRestore()
-    }
+    now += 60_000
+    await reloaded.reply({ threadId, body: "Follow-up" })
+    await vi.waitFor(() => expect(reloaded.outbox.entries[0]?.error?.status).toBe(0))
+    expect((await reloaded.refresh())[0]?.messages.map(message => message.body)).toEqual(["Screenshot", "Follow-up"])
+    await reloaded.outbox.retry()
+    await vi.waitFor(() => expect(reloaded.outbox.entries).toHaveLength(0))
+    expect(reply).toHaveBeenCalledTimes(2)
+    expect((await rest.get({ threadId }))?.messages).toHaveLength(2)
   })
 
   it("keeps a new reply on the newer side of the REST page cursor", async () => {
@@ -241,20 +238,16 @@ describe("createRestTransport", () => {
     const { comments, app } = await setup({ authorize: ({ thread }) => !thread || thread.subject.id === "/public" }, files)
     let sequence = 0
     const uuid = vi.spyOn(crypto, "randomUUID").mockImplementation(() => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`)
-    try {
-      const author = { id: "ada", name: "Ada" }
-      const [, denied] = await comments.create({ page: "/private", anchor, body: "Private", attachments: [key], author })
-      for (let index = 0; index < 205; index++) await comments.reply(denied!.id, { body: "Private reference", attachments: [key], author })
-      const read = () => app.fetch(new Request(`${origin}/_vitehub/comments/attachments/${key}`, { headers: { "x-share-token": "ada" } }))
-      expect((await read()).status).toBe(404)
-      await comments.create({ page: "/public", anchor, body: "Readable reference", attachments: [key], author })
-      const response = await read()
-      expect(response.status).toBe(200)
-      expect(await response.text()).toBe("Shared file")
-    }
-    finally {
-      uuid.mockRestore()
-    }
+    onTestFinished(() => uuid.mockRestore())
+    const author = { id: "ada", name: "Ada" }
+    const [, denied] = await comments.create({ page: "/private", anchor, body: "Private", attachments: [key], author })
+    for (let index = 0; index < 205; index++) await comments.reply(denied!.id, { body: "Private reference", attachments: [key], author })
+    const read = () => app.fetch(new Request(`${origin}/_vitehub/comments/attachments/${key}`, { headers: { "x-share-token": "ada" } }))
+    expect((await read()).status).toBe(404)
+    await comments.create({ page: "/public", anchor, body: "Readable reference", attachments: [key], author })
+    const response = await read()
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe("Shared file")
   })
 
   it("serves a stored type that Comments does not attach, such as SVG from the app's hook, as a download", async () => {

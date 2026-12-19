@@ -10,7 +10,7 @@ import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { HistoryIndex, HistoryRevisionRow } from "./history-index.ts"
 import type { HistoryFileIndex } from "./history-schema-postgres.ts"
 
-const { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata } = workspaceHistorySchema
+const { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata, workspaceHistoryPartitions: partitions } = workspaceHistorySchema
 const crossRef = alias(refs, "cross_ref")
 const { fileIndex: _fileIndex, ...revisionColumns } = getColumns(revisions)
 const revisionSummaryColumns = {
@@ -53,6 +53,14 @@ async function indexFiles(entries: HistoryRevisionRow["entries"]): Promise<Histo
   })))
 }
 
+function schemaError(error: unknown): unknown {
+  const cause: unknown = typeof error === "object" && error !== null ? Reflect.get(error, "cause") : undefined
+  if ([error, cause].some(value => typeof value === "object" && value !== null && Reflect.get(value, "code") === "42P01")) {
+    return workspaceErrorDiagnostics.WORKSPACE_HISTORY_SCHEMA_MISSING({ cause: error })
+  }
+  return error
+}
+
 async function lock(tx: Transaction, workspace: string): Promise<boolean> {
   const [row] = await tx.select({ deleted: workspaces.deleted }).from(workspaces).where(eq(workspaces.workspace, workspace)).for("update")
   return row !== undefined && !row.deleted
@@ -71,11 +79,33 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
         return current
       }
       catch (error) {
-        const cause: unknown = error instanceof Error ? error.cause : undefined
-        if ([error, cause].some(value => value instanceof Error && "code" in value && value.code === "42P01")) {
-          throw workspaceErrorDiagnostics.WORKSPACE_HISTORY_SCHEMA_MISSING({ cause: error })
-        }
-        throw error
+        throw schemaError(error)
+      }
+    },
+
+    async claimPartition(parent, partition, workspace) {
+      try {
+        await db.transaction(async (tx) => {
+          await tx.insert(workspaces).values({ workspace }).onConflictDoNothing()
+          await tx.insert(partitions).values({ parent, partition, workspace }).onConflictDoNothing()
+        })
+        return workspace
+      }
+      catch (error) {
+        throw schemaError(error)
+      }
+    },
+
+    async partitions(parent, options) {
+      const { ref, deleted = false } = options ?? {}
+      try {
+        const rows = await db.select({ partition: partitions.partition }).from(partitions)
+          .innerJoin(workspaces, and(eq(workspaces.workspace, partitions.workspace), deleted ? undefined : eq(workspaces.deleted, false)))
+          .where(and(eq(partitions.parent, parent), ref === undefined ? undefined : exists(db.select({ ref: refs.ref }).from(refs).where(and(eq(refs.workspace, partitions.workspace), eq(refs.ref, ref), isNotNull(refs.head))))))
+        return rows.map(row => row.partition)
+      }
+      catch (error) {
+        throw schemaError(error)
       }
     },
 

@@ -28,9 +28,6 @@ Database, Blob, or Queue APIs as a Vite app, try ViteHub.
 
 ## Compare recovery requirements
 
-A checkpoint and a queued job are different contracts. Calling both
-"persistence" does not mean they recover the same way.
-
 Write down where work must resume after a process restart. For LangGraph, set
 up and test the checkpointer. For ViteHub, pick the state and Workflow
 providers, then test restart and retry. An inline Agent run is not a durable

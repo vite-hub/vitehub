@@ -15,6 +15,7 @@ import { blobDatabaseSources } from "./blob-database-sources.ts"
 import { postgresHistoryIndex } from "./history-index-postgres.ts"
 import { sqliteHistoryIndex } from "./history-index-sqlite.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
+import { assertWorkspacePartition } from "../core/partitions.ts"
 
 import type { BlobStorage } from "@vite-hub/blob"
 import type { HistoryManifestFile } from "./history-schema.ts"
@@ -22,7 +23,7 @@ import type { HistoryIndex, HistoryRevisionRow, HistoryRevisionSummary } from ".
 import type { PostgresHistoryDatabase } from "./history-index-postgres.ts"
 import type { SqliteHistoryDatabase } from "./history-index-sqlite.ts"
 import type { BlobDatabaseSources } from "./blob-database-sources.ts"
-import type { DiffOptions, GlobOptions, ListOptions, MkdirOptions, RmOptions, SnapshotOptions, WorkspaceFile, WorkspaceHistoryDeleteRefOptions, WorkspaceHistoryListOptions, WorkspaceHistoryListResult, WorkspaceHistoryRef, WorkspaceRevision, WorkspaceRevisionView, WorkspaceSnapshot, WorkspaceStat, WorkspaceStore, WorkspaceStoreHistory, WorkspaceStoreHistoryCommitOptions } from "../core/types.ts"
+import type { DiffOptions, GlobOptions, ListOptions, MkdirOptions, RmOptions, SnapshotOptions, WorkspaceFile, WorkspaceHistoryDeleteRefOptions, WorkspaceHistoryListOptions, WorkspaceHistoryListResult, WorkspaceHistoryRef, WorkspaceRevision, WorkspaceRevisionView, WorkspaceSnapshot, WorkspaceStat, WorkspaceStore, WorkspaceStoreHistory, WorkspaceStoreHistoryCommitOptions, WorkspaceStorePartitions } from "../core/types.ts"
 
 type HistoryDatabase = SqliteHistoryDatabase | PostgresHistoryDatabase
 
@@ -45,6 +46,12 @@ export interface BlobDatabaseWorkspaceStoreOptions {
    * stores objects under `_vitehub/workspace-history/handbook/`.
    */
   prefix?: string
+  /**
+   * Open one partition of the workspace, such as a tenant id. The workspace and the partition together make the identity, with
+   * its own history rows and Blob objects. Reading a partition with no content creates nothing. A deleted partition cannot be
+   * used again.
+   */
+  partition?: string
 }
 
 /**
@@ -63,6 +70,8 @@ interface Backend {
 
 export interface BlobDatabaseWorkspaceStore extends WorkspaceStore {
   history: WorkspaceStoreHistory
+  /** Present when the Store has no `partition`. */
+  partitions?: WorkspaceStorePartitions
   /** Tombstone the identity and remove all file objects, including failed uploads. Safe to retry. */
   delete(): Promise<void>
 }
@@ -92,6 +101,8 @@ const preloadConcurrency = 16
 class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   readonly capabilities = blobDatabaseStoreCapabilities
   #namespace: Promise<string[]>
+  #parent: Promise<string[]>
+  readonly partitions?: WorkspaceStorePartitions
   #ready?: Promise<string>
   #draft?: Promise<{ store: WorkspaceStore, head: WorkspaceRevision | null }>
   #dirty = false
@@ -106,11 +117,28 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     const root = `${vitehubOwnedPrefix}workspace-history`
     const prefix = options.prefix === undefined ? root : `${root}/${options.prefix}`
     const legacyPrefix = options.prefix === undefined ? "vitehub/workspace-history" : options.prefix
-    this.#namespace = sha256(options.workspace).then(digest => {
+    const { partition } = options
+    this.#parent = sha256(options.workspace).then(digest => {
       const current = `${prefix}/${digest}`
       const legacy = `${legacyPrefix}/${digest}`
       return legacy === current ? [current] : [current, legacy]
     })
+    if (partition === undefined) {
+      this.#namespace = this.#parent
+      this.partitions = {
+        open: partition => new ContentAddressedWorkspaceStore({ ...options, partition }),
+        list: async (listOptions) => {
+          const ref = listOptions?.ref
+          const [[parent], index] = await Promise.all([this.#parent, this.#index()])
+          return (await index.partitions(parent!, { ref: ref === undefined ? undefined : normalizeHistoryRef(ref) })).sort()
+        },
+        delete: async partition => await new ContentAddressedWorkspaceStore({ ...options, partition }).delete(),
+      }
+    }
+    else {
+      assertWorkspacePartition(partition)
+      this.#namespace = Promise.all([this.#parent, sha256(partition)]).then(([[parent], partitionDigest]) => [`${parent}/partitions/${partitionDigest}`])
+    }
     provideWorkspaceStoreTarget(this, () => this.#storeTarget())
   }
 
@@ -159,7 +187,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     list: async options => await this.#listHistory(options),
     refs: async () => await this.#refs(),
     open: async id => await this.#open(id),
-    usage: async () => await (await this.#index()).usage(await this.#key()),
+    usage: async () => await (await this.#index()).usage(await this.#readKey()),
     commit: async options => await this.#mutate(async () => {
       const revision = await this.#commit(options)
       if (revision.ref === defaultWorkspaceHistoryRef) {
@@ -173,20 +201,52 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   }
 
   async #key() {
-    this.#ready ??= Promise.all([this.#namespace, this.#index()])
-      .then(([candidates, index]) => index.claim(candidates[0]!, candidates[1]))
-      .catch((error: unknown) => {
-        this.#ready = undefined
-        throw error
-      })
+    this.#ready ??= this.#claim().catch((error: unknown) => {
+      this.#ready = undefined
+      throw error
+    })
     return await this.#ready
   }
 
+  async #claim() {
+    const [candidates, index] = await Promise.all([this.#namespace, this.#index()])
+    const { partition } = this.options
+    if (partition === undefined) return await index.claim(candidates[0]!, candidates[1])
+    if (await this.#parentDeleted(index)) this.#deleted()
+    const [parent] = await this.#parent
+    const workspace = await index.claimPartition(parent!, partition, candidates[0]!)
+    if (await this.#parentDeleted(index)) {
+      await index.tombstone(workspace)
+      this.#deleted()
+    }
+    return workspace
+  }
+
+  async #parentDeleted(index: HistoryIndex) {
+    const [current, legacy] = await this.#parent
+    const deleted = await index.deleted(current!) ?? (legacy === undefined ? undefined : await index.deleted(legacy))
+    return deleted === true
+  }
+
+  async #storedPartitions(index: HistoryIndex) {
+    const [parent] = await this.#parent
+    try {
+      return await index.partitions(parent!, { deleted: true })
+    }
+    catch (error) {
+      if (workspaceErrorDiagnostics.WORKSPACE_HISTORY_SCHEMA_MISSING.is(error)) return []
+      throw error
+    }
+  }
+
+  async #readKey() {
+    return this.options.partition === undefined ? await this.#key() : (await this.#namespace)[0]!
+  }
+
   async #isDeleted() {
-    const workspace = await this.#key()
-    const deleted = await (await this.#index()).deleted(workspace)
-    if (deleted === undefined) throw workspaceError("[vitehub] Workspace history identity is missing.")
-    return deleted
+    const deleted = await (await this.#index()).deleted(await this.#readKey())
+    if (deleted === undefined && this.options.partition === undefined) throw workspaceError("[vitehub] Workspace history identity is missing.")
+    return deleted === true
   }
 
   async #ref(workspace: string, ref: string) {
@@ -194,7 +254,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   }
 
   async #head(ref: string) {
-    const workspace = await this.#key()
+    const workspace = await this.#readKey()
     const row = await (await this.#index()).head(workspace, ref)
     if (!row?.head) return null
     if (!row.revision) throw new ViteHubError("WORKSPACE_NOT_FOUND", `[vitehub] Workspace revision does not exist: ${row.head}.`)
@@ -202,7 +262,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   }
 
   async #refs(): Promise<WorkspaceHistoryRef[]> {
-    const workspace = await this.#key()
+    const workspace = await this.#readKey()
     const heads = await (await this.#index()).heads(workspace)
     return heads.map(({ ref, revision }) => ({ name: ref, head: publicRevision(revision) })).sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
   }
@@ -224,14 +284,14 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   }
 
   async #revision(id: string): Promise<HistoryRevisionRow> {
-    const workspace = await this.#key()
+    const workspace = await this.#readKey()
     const row = await (await this.#index()).revision(workspace, id)
     if (!row) throw new ViteHubError("WORKSPACE_NOT_FOUND", `[vitehub] Workspace revision does not exist: ${id}.`)
     return row
   }
 
   async #revisionSummary(id: string): Promise<HistoryRevisionSummary> {
-    const workspace = await this.#key()
+    const workspace = await this.#readKey()
     const row = await (await this.#index()).revisionSummary(workspace, id)
     if (!row) throw new ViteHubError("WORKSPACE_NOT_FOUND", `[vitehub] Workspace revision does not exist: ${id}.`)
     return row
@@ -242,7 +302,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw workspaceErrorDiagnostics.WORKSPACE_R0070({ message: "[vitehub] History list limit must be an integer from 1 to 100." })
     const ref = normalizeHistoryRef(options.ref)
     const path = options.path === undefined ? undefined : normalizeHistoryPath(options.path)
-    const workspace = await this.#key()
+    const workspace = await this.#readKey()
     const cursor = options.cursor ? await this.#revisionSummary(options.cursor) : undefined
     if (cursor && cursor.ref !== ref) throw workspaceErrorDiagnostics.WORKSPACE_R0070({ message: `[vitehub] History cursor belongs to ref "${cursor.ref}". Pass it with the ref that returned it.` })
     const rows = await (await this.#index()).list(workspace, { ref, before: cursor?.sequence, path, limit: limit + 1 })
@@ -253,7 +313,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
 
   async #open(id: string): Promise<WorkspaceRevisionView> {
     const row = await this.#revision(id)
-    const workspace = await this.#key()
+    const workspace = await this.#readKey()
     const entries = new Map<string, WorkspaceStat>()
     for (const [path, file] of Object.entries(row.entries)) {
       entries.set(path, {
@@ -498,7 +558,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   }
 
   async #deleteRef({ ref, ifHead }: WorkspaceHistoryDeleteRefOptions): Promise<boolean> {
-    const workspace = await this.#key()
+    const workspace = await this.#readKey()
     await this.#assertActive()
     const current = await this.#ref(workspace, ref)
     const head = current?.head ?? null
@@ -542,11 +602,15 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   }
 
   async #delete(): Promise<void> {
-    const workspace = await this.#key()
+    const workspace = await this.#readKey()
     const index = await this.#index()
+    if (await index.deleted(workspace) === undefined) return
     const blob = await this.#blob()
     await index.tombstone(workspace)
     this.#activeCheck = undefined
+    if (this.partitions) {
+      for (const partition of await this.#storedPartitions(index)) await this.partitions.open(partition).delete()
+    }
     for (const key of await index.objects(workspace)) {
       await this.#removeObject(`${workspace}/sha256/${key}`)
     }
@@ -647,7 +711,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   }
 
   async getMeta(key: string) {
-    return await (await this.#index()).getMeta(await this.#key(), key)
+    return await (await this.#index()).getMeta(await this.#readKey(), key)
   }
 
   async setMeta(key: string, value: unknown) {

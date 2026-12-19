@@ -48,10 +48,7 @@ Run `pnpm vitehub types prepare` after adding or renaming operations. ViteHub in
 
 Start your dev server. In the [local Console](/docs/console/development), open **Shop → Orders**. You should see **Two boxes of tea**. The local Console loads project code automatically. Refresh it after editing a page.
 
-For a [linked deployment](/docs/console/get-started#link-a-deployed-app), open **Shop → Orders** in the hosted Console. Choose **Enable project code**. Check the project address before you select **Trust project**.
-
-> [!NOTE]
-> Trust lets all current and future apps and [viewers](/docs/console/plugin-sections#open-a-viewer) from this project run JavaScript in your signed-in Console. They can access your other projects. Only trust a project if you trust everyone who can deploy it. **Disable project code** clears the choice in this browser and reloads the Console.
+For a [linked deployment](/docs/console/get-started#link-a-deployed-app), open **Shop → Orders** in the hosted Console, select **Enable project code**, verify the project address, and choose **Trust project**. See [Open a viewer](/docs/console/plugin-sections#open-a-viewer) for the security scope and how to disable project code.
 
 ## Group pages
 

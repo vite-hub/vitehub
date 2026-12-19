@@ -19,11 +19,7 @@ Install `@vite-hub/ui` as described in [Installation](/docs/ui/installation). `v
 import { DeviceFrame, DeviceFrameToolbar } from "vite-hub/ui";
 ```
 
-To own the source, add the item with shadcn-vue. It installs to `components/vitehub/device-frame/`:
-
-```bash
-npx shadcn-vue@latest add https://vitehub.dev/r/device-frame.json
-```
+To own the source, run `npx shadcn-vue@latest add https://vitehub.dev/r/device-frame.json`. It installs to `components/vitehub/device-frame/`.
 
 ## Usage
 
@@ -128,5 +124,4 @@ Renders a `div` with `role="toolbar"` and `data-slot="device-frame-toolbar"`. Us
 
 ## Related
 
-- [Code view](/docs/ui/code-view) shows the files the page is built from.
-- [File tree](/docs/ui/file-tree) lists them.
+See [Code view](/docs/ui/code-view) and [File tree](/docs/ui/file-tree).
