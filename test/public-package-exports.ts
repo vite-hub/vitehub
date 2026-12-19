@@ -90,6 +90,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/source/drizzle", { "drizzle-orm": "both" }],
   ["@vite-hub/source/mcp", { "@modelcontextprotocol/sdk": "runtime" }],
   ["@vite-hub/ui/editor", markdownEditorPeers],
+  ["@vite-hub/ui/editor-preview", markdownEditorPeers],
   ["@vite-hub/ui/markdown-editor", markdownEditorPeers],
   ["@vite-hub/web-container/vivari-assets", { "vite": "declaration" }],
   ["@vite-hub/workspace/blob-database", { "drizzle-orm": "both" }],
