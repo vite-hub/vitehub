@@ -91,6 +91,20 @@ describe("tenants", { timeout: 30_000 }, () => {
     expect((await content.collection("posts").get("hello"))?.data.title).toBe("Base")
   })
 
+  it("keeps the trash of each tenant apart", async () => {
+    const { content } = await setup()
+    const a = content.tenant("a").collection("posts")
+    await a.save("hello", { data: { title: "In a" } })
+    await content.tenant("b").collection("posts").save("hello", { data: { title: "In b" } })
+    await a.remove("hello")
+
+    expect(await content.tenant("a").trash()).toMatchObject([{ collection: "posts", id: "hello" }])
+    expect(await content.tenant("b").trash()).toEqual([])
+    expect(await content.trash()).toEqual([])
+    await a.restore("hello")
+    expect((await a.get("hello", { ref: "draft" }))?.data.title).toBe("In a")
+  })
+
   it("keeps edit leases per tenant, in session rows keyed by the tenant", async () => {
     const { content, database, workspace } = await setup()
     expect((await content.tenant("a").sessions.acquire("posts", "hello", { session: "tab-ana-0001", user: ana })).editing).toBe(true)

@@ -1,10 +1,12 @@
 /*
  * The Comark hub of the base content or of one tenant: the shared Source instances plus one instance per collection,
  * which reads the collection from the Workspace history of that runtime. `draft()` pins the collection instances to
- * the `draft` ref, `sync(ref)` refreshes the loaded instances of a ref whose head moved, and a publish refreshes the
- * published ones. `dispose()` disposes only the collection instances, since the Source instances are shared.
+ * the `draft` ref, `sync(ref)` refreshes the loaded instances of a ref whose head moved and hands the changed ids to
+ * `refreshed`, and a publish refreshes the published ones. `dispose()` disposes only the collection instances, since
+ * the Source instances are shared.
  */
 import { contentHub } from "./content-hub.ts"
+import { createHeadSync } from "./head-sync.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { ComarkContent, ContentHubOptions } from "comark-content"
@@ -24,7 +26,7 @@ export interface CollectionHubs {
 
 type Loaded = Array<{ instance: ComarkContent, source: ContentHistorySource }>
 
-export function createCollectionHubs(sources: ComarkContent[], documents: ContentCollectionsRuntime | undefined, open: (name: string, source: ContentHistorySource) => ComarkContent, options: ContentHubOptions): CollectionHubs {
+export function createCollectionHubs(sources: ComarkContent[], documents: ContentCollectionsRuntime | undefined, open: (name: string, source: ContentHistorySource) => ComarkContent, options: ContentHubOptions, refreshed: (ref: ContentRef, instance: ComarkContent, ids: string[]) => Promise<unknown>): CollectionHubs {
   const published: Loaded = []
   for (const name of documents?.collections.keys() ?? []) {
     if (sources.some(source => source.name === name)) throw contentErrorDiagnostics.CONTENT_COLLECTION_NAME_TAKEN({ name })
@@ -46,28 +48,15 @@ export function createCollectionHubs(sources: ComarkContent[], documents: Conten
     return draft
   }
   const live = (loaded: Loaded) => loaded.filter(({ instance }) => instance.status !== "created" && instance.status !== "disposed")
-  const syncing = new Map<ContentRef, Promise<void>>()
   documents?.events.onPublish(async (names) => {
     await Promise.all(live(published).filter(({ instance }) => names.includes(instance.name)).map(({ instance }) => instance.refresh()))
   })
+  const sync = createHeadSync({ loaded: ref => ref === "draft" ? draftHub().loaded : published, head: ref => documents!.head(ref), refreshed })
   return {
     hub,
     draft: () => draftHub().hub,
-    async sync(ref) {
-      if (!documents) return
-      let pending = syncing.get(ref)
-      if (!pending) {
-        pending = (async () => {
-          const loaded = live(ref === "draft" ? draftHub().loaded : published)
-          if (!loaded.length) return
-          const head = await documents.head(ref)
-          await Promise.all(loaded.filter(({ source }) => source.loadedRevision !== head).map(({ instance }) => instance.refresh()))
-        })().finally(() => {
-          syncing.delete(ref)
-        })
-        syncing.set(ref, pending)
-      }
-      await pending
+    sync: async (ref) => {
+      if (documents) await sync(ref)
     },
     async dispose() {
       await Promise.all([...published, ...draft?.loaded ?? []].map(({ instance }) => instance.dispose()))

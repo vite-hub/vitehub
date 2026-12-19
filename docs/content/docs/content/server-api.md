@@ -95,6 +95,22 @@ Comark Content owns the parsed document cache. ViteHub sends each cache call to 
 | `content.cache.keys(name?)`, `content.cache.clear(name?)` | Lists or clears entries of one instance or all. |
 | `content.cache.snapshot(name, options?)` | Refreshes one instance and builds a Comark cache artifact. |
 
+### Cache tags
+
+`content.tags(collection, id?)` returns the tags to put on a cached function or handler from `vite-hub/cache`: the collection tag, and the document tag when you pass `id`. Each part is encoded, so any id is a valid tag. Pair it with the [`invalidate` option](/docs/cms/configure#drop-cached-pages-on-publish).
+
+```ts [server/utils/post.ts]
+import { defineCachedFunction } from "vite-hub/cache"
+import content from "../content"
+
+export const getPost = defineCachedFunction(
+  (id: string) => content.collection("posts").get(id),
+  { maxAge: 3600, getKey: (id: string) => id, tags: (id: string) => content.tags("posts", id) },
+)
+```
+
+`content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`.
+
 ### Types
 
 `vite dev` types the `data` of `content.get()`, `content.list()`, and `content.query()` for you. When the server starts, and again after Content changes, ViteHub writes `.vitehub/types/content.d.ts` from the schema of each Source and collection. A collection uses its fields. Comark infers the schema of a Source from its documents.
@@ -148,6 +164,10 @@ export default defineEventHandler(async (event) => {
 | `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. |
 | `posts.rename(id, to, options?)` | Moves the document and its translations to `to` in one `draft` revision. The old id stays published until the next `publish()`. See [Rename](#rename). |
 | `posts.restore(id, revision, options?)` | Saves the document from an earlier revision as the new draft. |
+| `posts.trash()`, `content.trash()` | Documents removed from `draft` and not back on it, as `{ collection, id, locale?, path, revision, removedAt, published, metadata? }`, sorted by path, also after the deletion is published. `content.trash()` lists every collection. The list has no pages, so call `purgeTrash()` regularly. Throws `CONTENT_TRASH_UNSUPPORTED` on the GitHub store. |
+| `posts.restore(id, options?)` | Saves a document from `trash()` as the new draft, from its last draft revision, and drops its record. Throws `CONTENT_NOT_IN_TRASH` when the id is not listed, such as when it was saved again. |
+| `posts.purge(id)` | Drops the trash records of a document in every locale. Revisions keep the text, so `restore(id, revision)` still works. |
+| `content.purgeTrash({ olderThan })` | Drops the records of documents removed longer ago than `olderThan`, such as `'30d'`, and returns them. Run it from a Schedule. |
 | `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. |
 | `posts.name`, `posts.path`, `posts.fields` | The collection name, its glob, and its field names in definition order. |
 | `posts.kind`, `posts.format` | `documents` for a collection, and `markdown`, `json`, or `yaml` from the [file extension](/docs/content/configure#data-files). |
@@ -184,6 +204,7 @@ A [`singleton()`](/docs/content/configure#singletons-and-data-files) has `kind: 
 | `settings.save({ data, body? }, options?)` | Commits to `draft`, with `issues` for invalid fields. The first save creates it. |
 | `settings.remove(options?)` | Deletes the document from `draft`. |
 | `settings.restore(revision, options?)` | Saves the document from an earlier revision as the new draft. |
+| `settings.trash()`, `settings.restore(options?)`, `settings.purge()` | List the document in the trash, save it from there as the new draft, or drop its record. |
 | `settings.status()` | `{ collection, id, state, draft, published }`, or `null` when it exists on neither ref. |
 | `settings.list(options?)` | A page with the document, if it exists on the ref. |
 | `settings.id`, `settings.path` | The document id (the file name without extension) and its Workspace path. |
@@ -342,7 +363,7 @@ export async function publishAll() {
 | `ifHead` | Expected `published` head revision id, or `null` before the first publish. A different head throws `WORKSPACE_CONFLICT` with `details.ref` set to `published`. Without it, a concurrent publish is retried on the new head. |
 | `message`, `metadata` | Revision message and JSON-safe metadata. |
 
-`publish()` returns `{ revision, documents }`. `documents` lists each change as `{ collection, id, change }` with `add`, `update`, or `delete`, and `locale` in a collection with locales. Without `expect`, a collection with locales publishes every locale. `revision` is `null` when nothing differed from the draft. Files outside the collection paths are not published.
+`publish()` returns `{ revision, documents }`. `documents` lists each change as `{ collection, id, change }` with `add`, `update`, or `delete`, and `locale` in a collection with locales. Without `expect`, a collection with locales publishes every locale. `revision` is `null` when nothing differed from the draft. Files outside the collection paths are not published. With the [`invalidate` option](/docs/cms/configure#drop-cached-pages-on-publish), the result also has `cache: { dropped, failed }`, the cache tags that the publish dropped and the ones it could not, plus a `warning` with the code `CONTENT_INVALIDATE_FAILED` when `failed` is not empty. `content.publish` in the CLI and MCP reports "Dropped N cache tags" and lists them.
 
 ### Publish what was reviewed
 
