@@ -600,6 +600,27 @@ describe("Workspace Source Resolution", () => {
     expect(request).toHaveBeenCalledOnce()
   })
 
+  it("requires descriptor visibility for request-only sources", async () => {
+    const definition: WorkspaceDefinition = {
+      name: "support",
+      sources: {
+        inventory: urlSource({
+          url: "https://portal.example.com/runtime/inventory-health",
+        }),
+      },
+    }
+
+    const { definition: resolvedDefinition, workspace } = await createWorkspaceSourceResolutionFacade(
+      facade(createWorkspace({ name: "support", store: { driver: "memory" } })),
+      definition,
+      scope("status", ["status/summary.json"]),
+    )
+
+    expect(resolvedDefinition.sources).not.toHaveProperty("inventory")
+    expect(getWorkspaceSourceRequestExecution(workspace.fs)).toBeUndefined()
+    await expect(workspace.fs.list(".vitehub/sources")).resolves.toEqual([])
+  })
+
   it("keeps finite request sources while hiding unselected request descriptors", async () => {
     const definition: WorkspaceDefinition = {
       name: "support",
@@ -1616,6 +1637,31 @@ describe("Workspace Source Resolution", () => {
       })],
     })
     await expect(base.exists("docs/old.md")).resolves.toBe(false)
+  })
+
+  it("preserves readonly overlay sessions for resolved sources", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    const definition: WorkspaceDefinition = {
+      name: "support",
+      sources: {
+        docs: keyedSource(["guide.md"], "needle\n", { materialize: "lazy", mount: "docs" }),
+        privateDocs: keyedSource(["secret.md"], "secret\n", { materialize: "lazy", mount: "private" }),
+      },
+    }
+
+    const { workspace } = await resolveOverlay(facade(base), definition)
+    await expect(workspace.fs.readFile("private/secret.md")).resolves.toBe("secret\n")
+    const startSession = Reflect.get(workspace.fs, "startSession")
+    expect(startSession).toBeTypeOf("function")
+    const session: { close(): Promise<void>, readFile(path: string): Promise<string> } = await Reflect.apply(startSession, workspace.fs, [{ paths: ["docs"] }])
+
+    try {
+      await expect(session.readFile("docs/guide.md")).resolves.toBe("needle\n")
+      await expect(session.readFile("private/secret.md")).rejects.toThrow("does not exist")
+    }
+    finally {
+      await session.close()
+    }
   })
 
   it("routes source-backed executable shell searches through readonly overlay sessions", async () => {

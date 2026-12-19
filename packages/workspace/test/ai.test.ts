@@ -81,6 +81,16 @@ afterEach(() => {
 })
 
 describe("createWorkspaceTools", () => {
+  it("does not expose inherited mutation methods when sync is own", () => {
+    const writeFile = vi.fn()
+    const assets = Object.assign(Object.create({ writeFile }), createAssets({ "README.md": "# Docs\n" }), {
+      sync: async () => {},
+    })
+
+    expect(() => createWorkspaceTools(assets, { operations: { write: { writeFile: true } } })).toThrow(/require a mutable Workspace/)
+    expect(writeFile).not.toHaveBeenCalled()
+  })
+
   it("requires own writeFile for copy and move operations", () => {
     const writeFile = vi.fn()
     const assets = Object.assign(Object.create({ writeFile }), createAssets({ "README.md": "# Docs\n" }), {

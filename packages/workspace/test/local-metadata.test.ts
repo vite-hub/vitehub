@@ -44,6 +44,18 @@ it("ignores metadata beside the root when the root already has metadata", async 
   await expect(readFile(legacyPath, "utf8")).resolves.toContain("legacy")
 })
 
+it("loads persisted metadata for concurrent first reads and writes", async () => {
+  const { root, store } = await fixture()
+  await expect(Promise.all([
+    store.getMeta!("ready"),
+    store.getMeta!("ready"),
+    store.setMeta!("new", "saved"),
+  ])).resolves.toEqual(["persisted", "persisted", undefined])
+  const reopened = createLocalWorkspaceStore(root)
+  await expect(reopened.getMeta!("ready")).resolves.toBe("persisted")
+  await expect(reopened.getMeta!("new")).resolves.toBe("saved")
+})
+
 it("retries metadata reads after a damaged sidecar is repaired", async () => {
   const { metadataPath, store } = await fixture()
   await writeFile(metadataPath, "invalid JSON")
@@ -79,6 +91,31 @@ it("keeps rejected writes out of metadata and permits a later write", async () =
   await expect(store.getMeta!("ready")).resolves.toBe("persisted")
   await store.setMeta!("ready", "updated")
   await expect(store.getMeta!("ready")).resolves.toBe("updated")
+})
+
+it("freezes nested metadata reads and isolates them from later writes", async () => {
+  const { root, metadataPath, store } = await fixture()
+  const persisted = { nested: { label: "persisted" }, items: [{ count: 1 }] }
+  await store.setMeta!("object", persisted)
+  await store.setMeta!("array", persisted.items)
+
+  const first = await store.getMeta!("object") as typeof persisted
+  expect(() => { first.nested.label = "changed" }).toThrow(TypeError)
+  expect(() => first.items.push({ count: 3 })).toThrow(TypeError)
+  await expect(store.getMeta!("object")).resolves.toEqual(persisted)
+
+  const array = await store.getMeta!("array") as typeof persisted.items
+  expect(() => { array[0]!.count = 4 }).toThrow(TypeError)
+  await expect(store.getMeta!("array")).resolves.toEqual(persisted.items)
+  await expect(store.getMeta!("missing")).resolves.toBeUndefined()
+
+  await store.setMeta!("unrelated", "saved")
+  expect(JSON.parse(await readFile(metadataPath, "utf8"))).toEqual({
+    ready: "persisted", object: persisted, array: persisted.items, unrelated: "saved",
+  })
+  const reopened = createLocalWorkspaceStore(root)
+  await expect(reopened.getMeta!("object")).resolves.toEqual(persisted)
+  await expect(reopened.getMeta!("array")).resolves.toEqual(persisted.items)
 })
 
 it("drops null owner tombstones on the next write", async () => {
