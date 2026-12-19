@@ -61,6 +61,43 @@ const usageHandler = allowed(usageHandlerRoute)
 // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- This test double only needs identity; no journal method is invoked through it.
 const fakeInvocations = (name: string) => ({ name }) as unknown as AgentInvocations
 
+interface HostConfig {
+  nitro?: {
+    handlers: Array<{ handler: string, route: string }>
+    plugins: string[]
+    publicAssets?: Array<{ baseURL: string, dir: string }>
+  }
+  root: string
+}
+
+type MemoryStore = ReturnType<typeof createMemoryAgentInvocationStore>
+
+function createRecord(store: MemoryStore, id: string, status: AgentInvocationRecord["status"], traceId: string, extra: Partial<AgentInvocationRecord> = {}) {
+  return store.create({
+    createdAt: "2026-08-23T12:00:00.000Z",
+    id,
+    observations: [],
+    status,
+    traceId,
+    updatedAt: "2026-08-23T12:00:00.000Z",
+    ...extra,
+  })
+}
+
+function updateStatus(store: MemoryStore, id: string, status: AgentInvocationRecord["status"], timestamp = "2026-08-23T12:01:00.000Z") {
+  return store.update(id, { status, timestamp })
+}
+
+async function withTempRoot<T>(prefix: string, run: (root: string) => Promise<T>): Promise<T> {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  try {
+    return await run(root)
+  }
+  finally {
+    await rm(root, { force: true, recursive: true })
+  }
+}
+
 function isPluginHookObject(value: unknown): value is { handler: unknown } {
   return value !== null && typeof value === "object" && "handler" in value
 }
@@ -130,6 +167,31 @@ function consoleAppFile(plugin: Plugin): string {
   return typeof file === "string" ? file : ""
 }
 
+function readConsoleApp(plugin: Plugin) {
+  return readFile(consoleAppFile(plugin), "utf8")
+}
+
+function consoleRoutes(mount = "") {
+  return [`${mount}/_vitehub/**`, `${mount}/_vitehub`, `${mount}/_vitehub/rpc/**`, `${mount}/_vitehub/site`]
+}
+
+function productionPlugin(sections: NonNullable<Parameters<typeof consoleVitePlugin>[0]["sections"]>, options: Partial<Parameters<typeof consoleVitePlugin>[0]> = {}) {
+  return consoleVitePlugin({ console: productionConsole, sections, ...options })
+}
+
+async function buildConsoleConfig(plugin: Plugin, config: object) {
+  await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
+  await callPluginHook(plugin.configResolved, {}, [withViteLogger(config)])
+}
+
+function createPendingStore(count: number) {
+  const store = createMemoryAgentInvocationStore()
+  for (let index = 0; index < count; index++) {
+    createRecord(store, `pending-${index}`, "pending", `trace-${index}`)
+  }
+  return store
+}
+
 describe("Agent invocation console", () => {
   it("serializes generated Agent registry refreshes", async () => {
     const releases: Array<() => void> = []
@@ -150,8 +212,7 @@ describe("Agent invocation console", () => {
   })
 
   it("registers the Console endpoint and invocation API with Nitro", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-host-"))
-    try {
+    await withTempRoot("vitehub-console-host-", async (root) => {
       await writeFile(join(root, "package.json"), `${JSON.stringify({ name: "console-host" })}\n`)
       await writeFile(join(root, "review.agent.ts"), "export default {}\n")
       await writeFile(join(root, "support.agent.ts"), "export default {}\n")
@@ -161,113 +222,66 @@ describe("Agent invocation console", () => {
         host: { name: "cloudflare", preset: "cloudflare-module" },
         sections: ["agents", "usage", "blob", "kv"],
       })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      const config: {
-        nitro?: {
-          handlers: Array<{ handler: string, route: string }>
-          plugins: string[]
-          publicAssets?: Array<{ baseURL: string, dir: string }>
-        }
-        root: string
-      } = { root }
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      const config: HostConfig = { root }
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
       if (!config.nitro) throw new TypeError("Expected the console Nitro configuration.")
 
-      expect(config.nitro.handlers.map((handler) => handler.route)).toEqual([
-        "/_vitehub/**",
-        "/_vitehub",
-        "/_vitehub/rpc/**",
-        "/_vitehub/site",
-      ])
+      expect(config.nitro.handlers.map((handler) => handler.route)).toEqual(consoleRoutes())
       expect(config.nitro.publicAssets).toBeUndefined()
       expect(consoleAppFile(plugin)).toBe(resolve(root, ".vitehub/nitro/console/app.mjs"))
       expect(config.nitro.plugins).toEqual([expect.stringMatching(/runtime\/hosted-comments-loader\.js$/), expect.stringMatching(/runtime\/operation-loader\.js$/)])
-      await expect(readFile(consoleAppFile(plugin), "utf8")).resolves.toContain(`installConsoleSections(${JSON.stringify(root)}, ["agents","usage","blob","kv"])`)
-      await expect(readFile(consoleAppFile(plugin), "utf8")).resolves.toContain(`installConsoleProjectName(${JSON.stringify(root)}, "console-host")`)
-      await expect(readFile(consoleAppFile(plugin), "utf8")).resolves.toMatch(/installConsoleBuild\(\{"time":"\d{4}-/)
-      await expect(readFile(consoleAppFile(plugin), "utf8")).resolves.toContain('"host":{"name":"cloudflare","preset":"cloudflare-module"},"framework":{"name":"nitro"}')
-      await expect(readFile(consoleAppFile(plugin), "utf8")).resolves.toContain(
-        `installConsoleAgentDefinitions([`,
-      )
-      await expect(readFile(consoleAppFile(plugin), "utf8")).resolves.toContain(
-        `{ projectRoot: ${JSON.stringify(root)} }`,
-      )
-      await expect(readFile(consoleAppFile(plugin), "utf8")).resolves.toContain(
-        `fallbackName: "review"`,
-      )
-      await expect(readFile(consoleAppFile(plugin), "utf8")).resolves.toContain(
+      await expect(readConsoleApp(plugin)).resolves.toContain(`installConsoleSections(${JSON.stringify(root)}, ["agents","usage","blob","kv"])`)
+      await expect(readConsoleApp(plugin)).resolves.toContain(`installConsoleProjectName(${JSON.stringify(root)}, "console-host")`)
+      await expect(readConsoleApp(plugin)).resolves.toMatch(/installConsoleBuild\(\{"time":"\d{4}-/)
+      await expect(readConsoleApp(plugin)).resolves.toContain('"host":{"name":"cloudflare","preset":"cloudflare-module"},"framework":{"name":"nitro"}')
+      await expect(readConsoleApp(plugin)).resolves.toContain(`installConsoleAgentDefinitions([`)
+      await expect(readConsoleApp(plugin)).resolves.toContain(`{ projectRoot: ${JSON.stringify(root)} }`)
+      await expect(readConsoleApp(plugin)).resolves.toContain(`fallbackName: "review"`)
+      await expect(readConsoleApp(plugin)).resolves.toContain(
         `installConsoleBlob(${JSON.stringify(root)}, vitehubConsoleBlob, ["default","archive"])`,
       )
-      await expect(readFile(consoleAppFile(plugin), "utf8")).resolves.toContain(`from "file://`)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+      await expect(readConsoleApp(plugin)).resolves.toContain(`from "file://`)
+    })
   })
 
   it("does not enable Database inspection from an inherited Vite config key", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-inherited-database-"))
-    try {
+    await withTempRoot("vitehub-console-inherited-database-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        sections: [],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
+      const plugin = productionPlugin([])
       const config = Object.assign(Object.create({ database: true }), { root }) as {
         nitro?: { plugins: string[] }
         root: string
       }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
 
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      const generated = await readConsoleApp(plugin)
       expect(generated).not.toContain("installConsoleDatabase(")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("does not use an inherited Database project root for enabled inspection", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-inherited-database-root-"))
-    const inheritedRoot = join(root, "inherited")
-    try {
+    await withTempRoot("vitehub-console-inherited-database-root-", async (root) => {
+      const inheritedRoot = join(root, "inherited")
       await mkdir(join(inheritedRoot, "server/databases"), { recursive: true })
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(join(inheritedRoot, "server/databases/default.ts"), "export default defineDatabase({ schema: {} })\n")
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        sections: ["databases"],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
+      const plugin = productionPlugin(["databases"])
       const config = Object.assign(Object.create({ database: { projectRoot: inheritedRoot } }), { root }) as {
         nitro?: { plugins: string[] }
         root: string
       }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await buildConsoleConfig(plugin, config)
 
-      await callPluginHook(plugin.configResolved, {}, [withViteLogger(config)])
-
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain('"name":"default","source":"implicit-default"')
       expect(generated).not.toContain("inherited/server/databases/default.ts")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("registers the configured Agent runtime capabilities for Console invocations", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-agent-capabilities-"))
-    try {
+    await withTempRoot("vitehub-console-agent-capabilities-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(join(root, "support.agent.ts"), "export default {}\n")
       const plugin = consoleVitePlugin({
@@ -281,19 +295,13 @@ describe("Agent invocation console", () => {
         },
         sections: ["agents"],
       })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
       const config: { nitro?: { plugins: string[] }, root: string } = { root }
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
 
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      const generated = await readConsoleApp(plugin)
       expect(generated).not.toMatch(/^import .*vite-hub\/(?:blob|database\/runtime\/registry|i18n\/server|kv)/m)
       expect(generated).toContain(`capabilities: async () => { const [{ blob: vitehubConsoleAgentBlob }, { agentConsole: vitehubConsoleAgentConsole }, { agentDb: vitehubConsoleAgentDb }, { agentI18n: vitehubConsoleAgentI18n }, { kv: vitehubConsoleAgentKv }] = await Promise.all([import("vite-hub/blob").then(({ blob }) => ({ blob })), import("vite-hub/console/server").then(({ agentConsole }) => ({ agentConsole })), import("@vite-hub/database/runtime/registry").then(({ agentDb }) => ({ agentDb })), import("vite-hub/i18n/server").then(({ agentI18n }) => ({ agentI18n })), import("vite-hub/kv").then(({ kv }) => ({ kv }))]); return { blob: vitehubConsoleAgentBlob, console: vitehubConsoleAgentConsole, db: vitehubConsoleAgentDb, i18n: vitehubConsoleAgentI18n, kv: vitehubConsoleAgentKv } }`)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it.each([
@@ -303,66 +311,39 @@ describe("Agent invocation console", () => {
     { base: "https://cdn.example/portal/", mount: "" },
     { base: "https://cdn.example/assets/", __vitehubAppBaseURL: "/portal/", mount: "/portal" },
   ])("mounts the Nitro Console route at the application base: %j", async ({ mount, ...bases }) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-base-host-"))
-    try {
+    await withTempRoot("vitehub-console-base-host-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
-      const plugin = consoleVitePlugin({ console: productionConsole, sections: ["agents", "usage"] })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
+      const plugin = productionPlugin(["agents", "usage"])
       const config: { base: string, nitro?: { handlers: Array<{ handler: string, route: string }>, plugins: string[], publicAssets?: Array<{ baseURL: string, dir: string }> }, root: string } = { ...bases, root }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
 
-      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
-        `${mount}/_vitehub/**`,
-        `${mount}/_vitehub`,
-        `${mount}/_vitehub/rpc/**`,
-        `${mount}/_vitehub/site`,
-      ])
+      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual(consoleRoutes(mount))
       expect(config.nitro?.publicAssets ?? []).toEqual([])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("remounts every Console route when Vite resolves a later base path", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-resolved-base-"))
-    try {
+    await withTempRoot("vitehub-console-resolved-base-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
-      const plugin = consoleVitePlugin({ console: productionConsole, sections: ["agents", "usage"] })
-      const configHook = plugin.config
-      const configResolvedHook = plugin.configResolved
-      if (!configHook || !configResolvedHook) throw new TypeError("Expected Console Vite hooks.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      const configResolvedHandler = "handler" in configResolvedHook ? configResolvedHook.handler : configResolvedHook
+      const plugin = productionPlugin(["agents", "usage"])
       const config: { base: string, nitro?: { baseURL?: string, handlers: Array<{ handler: string, route: string }>, plugins: string[], publicAssets?: Array<{ baseURL: string, dir: string }> }, root: string, vitehubCliDiscovery: true } = { base: "/early/", nitro: { baseURL: "/", handlers: [], plugins: [] }, root, vitehubCliDiscovery: true }
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
       if (!config.nitro) throw new TypeError("Expected the console Nitro configuration.")
       config.nitro.publicAssets = [{ baseURL: "/portal/_vitehub/assets", dir: "/user-owned-assets" }]
 
       const resolvedConfig = { ...config, base: "/portal/", logger: { warn: () => undefined } }
-      await Reflect.apply(configResolvedHandler, {}, [resolvedConfig])
+      await callPluginHook(plugin.configResolved, {}, [resolvedConfig])
 
-      expect(resolvedConfig.nitro?.handlers.map(handler => handler.route)).toEqual([
-        "/portal/_vitehub/**",
-        "/portal/_vitehub",
-        "/portal/_vitehub/rpc/**",
-        "/portal/_vitehub/site",
-      ])
+      expect(resolvedConfig.nitro?.handlers.map(handler => handler.route)).toEqual(consoleRoutes("/portal"))
       expect(resolvedConfig.nitro?.publicAssets).toEqual([
         { baseURL: "/portal/_vitehub/assets", dir: "/user-owned-assets" },
       ])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("shows all discovered sections in the default development Console", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-setup-client-"))
-    try {
+    await withTempRoot("vitehub-setup-client-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
       const plugin = consoleVitePlugin({ sections: [] })
       const config = { root, nitro: { handlers: [], plugins: [], publicAssets: [] } }
@@ -370,19 +351,15 @@ describe("Agent invocation console", () => {
       await callPluginHook(plugin.configResolved, {}, [withViteLogger({ ...config, base: "/" })])
 
       expect(config.nitro.plugins).toEqual([expect.stringMatching(/runtime\/operation-loader\.js$/)])
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`installConsoleSections(${JSON.stringify(root)}, ["setup","kv"])`)
       expect(generated).toContain(`true, "/__vitehub/setup")`)
       expect(generated).not.toContain("installConsoleBuild")
-    }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    })
   })
 
   it.each(["open", "signed", "implicit"] as const)("leaves application OAuth discovery routes alone with %s Console access", async (mode) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-discovery-"))
-    try {
+    await withTempRoot("vitehub-console-discovery-", async (root) => {
       const applicationHandlers = [
         "/.well-known/oauth-protected-resource",
         "/.well-known/oauth-protected-resource/**",
@@ -398,11 +375,8 @@ describe("Agent invocation console", () => {
       await callPluginHook(plugin.configResolved, {}, [withViteLogger(resolved)])
 
       expect(resolved.nitro.handlers.filter(handler => handler.route?.startsWith("/.well-known/"))).toEqual(applicationHandlers)
-      expect(resolved.nitro.handlers.map(handler => handler.route).filter(route => !route?.startsWith("/.well-known/"))).toEqual(["/portal/_vitehub/**", "/portal/_vitehub", "/portal/_vitehub/rpc/**", "/portal/_vitehub/site"])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+      expect(resolved.nitro.handlers.map(handler => handler.route).filter(route => !route?.startsWith("/.well-known/"))).toEqual(consoleRoutes("/portal"))
+    })
   })
 
   it("remounts Console RPC routes when a later Vite base replaces the early base", () => {
@@ -410,7 +384,7 @@ describe("Agent invocation console", () => {
     addConsoleRpcHandler(config, "/runtime", "/early/")
     addConsoleRpcHandler(config, "/runtime", "/portal/")
 
-    expect(config.handlers.map(handler => handler.route)).toEqual(["/portal/_vitehub/**", "/portal/_vitehub", "/portal/_vitehub/rpc/**", "/portal/_vitehub/site"])
+    expect(config.handlers.map(handler => handler.route)).toEqual(consoleRoutes("/portal"))
   })
 
   it("refuses an app route in the Nitro routes option on a Console path", () => {
@@ -424,8 +398,7 @@ describe("Agent invocation console", () => {
   })
 
   it("registers Blob inspection without loading the Agent server graph", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-blob-host-"))
-    try {
+    await withTempRoot("vitehub-console-blob-host-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
       const plugin = consoleVitePlugin({
         blobStores: ["default", "archive"],
@@ -433,38 +406,23 @@ describe("Agent invocation console", () => {
         resolveKV: () => false,
         sections: ["env", "blob"],
       })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      const config: {
-        nitro?: { handlers: Array<{ route: string }>; plugins: string[] }
-        root: string
-      } = { root }
+      const config: HostConfig = { root }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
 
-      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
-        "/_vitehub/**",
-        "/_vitehub",
-        "/_vitehub/rpc/**",
-        "/_vitehub/site",
-      ])
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual(consoleRoutes())
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
       expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleBlob)})`)
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
       expect(generated).toContain(
         `installConsoleBlob(${JSON.stringify(root)}, vitehubConsoleBlob, ["default","archive"])`,
       )
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("keeps an application Blob route beside the standalone Console RPC route", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-blob-conflict-"))
-    try {
+    await withTempRoot("vitehub-console-blob-conflict-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
       const plugin = consoleVitePlugin({
         blobStores: ["default"],
@@ -484,57 +442,33 @@ describe("Agent invocation console", () => {
         expect.objectContaining({ route: "/_vitehub/api/blob" }),
         expect.objectContaining({ route: "/_vitehub/**" }),
       ]))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("registers only the section manifest and pages for a KV-only console", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-kv-host-"))
-    try {
+    await withTempRoot("vitehub-console-kv-host-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(join(root, "hidden.agent.ts"), "export default {}\n")
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        sections: ["kv"],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      const config: {
-        nitro?: { handlers: Array<{ route: string }>; plugins: string[] }
-        root: string
-      } = { root }
+      const plugin = productionPlugin(["kv"])
+      const config: HostConfig = { root }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
 
-      expect(config.nitro?.handlers.map((handler) => handler.route)).toEqual(["/_vitehub/**", "/_vitehub", "/_vitehub/rpc/**", "/_vitehub/site"])
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      expect(config.nitro?.handlers.map((handler) => handler.route)).toEqual(consoleRoutes())
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
       expect(generated).toContain(`installConsoleSections(${JSON.stringify(root)}, ["kv"])`)
       expect(generated).not.toContain("installConsoleInvocations")
       expect(generated).not.toContain("hidden.agent")
-    } finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("disables Queue inspection from the framework handoff", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-resolved-queue-"))
-    try {
+    await withTempRoot("vitehub-console-resolved-queue-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        resolveKV: () => false,
-        sections: ["queues"],
-      })
-      const config: {
-        nitro?: { handlers: Array<{ route: string }>; plugins: string[] }
-        queue?: boolean
-        root: string
-      } = { queue: true, root }
+      const plugin = productionPlugin(["queues"], { resolveKV: () => false })
+      const config: HostConfig & { queue?: boolean } = { queue: true, root }
 
       await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
       expect(config.nitro?.handlers.map(handler => handler.route)).toContain("/_vitehub/**")
@@ -542,17 +476,13 @@ describe("Agent invocation console", () => {
       await callPluginHook(plugin.configResolved, {}, [withViteLogger(config)])
 
       expect(config.nitro?.handlers.map(handler => handler.route)).toContain("/_vitehub/**")
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      const generated = await readConsoleApp(plugin)
       expect(generated).not.toContain("installConsoleDefinitions")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("uses configured server directories during resolved Workflow discovery", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-workflow-server-dirs-"))
-    try {
+    await withTempRoot("vitehub-console-workflow-server-dirs-", async (root) => {
       const customServerDir = join(root, "backend")
       await writeFile(join(root, "package.json"), "{}\n")
       await mkdir(join(root, "server", "workflows", "welcome"), { recursive: true })
@@ -560,51 +490,35 @@ describe("Agent invocation console", () => {
       await writeFile(join(root, "server", "workflows", "welcome", "01.step.ts"), "export default null\n")
       await mkdir(join(customServerDir, "workflows"), { recursive: true })
       await writeFile(join(customServerDir, "workflows", "custom.ts"), "export default null\n")
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        sections: ["workflows"],
-      })
+      const plugin = productionPlugin(["workflows"])
       const config = {
         [VITEHUB_SERVER_DIRS]: [customServerDir],
         root,
         workflow: true,
       }
 
-      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
-      await callPluginHook(plugin.configResolved, {}, [withViteLogger(config)])
+      await buildConsoleConfig(plugin, config)
 
       const generated = await readFile(resolve(root, ".vitehub/nitro/console/app.mjs"), "utf8")
       expect(generated).toContain('"name":"custom"')
       expect(generated).not.toContain('"name":"welcome"')
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("serializes discovered Workspace Definition metadata without initializing stores", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-workspace-host-"))
-    try {
+    await withTempRoot("vitehub-console-workspace-host-", async (root) => {
       await mkdir(join(root, "server/workspaces/docs/workspace"), { recursive: true })
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(
         join(root, "server/workspaces/docs/config.ts"),
         `export default defineWorkspace({ store: { driver: "memory" } })\nthrow new Error("The Console must not initialize Workspace Definitions during discovery.")\n`,
       )
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        resolveKV: () => false,
-        sections: ["workspaces"],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
+      const plugin = productionPlugin(["workspaces"], { resolveKV: () => false })
       const config: { nitro?: { handlers: Array<{ route: string }>; plugins: string[] }; root: string } = { root }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
-      await callPluginHook(plugin.configResolved, {}, [withViteLogger(config)])
+      await buildConsoleConfig(plugin, config)
 
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
       expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
@@ -612,44 +526,24 @@ describe("Agent invocation console", () => {
       expect(generated).toContain(`installConsoleDefinitions(${JSON.stringify(root)}, {"workspaces":{"definitions":[{"fields":[{"label":"Kind","value":"Workspace Definition"},{"label":"Source root","value":"server/workspaces/docs/workspace"}],"file":"server/workspaces/docs/config.ts","name":"docs","source":"server-workspaces-directory-config"}],"kind":"definition-catalog"}}, `)
       expect(generated).not.toContain("The Console must not initialize")
       expect(generated).not.toContain("installConsoleInvocations")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("serializes discovered Database Definition metadata without loading schemas", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-database-host-"))
-    try {
+    await withTempRoot("vitehub-console-database-host-", async (root) => {
       await mkdir(join(root, "server/databases"), { recursive: true })
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(
         join(root, "server/databases/default.ts"),
         `export default defineDatabase({ schema: { notes, users } })\nthrow new Error("The Console must not evaluate Database Definitions during discovery.")\n`,
       )
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        resolveKV: () => false,
-        sections: ["env", "databases"],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      const config: {
-        nitro?: { handlers: Array<{ route: string }>; plugins: string[] }
-        root: string
-      } = { root }
+      const plugin = productionPlugin(["env", "databases"], { resolveKV: () => false })
+      const config: HostConfig = { root }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
-      await callPluginHook(plugin.configResolved, {}, [withViteLogger(config)])
+      await buildConsoleConfig(plugin, config)
 
-      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
-        "/_vitehub/**",
-        "/_vitehub",
-        "/_vitehub/rpc/**",
-        "/_vitehub/site",
-      ])
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual(consoleRoutes())
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
       expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
       expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDatabase)})`)
@@ -660,56 +554,33 @@ describe("Agent invocation console", () => {
       expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"], vitehubConsoleMigrationStatus)`)
       expect(generated).not.toContain("The Console must not evaluate")
       expect(generated).not.toContain("installConsoleInvocations")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("serializes discovered Queue Definition metadata without loading handlers", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-queue-host-"))
-    try {
+    await withTempRoot("vitehub-console-queue-host-", async (root) => {
       await mkdir(join(root, "server/queues"), { recursive: true })
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(
         join(root, "server/queues/email.ts"),
         `throw new Error("The Console must not evaluate Queue Definitions during discovery.")\n`,
       )
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        resolveKV: () => false,
-        sections: ["env", "queues"],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      const config: {
-        nitro?: { handlers: Array<{ route: string }>; plugins: string[] }
-        root: string
-      } = { root }
+      const plugin = productionPlugin(["env", "queues"], { resolveKV: () => false })
+      const config: HostConfig = { root }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
 
-      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
-        "/_vitehub/**",
-        "/_vitehub",
-        "/_vitehub/rpc/**",
-        "/_vitehub/site",
-      ])
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual(consoleRoutes())
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`installConsoleSections(${JSON.stringify(root)}, ["env","queues"])`)
       expect(generated).toContain(`installConsoleDefinitions(${JSON.stringify(root)}, {"queues":{"definitions":[{"fields":[],"file":"server/queues/email.ts","name":"email","source":"server-queues"}],"kind":"definition-catalog"}}, `)
       expect(generated).not.toContain("The Console must not evaluate")
       expect(generated).not.toContain("installConsoleInvocations")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("serializes discovered Rate Limit policies without loading application modules", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-rate-limit-host-"))
-    try {
+    await withTempRoot("vitehub-console-rate-limit-host-", async (root) => {
       await mkdir(join(root, "server/api"), { recursive: true })
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(
@@ -721,28 +592,13 @@ describe("Agent invocation console", () => {
           "",
         ].join("\n"),
       )
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        resolveKV: () => false,
-        sections: ["env", "rate-limits"],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      const config: {
-        nitro?: { handlers: Array<{ route: string }>; plugins: string[] }
-        root: string
-      } = { root }
+      const plugin = productionPlugin(["env", "rate-limits"], { resolveKV: () => false })
+      const config: HostConfig = { root }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
 
-      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
-        "/_vitehub/**",
-        "/_vitehub",
-        "/_vitehub/rpc/**",
-        "/_vitehub/site",
-      ])
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual(consoleRoutes())
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
       expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
@@ -750,10 +606,7 @@ describe("Agent invocation console", () => {
       expect(generated).toContain(`installConsoleDefinitions(${JSON.stringify(root)}, {"rate-limits":{"definitions":[{"fields":[{"label":"Limit","value":"25"},{"label":"Window","value":"10s"},{"label":"Enforcement","value":"Strict"},{"label":"Provider failure","value":"Allow"},{"label":"Source location","value":"2:1"}],"file":"server/api/upload.post.ts","name":"uploads","source":"require-rate-limit"}],"kind":"definition-catalog"}}, `)
       expect(generated).not.toContain("The Console must not evaluate")
       expect(generated).not.toContain("installConsoleInvocations")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("does not scan host server directories for default Rate Limit discovery", async () => {
@@ -762,11 +615,7 @@ describe("Agent invocation console", () => {
     try {
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(join(hostServerDir, "upload.ts"), 'requireRateLimit(event, "uploads", { limit: 25, window: "10s" })\n')
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        resolveKV: () => false,
-        sections: ["rate-limits"],
-      })
+      const plugin = productionPlugin(["rate-limits"], { resolveKV: () => false })
       const config: {
         [VITEHUB_SERVER_DIRS]: string[]
         nitro?: { plugins: string[] }
@@ -778,7 +627,7 @@ describe("Agent invocation console", () => {
 
       await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
 
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`installConsoleDefinitions(${JSON.stringify(root)}, {"rate-limits":{"definitions":[],"kind":"definition-catalog"}}, `)
       expect(generated).not.toContain('"name":"uploads"')
     }
@@ -789,8 +638,7 @@ describe("Agent invocation console", () => {
   })
 
   it("serializes discovered Schedule timing metadata without loading handlers", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-schedule-host-"))
-    try {
+    await withTempRoot("vitehub-console-schedule-host-", async (root) => {
       await mkdir(join(root, "server/schedules"), { recursive: true })
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(
@@ -801,28 +649,13 @@ describe("Agent invocation console", () => {
         join(root, "server/schedules/dynamic.ts"),
         `const scheduleCron = process.env.SCHEDULE_CRON || "0 10 * * *"\nexport default defineSchedule({ cron: scheduleCron, run() {} })\n`,
       )
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        resolveKV: () => false,
-        sections: ["schedules"],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      const config: {
-        nitro?: { handlers: Array<{ route: string }>; plugins: string[] }
-        root: string
-      } = { root }
+      const plugin = productionPlugin(["schedules"], { resolveKV: () => false })
+      const config: HostConfig = { root }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
 
-      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
-        "/_vitehub/**",
-        "/_vitehub",
-        "/_vitehub/rpc/**",
-        "/_vitehub/site",
-      ])
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      expect(config.nitro?.handlers.map(handler => handler.route)).toEqual(consoleRoutes())
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
       expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
@@ -835,15 +668,11 @@ describe("Agent invocation console", () => {
       expect(generated).not.toContain(`"Cron","value":"0 10 * * *"`)
       expect(generated).not.toContain("The Console must not evaluate")
       expect(generated).not.toContain("installConsoleInvocations")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("discovers definitions from each service project root", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-service-roots-"))
-    try {
+    await withTempRoot("vitehub-console-service-roots-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
       await mkdir(join(root, "packages/database/server/databases"), { recursive: true })
       await mkdir(join(root, "packages/rate-limit/policies"), { recursive: true })
@@ -876,16 +705,12 @@ describe("Agent invocation console", () => {
       expect(generated).toContain('"file":"packages/workspace/server/workspaces/docs/config.ts","name":"docs"')
       expect(generated).toContain('"schedules":{"kind":"record-table","records":[{"cells":{"manual":"Enabled","schedule":"adhoc","timing":"0 9 * * *"}')
       expect(generated).toContain('{"label":"File","value":"packages/schedule/server/schedules/adhoc.ts"}')
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("uses the framework Database root when it replaces a configured service root", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-console-database-override-"))
-    const viteRoot = join(projectRoot, "app")
-    try {
+    await withTempRoot("vitehub-console-database-override-", async (projectRoot) => {
+      const viteRoot = join(projectRoot, "app")
       await mkdir(join(projectRoot, "packages/api/server/databases"), { recursive: true })
       await mkdir(join(viteRoot, "server/databases"), { recursive: true })
       await writeFile(join(projectRoot, "package.json"), "{}\n")
@@ -903,19 +728,15 @@ describe("Agent invocation console", () => {
       setResolvedFeatureOptions(config, "database", { projectRoot: viteRoot })
       await callPluginHook(plugin.configResolved, {}, [withViteLogger(config)])
 
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain('"file":"app/server/databases/default.ts"')
       expect(generated).not.toContain('"file":"packages/api/server/databases/default.ts"')
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    })
   })
 
   it("uses each runtime's default discovery root in a nested Vite app", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-console-resolved-root-"))
-    const viteRoot = join(projectRoot, "app")
-    try {
+    await withTempRoot("vitehub-console-resolved-root-", async (projectRoot) => {
+      const viteRoot = join(projectRoot, "app")
       await mkdir(join(projectRoot, "server/schedules"), { recursive: true })
       await mkdir(join(projectRoot, "src"), { recursive: true })
       await mkdir(join(viteRoot, "src"), { recursive: true })
@@ -924,18 +745,13 @@ describe("Agent invocation console", () => {
       await writeFile(join(projectRoot, "src/unrelated.sandbox-task.ts"), "export default defineSandboxTask({ run: async () => undefined })\n")
       await writeFile(join(viteRoot, "src/preview.sandbox-task.ts"), "export default defineSandboxTask({ run: async () => undefined })\n")
       await writeFile(join(projectRoot, "server/schedules/adhoc.ts"), "export default defineSchedule({ cron: \"0 9 * * *\", run() {} })\n")
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        resolveKV: () => false,
-        sections: ["rate-limits", "sandbox-tasks", "schedules"],
-      })
+      const plugin = productionPlugin(["rate-limits", "sandbox-tasks", "schedules"], { resolveKV: () => false })
       const config: { nitro?: { plugins: string[] }; root: string } = { root: viteRoot }
 
-      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
-      await callPluginHook(plugin.configResolved, {}, [withViteLogger(config)])
+      await buildConsoleConfig(plugin, config)
 
       expect(consoleAppFile(plugin)).toBe(join(projectRoot, ".vitehub/nitro/console/app.mjs"))
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`installConsoleDefinitions(${JSON.stringify(projectRoot)}`)
       expect(generated).toContain(`"file":"src/api.ts","name":"api","source":"require-rate-limit"`)
       expect(generated).toContain(`"file":"app/src/preview.sandbox-task.ts","name":"preview","source":"vite-suffix"`)
@@ -943,68 +759,46 @@ describe("Agent invocation console", () => {
       expect(generated).toContain(`{"label":"File","value":"server/schedules/adhoc.ts"},{"label":"Source","value":"server-schedules"}`)
       expect(generated).not.toContain(`"file":"../`)
       expect(generated).not.toContain(`{"label":"File","value":"../`)
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    })
   })
 
   it("serializes discovered Sandbox Task Definition metadata without starting a Sandbox", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-sandbox-host-"))
-    try {
+    await withTempRoot("vitehub-console-sandbox-host-", async (root) => {
       await mkdir(join(root, "src"), { recursive: true })
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(join(root, "src/preview.sandbox-task.ts"), `export default defineSandboxTask({ run: async () => { throw new Error("must not run") } })\n`)
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        resolveKV: () => false,
-        sections: ["sandbox-tasks"],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
+      const plugin = productionPlugin(["sandbox-tasks"], { resolveKV: () => false })
       const config: { nitro?: { handlers: Array<{ route: string }>; plugins: string[] }; root: string } = { root }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
-      await callPluginHook(plugin.configResolved, {}, [withViteLogger(config)])
+      await buildConsoleConfig(plugin, config)
 
-      const generated = await readFile(consoleAppFile(plugin), "utf8")
+      const generated = await readConsoleApp(plugin)
       expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
       expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
       expect(generated).toContain(`installConsoleDefinitions(${JSON.stringify(root)}, {"sandbox-tasks":{"definitions":[{"fields":[{"label":"Kind","value":"Definition"},{"label":"Timeout","value":"300 s (default)"}],"file":"src/preview.sandbox-task.ts","name":"preview","source":"vite-suffix"}],"kind":"definition-catalog"}}, `)
       expect(generated).not.toContain("must not run")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("rejects host-managed production Console builds on non-Node hosts", async () => {
     const plugin = consoleVitePlugin({ console: { auth: false, authorize: hostManagedAuthorize }, sections: ["agents"] })
-    const configHook = plugin.config
-    if (!configHook) throw new TypeError("Expected a console config hook.")
-    const configHandler = "handler" in configHook ? configHook.handler : configHook
 
-    await expect(Reflect.apply(configHandler, {}, [{ root: process.cwd() }, {
+    await expect(callPluginHook(plugin.config, {}, [{ root: process.cwd() }, {
       command: "build",
       mode: "production",
     }])).rejects.toMatchObject({ code: "VITE_HUB_B0022" })
   })
 
   it("rejects a production build with no Console sign-in", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-open-build-"))
-    try {
+    await withTempRoot("vitehub-console-open-build-", async (root) => {
       for (const consoleOptions of [{ auth: false }, { auth: false, authorize: hostManagedAuthorize }] as const) {
         const plugin = consoleVitePlugin({ console: consoleOptions })
         const config = { root }
         await expect(callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }]))
           .rejects.toMatchObject({ code: "VITE_HUB_B0022", message: expect.stringContaining("console.auth false is for development. Remove console.auth so the app takes only signed calls") })
       }
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it.each([
@@ -1014,27 +808,20 @@ describe("Agent invocation console", () => {
     { command: "serve", invoke: undefined, enabled: true },
     { command: "serve", invoke: false, enabled: false },
   ] as const)("uses invoke $invoke with $command", async ({ command, enabled, invoke }) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-host-invoke-"))
-    try {
+    await withTempRoot("vitehub-console-host-invoke-", async (root) => {
       const plugin = consoleVitePlugin({
         console: { ...productionConsole, invoke },
         sections: ["agents"],
       })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      await Reflect.apply(configHandler, {}, [{ root }, { command, mode: command === "build" ? "production" : "development" }])
+      await callPluginHook(plugin.config, {}, [{ root }, { command, mode: command === "build" ? "production" : "development" }])
       const generated = await readFile(join(root, `.vitehub/nitro/console/app${command === "serve" ? "-dev" : ""}.mjs`), "utf8")
       expect(generated.includes("invoke: true")).toBe(enabled)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("adds the Auth section and its impersonation route for app Auth, with no Auth policy for the Console", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-auth-host-"))
-    const auth: ResolvedAuthViteConfig = {
+    await withTempRoot("vitehub-console-auth-host-", async (root) => {
+      const auth: ResolvedAuthViteConfig = {
       access: { routes: [] },
       basePath: "/api/auth",
       definition: { handler: "/server/auth.ts", name: "default", source: "server-auth" },
@@ -1044,7 +831,6 @@ describe("Agent invocation console", () => {
       sources: [{ file: "/server/auth.ts", name: "server/auth.ts", plugins: [], fields: [] }],
       tables: false,
     }
-    try {
       const plugin = consoleVitePlugin({ console: { invoke: true }, resolveAuthConfig: () => auth, sections: ["agents"] })
       const config: { nitro?: { handlers: Array<{ route: string }> }; root: string } = { root }
       await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
@@ -1054,47 +840,28 @@ describe("Agent invocation console", () => {
       const generated = await readFile(resolve(root, ".vitehub/nitro/console/app.mjs"), "utf8")
       expect(generated).toContain('installConsoleAccess({ mode: "token" })')
       expect(generated).toContain(`installConsoleAgentDefinitions([], { projectRoot: ${JSON.stringify(root)}, invoke: true })`)
-    } finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("accepts explicit host-managed production exposure", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-managed-host-"))
-    try {
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        sections: ["agents"],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
+    await withTempRoot("vitehub-console-managed-host-", async (root) => {
+      const plugin = productionPlugin(["agents"])
       const config: { nitro?: { handlers: Array<{ route: string }> }, root: string } = { root }
-      await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
       expect(config.nitro?.handlers).toContainEqual(expect.objectContaining({ route: "/_vitehub/**" }))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("keeps the local console available during development for every preset", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-dev-host-"))
-    try {
+    await withTempRoot("vitehub-console-dev-host-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
       const plugin = consoleVitePlugin({ console: { auth: false } })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
       const config: { nitro?: { handlers: Array<{ route: string }> }, root: string } = { root }
 
-      await Reflect.apply(configHandler, {}, [config, { command: "serve", mode: "development" }])
+      await callPluginHook(plugin.config, {}, [config, { command: "serve", mode: "development" }])
 
       expect(config.nitro?.handlers).toContainEqual(expect.objectContaining({ route: "/_vitehub/**", handler: expect.stringMatching(/server\/entry-hosted-comments\.js$/) }))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("serves discovered Agent names in stable order", async () => {
@@ -1199,15 +966,7 @@ describe("Agent invocation console", () => {
 
   it("lists persisted Agent names apart from registered Agents", async () => {
     const store = createMemoryAgentInvocationStore()
-    store.create({
-      agentName: "archived",
-      createdAt: "2026-08-23T12:00:00.000Z",
-      id: "archived-invocation",
-      observations: [],
-      status: "completed",
-      traceId: "archived-trace",
-      updatedAt: "2026-08-23T12:00:00.000Z",
-    })
+    createRecord(store, "archived-invocation", "completed", "archived-trace", { agentName: "archived" })
     const invocations = defineAgentInvocations({ store })
     installConsoleInvocations(process.cwd(), invocations)
     installConsoleAgents(["current"], invocations)
@@ -1307,8 +1066,7 @@ describe("Agent invocation console", () => {
   })
 
   it("advertises invokable Agents and their profiles only when invocation is enabled", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-invoke-agents-"))
-    try {
+    await withTempRoot("vitehub-console-invoke-agents-", async (root) => {
       const definition = defineAgent({
         driver: { run: () => "ok" },
         invoker: {
@@ -1340,15 +1098,11 @@ describe("Agent invocation console", () => {
         { definition: { default: definition }, fallbackName: "help" },
       ], { projectRoot: root })
       await expect(listConsoleAgents()).resolves.toEqual({ agents: ["support"], invocationAgents: [] })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it.each(["support", ".", "team/support"])("starts an enabled Agent invocation for %j", async (name) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-invoke-agent-"))
-    try {
+    await withTempRoot("vitehub-console-invoke-agent-", async (root) => {
       const definition = defineAgent({
         driver: { run: () => "done" },
         invoker: {
@@ -1380,18 +1134,14 @@ describe("Agent invocation console", () => {
         agentName: name,
         status: "completed",
       })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it.each([
     ["team/support", "team%2Fsupport"],
     ["~002e", "~002e"],
   ])("starts an invocation from an existing Console client for %j", async (name, segment) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-legacy-invoke-"))
-    try {
+    await withTempRoot("vitehub-console-legacy-invoke-", async (root) => {
       const definition = defineAgent({ driver: { run: () => "done" }, name })
       installAgentInvocations({ journal: { libsql, projectRoot: root } })
       installConsoleAgentDefinitions([
@@ -1408,10 +1158,7 @@ describe("Agent invocation console", () => {
       expect(tasks.length).toBeGreaterThan(0)
       await Promise.all(tasks)
       await expect(definition.invocations?.get(invocation.id)).resolves.toMatchObject({ agentName: name })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("cancels running invocations only with Console invoke access", async () => {
@@ -1534,18 +1281,17 @@ describe("Agent invocation console", () => {
   })
 
   it("rejects disabled Agents, unknown profiles, and unsupported fields", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-invoke-validation-"))
-    const definition = defineAgent({
+    await withTempRoot("vitehub-console-invoke-validation-", async (root) => {
+      const definition = defineAgent({
       driver: { run: () => "done" },
       invoker: { profiles: [{ id: "support", kind: "person" }] },
       name: "support",
     })
-    const request = (body: unknown) => consoleEvent({
+      const request = (body: unknown) => consoleEvent({
       context: { params: { agent: "support" } },
       body,
       url: "http://localhost/_vitehub/api/agents/support/invocations",
     })
-    try {
       installConsoleAgentDefinitions([
         { definition: { default: definition }, fallbackName: "help" },
       ], { projectRoot: root })
@@ -1558,10 +1304,7 @@ describe("Agent invocation console", () => {
         .rejects.toMatchObject({ statusCode: 400, statusMessage: "Unknown Agent invocation profile." })
       await expect(agentInvocationsHandler(request({ extra: true, prompt: "hello" })))
         .rejects.toMatchObject({ statusCode: 400, statusMessage: "Unsupported Agent invocation field: extra." })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("rebinds Console-owned direct Agent journals while preserving later user assignments", () => {
@@ -1664,39 +1407,25 @@ describe("Agent invocation console", () => {
   })
 
   it("rejects colliding discovered Agent names", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-collision-"))
-    try {
+    await withTempRoot("vitehub-console-collision-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(join(root, "review.agent.ts"), "export default {}\n")
       await mkdir(join(root, "server", "agents"), { recursive: true })
       await writeFile(join(root, "server", "agents", "review.ts"), "export default {}\n")
-      const plugin = consoleVitePlugin({
-        console: productionConsole,
-        sections: ["agents"],
-      })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
+      const plugin = productionPlugin(["agents"])
       const config = { root }
       await expect(
-        Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }]),
+        callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }]),
       ).rejects.toThrow('Duplicate Agent name "review" discovered.')
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("regenerates discovered Agents when definitions change in development", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-watch-"))
-    try {
+    await withTempRoot("vitehub-console-watch-", async (root) => {
       await writeFile(join(root, "package.json"), "{}\n")
       await writeFile(join(root, "review.agent.ts"), "export default {}\n")
       const plugin = consoleVitePlugin({ console: { auth: false }, sections: ["agents"] })
-      const configHook = plugin.config
-      if (!configHook) throw new TypeError("Expected a console config hook.")
-      const configHandler = "handler" in configHook ? configHook.handler : configHook
-      await Reflect.apply(configHandler, {}, [{ root }, { command: "serve", mode: "development" }])
+      await callPluginHook(plugin.config, {}, [{ root }, { command: "serve", mode: "development" }])
 
       const listeners = new Map<string, () => Promise<void>>()
       const configureServer = plugin.configureServer
@@ -1708,24 +1437,13 @@ describe("Agent invocation console", () => {
       await listeners.get("add")?.()
       await expect(readFile(resolve(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8"))
         .resolves.toContain(`fallbackName: "support"`)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("finds Agent names beyond the first persisted invocation page", async () => {
     const store = createMemoryAgentInvocationStore()
     for (const [index, agentName] of ["archived", ...Array.from({ length: 100 }, () => "current")].entries()) {
-      store.create({
-        agentName,
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `inv-${index}`,
-        observations: [],
-        status: "completed",
-        traceId: `trace-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
+      createRecord(store, `inv-${index}`, "completed", `trace-${index}`, { agentName })
     }
     const invocations = defineAgentInvocations({ store })
     installConsoleInvocations(process.cwd(), invocations)
@@ -1740,15 +1458,7 @@ describe("Agent invocation console", () => {
   it("filters console sessions by exact Agent name", async () => {
     const store = createMemoryAgentInvocationStore()
     for (const agentName of ["review", "review-assistant"]) {
-      store.create({
-        agentName,
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: agentName,
-        observations: [],
-        status: "completed",
-        traceId: `trace-${agentName}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
+      createRecord(store, agentName, "completed", `trace-${agentName}`, { agentName })
     }
     installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
     await expect(listConsoleInvocations({ agent: "review" })).resolves.toMatchObject({
@@ -1962,14 +1672,7 @@ describe("Agent invocation console", () => {
   it("bounds each console response to the requested page size", async () => {
     const store = createMemoryAgentInvocationStore()
     for (const [index, status] of (["pending", "pending", "pending", "completed", "completed", "completed"] as const).entries()) {
-      store.create({
-        createdAt: `2026-08-23T12:00:00.000Z`,
-        id: `${status}-${index}`,
-        observations: [],
-        status,
-        traceId: `trace-${status}-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
+      createRecord(store, `${status}-${index}`, status, `trace-${status}-${index}`)
     }
     installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
     const query = { limit: 2 }
@@ -1994,14 +1697,7 @@ describe("Agent invocation console", () => {
     const store = createMemoryAgentInvocationStore()
     for (let index = 0; index < 240; index++) {
       const status = index % 2 === 0 ? "pending" : "completed"
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `${status}-${index}`,
-        observations: [],
-        status,
-        traceId: `trace-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
+      createRecord(store, `${status}-${index}`, status, `trace-${index}`)
     }
     installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
     const result = await listConsoleInvocations({ limit: 1000 })
@@ -2011,17 +1707,7 @@ describe("Agent invocation console", () => {
   })
 
   it("backfills page capacity from a populated lifecycle", async () => {
-    const store = createMemoryAgentInvocationStore()
-    for (let index = 0; index < 60; index++) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `pending-${index}`,
-        observations: [],
-        status: "pending",
-        traceId: `trace-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
-    }
+    const store = createPendingStore(60)
     installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
     const result = await listConsoleInvocations({ limit: 50 })
 
@@ -2032,25 +1718,12 @@ describe("Agent invocation console", () => {
   })
 
   it("rechecks later lifecycles after backfilling an earlier group", async () => {
-    const store = createMemoryAgentInvocationStore()
-    for (let index = 0; index < 6; index++) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `pending-${index}`,
-        observations: [],
-        status: "pending",
-        traceId: `trace-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
-    }
+    const store = createPendingStore(6)
     const list = store.list.bind(store)
     let pendingReads = 0
     vi.spyOn(store, "list").mockImplementation(async (options) => {
       if (Array.isArray(options?.status) && options.status.includes("pending") && ++pendingReads === 2) {
-        await store.update("pending-4", {
-          status: "running",
-          timestamp: "2026-08-23T12:01:00.000Z",
-        })
+        await updateStatus(store, "pending-4", "running")
       }
       return list(options)
     })
@@ -2067,26 +1740,13 @@ describe("Agent invocation console", () => {
   })
 
   it("shares the backfill budget across lifecycle rechecks", async () => {
-    const store = createMemoryAgentInvocationStore()
-    for (let index = 0; index < 10; index++) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `pending-${index}`,
-        observations: [],
-        status: "pending",
-        traceId: `trace-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
-    }
+    const store = createPendingStore(10)
     const list = store.list.bind(store)
     let pendingReads = 0
     vi.spyOn(store, "list").mockImplementation(async (options) => {
       if (Array.isArray(options?.status) && options.status.includes("pending") && ++pendingReads === 2) {
         for (const index of [6, 7, 8, 9]) {
-          await store.update(`pending-${index}`, {
-            status: index < 8 ? "running" : "completed",
-            timestamp: "2026-08-23T12:01:00.000Z",
-          })
+          await updateStatus(store, `pending-${index}`, index < 8 ? "running" : "completed")
         }
       }
       return list(options)
@@ -2101,17 +1761,7 @@ describe("Agent invocation console", () => {
   })
 
   it("caps replacement lifecycle rechecks to the remaining response budget", async () => {
-    const store = createMemoryAgentInvocationStore()
-    for (let index = 0; index < 3; index++) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `pending-${index}`,
-        observations: [],
-        status: "pending",
-        traceId: `trace-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
-    }
+    const store = createPendingStore(3)
     const list = store.list.bind(store)
     let queuedRead = false
     let workingRead = false
@@ -2120,18 +1770,12 @@ describe("Agent invocation console", () => {
       if (Array.isArray(options?.status) && options.status.includes("pending") && !queuedRead) {
         queuedRead = true
         for (let index = 0; index < 3; index++) {
-          await store.update(`pending-${index}`, {
-            status: "running",
-            timestamp: "2026-08-23T12:01:00.000Z",
-          })
+          await updateStatus(store, `pending-${index}`, "running")
         }
       }
       else if (Array.isArray(options?.status) && options.status.includes("running") && !workingRead) {
         workingRead = true
-        await store.update("pending-2", {
-          status: "completed",
-          timestamp: "2026-08-23T12:02:00.000Z",
-        })
+        await updateStatus(store, "pending-2", "completed", "2026-08-23T12:02:00.000Z")
       }
       return page
     })
@@ -2147,17 +1791,7 @@ describe("Agent invocation console", () => {
   })
 
   it("rechecks later lifecycles after refilling a rolled-back backfill", async () => {
-    const store = createMemoryAgentInvocationStore()
-    for (let index = 0; index < 10; index++) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `pending-${index}`,
-        observations: [],
-        status: "pending",
-        traceId: `trace-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
-    }
+    const store = createPendingStore(10)
     const list = store.list.bind(store)
     let pendingReads = 0
     vi.spyOn(store, "list").mockImplementation(async (options) => {
@@ -2165,17 +1799,11 @@ describe("Agent invocation console", () => {
         pendingReads++
         if (pendingReads === 2) {
           for (const index of [6, 7, 8, 9]) {
-            await store.update(`pending-${index}`, {
-              status: index < 8 ? "running" : "completed",
-              timestamp: "2026-08-23T12:01:00.000Z",
-            })
+            await updateStatus(store, `pending-${index}`, index < 8 ? "running" : "completed")
           }
         }
         if (pendingReads === 3) {
-          await store.update("pending-5", {
-            status: "running",
-            timestamp: "2026-08-23T12:02:00.000Z",
-          })
+          await updateStatus(store, "pending-5", "running", "2026-08-23T12:02:00.000Z")
         }
       }
       return list(options)
@@ -2191,17 +1819,7 @@ describe("Agent invocation console", () => {
   })
 
   it("keeps the cursor produced by the final refill", async () => {
-    const store = createMemoryAgentInvocationStore()
-    for (let index = 0; index < 10; index++) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `pending-${index}`,
-        observations: [],
-        status: "pending",
-        traceId: `trace-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
-    }
+    const store = createPendingStore(10)
     const list = store.list.bind(store)
     let pendingReads = 0
     const queuedCursors: (string | undefined)[] = []
@@ -2210,23 +1828,14 @@ describe("Agent invocation console", () => {
         pendingReads++
         if (pendingReads === 2) {
           for (const index of [6, 7, 8, 9]) {
-            await store.update(`pending-${index}`, {
-              status: index < 8 ? "running" : "completed",
-              timestamp: "2026-08-23T12:01:00.000Z",
-            })
+            await updateStatus(store, `pending-${index}`, index < 8 ? "running" : "completed")
           }
         }
         if (pendingReads === 3) {
-          await store.update("pending-5", {
-            status: "running",
-            timestamp: "2026-08-23T12:02:00.000Z",
-          })
+          await updateStatus(store, "pending-5", "running", "2026-08-23T12:02:00.000Z")
         }
         if (pendingReads === 4) {
-          await store.update("pending-4", {
-            status: "running",
-            timestamp: "2026-08-23T12:03:00.000Z",
-          })
+          await updateStatus(store, "pending-4", "running", "2026-08-23T12:03:00.000Z")
         }
       }
       const result = await list(options)
@@ -2260,17 +1869,7 @@ describe("Agent invocation console", () => {
   })
 
   it("preserves an earlier lifecycle cursor when transitions consume its refill", async () => {
-    const store = createMemoryAgentInvocationStore()
-    for (let index = 0; index < 10; index++) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `pending-${index}`,
-        observations: [],
-        status: "pending",
-        traceId: `trace-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
-    }
+    const store = createPendingStore(10)
     const list = store.list.bind(store)
     let pendingReads = 0
     vi.spyOn(store, "list").mockImplementation(async (options) => {
@@ -2278,19 +1877,13 @@ describe("Agent invocation console", () => {
       pendingReads++
       if (pendingReads === 2) {
         for (const index of [6, 7, 8, 9]) {
-          await store.update(`pending-${index}`, {
-            status: index < 8 ? "running" : "completed",
-            timestamp: "2026-08-23T12:01:00.000Z",
-          })
+          await updateStatus(store, `pending-${index}`, index < 8 ? "running" : "completed")
         }
       }
       const page = await list(options)
       if (pendingReads === 3) {
         for (const index of [4, 5]) {
-          await store.update(`pending-${index}`, {
-            status: "running",
-            timestamp: "2026-08-23T12:02:00.000Z",
-          })
+          await updateStatus(store, `pending-${index}`, "running", "2026-08-23T12:02:00.000Z")
         }
       }
       return page
@@ -2330,22 +1923,12 @@ describe("Agent invocation console", () => {
 
   it("deduplicates an invocation that becomes terminal between lifecycle reads", async () => {
     const store = createMemoryAgentInvocationStore()
-    store.create({
-      createdAt: "2026-08-23T12:00:00.000Z",
-      id: "transitioning",
-      observations: [],
-      status: "pending",
-      traceId: "trace-transitioning",
-      updatedAt: "2026-08-23T12:00:00.000Z",
-    })
+    createRecord(store, "transitioning", "pending", "trace-transitioning")
     const list = store.list.bind(store)
     vi.spyOn(store, "list").mockImplementation(async (options) => {
       const page = await list(options)
       if (Array.isArray(options?.status) && options.status.includes("pending")) {
-        await store.update("transitioning", {
-          status: "completed",
-          timestamp: "2026-08-23T12:01:00.000Z",
-        })
+        await updateStatus(store, "transitioning", "completed")
       }
       return page
     })
@@ -2362,23 +1945,13 @@ describe("Agent invocation console", () => {
   it("reclaims page capacity after deduplicating lifecycle reads", async () => {
     const store = createMemoryAgentInvocationStore()
     for (const id of ["older", "transitioning"]) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id,
-        observations: [],
-        status: "pending",
-        traceId: `trace-${id}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
+      createRecord(store, id, "pending", `trace-${id}`)
     }
     const list = store.list.bind(store)
     vi.spyOn(store, "list").mockImplementation(async (options) => {
       const page = await list(options)
       if (Array.isArray(options?.status) && options.status.includes("pending") && options.cursor === undefined) {
-        await store.update("transitioning", {
-          status: "completed",
-          timestamp: "2026-08-23T12:01:00.000Z",
-        })
+        await updateStatus(store, "transitioning", "completed")
       }
       return page
     })
@@ -2392,24 +1965,14 @@ describe("Agent invocation console", () => {
   it("preserves an invocation that becomes terminal between pages", async () => {
     const store = createMemoryAgentInvocationStore()
     for (const id of ["transitioning", "newer", "newest"]) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id,
-        observations: [],
-        status: "running",
-        traceId: `trace-${id}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
+      createRecord(store, id, "running", `trace-${id}`)
     }
     installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
     const query = { limit: 2 }
 
     const first = await listConsoleInvocations(query)
     expect(first.invocations.map(invocation => invocation.id)).toEqual(["newest", "newer"])
-    await store.update("transitioning", {
-      status: "completed",
-      timestamp: "2026-08-23T12:01:00.000Z",
-    })
+    await updateStatus(store, "transitioning", "completed")
 
     let page = await listConsoleInvocations({ ...query, cursor: first.cursor! })
     while (!page.invocations.some(invocation => invocation.id === "transitioning") && page.cursor) {
@@ -2426,14 +1989,7 @@ describe("Agent invocation console", () => {
   it("reports only terminal lifecycles while the unfiltered history cursor remains", async () => {
     const store = createMemoryAgentInvocationStore()
     for (const [index, status] of (["running", "pending", "completed"] as const).entries()) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `${status}-${index}`,
-        observations: [],
-        status,
-        traceId: `trace-${status}-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
+      createRecord(store, `${status}-${index}`, status, `trace-${status}-${index}`)
     }
     installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
     const result = await listConsoleInvocations({ cursor: JSON.stringify({ history: null }), limit: 1 })
@@ -2448,22 +2004,12 @@ describe("Agent invocation console", () => {
 
   it("keeps an invocation that starts running between lifecycle reads", async () => {
     const store = createMemoryAgentInvocationStore()
-    store.create({
-      createdAt: "2026-08-23T12:00:00.000Z",
-      id: "starting",
-      observations: [],
-      status: "pending",
-      traceId: "trace-starting",
-      updatedAt: "2026-08-23T12:00:00.000Z",
-    })
+    createRecord(store, "starting", "pending", "trace-starting")
     const list = store.list.bind(store)
     vi.spyOn(store, "list").mockImplementation(async (options) => {
       const page = await list(options)
       if (Array.isArray(options?.status) && options.status.includes("pending")) {
-        await store.update("starting", {
-          status: "running",
-          timestamp: "2026-08-23T12:01:00.000Z",
-        })
+        await updateStatus(store, "starting", "running")
       }
       return page
     })
@@ -2480,14 +2026,7 @@ describe("Agent invocation console", () => {
   it("continues active pagination after terminal sessions are exhausted", async () => {
     const store = createMemoryAgentInvocationStore()
     for (const [index, status] of (["completed", "pending", "pending", "pending"] as const).entries()) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `${status}-${index}`,
-        observations: [],
-        status,
-        traceId: `trace-${status}-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
+      createRecord(store, `${status}-${index}`, status, `trace-${status}-${index}`)
     }
     installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
     const query = { limit: 2 }
@@ -2504,14 +2043,7 @@ describe("Agent invocation console", () => {
   it("preserves deferred active pagination while serving terminal sessions", async () => {
     const store = createMemoryAgentInvocationStore()
     for (const [index, status] of (["completed", "completed", "pending", "pending"] as const).entries()) {
-      store.create({
-        createdAt: "2026-08-23T12:00:00.000Z",
-        id: `${status}-${index}`,
-        observations: [],
-        status,
-        traceId: `trace-${status}-${index}`,
-        updatedAt: "2026-08-23T12:00:00.000Z",
-      })
+      createRecord(store, `${status}-${index}`, status, `trace-${status}-${index}`)
     }
     installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
     const query = { limit: 1 }
@@ -3051,15 +2583,7 @@ describe("Agent invocation console", () => {
   it("accepts persisted Agent names up to the metadata limit", async () => {
     const agentName = "a".repeat(512)
     const store = createMemoryAgentInvocationStore()
-    store.create({
-      agentName,
-      createdAt: "2026-08-23T12:00:00.000Z",
-      id: "long-name",
-      observations: [],
-      status: "completed",
-      traceId: "trace-long-name",
-      updatedAt: "2026-08-23T12:00:00.000Z",
-    })
+    createRecord(store, "long-name", "completed", "trace-long-name", { agentName })
     installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
     await expect(listConsoleInvocations({ agent: agentName })).resolves.toMatchObject({
       invocations: [{ agentName }],
@@ -3151,10 +2675,9 @@ describe("Agent invocation console", () => {
   })
 
   it("persists the configured default journal across instances and isolates another URL", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-console-configured-"))
-    const databaseUrl = pathToFileURL(join(projectRoot, "persistent", "history.sqlite")).href
-    const otherUrl = pathToFileURL(join(projectRoot, "persistent", "other.sqlite")).href
-    try {
+    await withTempRoot("vitehub-console-configured-", async (projectRoot) => {
+      const databaseUrl = pathToFileURL(join(projectRoot, "persistent", "history.sqlite")).href
+      const otherUrl = pathToFileURL(join(projectRoot, "persistent", "other.sqlite")).href
       const writer = installDefaultJournal(projectRoot, { databaseUrl })
       expect(installDefaultJournal(projectRoot, { databaseUrl })).toBe(writer)
       const agent = defineAgent({ driver: { run: () => "stored at configured path" }, runtime: false })
@@ -3168,10 +2691,7 @@ describe("Agent invocation console", () => {
       await expect(other.getByRunId("configured-console-storage")).resolves.toBeUndefined()
       expect(existsSync(join(projectRoot, "persistent", "history.sqlite"))).toBe(true)
       expect(existsSync(join(projectRoot, ".vitehub", "data", "agent-invocations.sqlite"))).toBe(false)
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    })
   })
 
   it("allows a runtime URL to override the configured journal URL", async () => {
@@ -3215,8 +2735,7 @@ describe("Agent invocation console", () => {
   })
 
   it("exposes the Console invocation journal through Drizzle and builds invocation URLs", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-console-drizzle-"))
-    try {
+    await withTempRoot("vitehub-console-drizzle-", async (projectRoot) => {
       installDefaultJournal(projectRoot)
       const agent = defineAgent({ driver: { run: () => "done" }, runtime: false })
       await runAgentWithContext(agent, { ...runtime("console-drizzle"), agentIdentity: { name: "agent" } }, {})
@@ -3256,10 +2775,7 @@ describe("Agent invocation console", () => {
         hostedInvocationUrl("https://chat.example/portal", "agent", invocation.id),
       )
       vi.unstubAllGlobals()
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    })
   })
 
   it("uses the configured journal database path relative to the project root", async () => {
@@ -3281,19 +2797,15 @@ describe("Agent invocation console", () => {
   })
 
   it("decodes configured relative journal database file URLs", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-console-encoded-project-"))
-    vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "file:data/my%20journal%231.sqlite")
-    try {
+    await withTempRoot("vitehub-console-encoded-project-", async (projectRoot) => {
+      vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "file:data/my%20journal%231.sqlite")
       const databasePath = join(projectRoot, "data/my journal#1.sqlite")
       await expect(resolveDefaultAgentInvocationsLocation({ projectRoot })).resolves.toEqual({ url: pathToFileURL(databasePath).href })
       await createDefaultAgentInvocations({ projectRoot }).list()
 
       expect(existsSync(databasePath)).toBe(true)
       expect(existsSync(join(projectRoot, "data/my%20journal%231.sqlite"))).toBe(false)
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    })
   })
 
   it("preserves absolute journal database file URLs", async () => {
@@ -3315,10 +2827,9 @@ describe("Agent invocation console", () => {
   })
 
   it("keeps the default journal in memory on Workers without Node globals", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-console-workers-project-"))
-    vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "")
-    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
-    try {
+    await withTempRoot("vitehub-console-workers-project-", async (projectRoot) => {
+      vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "")
+      vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
       const processDescriptor = Object.getOwnPropertyDescriptor(globalThis, "process")
       Reflect.deleteProperty(globalThis, "process")
       let invocations: AgentInvocations
@@ -3333,10 +2844,7 @@ describe("Agent invocation console", () => {
 
       await expect(invocations.getByRunId("console-workers")).resolves.toMatchObject({ status: "completed" })
       expect(existsSync(join(projectRoot, ".vitehub"))).toBe(false)
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    })
   })
 
   it("recognizes one-slash absolute journal database file URLs", async () => {
@@ -3420,22 +2928,17 @@ describe("Agent invocation console", () => {
   })
 
   it("validates changed observation limits before reusing the default journal", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-console-invalid-retention-"))
-    try {
+    await withTempRoot("vitehub-console-invalid-retention-", async (projectRoot) => {
       const installed = installDefaultJournal(projectRoot)
       expect(() => installDefaultJournal(projectRoot, { observations: { maxCount: Number.NaN } }))
         .toThrow("observations.maxCount")
       expect(installDefaultJournal(projectRoot)).toBe(installed)
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    })
   })
 
   it("retains configured observation sizes and public titles in the default journal", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-console-retention-"))
-    const observations = { maxCount: 1024, maxStringLength: 131072, maxBytes: 16777216, flushTimeoutMs: 10000 }
-    try {
+    await withTempRoot("vitehub-console-retention-", async (projectRoot) => {
+      const observations = { maxCount: 1024, maxStringLength: 131072, maxBytes: 16777216, flushTimeoutMs: 10000 }
       const invocations = installDefaultJournal(projectRoot, { observations })
       expect(installDefaultJournal(projectRoot, { observations: { ...observations } })).toBe(invocations)
       const text = "x".repeat(120000)
@@ -3460,15 +2963,11 @@ describe("Agent invocation console", () => {
       const result = invocation?.observations.find(observation => observation.name === "agent.invocation.finish")?.attributes?.["result.text"]
       expect(String(result).length).toBe(text.length)
       expect(result).toBe(text)
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    })
   })
 
   it("preserves progress summaries in the default journal", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-console-progress-"))
-    try {
+    await withTempRoot("vitehub-console-progress-", async (projectRoot) => {
       installDefaultJournal(projectRoot)
       const agent = defineAgent({
         driver: { run: () => (async function* () {
@@ -3493,15 +2992,11 @@ describe("Agent invocation console", () => {
         }),
         name: "agent.tool.finish",
       }))
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    })
   })
 
   it("preserves failed tool payloads in the default journal", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-console-tool-error-"))
-    try {
+    await withTempRoot("vitehub-console-tool-error-", async (projectRoot) => {
       installDefaultJournal(projectRoot)
       const agent = defineAgent({
         driver: { run: () => (async function* () {
@@ -3521,10 +3016,7 @@ describe("Agent invocation console", () => {
         name: "agent.tool.error",
       }))
       expect(observation?.attributes?.["content.omitted"] ?? []).not.toContain("tool.error")
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    })
   })
 
   it("accepts public read-only requests", () => {
@@ -3556,16 +3048,15 @@ describe("Agent invocation console", () => {
   })
 
   it.each(["build", "serve"])("uses generated %s output to select development regardless of NODE_ENV or mode", async (command) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-frame-policy-"))
-    try {
+    await withTempRoot("vitehub-console-frame-policy-", async (root) => {
       const development = command === "serve"
       const mode = development ? "production" : "development"
-      const plugin = consoleVitePlugin({ console: productionConsole, sections: [] })
+      const plugin = productionPlugin([])
       const config: { nitro?: { plugins?: string[] }, root: string } = { root }
       await callPluginHook(plugin.config, {}, [config, { command, mode }])
-      const initial = await readFile(consoleAppFile(plugin), "utf8")
+      const initial = await readConsoleApp(plugin)
       await callPluginHook(plugin.configResolved, {}, [config])
-      const refreshed = await readFile(consoleAppFile(plugin), "utf8")
+      const refreshed = await readConsoleApp(plugin)
 
       vi.stubEnv("NODE_ENV", mode)
       for (const generated of [initial, refreshed]) {
@@ -3574,10 +3065,7 @@ describe("Agent invocation console", () => {
         runInNewContext(installation, { installConsoleDevelopment })
         expect(isConsoleDevelopmentBuild()).toBe(development)
       }
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    })
   })
 
   it("rejects non-GET console requests", () => {

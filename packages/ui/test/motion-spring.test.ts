@@ -208,6 +208,21 @@ describe("createSpring", () => {
     expect(secondValues).toEqual([2]);
   });
 
+  it("keeps the other springs moving after a frame callback throws", () => {
+    const broken = createSpring(0, () => {
+      throw new Error("broken frame callback");
+    });
+    broken.to(1);
+    const values: number[] = [];
+    const healthy = createSpring(0, value => values.push(value));
+    healthy.to(100);
+    expect(() => tick()).toThrow("broken frame callback");
+    broken.stop();
+    const before = values.length;
+    tick(3);
+    expect(values.length).toBeGreaterThan(before);
+  });
+
   it("refuses a slow factor that is not above 0", () => {
     expect(() => setMotionSlowFactor(0)).toThrow(RangeError);
   });

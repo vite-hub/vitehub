@@ -1,13 +1,14 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot } from "@vite-hub/internal/build/deployment-output"
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { collectScheduleContributions } from "../src/contributions.ts"
 import { discoverScheduleDefinitions } from "../src/discovery.ts"
 import { inspectScheduleConsoleRecords, inspectScheduleDefinitions } from "../src/inspect.ts"
@@ -15,17 +16,11 @@ import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
 
 import type { CollectedScheduleContribution, ScheduleContributingPlugin } from "../src/vite.ts"
 
-const tempDirs: string[] = []
 const contentPlugin = "@vite-hub/content/vite"
 const reason = "server/content.ts uses the default store, which publishes scheduled documents."
 
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(path => rm(path, { force: true, recursive: true })))
-})
-
 async function createRoot(options: { cron?: string, definition?: string, file?: boolean } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-contributions-"))
-  tempDirs.push(root)
+  const root = await tempRoot("vitehub-schedule-contributions-", tmpdir())
   await mkdir(join(root, "dist", "client"), { recursive: true })
   if (options.file !== false) {
     await mkdir(join(root, "server", "schedules"), { recursive: true })
