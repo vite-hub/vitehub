@@ -12,18 +12,7 @@ The Auth Definition is the `defineAuth()` file: `server/auth.ts` or `server.auth
 
 In Nuxt, a layer can supply `server/auth.ts`, and the app's own Definition replaces it. Definitions in two layers fail the build until the app defines one. With `authDatabase()`, the app's Definition must keep the plugins and the `additionalFields` of the layer Definition it replaces. Otherwise the build and `vitehub database generate` fail with `AUTH_LAYER_DEFINITION_REPLACED` and list the tables and columns that the next migration would drop. A layer that only adds plugins or `user` fields uses [`server/auth.extend.ts`](#add-plugins-and-fields-from-a-nuxt-layer) instead.
 
-```ts [server/auth.ts]
-import { defineAuth } from 'vite-hub/auth'
-
-export default defineAuth({
-  appName: 'Acme',
-  emailAndPassword: {
-    enabled: true,
-  },
-})
-```
-
-`defineAuth()` takes Better Auth server options at the top level, plus these ViteHub fields.
+`defineAuth()` takes Better Auth server options at the top level, plus these ViteHub fields. See [Create your first Auth session](/docs/auth/get-started#define-auth) for a minimal `server/auth.ts`.
 
 ### Add plugins and fields from a Nuxt layer
 
@@ -232,7 +221,7 @@ export default defineAuth(({ env, requestOrigin }) => ({
 }))
 ```
 
-With `vite-hub`, import it from `vite-hub/auth/presets`. `maxAge` is the session lifetime: a number of seconds, or a duration such as `'30m'`, `'12h'`, `'7 days'`, or `'2w'`. The default is 7 days. The preset sets these Better Auth options:
+`maxAge` is the session lifetime: a number of seconds, or a duration such as `'30m'`, `'12h'`, `'7 days'`, or `'2w'`. The default is 7 days. The preset sets these Better Auth options:
 
 | Better Auth option | Value |
 | --- | --- |
@@ -303,17 +292,6 @@ The hook runs on every Better Auth path that refreshes a stored session: `/get-s
 ## Let users delete their account
 
 Set `deleteAccount: true`. Better Auth then serves `deleteUser`, and Auth also deletes the rows that ViteHub Server Primitives keep for that user. Use stored Auth without `stateless()` or `session.cookieCache.enabled` so deletion can revoke existing sessions.
-
-```ts [server/auth.ts]
-import { defineAuth } from 'vite-hub/auth'
-import { authDatabase } from 'vite-hub/auth/database'
-
-export default defineAuth({
-  database: authDatabase(),
-  emailAndPassword: { enabled: true },
-  deleteAccount: true,
-})
-```
 
 In the browser, call `useAuthClient().deleteUser({ password })`. Without a password, Better Auth wants a session that started in the last day (`session.freshAge`).
 
@@ -428,14 +406,6 @@ export default defineAuth({
 
 On Postgres, the `id` of each Auth table is `uuid` with a `gen_random_uuid()` default, and each column that references an `id`, such as `session.user_id`, is `uuid`. This includes the tables of the plugins. The database makes each ID, as Better Auth expects on Postgres.
 
-```sql [migrations/postgresql/.../migration.sql]
-CREATE TABLE "user" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-CREATE TABLE "session" (
-	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-	"user_id" uuid NOT NULL,
-```
-
 For a foreign key from your own table, use a `uuid` column and reference the generated `authPostgresSchema` table:
 
 ```ts [server/databases/default.ts]
@@ -463,25 +433,7 @@ If you upgrade an existing app and want to keep the Admin columns, add `admin()`
 
 ### Deploy to Cloudflare D1
 
-A Cloudflare build keeps the tables in D1, and it needs the name and the ID of the D1 database. Without a Database Definition, the `default` Database has no D1 ID, and the build fails with `DATABASE_MISSING_D1_RESOURCE`. Create the database, then name it in a Database Definition. `schema: {}` is enough when the Database has only the Auth tables:
-
-```bash [Terminal]
-pnpm wrangler d1 create app-db
-```
-
-```ts [server/databases/default.ts]
-import { defineDatabase } from 'vite-hub/database'
-
-export default defineDatabase({
-  cloudflare: {
-    databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,
-    databaseName: process.env.CLOUDFLARE_D1_DATABASE_NAME,
-  },
-  schema: {},
-})
-```
-
-Set both variables before you build. To let ViteHub create the database, set only `databaseName` and run `pnpm vitehub provision run --host cloudflare`. Then generate the migration, build, and apply it with Wrangler, as [Use Cloudflare D1](/docs/database/cloudflare-d1#generate-and-apply-the-d1-migration) shows.
+A Cloudflare build keeps the tables in D1 and needs the database name and ID in `server/databases/default.ts` (`schema: {}` is enough when the Database has only the Auth tables). Without a Database Definition, the build fails with `DATABASE_MISSING_D1_RESOURCE`. See [Better Auth on Cloudflare](/docs/auth/cloudflare#deploy-better-auth-to-cloudflare) to provision D1 and apply migrations, or [Use Cloudflare D1](/docs/database/cloudflare-d1#generate-and-apply-the-d1-migration) to pass `CLOUDFLARE_D1_DATABASE_ID` and `CLOUDFLARE_D1_DATABASE_NAME` directly.
 
 ### Add fields and plugin tables
 
@@ -555,8 +507,6 @@ export default defineDatabase({ schema: { budget } })
 
 Then run `vitehub database generate`. On SQLite, libSQL, and Cloudflare D1, Auth reads its tables from the latest migration and keeps what SQLite changes only with a table rebuild: column defaults, unique keys and indexes, and foreign keys. The migration then adds columns, tables, and indexes. A rebuild drops the old table, and D1 deletes the rows of each table that references it with `ON DELETE CASCADE`. A column that Auth adds to an existing table is nullable, because SQLite adds a `NOT NULL` column only with a default. `vitehub database migrate` refuses a migration that rebuilds a table that other tables reference with an `ON DELETE` action.
 
-The tables of `authSqliteSchema` and `authPostgresSchema` are typed, so queries on them and foreign keys to them type-check.
-
 A Postgres app whose Better Auth IDs are `uuid` sets `generateId: 'uuid'` first. See [Use uuid IDs](#use-uuid-ids).
 
 ### Relate your tables to the Auth tables
@@ -608,7 +558,7 @@ A manual host that turns requests into plain Web `Request` objects must call the
 
 ## Give the first admin role
 
-An app needs one admin before anyone can manage roles. Pick one way to make the first admin. All three need Better Auth's `admin()` plugin in `plugins`.
+An app needs one admin before anyone can manage roles. Pick one way to make the first admin. All three need Better Auth's `admin()` plugin in `plugins`, or Auth fails with `AUTH_C0051`.
 
 - [The first user](#make-the-first-user-admin) is the admin. Use it when the first person to sign in is the owner.
 - [`VITEHUB_ADMINS`](#grant-admin-on-every-sign-in) lists the admin accounts. Use it on a public host, and to recover an app that has no admin.
@@ -618,42 +568,25 @@ Better Auth stores the role in `user.role`. A signed-in admin changes roles in t
 
 ### Make the first user admin
 
-Set `firstUserAdmin: true` to give the admin role to the first user of an empty Auth database:
+Set `firstUserAdmin: true` in `defineAuth()` (with `plugins: [admin()]`) to give the admin role to the first user of an empty Auth database. The option is off by default, so a fresh preview or test database does not give the role to the first sign-up. When it is on, Auth gives the role once for each database. A later sign-up never gets the role. Anonymous users do not count.
 
-```ts [server/auth.ts]
-import { admin } from "better-auth/plugins";
-import { defineAuth } from "@vite-hub/auth";
-
-export default defineAuth({
-  emailAndPassword: { enabled: true },
-  firstUserAdmin: true,
-  plugins: [admin()],
-});
-```
-
-The option is off by default, so a fresh preview or test database does not give the role to the first sign-up. When it is on, Auth gives the role once for each database. A later sign-up never gets the role. Anonymous users do not count.
-
-Anyone who can sign up can be the first user. On a public host, set [`VITEHUB_MEMBERS`](#choose-who-can-sign-in) or `VITEHUB_ADMINS` before the first deploy. The option does nothing when `VITEHUB_ADMINS`, `VITEHUB_ADMIN_CLAIM`, or `admin({ adminUserIds })` names the admins. The Auth Console lists the rule in its access notes. Without `admin()`, Auth fails with `AUTH_C0051`.
+Anyone who can sign up can be the first user. On a public host, set [`VITEHUB_MEMBERS`](#choose-who-can-sign-in) or `VITEHUB_ADMINS` before the first deploy. The option does nothing when `VITEHUB_ADMINS`, `VITEHUB_ADMIN_CLAIM`, or `admin({ adminUserIds })` names the admins. The Auth Console lists the rule in its access notes.
 
 ### Grant admin on every sign-in
 
-Set `VITEHUB_ADMINS` to the social accounts and emails that get the admin role, separated by commas. An account entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
+Set `VITEHUB_ADMINS` to the social accounts and verified emails that get the admin role, separated by commas. An account entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
 
 ```bash [Terminal]
-VITEHUB_ADMINS=github:22072217 pnpm dev
+VITEHUB_ADMINS=github:22072217,ada@example.com pnpm dev
 ```
 
 A GitHub entry uses the numeric account id, because someone can rename a login and someone else can take the old one. Find it with `gh api users/<login> --jq .id`.
 
 When a listed account signs in, or is linked to a user, the user gets the first role of `admin({ adminRoles })`, `admin` by default. The role replaces the default role of `admin()` and joins the user's other roles. An entry added later works on the account's next sign-in. Removing an entry does not remove the role: an admin changes it in the Auth Console, which shows the rule in its access notes.
 
-On Cloudflare, Vercel, Netlify, and Deno, store it as a host variable or secret, for example `pnpm exec wrangler secret put VITEHUB_ADMINS`. It also recovers an app that has users and no admin: set it, sign in with the listed account, then remove it. The role stays. Without `admin()` in `plugins`, Auth fails with `AUTH_C0051`.
+On Cloudflare, Vercel, Netlify, and Deno, store it as a host variable or secret, for example `pnpm exec wrangler secret put VITEHUB_ADMINS`. It also recovers an app that has users and no admin: set it, sign in with the listed account, then remove it. The role stays.
 
 An email entry, such as `ada@example.com`, matches only a verified email. An email and password sign-up does not prove that the person owns the email, so the user gets the role when they open the verification link of [`emailVerification`](https://www.better-auth.com/docs/concepts/email#email-verification), or sign in with a provider that verified the email. Write the email without a prefix: `email:ada@example.com` fails with `AUTH_C0058`.
-
-```bash [Terminal]
-VITEHUB_ADMINS=github:22072217,ada@example.com pnpm dev
-```
 
 ### Claim the admin role with a code
 
@@ -904,21 +837,7 @@ export default defineSchedule({
 - Without `database` or `preset`, Auth uses memory only on a development server. A production build fails with `AUTH_C0063`. When the Auth Vite plugin did not build the server code, Auth reads `NODE_ENV`: only `development` and `test` count as a development server, and the first Auth request of any other server fails with `AUTH_C0063`.
 - Return another Better Auth `database` adapter, or a `secondaryStorage` adapter, from the Definition callback.
 
-```ts [server/auth.ts]
-import { defineAuth } from 'vite-hub/auth'
-import { authDatabase } from 'vite-hub/auth/database'
-
-export default defineAuth({
-  appName: 'Acme',
-  database: authDatabase('auth'),
-})
-```
-
 `true`, `{ name }`, and `{ store }` do not create storage. Auth rejects them at build time (`AUTH_C0014`, `AUTH_C0017`), when the Definition loads (`AUTH_C0021`, `AUTH_C0024`), and when a callback returns them (`AUTH_C0061`, `AUTH_C0062`).
-
-## Protect Nuxt pages
-
-Use [`access.pages` or page meta](/docs/auth/protect-pages) to guard Nuxt pages. Protect the data that they call with `access.routes` in the Auth Definition.
 
 ## Vite Integration options
 

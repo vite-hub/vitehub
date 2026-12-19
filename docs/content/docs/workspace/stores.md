@@ -121,6 +121,42 @@ Normal `fs` writes stage changes in the Store instance on the `main` ref. Call `
 
 Keep work that must survive a restart, such as editor drafts, on its own ref. Commit each save with `history.commit({ ref: 'draft', ifHead, changes })`, then copy the chosen files to `published`. See [Refs](/docs/workspace/server-api#refs).
 
+#### Open a Workspace under a partition
+
+A partition splits one Workspace into separate parts, such as one per tenant. Pass `partition` to `useWorkspace()`:
+
+```ts [server/api/posts.post.ts]
+import { useWorkspace } from 'vite-hub/workspace'
+
+const workspace = useWorkspace('content', { mode: 'write', partition: 'acme' })
+await workspace.fs.writeFile('posts/hello.md', '# Hello')
+await workspace.snapshot()
+```
+
+- Each partition has its own files, refs, revisions, metadata, and Blob objects. The Workspace name and the partition together make the Store identity, and each is hashed on its own, so `('content', 'a/b')` and `('content/a', 'b')` never share data.
+- A partition starts empty. It mounts no Definition Sources: it does not materialize or sync them.
+- Reading a partition that has no content returns empty results and writes nothing to the Database. The first commit or snapshot creates the partition.
+- A partition has 1 to 128 letters, numbers, `_`, `-`, and `.`, in parts joined by single `/`. No part can be `.` or `..`. Other values fail with `WORKSPACE_PARTITION_INVALID`.
+- Plugin hooks get `input.partition`. Without a partition, it is `undefined`.
+- A server keeps the Stores of the 64 most recently used partitions of each Workspace in memory. The Database stays the source of truth, so a Workspace handle keeps working after its Store leaves memory.
+- Only this Store has partitions. On other Stores, `capabilities.partitions` is `false` and a call with `partition` fails with `WORKSPACE_PARTITION_UNSUPPORTED`.
+
+`listPartitions()` on a writable Workspace returns the partitions that are not deleted, sorted. Pass `ref` to keep only the partitions where that ref has a head:
+
+```ts fragment
+const workspace = openWorkspaceFiles('content', { mode: 'write' })
+const all = await workspace.listPartitions()
+const scheduled = await workspace.listPartitions({ ref: 'schedules' })
+```
+
+`deletePartition(partition)` removes the files, history, metadata, and Blob objects of one partition. Deleting a partition that was never written does nothing. The delete waits for the writes that an open Workspace of that partition is running. `delete()` on the Store without a partition also deletes all its partitions, and a later commit to any partition of it fails with `WORKSPACE_NOT_FOUND`.
+
+::warning
+A deleted partition cannot be used again. Its row stays as a tombstone, so a later commit to the same partition fails with `WORKSPACE_NOT_FOUND`. Use a new partition, such as a new tenant id.
+::
+
+With `createBlobDatabaseWorkspaceStore()`, pass `partition` next to `workspace` to open one partition, or use `store.partitions.open(partition)`, `store.partitions.list()`, and `store.partitions.delete(partition)` on the Store without a partition.
+
 #### Upgrade an existing history Database
 
 Named refs changed the schema:
@@ -142,6 +178,12 @@ ALTER TABLE workspace_history_revisions ADD COLUMN ref TEXT NOT NULL DEFAULT 'ma
 ALTER TABLE workspace_history_revisions RENAME COLUMN published TO committed;
 DROP INDEX workspace_history_timeline;
 CREATE INDEX workspace_history_timeline ON workspace_history_revisions (workspace, ref, committed, sequence);
+```
+
+Partitions added the `workspace_history_partitions` table. A Workspace without a partition reads it only on `delete()`, and then reads a missing table as no partitions, so an app that does not use partitions keeps working without it. Before the first partition, regenerate migrations, or create the table by hand. The statement is the same on SQLite and Postgres:
+
+```sql
+CREATE TABLE workspace_history_partitions (parent TEXT NOT NULL, partition TEXT NOT NULL, workspace TEXT NOT NULL UNIQUE, PRIMARY KEY (parent, partition));
 ```
 
 To delete the workspace and all its history, check authorization in your app, then call `await notesStore.delete()`. It marks the identity with a tombstone, then removes objects and catalog rows.

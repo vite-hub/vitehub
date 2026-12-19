@@ -92,18 +92,7 @@ A discovered child Agent with its own `skills/` folder also keeps the colocated 
 
 Use [Agent presets](/docs/presets) to choose a built-in workflow and follow its setup guide.
 
-Export ordinary `defineAgent()` definitions from a preset package. Consumers import one and pass it as `extends`:
-
-```ts fragment
-import { defineAgent } from "vite-hub/agent"
-import { notetaker } from "@example/agents"
-
-export default defineAgent({
-  extends: notetaker,
-  name: "meeting-notes",
-  driver: { model: "gpt-5.6-sol" },
-})
-```
+Export ordinary `defineAgent()` definitions from a preset package. Consumers import one and pass it as `extends` (as in [Add typed options](#add-typed-options) below).
 
 A preset is an ordinary parent: `extends` applies child overrides and creates a fresh runtime. Importing a preset does not register a global name or load other packages, and the preset name never becomes model instructions.
 
@@ -191,12 +180,4 @@ Write the key in the exported `defineAgent()` call or in a `const` that the call
 
 When a Capability, Channel, preset, parent, or `configure` callback adds a Workspace, such as `github({ pullRequest: true })`, also add `workspace: {}`. Without it, the Agent fails with `AGENT_R1037` when it loads.
 
-Configured presets merge Capabilities, Channels, and hooks like `extends`: a child replaces a Capability with the same ID or a Channel with the same key, and a same-name hook runs after the preset's, so an extension's `agent:finish` cannot remove preset behavior. Option callbacks are values that get replaced and are never called by merging.
-
-Publish the exported definition on npm and pass it as `extends`. There is no second preset factory or global package loader.
-
-## Next steps
-
-- [Instruction templates](/docs/agents/instructions#extend-inherited-instructions) keep space for project guidance in a shared Agent.
-- [Definition discovery](/docs/development/definition-discovery) covers file naming and build inspection.
-- [Process hosts](/docs/agents/process-hosts) covers presets that need a persistent Node process.
+See [Instruction templates](/docs/agents/instructions#extend-inherited-instructions), [Definition discovery](/docs/development/definition-discovery), and [Process hosts](/docs/agents/process-hosts).
