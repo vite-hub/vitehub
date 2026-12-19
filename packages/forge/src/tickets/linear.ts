@@ -18,6 +18,7 @@
 import { ForbiddenError, ForgeApiError, NotFoundError, RateLimitedError, TokenRevokedError, UnsupportedOperationError } from "forges"
 import type { ForgeProvider, ThreadState } from "forges"
 
+import { forgeDiagnostics } from "../error-diagnostics.ts"
 import { mapTasks, readChecklist } from "./checklist.ts"
 import type { Ticket, TicketEvent, TicketEventKind, TicketOptions, TicketPerson, TicketPriority, TicketProvider, TicketPullRequest, TicketRef, TicketState, TicketStateType } from "./model.ts"
 
@@ -130,12 +131,12 @@ const updateQuery = "mutation($id: String!, $input: IssueUpdateInput!) { issueUp
  */
 export function linearTickets(options: LinearTicketsOptions): Required<TicketProvider> {
   const token = options.apiKey ?? options.accessToken
-  if (!token) throw new TypeError("linearTickets() needs an apiKey or an accessToken.")
+  if (!token) throw forgeDiagnostics.FORGE_LINEAR_CREDENTIAL_MISSING()
   const authorization = options.apiKey ? token : `Bearer ${token}`
   const doFetch = options.fetch ?? fetch
   const context = { url: endpoint, method: "POST" }
 
-  async function request<T>(query: string, variables: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  async function request(query: string, variables: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     const response = await doFetch(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: authorization },
@@ -145,7 +146,7 @@ export function linearTickets(options: LinearTicketsOptions): Required<TicketPro
     const text = (await response.text()).replaceAll(token!, "[redacted]")
     let parsed:
       | {
-          data?: T
+          data?: unknown
           errors?: Array<{ message?: string; extensions?: { code?: string; type?: string } }>
         }
       | undefined
@@ -175,7 +176,9 @@ export function linearTickets(options: LinearTicketsOptions): Required<TicketPro
   async function readIssue(ref: TicketRef, signal?: AbortSignal): Promise<LinearIssue | undefined> {
     const key = keyPattern.exec(ref.source === source ? ref.key : "")
     if (!key) return undefined
-    return (await request<{ issues: LinearPage<LinearIssue> }>(issueQuery, { team: key[1]!.toUpperCase(), number: Number(key[2]) }, signal)).issues.nodes[0]
+    // SAFETY: the query selects exactly these fields, and request() threw unless Linear answered with data.
+    const data = await request(issueQuery, { team: key[1]!.toUpperCase(), number: Number(key[2]) }, signal) as { issues: LinearPage<LinearIssue> }
+    return data.issues.nodes[0]
   }
 
   async function existing(ref: TicketRef, signal?: AbortSignal): Promise<LinearIssue> {
@@ -210,17 +213,17 @@ export function linearTickets(options: LinearTicketsOptions): Required<TicketPro
           withComments: more.comments,
           ...cursors,
         }
-        const issue = (
-          await request<{
-            issues: LinearPage<{
-              identifier: string
-              createdAt: string
-              creator?: LinearUser | null
-              history?: LinearPage<LinearHistory>
-              comments?: LinearPage<LinearComment>
-            }>
-          }>(eventsQuery, variables, signal)
-        ).issues.nodes[0]
+        // SAFETY: the query selects exactly these fields, and request() threw unless Linear answered with data.
+        const page = await request(eventsQuery, variables, signal) as {
+          issues: LinearPage<{
+            identifier: string
+            createdAt: string
+            creator?: LinearUser | null
+            history?: LinearPage<LinearHistory>
+            comments?: LinearPage<LinearComment>
+          }>
+        }
+        const issue = page.issues.nodes[0]
         if (!issue) throw new NotFoundError(`${ref.key} is not a Linear issue that the credential can see.`, 404, "", context)
         opened ??= {
           id: `${ref.key}-opened`,
@@ -275,10 +278,11 @@ export function linearTickets(options: LinearTicketsOptions): Required<TicketPro
       if (!keys.size && !thread.url) return []
       const parts = [keys.size && "issues(filter: $filter) { nodes { identifier } }", thread.url && "attachmentsForURL(url: $url) { nodes { issue { identifier } } }"].filter(Boolean)
       const declared = [keys.size && "$filter: IssueFilter", thread.url && "$url: String!"].filter(Boolean)
-      const data = await request<{
+      // SAFETY: the query selects exactly these fields, and request() threw unless Linear answered with data.
+      const data = await request(`query(${declared.join(", ")}) { ${parts.join(" ")} }`, { ...(thread.url && { url: thread.url }), ...(keys.size && { filter }) }, signal) as {
         issues?: LinearPage<{ identifier: string }>
         attachmentsForURL?: { nodes: Array<{ issue: { identifier: string } }> }
-      }>(`query(${declared.join(", ")}) { ${parts.join(" ")} }`, { ...(thread.url && { url: thread.url }), ...(keys.size && { filter }) }, signal)
+      }
       const identifiers = [...(data.issues?.nodes.map((node) => node.identifier) ?? []), ...(data.attachmentsForURL?.nodes.map((node) => node.issue.identifier) ?? [])]
       return [...new Set(identifiers)].map((key) => ({ source, key }))
     },
@@ -295,7 +299,8 @@ export function linearTickets(options: LinearTicketsOptions): Required<TicketPro
   }
 
   async function update(id: string, input: Record<string, unknown>, signal?: AbortSignal) {
-    const { issueUpdate } = await request<{ issueUpdate: { success: boolean } }>(updateQuery, { id, input }, signal)
+    // SAFETY: the query selects exactly these fields, and request() threw unless Linear answered with data.
+    const { issueUpdate } = await request(updateQuery, { id, input }, signal) as { issueUpdate: { success: boolean } }
     if (!issueUpdate.success) throw new ForgeApiError("Linear did not update the issue.", 200, "", context)
   }
 }
@@ -335,8 +340,11 @@ function toPullRequest(attachment: LinearIssue["attachments"]["nodes"][number]):
 }
 
 function toState(state: LinearState): TicketState {
-  const type = state.type === "triage" ? "backlog" : state.type
-  return { id: state.id, name: state.name, type: type as TicketStateType }
+  return { id: state.id, name: state.name, type: isStateType(state.type) ? state.type : "backlog" }
+}
+
+function isStateType(type: string): type is TicketStateType {
+  return type === "backlog" || type === "unstarted" || type === "started" || type === "completed" || type === "canceled"
 }
 
 function toPerson(user: LinearUser): TicketPerson {
