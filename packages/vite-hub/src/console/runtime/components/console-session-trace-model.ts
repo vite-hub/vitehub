@@ -412,3 +412,135 @@ export function standaloneSuccessfulLifecycleSequences(
 
   return standaloneSequences;
 }
+
+export type TraceTreeSpan = {
+  durationMs: number;
+  operation: string;
+  parentSpanId?: string | undefined;
+  sequence: number;
+  spanId?: string | undefined;
+  startMs: number;
+};
+
+export type TraceTree<Span extends TraceTreeSpan> = {
+  rows: { depth: number; span: Span }[];
+  subtree: (span: Span) => Span[];
+};
+
+function isRunRoot(span: TraceTreeSpan): boolean {
+  return span.operation === "invoke_agent" && !span.parentSpanId;
+}
+
+/**
+ * Orders spans as a tree by `parentSpanId`, depth first, children by start time. A span whose parent is not in the
+ * trace hangs under the run root, so a partial trace still reads as one tree.
+ */
+export function traceTree<Span extends TraceTreeSpan>(spans: readonly Span[]): TraceTree<Span> {
+  const root = spans.find(isRunRoot);
+  const bySpanId = new Map<string, Span>();
+  for (const span of spans) if (span.spanId) bySpanId.set(span.spanId, span);
+  const children = new Map<Span | undefined, Span[]>();
+  for (const span of spans) {
+    if (span === root) continue;
+    const parent = span.parentSpanId ? bySpanId.get(span.parentSpanId) : undefined;
+    const key = parent && parent !== span ? parent : root;
+    children.set(key, [...(children.get(key) ?? []), span]);
+  }
+  for (const group of children.values())
+    group.sort((left, right) => left.startMs - right.startMs || left.sequence - right.sequence);
+
+  const rows: TraceTree<Span>["rows"] = [];
+  const seen = new Set<Span>();
+  const visit = (span: Span, depth: number) => {
+    if (seen.has(span)) return;
+    seen.add(span);
+    rows.push({ depth, span });
+    for (const child of children.get(span) ?? []) visit(child, depth + 1);
+  };
+  if (root) visit(root, 0);
+  for (const span of spans) visit(span, 1);
+
+  const subtree = (span: Span): Span[] => [
+    span,
+    ...(children.get(span) ?? []).flatMap((child) => (child === span ? [] : subtree(child))),
+  ];
+  return { rows, subtree };
+}
+
+export type TraceTotalsSpan = {
+  cacheReadTokens?: number | undefined;
+  inputTokens?: number | undefined;
+  model?: string | undefined;
+  operation: string;
+  outputTokens?: number | undefined;
+  parentSpanId?: string | undefined;
+  status: string;
+};
+
+export type TraceTotals = {
+  cacheReadTokens: number;
+  errors: number;
+  inputTokens: number;
+  llmCalls: number;
+  models: string[];
+  outputTokens: number;
+  subagents: number;
+  toolCalls: number;
+};
+
+/** Sums the spans of a subtree. `subagents` counts the nested agent runs, not the run root itself. */
+export function traceTotals(spans: readonly TraceTotalsSpan[]): TraceTotals {
+  const chats = spans.filter((span) => span.operation === "chat");
+  const sum = (key: "cacheReadTokens" | "inputTokens" | "outputTokens") =>
+    chats.reduce((total, span) => total + (span[key] ?? 0), 0);
+  return {
+    cacheReadTokens: sum("cacheReadTokens"),
+    errors: spans.filter((span) => span.status === "failed").length,
+    inputTokens: sum("inputTokens"),
+    llmCalls: chats.length,
+    models: [...new Set(chats.flatMap((span) => (span.model ? [span.model] : [])))],
+    outputTokens: sum("outputTokens"),
+    subagents: spans.filter((span) => span.operation === "invoke_agent" && span.parentSpanId).length,
+    toolCalls: spans.filter((span) => span.operation === "execute_tool").length,
+  };
+}
+
+/** The slowest step of the run: a model call, tool call or step, never an agent run that contains other spans. */
+export function slowestTraceSpan<Span extends Pick<TraceTreeSpan, "durationMs" | "operation">>(
+  spans: readonly Span[],
+): Span | undefined {
+  let slowest: Span | undefined;
+  for (const span of spans) {
+    if (span.operation === "invoke_agent") continue;
+    if (!slowest || span.durationMs > slowest.durationMs) slowest = span;
+  }
+  return slowest;
+}
+
+export type TraceHarness = "ai-sdk" | "claude-code" | "otlp" | "pi";
+
+const harnessBySpanPrefix: readonly (readonly [string, TraceHarness])[] = [
+  ["claude_code.", "claude-code"],
+  ["ai.", "ai-sdk"],
+];
+
+/** Names the tool that sent an ingested run, from the span names it used. Runs of this app have no harness. */
+export function traceHarness(
+  run: { agentName?: string | undefined; origin?: string | undefined },
+  observations: readonly { attributes?: Record<string, unknown> | undefined }[],
+): TraceHarness | undefined {
+  if (run.origin !== "otlp") return undefined;
+  for (const observation of observations) {
+    const name = observation.attributes?.["otlp.span.name"];
+    if (typeof name !== "string") continue;
+    const match = harnessBySpanPrefix.find(([prefix]) => name.startsWith(prefix));
+    if (match) return match[1];
+  }
+  return run.agentName === "pi" ? "pi" : "otlp";
+}
+
+export function formatTraceTokens(tokens: number): string {
+  if (tokens < 1_000) return String(tokens);
+  const [divisor, unit] = tokens < 1_000_000 ? ([1_000, "K"] as const) : ([1_000_000, "M"] as const);
+  return `${(tokens / divisor).toFixed(1).replace(/\.0$/, "")}${unit}`;
+}
