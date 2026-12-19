@@ -57,33 +57,10 @@ For example, `/docs/getting-started/markdown-pages` becomes `/raw/docs/getting-s
 
 Raw pages turn site components into plain Markdown. A callout starts with a quoted label, such as `> **Tip**`. A tab label becomes a heading, and an interactive preview becomes a short note that links to the rendered page.
 
-## Give an agent one page
+## Share context with another tool
 
-Start with the compact index, pick one raw page, and keep its URL with the context.
-
-```txt [Agent flow]
-1. Fetch https://vitehub.dev/llms.txt.
-2. Select one raw Markdown URL for the task.
-3. Read that page and inspect the installed package contract.
-4. Keep the URL in the final implementation report.
-```
-
-Add a second page only if the first links to a required concept or reference. Small context makes docs drift easier to find. Pick pages from the links in `https://vitehub.dev/llms.txt`.
-
-## Paste context into another tool
-
-Copy the section with its source URL. The other tool then knows where the text came from and can fetch the current page for more context.
-
-```txt [Prompt context]
-Source: https://vitehub.dev/raw/docs/agents/instructions.md
-
-<paste the relevant Markdown section>
-```
+Start with [`llms.txt`](/docs/getting-started/coding-agents#load-a-documentation-index) and load one raw page at a time so docs drift is easier to find. When pasting a section into another tool, include a `Source: <raw-url>` line so the tool can fetch the current page for more context.
 
 ## Read local source
 
-Agents contributing to this repository can read `docs/content/docs/` directly. In your own app, use the public raw URL so the context stays portable.
-
-::note
-Raw pages describe the current published docs. If an example disagrees with your installed exports or types, follow the installed package and report the difference.
-::
+Agents contributing to this repository can read `docs/content/docs/` directly. In your own app, use the public raw URL so the context stays portable. Raw pages describe the current published release; see [Coding agents](/docs/getting-started/coding-agents) if an example disagrees with your installed package.
