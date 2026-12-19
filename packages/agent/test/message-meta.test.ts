@@ -414,6 +414,28 @@ describe("Agent message metadata", () => {
     expect(parses).toBe(1)
   })
 
+  it("rebuilds a chat invoker from parsed metadata", async () => {
+    const agent = defineAgent({ driver: { run: () => "ok" }, messages: metaSettings })
+    const input = createChatMessageTriggerInput({}, {
+      messages: [{ parts: [{ text: "hello", type: "text" }], role: "user" }],
+      meta: { audience: "technical", ignored: true },
+      user: { email: "user@example.com", id: "chat:user-1" },
+    }).input
+    const context = createAgentInvocationContextStore(input.context)
+
+    await parseAgentMessageMeta(agent, context)
+
+    expect(context.get("invoker")).toEqual({
+      email: {
+        address: "user@example.com",
+        domain: "example.com",
+      },
+      id: "chat:user-1",
+      kind: "chat",
+      meta: { audience: "technical", email: "user@example.com", id: "chat:user-1" },
+    })
+  })
+
   it("preserves metadata owned by an explicit chat Invoker", async () => {
     const agent = defineAgent({ driver: { run: () => "ok" }, messages: metaSettings })
     const input = createChatMessageTriggerInput({}, {
