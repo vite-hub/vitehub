@@ -59,6 +59,37 @@ export function tar(entries: readonly TarEntry[]): Uint8Array<ArrayBuffer> {
   return archive
 }
 
+/** One regular file of an archive that {@link readTarGzip} read. */
+export interface TarFile {
+  path: string
+  bytes: Uint8Array<ArrayBuffer>
+  mode: number
+}
+
+/**
+ * The regular files of a `.tar.gz`, in archive order, with web APIs only. The path joins the ustar `prefix` and `name`
+ * as they are: the caller checks it. Directories, links and extended headers are skipped.
+ */
+export async function readTarGzip(archive: Uint8Array<ArrayBuffer>): Promise<TarFile[]> {
+  const bytes = new Uint8Array(await new Response(new Response(archive).body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
+  const decoder = new TextDecoder()
+  const text = (offset: number, length: number) => decoder.decode(bytes.subarray(offset, offset + length)).replace(/\0.*$/s, "")
+  const files: TarFile[] = []
+  for (let offset = 0; offset + blockSize <= bytes.length && bytes[offset] !== 0;) {
+    const size = Number.parseInt(text(offset + 124, 12).trim() || "0", 8)
+    const type = text(offset + 156, 1)
+    if (type === "" || type === "0") {
+      files.push({
+        bytes: bytes.slice(offset + blockSize, offset + blockSize + size),
+        mode: Number.parseInt(text(offset + 100, 8).trim() || "644", 8),
+        path: [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
+      })
+    }
+    offset += blockSize + Math.ceil(size / blockSize) * blockSize
+  }
+  return files
+}
+
 /** The entries as a `.tar.gz`, with web APIs only. The gzip encoder can vary across runtimes. */
 export async function tarGzip(entries: readonly TarEntry[]): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await new Response(new Response(tar(entries)).body!.pipeThrough(new CompressionStream("gzip"))).arrayBuffer())
