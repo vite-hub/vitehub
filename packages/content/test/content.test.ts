@@ -1347,7 +1347,7 @@ describe("defineContentHandler", () => {
     const allowed = await defineContentHandler(content, { user: () => ({ id: "ana" }) }).fetch(request())
     expect(allowed.status).toBe(200)
     expect(await allowed.json()).toMatchObject({ path: "/guide" })
-    expect(policy).toHaveBeenLastCalledWith({ user: { id: "ana" }, action: "read" })
+    expect(policy).toHaveBeenLastCalledWith({ user: { id: "ana" }, action: "read", tenant: null })
   })
 
   it("serves everyone without authorize for read when access is public", async () => {
@@ -1405,7 +1405,7 @@ describe("defineContentHandler", () => {
     const policy = vi.fn<ContentAuthorize>(() => true)
     const content = defineContent({ source: guide, authorize: policy })
     expect(await content.can({ action: "read" })).toBe(true)
-    expect(policy).toHaveBeenLastCalledWith({ user: null, action: "read" })
+    expect(policy).toHaveBeenLastCalledWith({ user: null, action: "read", tenant: null })
     await expect(content.can({ action: "read", collection: "posts" } as never)).rejects.toMatchObject({ code: "CONTENT_CAN_INPUT_INVALID" })
     expect(await defineContent({ source: guide, route: false }).can({ action: "read" })).toBe(false)
   })

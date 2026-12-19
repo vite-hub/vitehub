@@ -1,25 +1,14 @@
-import { createRenderer, ssrContextKey } from "vue"
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("../src/console/runtime/client/auth-management", () => ({ authDuration: () => "1 hour", changeAuthConsole: vi.fn() }))
 import Action from "../src/console/runtime/components/console-auth-action.vue"
-
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
+import { mountHeadless } from "./support/console-harness.ts"
 
 interface Copy { title: string; description: string; submit: string; pending: string }
 
 function copyOf(props: Record<string, unknown>): { copy: Copy; destructive: boolean } {
-  const app = renderer.createApp({ ...Action, render: () => null }, { ...props })
-  app.provide(ssrContextKey, {})
-  const instance = app.mount({})
-  const state = (instance.$ as unknown as { setupState: { copy: Copy; destructive: boolean } }).setupState
-  const result = { copy: { ...state.copy }, destructive: state.destructive }
-  app.unmount()
-  return result
+  const { state } = mountHeadless<{ copy: Copy; destructive: boolean }>(Action, { ...props })
+  return { copy: { ...state.copy }, destructive: state.destructive }
 }
 
 describe("Auth action dialog copy", () => {
