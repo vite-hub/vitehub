@@ -5,6 +5,10 @@ import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
 import type { WritableWorkspaceFacade } from "../src/core/use.ts"
 import { checkGlobCwd, seedGlobCwdStore } from "./glob-cwd-checks.ts"
+import { copyWorkspacePath } from "../src/fs-ops.ts"
+import { createVercelBlobWorkspaceStore } from "../src/providers/vercel/blob-store.ts"
+import { createWorkspace } from "../src/core/workspace.ts"
+import { isVitehubOwnedPath } from "@vite-hub/internal/owned-paths"
 
 declare global {
   var __vitehubWorkspaceImportVercelBlobPeer: (() => Promise<unknown>) | undefined
@@ -90,7 +94,6 @@ afterEach(() => {
 describe("Vercel Blob workspace store", () => {
   it("serializes append calls with equivalent paths through a Source resolution facade", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "append-alias")
     const definition = registerWorkspace("append-alias", { store })
     const base = useWorkspaceFacade("append-alias", { mode: "write" })
@@ -107,9 +110,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("keeps the file and its descendants on a refused write, then clears stale descendants on success", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
-    const { createWorkspace } = await import("../src/core/workspace.ts")
-    const { copyWorkspacePath } = await import("../src/fs-ops.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     const workspace = createWorkspace({ name: "docs", store })
     await workspace.writeFile("docs", "old root", { metadata: { tag: "keep" } })
@@ -129,7 +129,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("calls the Vercel SDK without a token when the project has BLOB_STORE_ID", async () => {
     process.env.BLOB_STORE_ID = "store_1"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "********" }, "docs")
     await store.writeFile("notes.md", { path: "notes.md", content: "hello" })
     await expect(store.readFile("notes.md")).resolves.toBeDefined()
@@ -140,7 +139,6 @@ describe("Vercel Blob workspace store", () => {
   })
   it("rejects repeated pagination cursors before looping", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     blobMock.list
       .mockImplementationOnce(async () => ({ blobs: [], cursor: "same", hasMore: true }))
       .mockImplementationOnce(async () => ({ blobs: [], cursor: "same", hasMore: true }))
@@ -154,7 +152,6 @@ describe("Vercel Blob workspace store", () => {
     { label: "malformed item", response: { blobs: [{ pathname: 42 }] } },
   ])("rejects Vercel Blob list responses with $label", async ({ response }) => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     blobMock.list.mockResolvedValueOnce(response as never)
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
 
@@ -165,7 +162,6 @@ describe("Vercel Blob workspace store", () => {
   })
   it("stops when the provider marks a cursor as terminal", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     blobMock.list.mockResolvedValueOnce({ blobs: [], cursor: "terminal", hasMore: false })
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     await expect(store.list()).resolves.toEqual([])
@@ -173,7 +169,6 @@ describe("Vercel Blob workspace store", () => {
   })
   it("loads @vercel/blob again on the next call after a failed load", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const importPeer = globalThis.__vitehubWorkspaceImportVercelBlobPeer
     globalThis.__vitehubWorkspaceImportVercelBlobPeer = async () => {
       globalThis.__vitehubWorkspaceImportVercelBlobPeer = importPeer
@@ -187,7 +182,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("slices current entries correctly when a custom prefix repeats the default root", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({
       prefix: "_vitehub/workspaces",
       driver: "vercel",
@@ -202,7 +196,6 @@ describe("Vercel Blob workspace store", () => {
   })
   it("detects equal-size content changes in snapshot diffs", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     await store.writeFile("readme.md", { path: "readme.md", content: "before" })
     const snapshot = await store.snapshot()
@@ -217,7 +210,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("round trips file attributes through reads, listings, and stats", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     const file = { content: "before", mediaType: "text/markdown", metadata: { source: "docs", order: 2 }, path: "readme.md" }
 
@@ -232,7 +224,6 @@ describe("Vercel Blob workspace store", () => {
 
   it.each([false, true])("serializes writes across Store instances including failed recovery (failure: %s)", async (fail) => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const options = { driver: "vercel" as const, token: "token" }
     const first = createVercelBlobWorkspaceStore(options, "docs")
     const second = createVercelBlobWorkspaceStore(options, "docs")
@@ -277,7 +268,6 @@ describe("Vercel Blob workspace store", () => {
 
   it.each([false, true])("retries orphaned sidecar removal (recursive: %s)", async (recursive) => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     const path = "dir/readme.md"
     await store.writeFile(path, { path, content: "bytes", metadata: { owner: "docs" } })
@@ -291,7 +281,6 @@ describe("Vercel Blob workspace store", () => {
 
   it.each(["current", "missing", "clear"])("restores %s state when updating attributes fails", async (state) => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     const original = { path: "readme.md", content: "original", mediaType: "text/markdown", metadata: { owner: "original" } }
     if (state !== "missing") await store.writeFile(original.path, original)
@@ -313,7 +302,6 @@ describe("Vercel Blob workspace store", () => {
 
   it.each([false, true])("retains attributes when byte deletion fails (recursive: %s)", async (recursive) => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     const file = { path: "dir/readme.md", content: "original", mediaType: "text/markdown", metadata: { owner: "original" } }
     await store.writeFile(file.path, file)
@@ -327,7 +315,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("downloads attributes only for the files a glob returns", async () => {
     process.env.BLOB_STORE_ID = "store_1"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel" }, "docs")
     for (const path of ["guides/start.md", "guides/nested/page.md", "guides/notes.txt"]) {
       await store.writeFile(path, { path, content: "docs", metadata: { path }, mediaType: "text/plain" })
@@ -349,7 +336,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("downloads listing attributes concurrently with a bounded limit", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     for (let index = 0; index < 20; index++) {
       await store.writeFile(`${index}.md`, { path: `${index}.md`, content: "current", metadata: { index } })
@@ -384,7 +370,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("requests uncached reads for public blobs", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ access: "public", driver: "vercel", token: "token" }, "docs")
 
     await store.writeFile("readme.md", { path: "readme.md", content: "before" })
@@ -400,7 +385,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("detects equal-size rewrites for public blobs despite CDN caching", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ access: "public", driver: "vercel", token: "token" }, "docs")
 
     await store.writeFile("readme.md", { path: "readme.md", content: "before" })
@@ -414,7 +398,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("preserves unchanged legacy snapshots without file digests", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     await store.writeFile("readme.md", { path: "readme.md", content: "before" })
     const current = await store.snapshot()
@@ -428,7 +411,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("does not persist a partial snapshot when digest hydration fails", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
     await store.writeFile("readme.md", { path: "readme.md", content: "before" })
     blobMock.get.mockRejectedValueOnce(new Error("temporary failure"))
@@ -440,7 +422,6 @@ describe("Vercel Blob workspace store", () => {
   })
   it("preserves provider failures while reading files and metadata", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "********" }, "docs")
     const failure = new BlobServiceNotAvailable()
     for (const read of [() => store.readFile("readme.md"), () => store.stat("readme.md"), () => store.getMeta!("loader")]) {
@@ -452,7 +433,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("does not treat failed removal probes as missing paths", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "********" }, "docs")
     const failure = new BlobServiceNotAvailable()
     blobMock.head.mockRejectedValueOnce(failure)
@@ -463,7 +443,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("returns missing results only for absent blobs", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "********" }, "docs")
     await expect(store.readFile("missing.md")).resolves.toBeUndefined()
     await expect(store.getMeta!("missing")).resolves.toBeUndefined()
@@ -476,7 +455,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("rejects conditional removal with recovery advice that preserves the precondition", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
 
     await store.writeFile("draft.md", { path: "draft.md", content: "new draft" })
@@ -489,7 +467,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("removes a file and its descendants when recursive removal targets both", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
 
     await store.writeFile("docs", { path: "docs", content: "file" })
@@ -502,7 +479,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("recognizes the not-found class of the loaded Blob SDK", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "********" }, "docs")
     expect(new BlobNotFoundError().name).toBe("Error")
     blobMock.head.mockRejectedValueOnce(new BlobNotFoundError())
@@ -511,7 +487,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("does not treat a plain Error with the SDK message as a missing blob", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "********" }, "docs")
     const failure = new Error("Vercel Blob: The requested blob does not exist")
     blobMock.head.mockRejectedValueOnce(failure)
@@ -520,7 +495,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("matches glob patterns relative to cwd", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "********" }, "docs")
     await seedGlobCwdStore(store)
     await checkGlobCwd(store)
@@ -528,7 +502,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("stores files, metadata, snapshots, and diffs in Blob", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({
       prefix: "workspace/e2e",
       driver: "vercel",
@@ -571,7 +544,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("rejects traversal and reserved public paths", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({
       prefix: "workspace/e2e",
       driver: "vercel",
@@ -585,7 +557,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("synthesizes immediate directories below a listing prefix", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({
       prefix: "workspace/e2e",
       driver: "vercel",
@@ -605,8 +576,6 @@ describe("Vercel Blob workspace store", () => {
 
   it("keeps every object under the ViteHub-owned Workspace root", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { isVitehubOwnedPath } = await import("@vite-hub/internal/owned-paths")
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "********" }, "docs")
 
     await store.writeFile("readme.md", { path: "readme.md", content: "hello" })
@@ -621,7 +590,6 @@ describe("Vercel Blob workspace store", () => {
 
   it.each(["", "/handbook", "handbook/", "../handbook", "hand//book", "hand.book", ".vitehub/workspaces"])("rejects prefix %j", async (prefix) => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
-    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
     expect(() => createVercelBlobWorkspaceStore({ prefix, driver: "vercel", token: "********" }, "docs")).toThrow("Workspace Blob prefix")
   })
 })

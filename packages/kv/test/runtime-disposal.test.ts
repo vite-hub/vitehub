@@ -136,3 +136,28 @@ it("does not open a lazy driver when teardown starts during store initialization
   expect((await listing)[0]).toMatchObject({ code: "KV_OPERATION_FAILED" })
   expect(fixture.opened).toHaveLength(0)
 })
+
+it("does not open a store while a second teardown is still running", async () => {
+  await kv.store("remote").set("one", "one")
+  fixture.createUpstash.mockClear()
+  const allSettled = Promise.allSettled.bind(Promise)
+  let finishSecond!: () => void
+  const secondRunning = new Promise<void>((resolve) => { finishSecond = resolve })
+  let calls = 0
+  vi.spyOn(Promise, "allSettled").mockImplementation(async (values: Iterable<unknown>) => {
+    if (++calls === 2) await secondRunning
+    return allSettled(values)
+  })
+
+  const first = disposeKVStores()
+  const second = first.then(() => disposeKVStores())
+  const late = kv.store("remote").set("two", "two")
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(calls).toBe(2)
+  expect(fixture.createUpstash).not.toHaveBeenCalled()
+
+  finishSecond()
+  await Promise.all([second, late])
+  expect(fixture.createUpstash).toHaveBeenCalledOnce()
+  vi.restoreAllMocks()
+})

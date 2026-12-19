@@ -91,7 +91,7 @@ async function resolveStorage(name = "default") {
       store: { base: await test.directory(`kv-${name}`), driver: "fs-lite" },
     }, "default"), storage => storage.dispose())
   }
-  if (disposal) await disposal
+  while (disposal) await disposal
   const existing = storagePromises.get(name)
   if (existing) return existing
   const promise = Promise.resolve().then(async () => {

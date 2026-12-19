@@ -7,6 +7,9 @@ import { runInNewContext } from "node:vm"
 
 import { transform } from "esbuild"
 import { afterEach, describe, expect, it } from "vitest"
+import { bundleEsmEntry } from "../src/build/rolldown.ts"
+import { contributeProviderDeploymentOutput, finalizeProviderDeploymentOutputs, useProviderOutputCatalog, writeProviderDeploymentOutputs } from "../src/build/deployment-output.ts"
+import { encodeProviderOutputAliases } from "../src/build/bundle-options.ts"
 
 import type { Rolldown } from "vite"
 
@@ -31,7 +34,6 @@ describe("bundleEsmEntry", () => {
     const rootDir = await createTempDir()
     const entry = join(rootDir, "entry.mjs")
     const outfile = join(rootDir, "out.mjs")
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     const handled = 'export const run = () => import("missing-adapter").then(m => m.default).catch(() => "fallback")'
     await writeFile(entry, handled)
     await bundleEsmEntry(entry, outfile)
@@ -58,8 +60,6 @@ describe("bundleEsmEntry", () => {
       writeFile(replacement, 'export const registry = "replacement"\n'),
     ])
 
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "#generated/registry", replacement }]),
       packages: "external",
@@ -94,7 +94,6 @@ describe("bundleEsmEntry", () => {
       },
     }
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "unrelated-package": replacement },
       platform: "node",
@@ -114,8 +113,6 @@ describe("bundleEsmEntry", () => {
       writeFile(entry, 'export const value = "entry"\n'),
       writeFile(replacement, 'export const value = "replacement"\n'),
     ])
-    const { writeProviderDeploymentOutputs } = await import("../src/build/deployment-output.ts")
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     for (const resolveEntryPackageAliases of [undefined, true]) {
       const probedAliases: string[] = []
       const plugin: Plugin = {
@@ -187,8 +184,6 @@ export default async function handleRequest(request) {
   }
 }
 `)
-    const { writeProviderDeploymentOutputs } = await import("../src/build/deployment-output.ts")
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     const outputs = new Map<string, string>()
     for (const [mode, minification] of Object.entries({
       compact: {},
@@ -258,7 +253,6 @@ export default async function handleRequest(request) {
     const entry = resolve(rootDir, "entry.mjs")
     const outputRoot = resolve(rootDir, "output")
     await writeFile(entry, 'export default function handleRequest(request) { return request.url }\n')
-    const { writeProviderDeploymentOutputs } = await import("../src/build/deployment-output.ts")
     await writeProviderDeploymentOutputs({
       clientOutDir: "dist",
       rootDir,
@@ -294,7 +288,6 @@ export default function handleRequest() {
   return [declaredFunction, DeclaredClass, inferredFunction, InferredClass].map(value => value.name)
 }
 `)
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, minification)
     const loaded = await import(pathToFileURL(outfile).href)
     expect(loaded.default.name).toBe("handleRequest")
@@ -302,7 +295,6 @@ export default function handleRequest() {
   })
 
   it("keeps mounted Console links isolated across concurrent provider builds", async () => {
-    const { contributeProviderDeploymentOutput, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } = await import("../src/build/deployment-output.ts")
     const runtime = resolve(import.meta.dirname, "../../runtime/src/public-url.ts")
     const builds = await Promise.all(["one", "two", "unconfigured"].map(async (name) => {
       const root = await createTempDir()
@@ -364,8 +356,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(replacement, "export const value = 'replacement-token'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "@", replacement: `${replacementDir}/$&` }]),
       format: "esm",
@@ -381,8 +371,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const outfile = resolve(rootDir, "output.mjs")
     await writeFile(entry, 'import "optional-package"\n', "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "example", replacement: resolve(rootDir, "replacement") }]),
       external: ["optional-package"],
@@ -408,7 +396,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { example: `${resolve(rootDir, "replacement")}/$&` },
       format: "esm",
@@ -433,7 +420,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { example: replacement },
       format: "esm",
@@ -459,8 +445,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(resolve(nestedDir, "job.mjs"), "export const value = 'nested'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([
         { find: "@/", replacement: broadDir },
@@ -484,8 +468,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
     const alias = encodeProviderOutputAliases([{ find: "__proto__", replacement }])
     expect(Object.hasOwn(alias, "__proto__")).toBe(true)
     await bundleEsmEntry(entry, outfile, { alias, format: "esm", platform: "node" })
@@ -505,7 +487,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { [original]: replacement },
       format: "esm",
@@ -531,7 +512,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, 'export { value } from "example"\n', "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { [original]: replacement },
       format: "esm",
@@ -556,7 +536,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { [original]: replacement },
       format: "esm",
@@ -587,7 +566,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, 'export { value } from "./packages/kv/dist/vite.mjs"\n', "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { [original]: replacement },
       format: "esm",
@@ -618,7 +596,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { [linkedOriginal]: replacement },
       format: "esm",
@@ -644,7 +621,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "@vite-hub/kv/vite": replacement },
       format: "esm",
@@ -662,7 +638,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const replacement = resolve(rootDir, "replacement.mjs")
     await writeFile(entry, 'export { default } from "./theme.css?raw"\n')
     await writeFile(replacement, 'export default "custom theme"\n')
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "./theme.css?raw": replacement },
       platform: "node",
@@ -682,8 +657,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(dependency, 'export const value = "retained"\n'),
       writeFile(replacement, 'export const value = "replacement"\n'),
     ])
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "example/server/registry", replacement }]),
       platform: "node",
@@ -714,8 +687,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "@scope", replacement: replacementDir }]),
       format: "esm",
@@ -750,8 +721,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "example", replacement: replacementDir }]),
       format: "esm",
@@ -781,8 +750,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "example", replacement: replacementDir }]),
       format: "esm",
@@ -811,8 +778,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, 'export { value } from "example/jobs/task.mjs"\n', "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "example", replacement: replacementDir }]),
       format: "esm",
@@ -839,8 +804,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
-    const { encodeProviderOutputAliases } = await import("../src/build/bundle-options.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "example/foo", replacement: resolve(replacementDir, "foo") }]),
       format: "esm",
@@ -866,7 +829,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "example/job": replacement },
       format: "esm",
@@ -894,7 +856,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, `export { rootValue } from ${JSON.stringify(root)}\nexport { internalValue } from ${JSON.stringify(internal)}\n`, "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { example: replacement },
       format: "esm",
@@ -933,7 +894,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, 'export { rootValue } from "./root-importer.mjs"\nexport { nestedValue } from "./nested/nested-importer.mjs"\n', "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { example: replacement },
       format: "esm",
@@ -974,7 +934,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       },
     }
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { example: replacement },
       format: "esm",
@@ -1004,7 +963,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(resolve(replacementDir, "jobs/task.mjs"), "export const value = 'replacement'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "./src/\0vitehub-prefix:0": `${replacementDir}/` },
       format: "esm",
@@ -1032,7 +990,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(resolve(replacementDir, "job.mjs"), "export const value = 'replacement'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { [`${sourceDir}/\0vitehub-prefix:0`]: replacementDir },
       format: "esm",
@@ -1062,7 +1019,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(resolve(replacementDir, "jobs/task.mjs"), "export const value = 'replacement'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "./src/\0vitehub-prefix:0": `${replacementDir}/` },
       format: "esm",
@@ -1092,7 +1048,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(resolve(replacementDir, "jobs/task.mjs"), "export const value = 'replacement'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "./src/\0vitehub-prefix:0": `${replacementDir}/` },
       format: "esm",
@@ -1122,7 +1077,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(resolve(replacementDir, "job.mjs"), "export const value = 'replacement'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "./src/\0vitehub-prefix:0": `${replacementDir}/` },
       format: "esm",
@@ -1148,7 +1102,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "alias-source": "./replacement.mjs" },
       format: "esm",
@@ -1169,7 +1122,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, 'export { value } from "@/"\n', "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "@/": replacement, "@//": `${dirname(replacement)}/` },
       format: "esm",
@@ -1202,7 +1154,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(resolve(specificDir, "task.mjs"), "export const value = 'specific'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: {
         "@/": `${broadDir}/`,
@@ -1229,7 +1180,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(specific, "export const value = 'specific'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: {
         "@/": `${broadDir}/`,
@@ -1255,7 +1205,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(second, "export const value = 'second'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: {
         duplicate: first,
@@ -1282,7 +1231,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(explicit, "export const value = 'explicit'\n", "utf8"),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: {
         "@": broadDir,
@@ -1303,7 +1251,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const outfile = join(rootDir, "workers", "schedule.mjs")
     await writeFile(entry, "export default 'scheduled'\n", "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       format: "esm",
       platform: "node",
@@ -1323,7 +1270,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(rawEntry, 'import context from "./context.md?raw"\nexport default context\n', "utf8")
     await writeFile(plainEntry, 'import context from "./context.md"\nexport default context\n', "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(rawEntry, outfile, { format: "esm", platform: "node" })
 
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
@@ -1347,7 +1293,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       ``,
     ].join("\n"), "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       format: "esm",
       platform: "node",
@@ -1374,7 +1319,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, 'export { theme } from "../lib/helper"\n'),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await expect(bundleEsmEntry(entry, outfile, { platform: "node", rootDir })).rejects.toThrow(".nuxt/tsconfig.server.json")
 
     await mkdir(join(rootDir, ".nuxt"))
@@ -1392,7 +1336,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(join(rootDir, "prompt.md"), "Hello {{ data.name }}", "utf8")
     await writeFile(entry, 'import render from "./prompt.md?markdown-template"\nexport default render\n', "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
     const bundled = await import(pathToFileURL(outfile).href) as { default: (data: { name: string }) => Promise<string> }
     await expect(bundled.default({ name: "ViteHub" })).resolves.toBe("Hello ViteHub")
@@ -1410,7 +1353,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(join(rootDir, "prompt.md"), "Hello {{ data.name }}", "utf8")
     await writeFile(entry, `import render from "./prompt.md?${query}"\nexport default render\n`, "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await expect(bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir }))
       .rejects.toThrow(/prompt\.md/)
   })
@@ -1422,7 +1364,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(join(rootDir, "prompt.template.md"), "@./missing.md\n", "utf8")
     await writeFile(entry, `import prompt from "./prompt.template.md"\nexport default prompt\n`, "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
     const bundled = await import(pathToFileURL(outfile).href) as { default: () => Promise<string> }
     await expect(bundled.default()).resolves.toBe("@./missing.md")
@@ -1437,7 +1378,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(join(sourceDir, "context.md"), "# Root context\n", "utf8")
     await writeFile(entry, 'import context from "/src/context.md?raw"\nexport default context\n', "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
 
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
@@ -1453,7 +1393,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(context, "# File context\n", "utf8")
     await writeFile(entry, `import context from ${JSON.stringify(`${context}?raw`)}\nexport default context\n`, "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
 
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
@@ -1477,7 +1416,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       ``,
     ].join("\n"), "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
 
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: { outside: string, robots: string } }
@@ -1499,7 +1437,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       },
     }
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", plugins: [callerPlugin] })
 
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
@@ -1515,7 +1452,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(template, "Hello :insert{:markdown=\"data.partial\"}", "utf8")
     await writeFile(join(rootDir, "partial.template.md"), "{{ data.name }}!", "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", rootDir })
 
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: (data: { name: string }) => Promise<string> }
@@ -1537,7 +1473,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       },
     }
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", plugins: [externalPlugin] })
 
     await expect(readFile(outfile, "utf8")).resolves.toContain('from "external-context"')
@@ -1559,7 +1494,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       },
     }
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await expect(bundleEsmEntry(entry, outfile, { format: "esm", platform: "node", plugins: [virtualPlugin] }))
       .rejects.toThrow('Vite raw fallback cannot load "virtual:context?raw" from the virtual module')
   })
@@ -1570,7 +1504,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const outfile = join(rootDir, "bundle.mjs")
     await writeFile(entry, "export default () => ({ dirname: __dirname, filename: __filename, requireType: typeof require })\n", "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node" })
 
     const bundled = await readFile(outfile, "utf8")
@@ -1592,7 +1525,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const outfile = join(rootDir, "bundle.mjs")
     await writeFile(entry, "export default () => ({ filename: __filename, requireType: typeof require })\n", "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", minifyIdentifiers: true, platform: "node" })
 
     const bundled = await readFile(outfile, "utf8")
@@ -1617,7 +1549,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(join(packageDir, "index.js"), "export const value = 'neutral-main'\n", "utf8")
     await writeFile(entry, "import { value } from 'main-only-package'\nexport default value\n", "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "neutral" })
 
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
@@ -1633,7 +1564,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(entry, 'import value from "@/jobs.mjs"\nexport default value\n', "utf8")
     await writeFile(join(targetDir, "jobs.mjs"), 'export default "aliased subpath"\n', "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: {
         "@/": `${targetDir}/`,
@@ -1658,7 +1588,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(entry, 'import root from "exact-alias"\nimport errors from "exact-alias/errors"\nexport default { errors, root }\n', "utf8")
     await writeFile(target, 'export default "aliased root"\n', "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "exact-alias": target },
       format: "esm",
@@ -1679,7 +1608,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(join(packageDir, "index.mjs"), 'export default "bare replacement"\n', "utf8")
     await writeFile(entry, 'import value from "alias-source"\nexport default value\n', "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "alias-source": "alias-target" },
       format: "esm",
@@ -1700,7 +1628,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(first, 'export default "first"\n', "utf8")
     await writeFile(second, 'export default "second"\n', "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: [
         { find: /^virtual\/value$/, replacement: first },
@@ -1725,7 +1652,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(first, 'export { default } from "second-alias"\n', "utf8")
     await writeFile(second, 'export default "chained"\n', "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: [
         { find: "first-alias", replacement: first },
@@ -1766,7 +1692,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await writeFile(entry, 'import value from "conditional-package"\nexport default value\n', "utf8")
     await writeFile(requireEntry, 'module.exports = require("conditional-package")\n', "utf8")
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { format: "esm", platform: "node" })
 
     const loaded = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: string }
@@ -1796,7 +1721,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
       writeFile(entry, 'import config from "./config.json"\nconst unused = () => config.agent\nexport const load = async () => (await import("./job\\u2028config.mjs")).default\n'),
     ])
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, {
       alias: { "#agent-registry": registry },
       format: "esm",
@@ -1821,7 +1745,6 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const outfile = join(rootDir, "bundle.mjs")
     await writeFile(entry, 'export const value = "entry"\nexport const load = async () => (await import("./entry.mjs")).value\n')
 
-    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     await bundleEsmEntry(entry, outfile, { platform: "node" })
 
     const loaded = await import(pathToFileURL(outfile).href) as { load: () => Promise<string> }
