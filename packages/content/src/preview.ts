@@ -350,15 +350,17 @@ export function contentRefTokenCookie(token: string, path: string, secure: boole
  * How a request may read a ref of a `github()` Source without the public rule: `console` with a valid preview cookie
  * from `content.preview.enable()`, `token` with a valid `?vitehub-content-token`, or a `vitehub-content-token` cookie
  * from `contentRefTokenCookie()`, for this Source and ref. Undefined otherwise, and when the signing key is missing or
- * invalid.
+ * invalid. A cookie of another tenant counts as no cookie, since cookies follow the host and not the tenant; a link
+ * token of another tenant in the URL throws `CONTENT_TENANT_MISMATCH`.
  */
 export async function contentRefGrant(request: Request, source: string, ref: string, tenant: string | null = null): Promise<"console" | "token" | undefined> {
   const header = request.headers.get("cookie") ?? undefined
   const cookies = cookieValues(header, contentPreviewCookieName)
   const tokens = cookieValues(header, contentRefTokenParameter)
+  let link: string | null = null
   try {
-    const token = new URL(request.url).searchParams.get(contentRefTokenParameter)
-    if (token) tokens.unshift(token)
+    link = new URL(request.url).searchParams.get(contentRefTokenParameter)
+    if (link) tokens.unshift(link)
   }
   catch {
     // A request without an absolute URL carries no link token.
@@ -373,11 +375,7 @@ export async function contentRefGrant(request: Request, source: string, ref: str
   }
   if (!key) return
   for (const value of cookies) {
-    const verified = await verifyToken(key, value)
-    if (verified) {
-      sameTenant(verified.tenant, tenant)
-      return "console"
-    }
+    if ((await verifyToken(key, value))?.tenant === tenant) return "console"
   }
   for (const token of tokens) {
     const match = refTokenPattern.exec(token)
@@ -388,8 +386,8 @@ export async function contentRefGrant(request: Request, source: string, ref: str
     if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, refTokenMessage(expires, match[2]!))) continue
     const scope = decodeScope(match[2]!)
     if (scope?.collection !== source || scope.id !== ref || !unexpired(expires)) continue
-    sameTenant(scope.tenant, tenant)
-    return "token"
+    if (scope.tenant === tenant) return "token"
+    if (token === link) sameTenant(scope.tenant, tenant)
   }
 }
 
@@ -491,13 +489,11 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       return
     }
     if (!key) return
-    let other: string | null | undefined
+    const tenant = tenantOf()
     for (const token of tokens) {
       const verified = await verifyToken(key, token)
-      if (verified?.tenant === tenantOf()) return previewGrant.issue(verified.expires)
-      other ??= verified?.tenant
+      if (verified?.tenant === tenant) return previewGrant.issue(verified.expires)
     }
-    if (other !== undefined) sameTenant(other, tenantOf())
   }
 
   const preview: ContentPreview = {

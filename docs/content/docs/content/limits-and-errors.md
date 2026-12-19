@@ -96,7 +96,7 @@ For stale draft digests or conflicts when you publish, see [Workspace conflicts]
 | `CONTENT_R0079` | `content.sources.previewLinks()` ran without `defineContent({ previews: true })`. | Set `previews: true`, so the app serves `/pr/<number>/<path>`. |
 | `CONTENT_TENANTS_STORE_UNSUPPORTED` | `defineContent()` has `tenants` with the GitHub store. | Use the Blob + Database store, or remove `tenants`. See [Tenants](/docs/cms/configure#tenants). |
 | `CONTENT_TENANT_ID_INVALID` | `content.tenant()`, `content.tenants.remove()`, or `tenants.resolve` gave an id that is not 1 to 63 lower-case letters, digits, dots, and dashes. A request answers 400. | Pass an id such as `acme` or `acme.example-1`. |
-| `CONTENT_TENANT_MISMATCH` | A preview cookie, preview frame, or share link of one tenant, or of the base content, was used on another. A request answers 403. | Open the preview or the link again on the site of its tenant. |
+| `CONTENT_TENANT_MISMATCH` | A preview frame or share link of one tenant, or of the base content, was used on another. A request answers 403. A preview cookie of another tenant is ignored instead. | Open the preview or the link again on the site of its tenant. |
 | `CONTENT_TENANT_REQUIRED` | With `tenants.resolve`, a top-level document call ran outside a request. | Use `content.tenant(id)` or `content.base`, or wrap the call in `content.tenants.run(request, callback)`. |
 | `CONTENT_UNDEFINED` | `vitehub content` found no default-exported `defineContent()` runtime. | Write `export default defineContent({ ... })` in `server/content.ts`. |
 | `CONTENT_PUBLISH_UNCONFIRMED` | `vitehub content publish` or `schedule` ran without an interactive terminal or `--yes`. | Pass `--yes`, or `--dry-run` to only list changes. |

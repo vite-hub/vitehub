@@ -8,7 +8,8 @@
  *
  * A tenant runtime registers nothing global: the Workspace validation plugin of the base runtime checks the writes of
  * every partition. So a runtime that leaves the map keeps reading and writing for a caller that still holds it, but its
- * change listeners no longer hear writes made through the runtime that replaced it.
+ * change listeners no longer hear writes made through the runtime that replaced it. `close` runs for a runtime that
+ * leaves the map, to dispose what only the map uses, such as its Comark hubs.
  */
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentMissingReferences, contentReferences, contentUsedIn } from "./reference.ts"
@@ -108,7 +109,7 @@ export function contentDocumentOperations<TCollection extends string>(documents:
 }
 
 /** `content.tenant(id)` and `content.tenants` over the Content Workspace. `open` builds the runtime of one tenant. */
-export function createContentTenants<TRuntime>(partitions: () => ContentCollectionsRuntime["partitions"], open: (tenant: string) => TRuntime, run: ContentTenants["run"]): { tenant(id: string): TRuntime, opened(): Iterable<TRuntime>, tenants: ContentTenants } {
+export function createContentTenants<TRuntime>(partitions: () => ContentCollectionsRuntime["partitions"], open: (tenant: string) => TRuntime, run: ContentTenants["run"], close: (runtime: TRuntime) => Promise<void>): { tenant(id: string): TRuntime, opened(): Iterable<TRuntime>, tenants: ContentTenants } {
   const runtimes = new Map<string, TRuntime>()
   return {
     tenant(id) {
@@ -117,7 +118,11 @@ export function createContentTenants<TRuntime>(partitions: () => ContentCollecti
       if (runtime === undefined) runtime = open(tenant)
       runtimes.delete(tenant)
       runtimes.set(tenant, runtime)
-      if (runtimes.size > tenantRuntimesLimit) runtimes.delete(runtimes.keys().next().value!)
+      if (runtimes.size > tenantRuntimesLimit) {
+        const [oldest, evicted] = runtimes.entries().next().value!
+        runtimes.delete(oldest)
+        void close(evicted)
+      }
       return runtime
     },
     opened: () => runtimes.values(),
@@ -127,7 +132,9 @@ export function createContentTenants<TRuntime>(partitions: () => ContentCollecti
       async remove(id) {
         const tenant = parseContentTenantId(id)
         await partitions().remove(tenant)
+        const removed = runtimes.get(tenant)
         runtimes.delete(tenant)
+        if (removed !== undefined) await close(removed)
       },
     },
   }

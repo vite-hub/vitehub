@@ -1,8 +1,9 @@
+import { memory } from "comark-content"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { documents } from "../src/collections.ts"
-import { defineContent, defineContentHandler } from "../src/index.ts"
+import { defineContent, defineContentHandler, defineContentLlmsHandler, defineContentSitemapHandler } from "../src/index.ts"
 import { contentRefGrant, signContentRefToken } from "../src/preview.ts"
 import { defineContentTenantsPlugin } from "../src/tenant-plugin.ts"
 import { historyWorkspace } from "./history-workspace.ts"
@@ -20,12 +21,14 @@ const at = (tenant: string | null, path = "/api/content/get/posts/hello", cookie
   headers: { ...(tenant === null ? {} : { "x-site": tenant }), ...(cookie ? { cookie } : {}) },
 })
 
-async function setup(options: { authorize?: ContentAuthorize, authorizeDraftRender?: (caller: { tenant: string | null }) => boolean } = {}) {
+type SetupOptions = Partial<Pick<NonNullable<Parameters<typeof defineContent>[0]>, "cache" | "seo">> & { authorize?: ContentAuthorize, authorizeDraftRender?: (caller: { tenant: string | null }) => boolean }
+
+async function setup(options: SetupOptions = {}) {
   const workspace = await historyWorkspace(cleanup)
   const content = defineContent({
     workspace,
     tenants: { resolve: ({ request }) => site(request) },
-    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }) },
     logger: false,
     ...options,
   })
@@ -61,18 +64,35 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     expect(await own.fetch(at(null))).toBe("Base")
   })
 
-  it("reads the draft of the tenant whose preview grant the request carries, and refuses it on another tenant", async () => {
+  it("reads the draft of the tenant whose preview cookie the request carries, and ignores the cookie on another tenant", async () => {
     const content = await setup()
     await content.tenant("a").collection("posts").save("hello", { data: { title: "Draft in a" } })
     const handler = defineContentHandler(content)
     const cookie = await previewCookie(content, "a")
+    const title = async (tenant: string | null, cookie: string) => {
+      const response = await handler.fetch(at(tenant, undefined, cookie))
+      expect(response.status).toBe(200)
+      // SAFETY: the content handler answers a document read with { data } of the posts fields.
+      return (await response.json() as { data: { title: string } }).data.title
+    }
 
-    expect((await (await handler.fetch(at("a", undefined, cookie))).json() as { data: { title: string } }).data.title).toBe("Draft in a")
-    const refused = await handler.fetch(at("b", undefined, cookie))
-    expect(refused.status).toBe(403)
-    expect(await refused.json()).toMatchObject({ code: "CONTENT_TENANT_MISMATCH" })
-    expect((await handler.fetch(at(null, undefined, cookie))).status).toBe(403)
-    expect((await handler.fetch(at("a", undefined, await previewCookie(content, null)))).status).toBe(403)
+    expect(await title("a", cookie)).toBe("Draft in a")
+    expect(await title("b", cookie)).toBe("In b")
+    expect(await title(null, cookie)).toBe("Base")
+    expect(await title("a", await previewCookie(content, null))).toBe("In a")
+  })
+
+  it("ignores a preview or link cookie of another tenant on a github() ref, but refuses a link of another tenant in the URL", async () => {
+    const content = await setup()
+    const foreign = await previewCookie(content, "a")
+    const { token: own } = await signContentRefToken("docs", "main", 3600, "b")
+    const { token: other } = await signContentRefToken("docs", "main", 3600, "a")
+    const request = (url: string, cookie: string) => new Request(`https://b.test/tree/main/-/${url}`, { headers: { cookie } })
+
+    expect(await contentRefGrant(request("", foreign), "docs", "main", "b")).toBeUndefined()
+    expect(await contentRefGrant(request("", `${foreign}; vitehub-content-token=${own}`), "docs", "main", "b")).toBe("token")
+    expect(await contentRefGrant(request("", `vitehub-content-token=${other}`), "docs", "main", "b")).toBeUndefined()
+    await expect(contentRefGrant(request(`?vitehub-content-token=${other}`, `vitehub-content-token=${own}`), "docs", "main", "b")).rejects.toMatchObject({ code: "CONTENT_TENANT_MISMATCH" })
   })
 
   it("fails top-level document calls outside a request with CONTENT_TENANT_REQUIRED, never falling back to the base", async () => {
@@ -132,5 +152,73 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     const invalid = await nitroApp.fetch(at("Not a tenant"))
     expect(invalid.status).toBe(400)
     expect(await invalid.json()).toMatchObject({ code: "CONTENT_TENANT_ID_INVALID" })
+  })
+
+  it("serves the pages, SEO files, history, check, cache, and sources of the request's tenant", async () => {
+    const content = await setup({ seo: { site: "https://site.test", sitemap: true, rss: true, llms: true } })
+    await content.tenant("a").collection("posts").save("only-a", { data: { title: "Only in a" } })
+    await content.tenant("a").collection("posts").save("hello", { data: { title: "In a again" } })
+    await content.tenant("a").publish()
+    const inA = <T>(callback: () => T) => content.tenants.run(at("a"), callback)
+    const inBase = <T>(callback: () => T) => content.tenants.run(at(null), callback)
+
+    expect(await inA(async () => await (await defineContentSitemapHandler(content).fetch(at("a", "/sitemap.xml"))).text())).toContain("/blog/only-a")
+    expect(await inA(async () => await (await defineContentLlmsHandler(content).fetch(at("a", "/llms.txt"))).text())).toContain("Only in a")
+    expect(await inA(() => content.rss())).toContain("Only in a")
+    expect((await inA(() => content.pages())).map(page => page.title)).toContain("Only in a")
+    expect((await inA(() => content.page("/blog/only-a")))?.content).toContain("Only in a")
+    expect(await inA(() => content.markdown("/blog/hello.md"))).toContain("In a again")
+    expect(await inA(() => content.hasMarkdown("/blog/only-a.md"))).toBe(true)
+    expect(await inBase(() => content.hasMarkdown("/blog/only-a.md"))).toBe(false)
+    expect((await inA(() => content.history("/blog/hello")))?.entries).toHaveLength(2)
+    expect((await inBase(() => content.history("/blog/hello")))?.entries).toHaveLength(1)
+    expect((await inA(() => content.check())).collections).toMatchObject([{ collection: "posts", documents: 2 }])
+
+    expect(await inA(async () => {
+      await content.list("posts")
+      return await content.cache.keys("posts")
+    })).not.toEqual([])
+    expect(await inBase(() => content.cache.keys("posts"))).toEqual([])
+    expect(await inA(() => content.getSource("posts"))).not.toBe(await inBase(() => content.getSource("posts")))
+
+    for (const call of [() => content.sitemap(), () => content.rss(), () => content.llms(), () => content.pages(), () => content.page("/blog/hello"), () => content.markdown("/blog/hello.md"), () => content.hasMarkdown("/blog/hello.md"), () => content.history("/blog/hello"), () => content.check(), () => content.cache.keys()]) {
+      await expect((async () => await call())()).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
+    }
+    expect(() => content.getSource("posts")).toThrow(expect.objectContaining({ code: "CONTENT_TENANT_REQUIRED" }))
+  })
+
+  it("keeps the cache of each tenant apart on one shared driver, and the keys of the base content as they were", async () => {
+    const driver = memory()
+    const content = await setup({ cache: { driver } })
+    const titles = (tenant: string | null) => content.tenants.run(at(tenant), async () => (await content.list("posts")).map(file => file.data.title))
+
+    expect(await titles("a")).toEqual(["In a"])
+    expect(await titles("b")).toEqual(["In b"])
+    expect(await titles(null)).toEqual(["Base"])
+    const keys = await driver.getKeys("", {})
+    expect(keys).toEqual(expect.arrayContaining([expect.stringMatching(/^vitehub-content-v\d+:posts:manifest$/), expect.stringMatching(/^tenant:a:vitehub-content-v\d+:posts:manifest$/)]))
+  })
+
+  it("fails preview and link signing outside a request with CONTENT_TENANT_REQUIRED", async () => {
+    const content = await setup()
+    const event = at("a", "/_vitehub")
+    await expect(content.preview.enable(event)).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
+    await expect(content.preview.sign({ collection: "posts", id: "hello" })).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
+    expect((await content.tenants.run(event, () => content.preview.sign({ collection: "posts", id: "hello" }))).token).toMatch(/^f1\./)
+  })
+
+  it("disposes the hubs of a tenant that leaves the runtime map, and of every open tenant on dispose", async () => {
+    const content = await setup()
+    const collectionOf = (tenant: string) => content.tenants.run(at(tenant), () => content.instances.find(instance => instance.name === "posts")!)
+    const first = await collectionOf("t0")
+    const held = content.tenant("t0")
+    for (let index = 1; index <= 64; index++) await collectionOf(`t${index}`)
+
+    expect(first.status).toBe("disposed")
+    expect(await held.collection("posts").get("hello")).toBeNull()
+    const open = await collectionOf("t64")
+    expect(open.status).not.toBe("disposed")
+    await content.dispose()
+    expect(open.status).toBe("disposed")
   })
 })
