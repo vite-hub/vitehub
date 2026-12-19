@@ -8,18 +8,16 @@ import { createDatabaseAuthEventStore } from "../src/index.ts"
 import { aggregateAuthEvents, createBetterAuthOptions, getAuthForDefinition, handleAuthRequest, listAuthEvents } from "../src/internal/server.ts"
 import { hubAuth } from "../src/vite.ts"
 import { runViteHubCli } from "../../cli/src/index.ts"
-import { eventDatabase } from "./event-helpers.ts"
 import type { AuthDefinition, AuthRuntimeOptions } from "../src/types.ts"
 import { openSignUps } from "./open-sign-ups.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 import { requestEvent } from "./request-event.ts"
+import { authRequest, cookieHeader, managedEventDatabase, memoryStorage, signUpRequest } from "./support/http.ts"
 
 const origin = "http://localhost:3000"
-const databases: ReturnType<typeof eventDatabase>[] = []
-afterEach(() => { databases.splice(0).forEach(db => db.sqlite.close()); vi.restoreAllMocks() })
-function cookies(response: Response) { return response.headers.getSetCookie().map(value => value.split(";")[0]).filter(value => !value?.endsWith("=")).join("; ") }
+afterEach(() => { vi.restoreAllMocks() })
 async function setup(overrides: AuthRuntimeOptions = {}) {
-  const { sqlite, db } = eventDatabase(); databases.push({ sqlite, db, queries: [] })
+  const { sqlite, db } = managedEventDatabase()
   const store = createDatabaseAuthEventStore({ db })
   const userHook = vi.fn()
   let otp = ""
@@ -35,15 +33,16 @@ async function setup(overrides: AuthRuntimeOptions = {}) {
   })
   await (await getMigrations(createBetterAuthOptions(definition))).runMigrations()
   await openSignUps(getAuthForDefinition(definition))
-  const request = (path: string, body?: object, cookie?: string) => handleAuthRequest(definition, new Request(`${origin}/api/auth/${path}`, {
-    method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
-    headers: { "content-type": "application/json", origin, "user-agent": "Mozilla/5.0 (iPhone) Mobile", "x-forwarded-for": "192.0.2.42", ...(cookie ? { cookie } : {}) },
+  const request = (path: string, body?: object, cookie?: string) => handleAuthRequest(definition, authRequest(origin, path, body, {
+    "user-agent": "Mozilla/5.0 (iPhone) Mobile",
+    "x-forwarded-for": "192.0.2.42",
+    ...(cookie ? { cookie } : {}),
   }))
   const signUp = async (name: string) => {
     const response = await request("sign-up/email", { name, email: `${name}@example.com`, password: "passwordpassword" })
     expect(response.status).toBe(200)
     const result = await response.json() as { user: { id: string }, token: string }
-    return { id: result.user.id, token: result.token, cookie: cookies(response) }
+    return { id: result.user.id, token: result.token, cookie: cookieHeader(response) }
   }
   return { definition, store, request, signUp, sqlite, userHook, otp: () => otp }
 }
@@ -51,7 +50,7 @@ async function setup(overrides: AuthRuntimeOptions = {}) {
 describe("auth events with real Better Auth and Node SQLite", () => {
   it("gives events.authorize the event that handleAuthRequest() got", async () => {
     const seen: unknown[] = []
-    const database = eventDatabase(); databases.push(database)
+    const database = managedEventDatabase()
     const app = await setup({ events: { store: createDatabaseAuthEventStore({ db: database.db }), authorize: ({ event }) => seen.push(event) > 0 } })
     const user = await app.signUp("reader")
     const request = new Request(`${origin}/api/auth/vitehub/events`, { headers: { cookie: user.cookie, origin } })
@@ -78,7 +77,7 @@ describe("auth events with real Better Auth and Node SQLite", () => {
     expect((await request("admin/ban-user", { userId: user.id, banReason: "private reason" }, owner.cookie)).status).toBe(200)
     expect((await request("admin/unban-user", { userId: user.id }, owner.cookie)).status).toBe(200)
     const newSignIn = await request("sign-in/email", { email: "member@example.com", password: "passwordpassword" })
-    expect((await request("sign-out", {}, cookies(newSignIn))).status).toBe(200)
+    expect((await request("sign-out", {}, cookieHeader(newSignIn))).status).toBe(200)
     const [listError, page] = await listAuthEvents({ limit: 200 }, definition)
     expect(listError).toBeUndefined()
     if (!page) throw listError
@@ -127,7 +126,7 @@ describe("auth events with real Better Auth and Node SQLite", () => {
     sqlite.prepare("UPDATE user SET role = 'admin' WHERE id = ?").run(owner.id)
     const response = await request("admin/impersonate-user", { userId: user.id }, owner.cookie)
     expect(response.status).toBe(200)
-    expect((await request("admin/stop-impersonating", {}, cookies(response))).status).toBe(200)
+    expect((await request("admin/stop-impersonating", {}, cookieHeader(response))).status).toBe(200)
     const orgResponse = await request("organization/create", { name: "Team", slug: "team" }, owner.cookie)
     expect(orgResponse.status).toBe(200)
     const org = await orgResponse.json() as { id: string }
@@ -151,7 +150,7 @@ describe("auth events with real Better Auth and Node SQLite", () => {
     const challenge = await app.request("sign-in/email", { email: "twofactor@example.com", password: "passwordpassword" })
     expect(await challenge.json()).toMatchObject({ twoFactorRedirect: true })
     expect((await app.store.list({ type: "user.signed_in" })).events).toHaveLength(before)
-    const challengeCookie = cookies(challenge)
+    const challengeCookie = cookieHeader(challenge)
     expect((await app.request("two-factor/send-otp", {}, challengeCookie)).status).toBe(200)
     expect(app.otp()).not.toBe("")
     expect((await app.request("two-factor/verify-otp", { code: "incorrect" }, challengeCookie)).status).toBe(401)
@@ -160,28 +159,13 @@ describe("auth events with real Better Auth and Node SQLite", () => {
     expect(verified.status).toBe(200)
     expect((await app.store.list({ type: "user.signed_in" })).events).toHaveLength(before + 1)
     expect((await app.store.list({ type: "user.signed_in" })).events[0]?.metadata.method).toBe("two-factor")
-    expect((await app.request("get-session", undefined, cookies(verified))).status).toBe(200)
+    expect((await app.request("get-session", undefined, cookieHeader(verified))).status).toBe(200)
     expect((await app.store.list({ type: "user.signed_in" })).events).toHaveLength(before + 1)
   })
 
   it.each([false, true])("records secondary-storage deletions once (database: %s)", async (storeSessionInDatabase) => {
-    const values = new Map<string, string>()
     const app = await setup({
-      secondaryStorage: {
-        get: async key => values.get(key) ?? null,
-        set: async (key, value) => { values.set(key, value) },
-        delete: async key => { values.delete(key) },
-        getAndDelete: async (key) => {
-          const value = values.get(key) ?? null
-          values.delete(key)
-          return value
-        },
-        increment: async (key) => {
-          const value = Number(values.get(key) ?? 0) + 1
-          values.set(key, String(value))
-          return value
-        },
-      },
+      secondaryStorage: memoryStorage().storage,
       session: storeSessionInDatabase ? { storeSessionInDatabase: true } : {},
     })
     const user = await app.signUp("secondary")
@@ -192,18 +176,18 @@ describe("auth events with real Better Auth and Node SQLite", () => {
     expect((await app.request("sign-out", {}, user.cookie)).status).toBe(200)
     expect((await app.store.list({ type: "user.signed_out" })).events).toHaveLength(1)
     const third = await app.request("sign-in/email", { email: "secondary@example.com", password: "passwordpassword" })
-    expect((await app.request("revoke-sessions", {}, cookies(third))).status).toBe(200)
+    expect((await app.request("revoke-sessions", {}, cookieHeader(third))).status).toBe(200)
     expect((await app.store.list({ type: "session.revoked" })).events).toHaveLength(2)
     const fourth = await app.request("sign-in/email", { email: "secondary@example.com", password: "passwordpassword" })
     await app.request("sign-in/email", { email: "secondary@example.com", password: "passwordpassword" })
-    expect((await app.request("revoke-other-sessions", {}, cookies(fourth))).status).toBe(200)
+    expect((await app.request("revoke-other-sessions", {}, cookieHeader(fourth))).status).toBe(200)
     expect((await app.store.list({ type: "session.revoked" })).events).toHaveLength(3)
     await (await getAuthForDefinition(app.definition).$context).internalAdapter.updateUser(user.id, { role: "admin" })
     const owner = await app.request("sign-in/email", { email: "secondary@example.com", password: "passwordpassword" })
     const member = await app.signUp("impersonated")
-    const impersonation = await app.request("admin/impersonate-user", { userId: member.id }, cookies(owner))
+    const impersonation = await app.request("admin/impersonate-user", { userId: member.id }, cookieHeader(owner))
     expect(impersonation.status).toBe(200)
-    expect((await app.request("admin/stop-impersonating", {}, cookies(impersonation))).status).toBe(200)
+    expect((await app.request("admin/stop-impersonating", {}, cookieHeader(impersonation))).status).toBe(200)
     expect((await app.store.list({ type: "impersonation.stopped" })).events).toHaveLength(1)
   })
 
@@ -259,35 +243,25 @@ describe("auth events with real Better Auth and Node SQLite", () => {
     expect(impersonation.status).toBe(200)
     app.sqlite.prepare("update session set expiresAt = ? where impersonatedBy is not null").run(new Date(Date.now() - 60_000).toISOString())
 
-    expect(await (await app.request("get-session", undefined, cookies(impersonation))).json()).toBeNull()
+    expect(await (await app.request("get-session", undefined, cookieHeader(impersonation))).json()).toBeNull()
 
     expect((await app.store.list({ type: "session.expired" })).events).toEqual([expect.objectContaining({ actor: "system", userId: member.id })])
   })
 
   it("atomically records concurrent secondary-storage deletions", async () => {
-    const values = new Map<string, string>()
     let deleting = false
     let arrived = 0
     let release!: () => void
     const bothDeleting = new Promise<void>((resolve) => { release = resolve })
-    const app = await setup({ secondaryStorage: {
-      get: async (key) => {
-        const value = values.get(key) ?? null
+    const { cache: values, storage } = memoryStorage({
+      beforeGet: async (key) => {
         if (deleting && key.startsWith("active-sessions-")) {
           if (++arrived === 2) release()
           await bothDeleting
         }
-        return value
       },
-      set: async (key, value) => { values.set(key, value) },
-      delete: async key => { values.delete(key) },
-      getAndDelete: async (key) => {
-        const value = values.get(key) ?? null
-        values.delete(key)
-        return value
-      },
-      increment: async () => 1,
-    } })
+    })
+    const app = await setup({ secondaryStorage: storage })
     const user = await app.signUp("concurrent")
     deleting = true
     await Promise.all([
@@ -311,7 +285,7 @@ describe("auth events with real Better Auth and Node SQLite", () => {
   })
 
   it.each(["list", "aggregate"] as const)("keeps %s store errors as server errors", async (operation) => {
-    const database = eventDatabase(); databases.push(database)
+    const database = managedEventDatabase()
     const store = createDatabaseAuthEventStore({ db: database.db })
     store[operation] = async () => { throw new TypeError("Backend unavailable") }
     const app = await setup({ events: { store, authorize: () => true } })
@@ -343,7 +317,7 @@ describe("auth events with real Better Auth and Node SQLite", () => {
   })
 
   it("preserves custom authorization responses", async () => {
-    const database = eventDatabase(); databases.push(database)
+    const database = managedEventDatabase()
     const app = await setup({ events: { store: createDatabaseAuthEventStore({ db: database.db }), authorize: () => new Response("Try later", { status: 429, headers: { "retry-after": "60" } }) } })
     const user = await app.signUp("rejected")
     const response = await app.request("vitehub/events", undefined, user.cookie)
@@ -375,7 +349,7 @@ describe("auth events with real Better Auth and Node SQLite", () => {
 
   it("keeps database-free auth and existing hooks usable when events are disabled", async () => {
     const definition: AuthDefinition = defineFixedAuth({ events: false, emailAndPassword: { enabled: true }, secret: "auth-events-test-secret-12345678901234567890" })
-    const response = await handleAuthRequest(definition, new Request(`${origin}/api/auth/sign-up/email`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ name: "Memory", email: "memory@example.com", password: "passwordpassword" }) }))
+    const response = await handleAuthRequest(definition, signUpRequest(origin, { name: "Memory", email: "memory@example.com" }))
     expect(response.status).toBe(200)
     await expect(listAuthEvents({}, definition)).rejects.toThrow("disabled")
   })

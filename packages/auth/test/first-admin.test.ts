@@ -6,6 +6,7 @@ import { adminClaimHash, createAdminClaimCode } from "../src/admin-claim-code.ts
 import { createAuthConsole } from "../src/console-runtime.ts"
 import { createAuthForRequest, createBetterAuthOptions, resetAuth } from "../src/internal/server.ts"
 import { openSignUps } from "./open-sign-ups.ts"
+import { cookieHeader, roleOf, signUpRequest } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 
@@ -18,18 +19,9 @@ type Auth = ReturnType<typeof createAuthForRequest>
 
 async function signUp(auth: Auth, email: string): Promise<string> {
   await openSignUps(auth)
-  const response = await auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email, name: email, password: "correct-horse-battery" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  const response = await auth.handler(signUpRequest(origin, { email, name: email, password: "correct-horse-battery" }))
   expect(response.status).toBe(200)
-  return response.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
-}
-
-async function roleOf(auth: Auth, email: string): Promise<unknown> {
-  const found = await (await auth.$context).internalAdapter.findUserByEmail(email)
-  return found ? Reflect.get(found.user, "role") : undefined
+  return cookieHeader(response)
 }
 
 function firstAdminAuth(options: { cookieCache?: boolean, adminUserIds?: string[] } = {}) {
@@ -76,11 +68,7 @@ describe("firstUserAdmin", () => {
   it("keeps VITEHUB_MEMBERS for the first sign-up", async () => {
     vi.stubEnv("VITEHUB_MEMBERS", "github:1")
     const auth = firstAdminAuth()
-    const outsider = await auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
-      body: JSON.stringify({ email: "outsider@elsewhere.dev", name: "Outsider", password: "correct-horse-battery" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
+    const outsider = await auth.handler(signUpRequest(origin, { email: "outsider@elsewhere.dev", name: "Outsider", password: "correct-horse-battery" }))
     expect(outsider.status).toBe(403)
     expect(await roleOf(auth, "outsider@elsewhere.dev")).toBeUndefined()
   })

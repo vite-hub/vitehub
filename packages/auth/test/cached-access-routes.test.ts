@@ -1,33 +1,18 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import type { NuxtVueImportContext } from "@vite-hub/internal/build/vite"
 
 import hubAuthNuxt from "../src/nuxt.ts"
 import { createAuthNitroConfig, hubAuth } from "../src/vite.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+import { tempDir, writeAuthFile } from "./support/temp-dir.ts"
 
 async function createProject(routes: string[], database: string | null = "'memory'", route = true, publicRoutes: string[] = []): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-auth-cached-"))
-  tempDirs.push(root)
-  await mkdir(join(root, "server"), { recursive: true })
-  await writeFile(join(root, "server/auth.ts"), [
-    "import { defineAuth } from '@vite-hub/auth'",
-    "export default defineAuth({",
+  const root = await tempDir("vitehub-auth-cached-")
+  await writeAuthFile(root, [
     `  access: { routes: [${routes.join(", ")}]${publicRoutes.length ? `, public: [${publicRoutes.join(", ")}]` : ""} },`,
     ...(route ? [] : ["  route: false,"]),
     ...(database ? [`  database: ${database},`] : []),
-    "})",
-    "",
-  ].join("\n"))
+  ])
   return root
 }
 

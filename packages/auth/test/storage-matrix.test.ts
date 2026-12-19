@@ -11,6 +11,7 @@ import { createDatabaseAuthEventStore } from "../src/index.ts"
 import { aggregateAuthEvents, handleAuthRequest, listAuthEvents } from "../src/internal/server.ts"
 import { authPostgresSchema, authSqliteSchema } from "../src/schema.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest, cookieHeader } from "./support/http.ts"
 
 import type { AuthResolvedDefinitionOptions } from "../src/types.ts"
 
@@ -51,12 +52,7 @@ const storages = [["SQLite", sqliteStorage], ...(url ? [["Postgres", postgresSto
 describe.each(storages)("Auth storage on %s", (_name, storage) => {
   it("signs up, signs in, reads the session, signs out, and records the events", async () => {
     const definition = defineFixedAuth({ ...await storage(), emailAndPassword: { enabled: true }, secret, baseURL: origin })
-    const request = (path: string, body?: object, cookie?: string) => handleAuthRequest(definition, new Request(`${origin}/api/auth/${path}`, {
-      method: body ? "POST" : "GET",
-      body: body ? JSON.stringify(body) : undefined,
-      headers: { "content-type": "application/json", origin, ...(cookie ? { cookie } : {}) },
-    }))
-    const cookieOf = (response: Response) => response.headers.getSetCookie().map(value => value.split(";")[0]).filter(value => !value?.endsWith("=")).join("; ")
+    const request = (path: string, body?: object, cookie?: string) => handleAuthRequest(definition, authRequest(origin, path, body, cookie ? { cookie } : {}))
 
     const signUp = await request("sign-up/email", { name: "Ada", email: "ada@example.com", password: "passwordpassword" })
     expect(signUp.status).toBe(200)
@@ -64,7 +60,7 @@ describe.each(storages)("Auth storage on %s", (_name, storage) => {
     expect((await request("sign-in/email", { email: "ada@example.com", password: "wrong-password" })).status).toBe(401)
     const signIn = await request("sign-in/email", { email: "ada@example.com", password: "passwordpassword" })
     expect(signIn.status).toBe(200)
-    const cookie = cookieOf(signIn)
+    const cookie = cookieHeader(signIn)
 
     const session = await (await request("get-session", undefined, cookie)).json() as { user: { id: string, email: string } }
     expect(session.user).toMatchObject({ id: user.id, email: "ada@example.com" })

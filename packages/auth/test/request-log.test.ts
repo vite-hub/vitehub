@@ -1,5 +1,3 @@
-import { DatabaseSync } from "node:sqlite"
-
 import { createAuthMiddleware } from "better-auth/api"
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { createRequestLogger, initLogger } from "evlog"
@@ -13,6 +11,7 @@ import { mcpOAuth } from "../src/mcp.ts"
 import { setAuthResponseOutcome } from "../src/request-log.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 import { requestEvent } from "./request-event.ts"
+import { cookieHeader, managedSqlite, memoryTables, stubGitHub } from "./support/http.ts"
 
 import type { AuthDefinition, AuthRuntimeOptions } from "../src/types.ts"
 
@@ -38,11 +37,10 @@ function evlogLogger() {
 }
 
 function createDefinition(options: Partial<AuthRuntimeOptions> = {}) {
-  const db: Record<string, unknown[]> = { account: [], session: [], user: [], verification: [] }
   return defineFixedAuth({
     appName: "Shop",
     baseURL: origin,
-    database: memoryAdapter(db),
+    database: memoryAdapter(memoryTables()),
     emailAndPassword: { enabled: true },
     secret: "abcdefghijklmnopqrstuvwxyz0123456789",
     socialProviders: { github: { clientId: "github-client", clientSecret: "github-secret" } },
@@ -126,13 +124,7 @@ describe("Auth outcomes on the request's wide event", () => {
   })
 
   it.each([false, true])("classifies a GitHub callback by its Auth outcome, not the app query (fails: %s)", async (fails) => {
-    vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0]) => {
-      const url = new URL(input instanceof Request ? input.url : String(input))
-      if (url.href === "https://github.com/login/oauth/access_token") return Response.json({ access_token: "github-token", token_type: "bearer" })
-      if (url.href === "https://api.github.com/user") return Response.json({ id: 7, login: "ada", name: "Ada", email: credentials.email })
-      if (url.href === "https://api.github.com/user/emails") return Response.json([{ email: credentials.email, primary: true, verified: true }])
-      throw new Error(`Unexpected fetch: ${url.href}`)
-    })
+    stubGitHub({ id: 7, email: credentials.email, login: "ada", name: "Ada", accessToken: "github-token" })
     const definition = createDefinition()
     const signIn = await handleAuthRequest(definition, post("/api/auth/sign-in/social", {
       provider: "github",
@@ -141,7 +133,7 @@ describe("Auth outcomes on the request's wide event", () => {
     }))
     const { url } = await signIn.json() as { url: string }
     const state = new URL(url).searchParams.get("state")!
-    const cookie = signIn.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signIn)
     const params = new URLSearchParams({ state, ...(fails ? { error: "access_denied" } : { code: "github-code" }) })
 
     const log = evlogLogger()
@@ -238,7 +230,7 @@ describe("Auth outcomes on the request's wide event", () => {
     const definition = createDefinition({ plugins: [countReads] })
     const signUp = await handleAuthRequest(definition, post("/api/auth/sign-up/email", { ...credentials, name: "Ada" }))
     const { user } = await signUp.json() as { user: { id: string } }
-    const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signUp)
 
     const guarded = evlogLogger()
     reads.mockClear()
@@ -255,7 +247,7 @@ describe("Auth outcomes on the request's wide event", () => {
   })
 
   it("sets the OAuth error of a refused token request as its code", async () => {
-    const database = new DatabaseSync(":memory:")
+    const database = managedSqlite()
     const definition = defineFixedAuth({
       baseURL: origin,
       database,
@@ -278,7 +270,6 @@ describe("Auth outcomes on the request's wide event", () => {
     expect(await response.json()).toMatchObject({ error: "invalid_grant" })
     expect(authFields(log)).toEqual([{ path: "/oauth2/token", outcome: "failure", status: 400, code: "invalid_grant" }])
     expect(JSON.stringify(log.set.mock.calls)).not.toContain("forged-code")
-    database.close()
   })
 
   it("reads the OAuth error of a response body, and Better Auth's code before it", async () => {

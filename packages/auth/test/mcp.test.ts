@@ -17,20 +17,26 @@ import type { BetterAuthPlugin } from "better-auth"
 import type { AuthAccessConfiguration, AuthAccessPolicy } from "../src/index.ts"
 import type { McpOAuthAuth, McpOAuthOptions, McpTokenInvalidReason } from "../src/mcp.ts"
 import { openSignUps } from "./open-sign-ups.ts"
+import { authRequest, cookieHeader, managedSqlite } from "./support/http.ts"
 
 const app = "https://app.example.com"
 const resource = `${app}/mcp`
 const redirect = "http://127.0.0.1:53682/callback"
-const databases: DatabaseSync[] = []
 
 afterEach(() => {
   vi.useRealTimers()
-  for (const database of databases.splice(0)) database.close()
 })
 
+function createDpopHeader(htu = `${app}/api/auth/oauth2/token`): string {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
+  const header = Buffer.from(JSON.stringify({ alg: "ES256", jwk: publicKey.export({ format: "jwk" }), typ: "dpop+jwt" })).toString("base64url")
+  const payload = Buffer.from(JSON.stringify({ htm: "POST", htu, iat: Math.floor(Date.now() / 1000), jti: randomBytes(16).toString("base64url") })).toString("base64url")
+  const signature = sign("sha256", Buffer.from(`${header}.${payload}`), { dsaEncoding: "ieee-p1363", key: privateKey }).toString("base64url")
+  return `${header}.${payload}.${signature}`
+}
+
 async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, policy?: AuthAccessPolicy, trustedProxyHeaders = false, plugins: BetterAuthPlugin[] = mcpOAuth({ loginPage: "/oauth", resource, ...options, provider: { resourceSeedScope: "adapter", ...options.provider } }), routes?: AuthAccessConfiguration["routes"]) {
-  const database = new DatabaseSync(":memory:")
-  databases.push(database)
+  const database = managedSqlite()
   const definition = defineAuth(() => ({
     advanced: { trustedProxyHeaders },
     baseURL: app,
@@ -50,7 +56,7 @@ async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, 
   await (await instance.$context).runMigrations()
   await openSignUps(instance)
   const call = (path: string, init: RequestInit = {}) => instance.handler(new Request(`${app}/api/auth${path}`, init))
-  const post = (path: string, body: unknown, headers: Record<string, string> = {}) => call(path, { body: JSON.stringify(body), headers: { "content-type": "application/json", origin: app, ...headers }, method: "POST" })
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) => instance.handler(authRequest(app, path, body, headers))
   return { auth, call, database, definition, post }
 }
 
@@ -72,7 +78,7 @@ async function signInAgent({ call, post }: Pick<Setup, "call" | "post">, email =
   const signedIn = await post("/sign-in/email", { email, oauth_query: login.search.slice(1), password: "test-password-123" })
   expect(signedIn.status, await signedIn.clone().text()).toBe(200)
   const consent = new URL(v.parse(Url, await signedIn.json()).url, app)
-  const cookie = signedIn.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+  const cookie = cookieHeader(signedIn)
   const answer = await post("/oauth2/consent", { accept: true, oauth_query: consent.search.slice(1) }, { cookie })
   expect(answer.status, await answer.clone().text()).toBe(200)
   const code = new URL(v.parse(Url, await answer.json()).url).searchParams.get("code") ?? ""
@@ -172,11 +178,7 @@ describe("mcpOAuth", () => {
 
   it("rejects a DPoP-bound access token presented as a bearer token", async () => {
     const auth = await setup()
-    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
-    const header = Buffer.from(JSON.stringify({ alg: "ES256", jwk: publicKey.export({ format: "jwk" }), typ: "dpop+jwt" })).toString("base64url")
-    const payload = Buffer.from(JSON.stringify({ htm: "POST", htu: `${app}/api/auth/oauth2/token`, iat: Math.floor(Date.now() / 1000), jti: randomBytes(16).toString("base64url") })).toString("base64url")
-    const signature = sign("sha256", Buffer.from(`${header}.${payload}`), { dsaEncoding: "ieee-p1363", key: privateKey }).toString("base64url")
-    const { accessToken } = await signInAgent(auth, "ada@example.com", { DPoP: `${header}.${payload}.${signature}` })
+    const { accessToken } = await signInAgent(auth, "ada@example.com", { DPoP: createDpopHeader() })
     const claims: unknown = JSON.parse(Buffer.from(accessToken.split(".")[1] ?? "", "base64url").toString())
     expect(claims).toMatchObject({ cnf: { jkt: expect.any(String) } })
     expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth }))[0]?.code).toBe("AUTH_MCP_TOKEN_INVALID")
@@ -262,8 +264,7 @@ describe("mcpOAuth", () => {
 
   it("avoids oauthResource database reads on repeated token checks and per-request auth builds", async () => {
     const countReads = async (origin: string, provider?: McpOAuthOptions["provider"]) => {
-      const database = new DatabaseSync(":memory:")
-      databases.push(database)
+      const database = managedSqlite()
       const resourcePath = `${origin}/mcp`
       const extraResource = `${origin}/api/notes`
       const definition = defineAuth(({ requestOrigin }) => ({
@@ -345,11 +346,7 @@ describe("AUTH_MCP_TOKEN_INVALID reasons", () => {
 
   it("names a sender-constrained token with its client", async () => {
     const auth = await setup()
-    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
-    const header = Buffer.from(JSON.stringify({ alg: "ES256", jwk: publicKey.export({ format: "jwk" }), typ: "dpop+jwt" })).toString("base64url")
-    const payload = Buffer.from(JSON.stringify({ htm: "POST", htu: `${app}/api/auth/oauth2/token`, iat: Math.floor(Date.now() / 1000), jti: randomBytes(16).toString("base64url") })).toString("base64url")
-    const signature = sign("sha256", Buffer.from(`${header}.${payload}`), { dsaEncoding: "ieee-p1363", key: privateKey }).toString("base64url")
-    const { accessToken, clientId } = await signInAgent(auth, "ada@example.com", { DPoP: `${header}.${payload}.${signature}` })
+    const { accessToken, clientId } = await signInAgent(auth, "ada@example.com", { DPoP: createDpopHeader() })
     expect(await refusal(auth, accessToken)).toEqual({ clientId, reason: "sender_constrained" })
   })
 
@@ -482,8 +479,7 @@ describe("serveMcpOAuthDiscovery", () => {
   })
 
   it("throws AUTH_MCP_OAUTH_MISSING for an Auth without mcpOAuth()", async () => {
-    const database = new DatabaseSync(":memory:")
-    databases.push(database)
+    const database = managedSqlite()
     const auth = createAuthForRequest(defineAuth(() => ({ baseURL: app, database, secret: "test-secret-at-least-32-bytes-long" })), new Request(app)) as unknown as McpOAuthAuth
     await expect(serveMcpOAuthDiscovery(new Request(`${app}/.well-known/oauth-protected-resource`), { auth })).rejects.toMatchObject({ code: "AUTH_MCP_OAUTH_MISSING" })
   })
@@ -559,7 +555,7 @@ describe("checkCaller", () => {
     const { user } = v.parse(v.object({ user: v.object({ id: v.string() }) }), await browser.json())
     auth.database.prepare("UPDATE user SET role = 'admin' WHERE id = ?").run(user.id)
     auth.database.prepare("UPDATE session SET impersonatedBy = 'operator' WHERE userId = ?").run(user.id)
-    const cookie = browser.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(browser)
     initLogger({ silent: true })
     const log = createRequestLogger()
     const request = Object.assign(apiRequest({ authorization: `Bearer ${accessToken}`, cookie }), { context: { log } })
@@ -680,8 +676,7 @@ describe("checkCaller", () => {
   })
 
   it("reads only the session when the Auth has no mcpOAuth()", async () => {
-    const database = new DatabaseSync(":memory:")
-    databases.push(database)
+    const database = managedSqlite()
     const definition = defineAuth(() => ({ baseURL: app, database, secret: "test-secret-at-least-32-bytes-long" }))
     await (await createAuthForRequest(definition, new Request(app)).$context).runMigrations()
 
@@ -747,8 +742,7 @@ describe("checkCaller", () => {
   })
 
   it("accepts a session bearer when the OAuth provider is not configured by mcpOAuth()", async () => {
-    const database = new DatabaseSync(":memory:")
-    databases.push(database)
+    const database = managedSqlite()
     const definition = defineAuth(() => ({
       baseURL: app,
       database,

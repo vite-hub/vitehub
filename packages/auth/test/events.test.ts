@@ -1,12 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createDatabaseAuthEventStore, defaultAuthEventRetention } from "../src/events.ts"
 import { authEventDevice } from "../src/event-plugin.ts"
-import { eventDatabase } from "./event-helpers.ts"
+import { managedEventDatabase as database } from "./support/http.ts"
 import type { AuthEvent } from "../src/events.ts"
 
-const databases: ReturnType<typeof eventDatabase>[] = []
-function database() { const db = eventDatabase(); databases.push(db); return db }
-afterEach(() => { databases.splice(0).forEach(db => db.sqlite.close()); vi.restoreAllMocks(); vi.useRealTimers() })
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 function event(id: string, time = "2026-10-20T10:00:00.000Z", userId = "u1"): AuthEvent {
   return { id, type: "user.signed_in", time, actor: `user:${userId}`, userId, metadata: { method: "email-password" } }
 }
