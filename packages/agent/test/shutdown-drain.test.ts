@@ -1,29 +1,24 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
 import { agentRuntimeModule, channelsRuntimeModule } from "../src/vite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 type Drain = (context: { signal: AbortSignal, timeoutMs: number }) => unknown
 
 async function generateQueuePlugin(options: { host?: string, shutdown?: false | { drainMs?: number } }) {
   const { hubAgent } = await import("../src/vite.ts")
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-shutdown-drain-"))
-  try {
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
-    const plugin = hubAgent({
-      providers: { state: { driver: "libsql", url: options.host ? "libsql://state.example.com" : "file:agent-state.sqlite" } },
-      ...(options.shutdown === undefined ? {} : { shutdown: options.shutdown }),
-    })
-    if (typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent configResolved hook.")
-    await plugin.configResolved.call({} as never, { command: "build", ...(options.host ? { vitehub: { host: options.host } } : {}), root } as never)
-    return await readFile(join(root, ".vitehub/agent/webhook-queue-plugin.ts"), "utf8")
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const root = await tempDir("vitehub-agent-shutdown-drain-")
+  await mkdir(join(root, "server", "agents"), { recursive: true })
+  await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+  const plugin = hubAgent({
+    providers: { state: { driver: "libsql", url: options.host ? "libsql://state.example.com" : "file:agent-state.sqlite" } },
+    ...(options.shutdown === undefined ? {} : { shutdown: options.shutdown }),
+  })
+  if (typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent configResolved hook.")
+  await plugin.configResolved.call({} as never, { command: "build", ...(options.host ? { vitehub: { host: options.host } } : {}), root } as never)
+  return await readFile(join(root, ".vitehub/agent/webhook-queue-plugin.ts"), "utf8")
 }
 
 function runQueuePlugin(source: string, options: { dev?: boolean, env?: Record<string, string | undefined> } = {}) {

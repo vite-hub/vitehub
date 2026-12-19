@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import type { Client, InStatement, Transaction, TransactionMode } from "@libsql/client"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const latencyMs = 50
 const sqldUrl = process.env.VITEHUB_SQLD_URL
@@ -94,13 +93,12 @@ describe("SQLite Agent Invocation schema setup", () => {
   let url: string
   let client: Client
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "vitehub-invocation-schema-"))
+    directory = await tempDir("vitehub-invocation-schema-")
     url = `file:${join(directory, "invocations.sqlite")}`
     client = createClient({ url })
   })
   afterEach(async () => {
     client.close()
-    await rm(directory, { force: true, recursive: true })
   })
 
   it.each([false, true])("opens an unmarked read-only journal only if its schema is current (missing index: %s)", async (missingIndex) => {

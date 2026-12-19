@@ -1,14 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { runInNewContext } from "node:vm"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import { expect, it } from "vitest"
 import { createMemoryAgentInvocationStore, defineAgentInvocations, observationLimits } from "../src/invocations.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 it.each(["memory", "sqlite"] as const)("appends concurrent live and terminal evidence idempotently in %s", async (adapter) => {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-observation-append-"))
+  const directory = await tempDir("vitehub-observation-append-")
   const url = `file:${join(directory, "archive.sqlite")}`
   const clients = Array.from({ length: 2 }, () => createClient({ url }))
   const options = { maxAge: false, maxRecords: false } as const
@@ -44,7 +43,6 @@ it.each(["memory", "sqlite"] as const)("appends concurrent live and terminal evi
   }
   finally {
     clients.forEach(client => client.close())
-    await rm(directory, { recursive: true, force: true })
   }
 })
 

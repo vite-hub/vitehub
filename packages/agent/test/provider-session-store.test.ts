@@ -1,13 +1,13 @@
-import { mkdtemp, rm, stat } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { expect, it } from "vitest"
 import { deleteStoredProviderSession } from "../src/internal/provider-session-database.ts"
 import { openProviderSessionStore } from "../src/internal/provider-session-store.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 it("migrates saved sessions on first access, including deletion before the first run", async () => {
-  const root = await mkdtemp(join(tmpdir(), "provider-sessions-"))
+  const root = await tempDir("provider-sessions-")
   const path = join(root, "store.sqlite")
   const key = (thread: string) => JSON.stringify(["unknown", "user", "caller", thread])
   const session = (thread: string) => openProviderSessionStore(path, key(thread), "claude-code")
@@ -39,30 +39,24 @@ it("migrates saved sessions on first access, including deletion before the first
   }
   finally {
     database.close()
-    await rm(root, { force: true, recursive: true })
   }
 })
 
 it("returns the session of an interrupted turn only to the retry of that turn", async () => {
-  const root = await mkdtemp(join(tmpdir(), "provider-sessions-"))
-  try {
-    const store = await openProviderSessionStore(join(root, "store.sqlite"), "thread", "claude-code")
-    await store.commit({ cursor: "previous" })
-    expect(await store.consume("41")).toEqual({ cursor: "previous" })
-    expect(await store.consume("41#vitehub-retry")).toEqual({ cursor: "previous" })
-    await store.begin({ cursor: "running" }, "42")
-    expect(await store.consume()).toBeUndefined()
-    expect(await store.consume("42#vitehub-retry")).toEqual({ cursor: "running" })
-    await store.begin({ cursor: "running" }, "42")
-    expect(await store.consume("43#vitehub-retry")).toBeUndefined()
-    expect(await store.consume("42#vitehub-retry")).toEqual({ cursor: "running" })
-    await store.begin({ cursor: "running", instructions: "digest" }, "42")
-    expect(await store.consume("42#vitehub-retry")).toEqual({ cursor: "running", instructions: "digest" })
-    await store.begin({ cursor: "running" }, "42")
-    await store.commit({ cursor: "ready" })
-    expect(await store.consume()).toEqual({ cursor: "ready" })
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const root = await tempDir("provider-sessions-")
+  const store = await openProviderSessionStore(join(root, "store.sqlite"), "thread", "claude-code")
+  await store.commit({ cursor: "previous" })
+  expect(await store.consume("41")).toEqual({ cursor: "previous" })
+  expect(await store.consume("41#vitehub-retry")).toEqual({ cursor: "previous" })
+  await store.begin({ cursor: "running" }, "42")
+  expect(await store.consume()).toBeUndefined()
+  expect(await store.consume("42#vitehub-retry")).toEqual({ cursor: "running" })
+  await store.begin({ cursor: "running" }, "42")
+  expect(await store.consume("43#vitehub-retry")).toBeUndefined()
+  expect(await store.consume("42#vitehub-retry")).toEqual({ cursor: "running" })
+  await store.begin({ cursor: "running", instructions: "digest" }, "42")
+  expect(await store.consume("42#vitehub-retry")).toEqual({ cursor: "running", instructions: "digest" })
+  await store.begin({ cursor: "running" }, "42")
+  await store.commit({ cursor: "ready" })
+  expect(await store.consume()).toEqual({ cursor: "ready" })
 })

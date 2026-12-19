@@ -1,6 +1,4 @@
 import { spawn } from "node:child_process"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
@@ -15,6 +13,7 @@ import { createPostgresAgentInvocationStore } from "../src/invocations/postgres-
 import { agentProcessHostLeaseKey } from "../src/runtime/process-host-lease.ts"
 
 import type { ChildProcess } from "node:child_process"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const fixture = fileURLToPath(new URL("./fixtures/process-host-lease-postgres.mjs", import.meta.url))
@@ -69,7 +68,7 @@ describe.skipIf(!url)("one Agent process host across servers on a Postgres serve
 
   beforeAll(async () => {
     sql = postgres(url!, { max: 1, onnotice: () => {} })
-    rootDir = await mkdtemp(join(tmpdir(), "vitehub-process-host-lease-"))
+    rootDir = await tempDir("vitehub-process-host-lease-")
     await sql.unsafe(`DROP TABLE IF EXISTS ${tablePrefix}invocations_steps, ${tablePrefix}invocations_observations, ${tablePrefix}invocations`)
     for (const backend of stateBackends) {
       await sql.unsafe(`DELETE FROM vitehub_leases WHERE key = '${agentProcessHostLeaseKey(`${agentName}-${backend}`)}'`).catch(() => undefined)
@@ -86,7 +85,6 @@ describe.skipIf(!url)("one Agent process host across servers on a Postgres serve
 
   afterAll(async () => {
     await sql.end()
-    await rm(rootDir, { force: true, recursive: true })
   })
 
   it.each(stateBackends)("runs one host, forwards deliveries to it through %s Agent State, and fails over after the holder is killed", async (backend) => {

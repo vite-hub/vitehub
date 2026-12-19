@@ -1,5 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import { pathToFileURL } from "node:url"
@@ -16,11 +15,12 @@ vi.mock("@libsql/client", async importOriginal => {
 import { createLibsqlAgentState, createSqliteAgentState, type LibsqlAgentStateClient, type SqliteAgentStateDriver, ViteHubSqliteAgentStateAdapter } from "../src/state/sqlite.ts"
 
 import { describeAgentStateBehavior, webhookDelivery } from "./support/agent-state-suite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const tempDirs: string[] = []
 
 async function createState(tablePrefix = "test_agent_state_"): Promise<{ state: ViteHubSqliteAgentStateAdapter; url: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-agent-state-"))
+  const dir = await tempDir("vitehub-agent-state-")
   tempDirs.push(dir)
   const url = `file:${join(dir, "state.db")}`
   return {
@@ -62,7 +62,7 @@ describe("SQLite Agent State Provider", () => {
   })
 
   it("coordinates independent file adapters across URL forms and reconnects", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-state-writers-"))
+    const dir = await tempDir("vitehub-state-writers-")
     tempDirs.push(dir)
     const path = join(dir, "state data.db")
     const first = createLibsqlAgentState({ url: `file:${pathToFileURL(path).pathname}?tls=0` })
@@ -495,7 +495,7 @@ describe("SQLite Agent State Provider", () => {
   })
 
   it("creates parent directories for local libSQL file URLs", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-agent-state-"))
+    const dir = await tempDir("vitehub-agent-state-")
     tempDirs.push(dir)
     const state = createLibsqlAgentState({ url: `file:${join(dir, "nested", "state.db")}` })
 

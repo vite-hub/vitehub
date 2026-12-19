@@ -1,21 +1,16 @@
-import { mkdtemp, rm, stat } from "node:fs/promises"
+import { stat } from "node:fs/promises"
 import { existsSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { runAgentInvocationsCli } from "../src/internal/agent-invocations-cli.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 vi.mock("@libsql/client", async (importOriginal) => {
   const original = await importOriginal<typeof import("@libsql/client")>()
   return { ...original, createClient: vi.fn(original.createClient) }
-})
-
-const directories: string[] = []
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
 })
 
 function output() {
@@ -45,8 +40,7 @@ async function pragmas(path: string) {
 }
 
 async function journalWithFreePages() {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-invocations-compact-"))
-  directories.push(directory)
+  const directory = await tempDir("vitehub-invocations-compact-")
   const path = join(directory, "journal.sqlite")
   const client = createClient({ url: `file:${path}` })
   await client.executeMultiple("PRAGMA journal_mode = WAL; CREATE TABLE padding (data BLOB);")

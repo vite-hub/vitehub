@@ -1,5 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import type { Client, InStatement, Transaction, TransactionMode } from "@libsql/client"
@@ -8,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createMemoryAgentInvocationStore, observationLimits } from "../src/invocations.ts"
 import type { AgentInvocationRecord, AgentInvocationStore, AgentInvocationStoreCreateInput, AgentInvocationStoreUpdateInput } from "../src/invocations.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const timestamp = "2026-10-05T00:00:00.000Z"
 const at = (second: number) => new Date(Date.parse(timestamp) + second * 1000).toISOString()
@@ -91,13 +91,12 @@ describe("SQLite invocation journal", () => {
   let url: string
   let client: Client
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "vitehub-invocation-journal-"))
+    directory = await tempDir("vitehub-invocation-journal-")
     url = `file:${join(directory, "invocations.sqlite")}`
     client = createClient({ url })
   })
   afterEach(async () => {
     client.close()
-    await rm(directory, { force: true, recursive: true })
   })
 
   it.each(["observation read", "later page"])("revisits stale search rows after a raced %s", async (race) => {

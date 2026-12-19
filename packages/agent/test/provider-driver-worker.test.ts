@@ -1,5 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { isAbsolute, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -8,17 +7,15 @@ import { afterAll, describe, expect, it } from "vitest"
 
 import { createProviderAgentAdapter, inspectAgentProvider } from "../src/runtime/provider-agent-worker.ts"
 import { hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const dist = resolve(import.meta.dirname, "../dist")
-const roots: string[] = []
 
 afterAll(async () => {
-  await Promise.all(roots.map(root => rm(root, { force: true, recursive: true })))
 })
 
 async function bundleAgent(imports: string, driver: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-provider-bundle-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-agent-provider-bundle-")
   const entry = join(root, "agent.js")
   await writeFile(entry, [
     `import { ${imports} } from ${JSON.stringify(pathToFileURL(join(dist, "index.js")).href)}`,

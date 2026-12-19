@@ -1,12 +1,11 @@
 import { fork, type ChildProcess } from "node:child_process"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { STATE_DATABASE_NOW } from "../src/internal/state-database-clock.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const { createClient } = await vi.importActual<typeof import("@libsql/client")>("@libsql/client")
 
@@ -77,8 +76,7 @@ function delivery(deliveryId: string) {
 
 const backends = [
   { name: "local SQLite", url: async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-state-clock-"))
-    cleanups.push(() => rm(dir, { force: true, recursive: true }))
+    const dir = await tempDir("vitehub-state-clock-")
     return `file:${join(dir, "state.db")}`
   } },
   { name: "sqld", skip: !sqldUrl, url: async () => sqldUrl! },

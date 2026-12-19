@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -8,6 +7,7 @@ import { aiGatewayEnv } from "@vite-hub/gateways"
 import { forgeEnv } from "@vite-hub/internal/forge"
 import { builtInChannelEnv } from "@vite-hub/channels/server/internal"
 import { discoverAgentChannelEnv, discoverAgentGatewayEnv } from "../src/channel-env-discovery.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const tables = { channel: builtInChannelEnv, forge: forgeEnv, gateway: aiGatewayEnv }
 
@@ -26,27 +26,22 @@ describe("Server Env that ViteHub declares for Channels, Forges and gateways", (
   })
 
   it("passes each description to the declarations that discovery adds", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-package-env-descriptions-"))
-    try {
-      const channels = Object.keys(builtInChannelEnv)
-      const gateways = Object.keys(aiGatewayEnv)
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await writeFile(join(root, "server", "agents", "every.ts"), [
-        `import { defineAgent } from "vite-hub/agent"`,
-        `import { forge } from "vite-hub/agent/capabilities"`,
-        `import { ${channels.join(", ")} } from "vite-hub/channels/adapters"`,
-        `import { ${gateways.join(", ")} } from "vite-hub/gateways"`,
-        `export const gateways = [${gateways.map(name => `${name}()`).join(", ")}]`,
-        `export default defineAgent({ capabilities: [forge()], channels: { ${channels.map(name => `${name}: ${name}()`).join(", ")} } })`,
-      ].join("\n"))
-      const declared = { ...discoverAgentGatewayEnv({ rootDir: root }), ...discoverAgentChannelEnv({ rootDir: root }) }
-      expect(Object.keys(declared).sort()).toEqual([...new Set([...channels, ...gateways])].sort())
-      const missing = Object.entries(declared).flatMap(([group, entries]) =>
-        Object.entries(entries).filter(([, entry]) => !isOneSentence(entry.description)).map(([field]) => `${group}.${field}`))
-      expect(missing).toEqual([])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempDir("vitehub-package-env-descriptions-")
+    const channels = Object.keys(builtInChannelEnv)
+    const gateways = Object.keys(aiGatewayEnv)
+    await mkdir(join(root, "server", "agents"), { recursive: true })
+    await writeFile(join(root, "server", "agents", "every.ts"), [
+      `import { defineAgent } from "vite-hub/agent"`,
+      `import { forge } from "vite-hub/agent/capabilities"`,
+      `import { ${channels.join(", ")} } from "vite-hub/channels/adapters"`,
+      `import { ${gateways.join(", ")} } from "vite-hub/gateways"`,
+      `export const gateways = [${gateways.map(name => `${name}()`).join(", ")}]`,
+      `export default defineAgent({ capabilities: [forge()], channels: { ${channels.map(name => `${name}: ${name}()`).join(", ")} } })`,
+    ].join("\n"))
+    const declared = { ...discoverAgentGatewayEnv({ rootDir: root }), ...discoverAgentChannelEnv({ rootDir: root }) }
+    expect(Object.keys(declared).sort()).toEqual([...new Set([...channels, ...gateways])].sort())
+    const missing = Object.entries(declared).flatMap(([group, entries]) =>
+      Object.entries(entries).filter(([, entry]) => !isOneSentence(entry.description)).map(([field]) => `${group}.${field}`))
+    expect(missing).toEqual([])
   })
 })

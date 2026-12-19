@@ -1,20 +1,14 @@
 import { execFile, spawnSync } from "node:child_process"
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 import { protectGeneratedProviderGitFiles } from "../src/internal/generated-provider-git-files.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const execute = promisify(execFile)
-const roots: string[] = []
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
-
 it.each(["remove", "conflict"])("restores Git metadata after a protected path becomes %s", async change => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-generated-git-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-generated-git-")
   const git = async (...args: string[]) => (await execute("git", ["-C", root, ...args])).stdout
   await git("init", "-q")
   await writeFile(join(root, "AGENTS.md"), "source instructions\n")
@@ -38,8 +32,7 @@ it.each(["remove", "conflict"])("restores Git metadata after a protected path be
 })
 
 it("keeps generated instructions and Skills out of real Git commits and restores Git metadata", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-generated-git-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-generated-git-")
   const git = async (...args: string[]) => (await execute("git", ["-C", root, ...args], {
     env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
   })).stdout
@@ -83,8 +76,7 @@ it("keeps generated instructions and Skills out of real Git commits and restores
 })
 
 it("restores the original Git exclude when a provider removes or replaces it", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-generated-git-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-generated-git-")
   const git = async (...args: string[]) => (await execute("git", ["-C", root, ...args], {
     env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
   })).stdout
@@ -105,8 +97,7 @@ it("restores the original Git exclude when a provider removes or replaces it", a
 })
 
 it("accepts repository roots through a symlinked ancestor", async () => {
-  const parent = await mkdtemp(join(tmpdir(), "vitehub-generated-link-"))
-  roots.push(parent)
+  const parent = await tempDir("vitehub-generated-link-")
   const physical = join(parent, "physical")
   await mkdir(join(physical, "repo"), { recursive: true })
   await symlink(physical, join(parent, "linked"))
