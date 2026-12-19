@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { serveSsh, sshLaunch } from "../src/ssh.ts"
 import type { SshLaunchOptions, SshServerOptions } from "../src/ssh.ts"
@@ -180,13 +180,11 @@ describe.skipIf(process.platform === "win32")("SSH command runner", () => {
     const result = await child.done
     expect(result.code).toBe(0)
     const leftover = Number(result.stdout.trim())
-    try {
-      await expectStopped(leftover)
-    }
-    finally {
+    onTestFinished(() => {
       try { process.kill(leftover, "SIGKILL") }
       catch {}
-    }
+    })
+    await expectStopped(leftover)
   }, 15000)
 
   it("uses a caller-managed known_hosts file", async () => {
@@ -307,17 +305,15 @@ describe.skipIf(process.platform === "win32")("SSH command runner", () => {
   it("closes TCP clients that have not sent SSH identification", async () => {
     const { server } = await fixture()
     const socket = connect({ host: "127.0.0.1", port: server.port, allowHalfOpen: true })
-    try {
-      const [banner] = await once(socket, "data")
-      expect(String(banner)).toMatch(/^SSH-2\.0-/)
-      let closed = false
-      const closing = server.close().then(() => { closed = true })
-      await vi.waitFor(() => expect(closed).toBe(true), { timeout: 1000 })
-      await closing
-    }
-    finally {
+    onTestFinished(() => {
       socket.destroy()
-    }
+    })
+    const [banner] = await once(socket, "data")
+    expect(String(banner)).toMatch(/^SSH-2\.0-/)
+    let closed = false
+    const closing = server.close().then(() => { closed = true })
+    await vi.waitFor(() => expect(closed).toBe(true), { timeout: 1000 })
+    await closing
   }, 15000)
 })
 
