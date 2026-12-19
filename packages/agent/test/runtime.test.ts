@@ -83,6 +83,25 @@ function taskRuntime<R extends ResolvedAgentRuntimeContext["runtime"], T extends
   return { memo: vi.fn(), runtime, waitUntil: (promise: Promise<unknown>) => tasks.push(promise), ...extra }
 }
 
+function portalChannel(options: Omit<NonNullable<Parameters<typeof channelAdapter>[1]>, "triggers">, input: Record<string, unknown>, threadId?: string) {
+  return channelAdapter("portal", {
+    ...options,
+    triggers: {
+      message: {
+        invoke: context => ({
+          input,
+          run: {
+            channelId: context.trigger.channelId,
+            origin: context.channel.kind,
+            runId: "portal-run",
+            ...(threadId === undefined ? {} : { threadId }),
+          },
+        }),
+      },
+    },
+  })
+}
+
 function restoreWorkflowRuntimeLoaders() {
   setAgentWorkflowRuntimeLoaders({
     state: () => import("@vite-hub/workflow/runtime/state"),
@@ -190,18 +209,10 @@ async function failedTitleInvocation(options: {
       ...(options.when === undefined ? {} : { when: options.when }),
     })],
     channels: {
-      portal: channelAdapter("portal", {
+      portal: portalChannel({
         [channelDeliveryHandlers]: { title: titleEffect as never },
         messages: false,
-        triggers: {
-          message: {
-            invoke: context => ({
-              input: { messages: [createMessage({ role: "user", text: "prepare title" })] },
-              run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-            }),
-          },
-        },
-      }),
+      }, { messages: [createMessage({ role: "user", text: "prepare title" })] }, "thread-1"),
     },
     driver: { run: () => { throw failure } },
   })
@@ -3027,18 +3038,7 @@ describe("agent message protocol", () => {
         }),
       ],
       channels: {
-        portal: channelAdapter("portal", {
-          [channelDeliveryHandlers]: { reaction: effect },
-          messages: false,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { prompt: "hello" },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run" },
-              }),
-            },
-          },
-        }),
+        portal: portalChannel({ [channelDeliveryHandlers]: { reaction: effect }, messages: false }, { prompt: "hello" }),
       },
       driver: { run: () => {
           order.push("run")
@@ -3261,18 +3261,7 @@ describe("agent message protocol", () => {
         }),
       ],
       channels: {
-        portal: channelAdapter("portal", {
-          [channelDeliveryHandlers]: { reply: effect },
-          messages: false,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { prompt: "hello" },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run" },
-              }),
-            },
-          },
-        }),
+        portal: portalChannel({ [channelDeliveryHandlers]: { reply: effect }, messages: false }, { prompt: "hello" }),
       },
       driver: { run: () => "ok" },
     })
@@ -3317,21 +3306,13 @@ describe("agent message protocol", () => {
     const agent = defineAgent({
       capabilities: [title({ execute: () => "Prepared title", id: "thread-title" })],
       channels: {
-        portal: channelAdapter("portal", {
+        portal: portalChannel({
           adapter: {
             channelIdFromThreadId: (threadId: string) => threadId,
             postMessage: vi.fn(),
             setAssistantTitle,
           } as never,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "prepare title" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        }, { messages: [createMessage({ role: "user", text: "prepare title" })] }, "thread-1"),
       },
       driver: { run: () => "ok" },
     })
@@ -3504,20 +3485,12 @@ describe("agent message protocol", () => {
     const agent = defineAgent({
       capabilities: [title({ execute })],
       channels: {
-        portal: channelAdapter("portal", {
+        portal: portalChannel({
           [channelDeliveryHandlers]: {
             title: [titleEffect, retryingTitleEffect],
           },
           messages: false,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "prepare title" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        }, { messages: [createMessage({ role: "user", text: "prepare title" })] }, "thread-1"),
       },
       driver: {
         async run() {
@@ -3584,17 +3557,7 @@ describe("agent message protocol", () => {
     })
     const agent = defineAgent({
       channels: {
-        portal: channelAdapter("portal", {
-          adapter,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "plain message" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        portal: portalChannel({ adapter }, { messages: [createMessage({ role: "user", text: "plain message" })] }, "thread-1"),
       },
       driver: { run: () => "ok" },
     })
@@ -3619,17 +3582,7 @@ describe("agent message protocol", () => {
         }),
       ],
       channels: {
-        portal: channelAdapter("portal", {
-          adapter,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "prepare title" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        portal: portalChannel({ adapter }, { messages: [createMessage({ role: "user", text: "prepare title" })] }, "thread-1"),
       },
       driver: { run: () => "ok" },
     })
@@ -3656,17 +3609,7 @@ describe("agent message protocol", () => {
         }),
       ],
       channels: {
-        portal: channelAdapter("portal", {
-          adapter,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "plain message" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        portal: portalChannel({ adapter }, { messages: [createMessage({ role: "user", text: "plain message" })] }, "thread-1"),
       },
       driver: { run: () => "ok" },
     })
@@ -3680,20 +3623,12 @@ describe("agent message protocol", () => {
     const agent = defineAgent({
       capabilities: [title({ execute })],
       channels: {
-        portal: channelAdapter("portal", {
+        portal: portalChannel({
           adapter: {
             channelIdFromThreadId: (threadId: string) => threadId,
             postMessage: vi.fn(),
           } as never,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "prepare title" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        }, { messages: [createMessage({ role: "user", text: "prepare title" })] }, "thread-1"),
       },
       driver: { run: () => "ok" },
     })
@@ -3708,20 +3643,12 @@ describe("agent message protocol", () => {
     const agent = defineAgent({
       capabilities: [title({ execute })],
       channels: {
-        portal: channelAdapter("portal", {
+        portal: portalChannel({
           adapter: {
             channelIdFromThreadId: (threadId: string) => threadId,
             postMessage: vi.fn(),
           } as never,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "prepare title" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        }, { messages: [createMessage({ role: "user", text: "prepare title" })] }, "thread-1"),
       },
       driver: { run: () => "ok" },
       hooks: {
@@ -3744,20 +3671,12 @@ describe("agent message protocol", () => {
     const agent = defineAgent({
       capabilities: [title({ execute })],
       channels: {
-        portal: channelAdapter("portal", {
+        portal: portalChannel({
           adapter: {
             channelIdFromThreadId: (threadId: string) => threadId,
             postMessage: vi.fn(),
           } as never,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "prepare title" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        }, { messages: [createMessage({ role: "user", text: "prepare title" })] }, "thread-1"),
       },
       driver: { run },
       hooks: {
@@ -3782,7 +3701,7 @@ describe("agent message protocol", () => {
     const agent = defineAgent({
       capabilities: [title({ execute })],
       channels: {
-        portal: channelAdapter("portal", {
+        portal: portalChannel({
           adapter: {
             channelIdFromThreadId: (threadId: string) => threadId,
             postMessage: vi.fn(),
@@ -3790,15 +3709,7 @@ describe("agent message protocol", () => {
           [channelDeliveryHandlers]: {
             title: titleEffect,
           },
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "prepare title" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        }, { messages: [createMessage({ role: "user", text: "prepare title" })] }, "thread-1"),
       },
       driver: { run: () => "ok" },
     })
@@ -3858,19 +3769,11 @@ describe("agent message protocol", () => {
         }),
       ],
       channels: {
-        portal: channelAdapter("portal", {
+        portal: portalChannel({
           [channelDeliveryHandlers]: {
             reply: ({ effect }) => delivered(effect.payload),
           },
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "deliver reply" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        }, { messages: [createMessage({ role: "user", text: "deliver reply" })] }, "thread-1"),
       },
       driver: { run: () => "ok" },
     })
@@ -3891,17 +3794,7 @@ describe("agent message protocol", () => {
         }),
       ],
       channels: {
-        portal: channelAdapter("portal", {
-          messages: false,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { prompt: "hello" },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run" },
-              }),
-            },
-          },
-        }),
+        portal: portalChannel({ messages: false }, { prompt: "hello" }),
       },
       hooks: {
         "hook:observe": observe,
@@ -3926,17 +3819,7 @@ describe("agent message protocol", () => {
     const traceLog = createTraceEventLog({ content: "content" })
     const agent = defineAgent({
       channels: {
-        portal: channelAdapter("portal", {
-          messages: false,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { prompt: "hello" },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run" },
-              }),
-            },
-          },
-        }),
+        portal: portalChannel({ messages: false }, { prompt: "hello" }),
       },
       driver: { run: () => "ok" },
       hooks: {
@@ -3965,17 +3848,7 @@ describe("agent message protocol", () => {
         },
       })],
       channels: {
-        portal: channelAdapter("portal", {
-          messages: false,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { prompt: "hello" },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run" },
-              }),
-            },
-          },
-        }),
+        portal: portalChannel({ messages: false }, { prompt: "hello" }),
       },
       driver: { run: () => "ok" },
     })
@@ -3994,20 +3867,12 @@ describe("agent message protocol", () => {
     const traceLog = createTraceEventLog({ content: "content" })
     const agent = defineAgent({
       channels: {
-        portal: channelAdapter("portal", {
+        portal: portalChannel({
           [channelDeliveryHandlers]: { reply: async ({ effect }) => {
             if (!isAsyncIterable(effect.payload)) return
             for await (const _chunk of effect.payload) {}
           } },
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { prompt: "hello" },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run" },
-              }),
-            },
-          },
-        }),
+        }, { prompt: "hello" }),
       },
       driver: { run: () => "ok" },
       hooks: {
@@ -4103,18 +3968,10 @@ describe("agent message protocol", () => {
         }),
       ],
       channels: {
-        portal: channelAdapter("portal", {
+        portal: portalChannel({
           [channelDeliveryHandlers]: { reaction: delivered },
           messages: false,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { prompt: "hello" },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run" },
-              }),
-            },
-          },
-        }),
+        }, { prompt: "hello" }),
       },
       driver: { run: () => "ok" },
     })
@@ -4151,18 +4008,7 @@ describe("agent message protocol", () => {
         title({ execute }),
       ],
       channels: {
-        portal: channelAdapter("portal", {
-          [channelDeliveryHandlers]: { title: delivered },
-          messages: false,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { messages: [createMessage({ role: "user", text: "prepare title" })] },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run", threadId: "thread-1" },
-              }),
-            },
-          },
-        }),
+        portal: portalChannel({ [channelDeliveryHandlers]: { title: delivered }, messages: false }, { messages: [createMessage({ role: "user", text: "prepare title" })] }, "thread-1"),
       },
       driver: { run: () => "ok" },
     })
@@ -4193,18 +4039,10 @@ describe("agent message protocol", () => {
         }),
       ],
       channels: {
-        portal: channelAdapter("portal", {
+        portal: portalChannel({
           [channelDeliveryHandlers]: { reaction: delivered },
           messages: false,
-          triggers: {
-            message: {
-              invoke: context => ({
-                input: { prompt: "hello" },
-                run: { channelId: context.trigger.channelId, origin: context.channel.kind, runId: "portal-run" },
-              }),
-            },
-          },
-        }),
+        }, { prompt: "hello" }),
       },
       driver: { run: () => "ok" },
     })
