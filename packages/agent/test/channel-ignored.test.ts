@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
 import { ignored, rejected, retryLater } from "@vite-hub/channels"
@@ -9,7 +6,7 @@ import { github } from "@vite-hub/channels/adapters"
 import { defineAgent, runAgentTrigger } from "../src/index.ts"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempState } from "./support/temp-state.ts"
 
 describe("ignored()", () => {
   it("answers HTTP 200 with the reason and accepted: false", async () => {
@@ -58,8 +55,7 @@ describe("retryLater() and rejected()", () => {
     ["retryLater", retryLater, 503, "failed"],
     ["rejected", rejected, 400, "rejected"],
   ] as const)("the webhook route answers %s() to the sender without an Invocation", async (_name, helper, status, deliveryStatus) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-answer-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await tempState("vitehub-channel-answer-")
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
@@ -79,26 +75,19 @@ describe("retryLater() and rejected()", () => {
       headers: { "content-type": "application/json" },
       method: "POST",
     })
-    try {
-      const response = await handler(request(), "tickets", options)
-      expect(response.status).toBe(status)
-      await expect(response.json()).resolves.toEqual({ accepted: false, ok: false, reason: "ticketing_down" })
-      expect(run).not.toHaveBeenCalled()
-      await vi.waitFor(async () => {
-        const [delivery] = await handler.deliveries(request(), "tickets", options)
-        expect(delivery?.status).toBe(deliveryStatus)
-      })
-    }
-    finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    const response = await handler(request(), "tickets", options)
+    expect(response.status).toBe(status)
+    await expect(response.json()).resolves.toEqual({ accepted: false, ok: false, reason: "ticketing_down" })
+    expect(run).not.toHaveBeenCalled()
+    await vi.waitFor(async () => {
+      const [delivery] = await handler.deliveries(request(), "tickets", options)
+      expect(delivery?.status).toBe(deliveryStatus)
+    })
   })
 
   it.each(["retryLater", "rejected"] as const)("the webhook queue settles %s() from a queued delivery", async (name) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-queue-answer-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await tempState("vitehub-channel-queue-answer-")
     const complete = vi.spyOn(state, "completeWebhookDelivery")
     const retry = vi.spyOn(state, "retryWebhookDelivery")
     const failed = vi.fn()
@@ -152,8 +141,6 @@ describe("retryLater() and rejected()", () => {
     }
     finally {
       await stop()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
       consoleError.mockRestore()
     }
   }, 15_000)

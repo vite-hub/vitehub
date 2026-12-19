@@ -1,12 +1,12 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { createAgentCliContributor } from "../src/cli.ts"
 import { runConversationsExportCli } from "../src/internal/conversations-cli.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { tempDir } from "./support/temp.ts"
 
 const photo = Buffer.from([1, 2, 3]).toString("base64")
 const exported = {
@@ -19,17 +19,11 @@ const exported = {
   text: "# Conversation telegram:456\n\n### Maxi · 2026-06-10 12:00 UTC\n\nhello\n",
 }
 
-const directories: string[] = []
-afterEach(async () => {
-  for (const directory of directories.splice(0)) await rm(directory, { force: true, recursive: true })
-})
-
 function run(args: string[], answer: (url: string) => Response = url => operationRpcResponse(url, { ok: true, output: exported })) {
   const calls: Array<{ body: unknown, url: string }> = []
   const stdout: string[] = []
   const stderr: string[] = []
-  const done = mkdtemp(join(tmpdir(), "vitehub-conversations-cli-")).then(async (cwd) => {
-    directories.push(cwd)
+  const done = tempDir("vitehub-conversations-cli-").then(async (cwd) => {
     const code = await runConversationsExportCli(args, {
       cwd,
       env: {},
@@ -102,8 +96,7 @@ describe("vitehub conversations export", () => {
   })
 
   it("is the conversations command of the agent CLI, next to channels history", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-conversations-root-"))
-    directories.push(rootDir)
+    const rootDir = await tempDir("vitehub-conversations-root-")
     const contributor = await createAgentCliContributor({ rootDir, serverDirs: [] })
     const features = (name: string) => contributor!.namespaces.find(namespace => namespace.name === name)?.features.map(feature => feature.name)
     expect(features("conversations")).toBeUndefined()

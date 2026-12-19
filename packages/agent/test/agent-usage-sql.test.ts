@@ -1,18 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { agentUsagePeriod, agentUsageRow, readAgentUsage, summarizeAgentUsage } from "../src/usage.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { AgentUsageQuery, AgentUsageSqlClient } from "../src/usage.ts"
-
-const directories: string[] = []
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, maxRetries: 5, recursive: true })))
-})
 
 const hour = 3_600_000
 const now = Date.parse("2026-11-20T12:30:00.000Z")
@@ -60,8 +54,7 @@ const fixtures: Array<{ id: string, agentName: string, hours: number, status?: "
 ]
 
 async function journal() {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-usage-sql-"))
-  directories.push(directory)
+  const directory = await tempDir("vitehub-usage-sql-")
   const url = `file:${join(directory, "journal.sqlite")}`
   const store = createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url })
   for (const fixture of fixtures) {

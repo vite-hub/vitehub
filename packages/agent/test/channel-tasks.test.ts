@@ -1,7 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { ignored } from "@vite-hub/channels"
@@ -11,15 +8,12 @@ import { setWorkflowJournalName } from "../src/internal/workflow-journal-name.ts
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempState } from "./support/temp-state.ts"
 import type { AgentTriggerAcceptedInvocation, AgentTriggerFailedEvent, AgentTriggerPrepareResult, AgentTriggerRunInvokeResult } from "../src/types.ts"
 
 const hostedConsoleLink = (project: string, path: string): string => `https://console.vitehub.dev/open?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}`
 
-const cleanups: Array<() => Promise<void> | void> = []
-
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   vi.unstubAllGlobals()
 })
 
@@ -90,21 +84,15 @@ function ticketsAgent(options: {
   return { agent, host, mirror, triage }
 }
 
-async function stateFile() {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-channel-tasks-"))
-  const state = createLibsqlAgentState({ url: `file:${join(dir, "state.sqlite")}` })
-  cleanups.push(async () => {
-    await state.disconnect()
-    await rm(dir, { force: true, recursive: true })
-  })
-  return state
+function stateFile() {
+  return tempState("vitehub-channel-tasks-")
 }
 
 function serve(agent: ReturnType<typeof ticketsAgent>["agent"], state: Awaited<ReturnType<typeof stateFile>>) {
   const handler = createChannelWebhookRouteHandler(agent as never)
   const options = { agentName: "support", webhookState: state }
   const stop = handler.resume(options)
-  cleanups.push(stop)
+  onTestFinished(stop)
   const send = (ticket: Ticket) => handler(new Request("https://example.com/_vitehub/agents/support/webhooks/tickets", {
     body: JSON.stringify(ticket),
     headers: { "content-type": "application/json" },

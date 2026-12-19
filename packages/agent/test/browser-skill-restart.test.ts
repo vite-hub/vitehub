@@ -1,22 +1,20 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { browserSkillContent } from "../src/internal/browser-skill.ts"
+import { tempDir } from "./support/temp.ts"
 
-const roots: string[] = []
 const path = ".agents/skills/agent-browser/SKILL.md"
 const original = "# Browser\nOriginal instructions.\n"
 const updated = "# Browser\nUpdated instructions.\n"
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-browser-skill-restart-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-browser-skill-restart-")
   return root
 }
 
@@ -27,10 +25,6 @@ async function invoke(root: string, content: string) {
   ], { timeout: 10_000 })
   return JSON.parse(stdout)
 }
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
 
 describe("browser skill ownership across process restarts", () => {
   it("updates owned guidance after restart and retains the new ownership on the next restart", async () => {

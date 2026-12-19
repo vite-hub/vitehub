@@ -1,18 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { contributeProviderDeploymentOutput, useProviderOutputCatalog } from '@vite-hub/internal/build/deployment-output'
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { hubAgent } from '../src/vite.ts'
-
-const roots: string[] = []
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
+import { tempDir } from './support/temp.ts'
 
 it('captures and finalizes each concurrent Agent build catalog', async () => {
   const plugin = hubAgent()
   const configs = await Promise.all(['first', 'second'].map(async name => {
-    const root = await mkdtemp(join(tmpdir(), `vitehub-agent-${name}-`))
-    roots.push(root)
+    const root = await tempDir(`vitehub-agent-${name}-`)
     return { root, command: 'build', plugins: [], build: { outDir: 'dist' }, resolve: { alias: [] } }
   }))
   const writes = configs.map(() => vi.fn(async () => {}))

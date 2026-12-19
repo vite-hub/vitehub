@@ -1,10 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import path from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { runAgentEvalite } from "../src/evalite-runner.ts"
+import { tempDir } from "./support/temp.ts"
 
 const createVitestCalls = vi.hoisted(() => [] as Array<{ setupFiles?: string[] }>)
 
@@ -62,24 +61,19 @@ describe("Agent Evalite runner", () => {
   })
 
   it("resolves Evalite setup file from the Agent Package before app setup files", async () => {
-    const cwd = await mkdtemp(path.join(tmpdir(), "vitehub-agent-evalite-"))
-    try {
-      await runAgentEvalite({
-        cwd,
-        forceRerunTriggers: [],
-        mode: "run-once-and-exit",
-        setupFiles: ["./app-setup.ts"],
-      })
+    const cwd = await tempDir("vitehub-agent-evalite-")
+    await runAgentEvalite({
+      cwd,
+      forceRerunTriggers: [],
+      mode: "run-once-and-exit",
+      setupFiles: ["./app-setup.ts"],
+    })
 
-      const setupFiles = createVitestCalls[0]?.setupFiles ?? []
-      const evaliteSetupFile = setupFiles[0] ?? ""
-      expect(evaliteSetupFile).not.toBe("evalite/env-setup-file")
-      expect(path.isAbsolute(evaliteSetupFile)).toBe(true)
-      expect(evaliteSetupFile).toMatch(/node_modules\/evalite\/setup-files\/env\.js$/)
-      expect(setupFiles.slice(1)).toEqual(["./app-setup.ts"])
-    }
-    finally {
-      await rm(cwd, { force: true, recursive: true })
-    }
+    const setupFiles = createVitestCalls[0]?.setupFiles ?? []
+    const evaliteSetupFile = setupFiles[0] ?? ""
+    expect(evaliteSetupFile).not.toBe("evalite/env-setup-file")
+    expect(path.isAbsolute(evaliteSetupFile)).toBe(true)
+    expect(evaliteSetupFile).toMatch(/node_modules\/evalite\/setup-files\/env\.js$/)
+    expect(setupFiles.slice(1)).toEqual(["./app-setup.ts"])
   })
 })

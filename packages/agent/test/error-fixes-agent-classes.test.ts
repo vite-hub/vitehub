@@ -1,8 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-
-import { tmpdir } from "node:os"
-
-import { join } from "node:path"
 
 import { afterEach, expect, it } from "vitest"
 
@@ -15,16 +10,14 @@ import { runConversationsExportCli } from "../src/internal/conversations-cli.ts"
 import { agentChannelOperations } from "../src/operations.ts"
 
 import { createOperationRegistry } from "@vite-hub/internal/operations"
+import { tempDir } from "./support/temp.ts"
 
-const directories: string[] = []
 afterEach(async () => {
-  for (const directory of directories.splice(0)) await rm(directory, { force: true, recursive: true })
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.agent.channels-console"))
 })
 
 it("prints the fix of a bad conversations export command", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "vitehub-conversations-fix-"))
-  directories.push(cwd)
+  const cwd = await tempDir("vitehub-conversations-fix-")
   const stderr: string[] = []
   const code = await runConversationsExportCli(["support", "telegram", "t", "--media"], {
     cwd,
