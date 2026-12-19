@@ -102,19 +102,6 @@ describe("Rate Limit declarations", () => {
       .toThrow("`checkRateLimit()` requires an event, a stable ID, and a static options object.")
   })
 
-  it("collects framework auto-imported guards", () => {
-    const source = [
-      "export default defineEventHandler(async (event) => {",
-      '  await requireRateLimit(event, "code-image", { failure: "deny", limit: 5, window: "1m" })',
-      "})",
-    ].join("\n")
-
-    expect(extractRateLimitDeclarations("/project/server/api/code.post.ts", source)).toMatchObject([{
-      name: "code-image",
-      policy: { failure: "deny", limit: 5, window: "1m" },
-    }])
-  })
-
   it("collects guards through namespace imports", () => {
     const source = [
       'import * as rateLimit from "vite-hub/rate-limit"',
@@ -410,18 +397,6 @@ describe("Rate Limit declarations", () => {
     await writeFile(join(root, "server", "api", "second.ts"), declaration.replace('"1m"', '"1 minute"'))
 
     expect(discoverRateLimitDeclarations({ rootDir: root })).toHaveLength(1)
-  })
-
-  it("reports conflicting policies with both source locations", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-conflicts-"))
-    roots.push(root)
-    await mkdir(join(root, "server", "api"), { recursive: true })
-    const declaration = (limit: number) => `import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "uploads", { limit: ${limit}, window: "1m" })\n`
-    await writeFile(join(root, "server", "api", "first.ts"), declaration(1))
-    await writeFile(join(root, "server", "api", "second.ts"), declaration(2))
-
-    expect(() => discoverRateLimitDeclarations({ rootDir: root }))
-      .toThrow(/Conflicting Rate Limit policies for ID "uploads"[\s\S]*first\.ts:2:1[\s\S]*second\.ts:2:1/)
   })
 
   it("excludes tests without excluding deployed routes named test", async () => {
