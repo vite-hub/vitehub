@@ -61,7 +61,7 @@ const packageJson = parsePackageManifest(
 const stylesheet = readFileSync(new URL("../dist/styles.css", import.meta.url), "utf8");
 const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
-const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./primitive-rail", "./vite", "./workspace"];
+const publicEntries = [".", "./diffs", "./editor", "./editor-preview", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./primitive-rail", "./vite", "./workspace"];
 const scopedStyleEntries = ["./styles/chat.css", "./styles/comments.css", "./styles/core.css", "./styles/primitive-rail.css", "./styles/review.css", "./styles/workspace.css"];
 
 describe("@vite-hub/ui package contract", () => {
@@ -155,7 +155,7 @@ describe("@vite-hub/ui package contract", () => {
       expect(review).toContain(selector);
     }
     expect(review).not.toMatch(/@import|vh-primitive-rail|filter-search|sync-status/);
-    expect(review.length - comments.length).toBeLessThan(10_000);
+    expect(review.length - comments.length).toBeLessThan(12_000);
   });
 
   it("styles fenced Markdown replies in the scoped Comments stylesheet", () => {

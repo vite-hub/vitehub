@@ -8,7 +8,9 @@
   import { mountViteHubPagePill, viteHubPageMarkPath, viteHubPageSvgIcon } from "../../src/runtime/page-pill.ts"
 
   const query = new URLSearchParams(location.search)
-  document.documentElement.style.background = query.get("page") ?? "#000"
+  const cover = document.createElement("div")
+  cover.style.cssText = `position:fixed;inset:0;background:${query.get("page") ?? "#000"}`
+  document.body.append(cover)
   forceReducedMotion(true)
   localStorage.clear()
   const pill = mountViteHubPagePill({
