@@ -1,8 +1,7 @@
 import { existsSync, renameSync, rmSync } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
-import { tmpdir } from "node:os"
 import { runInNewContext } from "node:vm"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -11,6 +10,7 @@ import { bundleEsmEntry } from "../src/build/rolldown.ts"
 import { removeProviderOutputArtifactDir } from "../src/build/provider-output-sources.ts"
 import { contributeProviderDeploymentOutput, createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot, createDefaultVercelOutputRoot, createProviderOutputCatalog, finalizeProviderDeploymentOutputs, resetProviderDeploymentOutputs, withProviderDeploymentOutputLock, writeProviderDeploymentOutputs } from "../src/build/deployment-output.ts"
 import { copyNodeRuntimePackages, copyVercelFunctionRuntimePackages, createVercelFunctionRuntimePackagesPass } from "../src/build/vercel-runtime-packages.ts"
+import { createTempDir } from "../test-utils/temp-files.ts"
 import { writeCloudflareWranglerConfig } from "../src/build/cloudflare.ts"
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -31,14 +31,6 @@ vi.mock("../src/build/provider-output-sources.ts", async (importOriginal) => {
   return { ...original, removeProviderOutputArtifactDir: vi.fn(original.removeProviderOutputArtifactDir) }
 })
 
-const tempDirs: string[] = []
-
-async function createTempProject() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-internal-deployment-output-"))
-  tempDirs.push(rootDir)
-  return rootDir
-}
-
 async function writePackage(rootDir: string, name: string, packageJson: Record<string, unknown> = {}) {
   const packageDir = join(rootDir, "node_modules", ...name.split("/"))
   await mkdir(packageDir, { recursive: true })
@@ -51,6 +43,10 @@ async function writePackage(rootDir: string, name: string, packageJson: Record<s
   return packageDir
 }
 
+async function writeOutputs(rootDir: string, options: Omit<Parameters<typeof writeProviderDeploymentOutputs>[0], "clientOutDir" | "rootDir"> = {}) {
+  await writeProviderDeploymentOutputs({ ...options, clientOutDir: "dist/client", rootDir })
+}
+
 afterEach(async () => {
   const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs")
   vi.mocked(renameSync).mockReset().mockImplementation(actualFs.renameSync)
@@ -59,12 +55,11 @@ afterEach(async () => {
     await mkdir(dirname(outfile), { recursive: true })
     await writeFile(outfile, "export default {}\n", "utf8")
   })
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 describe("provider deployment outputs", () => {
   it.each([false, true])("recovers retained Netlify output before a transaction with failure %s", async (fail) => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputRoot = createDefaultNetlifyOutputRoot(rootDir)
     const previousRoot = `${outputRoot}.previous`
     const functionPath = "functions/vitehub-schedule-cleanup.mjs"
@@ -86,7 +81,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("bundles retained sources against their captured project root", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const sourceRootDir = join(rootDir, ".vitehub", "agent-generations", "one", "sources", "0")
     const actual = await vi.importActual<typeof import("../src/build/rolldown.ts")>("../src/build/rolldown.ts")
     const bundles: string[] = []
@@ -100,8 +95,7 @@ describe("provider deployment outputs", () => {
     const entry = join(rootDir, "entry.mjs")
     await writeFile(entry, 'import context from "/context.md?raw"\nexport default { fetch: () => new Response(context) }\n', "utf8")
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
+    await writeOutputs(rootDir, {
       cloudflare: {
         bundleEntry: entry,
         bundleOptions: {},
@@ -110,7 +104,6 @@ describe("provider deployment outputs", () => {
       netlify: {
         functions: [{ bundleEntry: entry, bundleOptions: {}, functionName: "agent" }],
       },
-      rootDir,
       sourceRootDir,
       vercel: {
         bundleEntry: entry,
@@ -126,7 +119,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("preserves default output roots for omitted providers", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     const vercelDir = createDefaultVercelOutputRoot(rootDir)
     await mkdir(cloudflareDir, { recursive: true })
@@ -134,9 +127,7 @@ describe("provider deployment outputs", () => {
     await writeFile(join(cloudflareDir, "wrangler.json"), "{}")
     await writeFile(join(vercelDir, "config.json"), "{}")
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
+    await writeOutputs(rootDir, {
       vercel: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
@@ -146,14 +137,12 @@ describe("provider deployment outputs", () => {
     expect(existsSync(cloudflareDir)).toBe(true)
     expect(existsSync(vercelDir)).toBe(true)
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
+    await writeOutputs(rootDir, {
       cloudflare: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
         wranglerConfig: {},
       },
-      rootDir,
     })
 
     expect(existsSync(cloudflareDir)).toBe(true)
@@ -161,7 +150,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("preserves sibling Cloudflare output files and config keys", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     const siblingFile = join(cloudflareDir, "schedule-worker.js")
     await mkdir(cloudflareDir, { recursive: true })
@@ -171,8 +160,7 @@ describe("provider deployment outputs", () => {
       triggers: { crons: ["0 0 * * *"] },
     }, null, 2)}\n`)
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
+    await writeOutputs(rootDir, {
       cloudflare: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
@@ -181,7 +169,6 @@ describe("provider deployment outputs", () => {
           main: "index.js",
         },
       },
-      rootDir,
     })
 
     await expect(readFile(siblingFile, "utf8")).resolves.toBe("export default {}")
@@ -192,7 +179,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("does not copy client output for config-only Cloudflare output", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     await mkdir(join(rootDir, "dist"), { recursive: true })
     await writeFile(join(rootDir, "dist", "index.html"), "<!doctype html>\n")
@@ -215,7 +202,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("keeps Cloudflare transaction backups out of client output", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const clientDir = join(rootDir, "dist")
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     const copiedBackup = join(rootDir, "dist", "client", `${relative(clientDir, cloudflareDir)}.previous`)
@@ -240,7 +227,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("backs up custom Cloudflare roots outside their client tree", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputRoot = join(rootDir, "dist")
     const clientDir = join(outputRoot, "client")
     const staticOutputDir = join(outputRoot, "static")
@@ -248,8 +235,7 @@ describe("provider deployment outputs", () => {
     await writeFile(join(clientDir, "index.html"), "<!doctype html>\n")
     await writeFile(join(outputRoot, "index.js"), "old worker\n")
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
+    await writeOutputs(rootDir, {
       cloudflare: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
@@ -257,7 +243,6 @@ describe("provider deployment outputs", () => {
         staticOutputDir,
         wranglerConfig: { main: "index.js" },
       },
-      rootDir,
     })
 
     await expect(readFile(join(staticOutputDir, "index.html"), "utf8")).resolves.toBe("<!doctype html>\n")
@@ -265,7 +250,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("excludes nested Cloudflare output from every Vercel static copy", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const clientDir = join(rootDir, "dist")
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     const vercelStaticDir = join(createDefaultVercelOutputRoot(rootDir), "static")
@@ -304,7 +289,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("forwards keyed array ownership through composed Cloudflare output", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     await mkdir(cloudflareDir, { recursive: true })
     await writeFile(join(cloudflareDir, "wrangler.json"), `${JSON.stringify({
@@ -314,8 +299,7 @@ describe("provider deployment outputs", () => {
       ],
     }, null, 2)}\n`)
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
+    await writeOutputs(rootDir, {
       cloudflare: {
         wranglerConfig: {
           ratelimits: [{ name: "UPLOADS", namespace_id: "3", simple: { limit: 10, period: 60 } }],
@@ -324,7 +308,6 @@ describe("provider deployment outputs", () => {
           arrays: { ratelimits: { key: "name", values: ["UPLOADS"] } },
         },
       },
-      rootDir,
     })
 
     await expect(readFile(join(cloudflareDir, "wrangler.json"), "utf8").then(JSON.parse)).resolves.toEqual({
@@ -348,7 +331,7 @@ describe("provider deployment outputs", () => {
     ["a nested non-plain object", { binding: new Date("2026-01-01") }],
     ["an array subclass from another realm", runInNewContext("({ routes: new (class Routes extends Array {})() })")],
   ])("rejects provider config containing %s", async (_label, wranglerConfig) => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
 
     await expect(writeCloudflareWranglerConfig({ rootDir, wranglerConfig })).rejects.toThrow(
       "[vitehub] Provider output config must be a JSON object.",
@@ -356,7 +339,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("accepts provider config from another JavaScript realm", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
 
     await writeCloudflareWranglerConfig({ rootDir, wranglerConfig: runInNewContext('({ name: "app", routes: [{ pattern: "a.test" }] })') })
 
@@ -364,7 +347,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("accepts provider config with ordinary and null-prototype records", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const nested = Object.assign(Object.create(null), { enabled: true })
     const wranglerConfig = Object.assign(Object.create(null), { nested })
 
@@ -377,7 +360,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("does not create Cloudflare output while cleaning absent owned config", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
 
     await writeCloudflareWranglerConfig({
       rootDir,
@@ -390,7 +373,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("merges keyed Cloudflare config arrays without dropping unrelated entries", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     await mkdir(cloudflareDir, { recursive: true })
     await writeFile(join(cloudflareDir, "wrangler.json"), `${JSON.stringify({
@@ -433,7 +416,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("retains current provider bindings while cleaning stale ownership", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     await mkdir(cloudflareDir, { recursive: true })
     await writeFile(join(cloudflareDir, "wrangler.json"), `${JSON.stringify({
@@ -443,7 +426,7 @@ describe("provider deployment outputs", () => {
       ],
     }, null, 2)}\n`)
 
-    await writeProviderDeploymentOutputs({
+    await writeOutputs(rootDir, {
       cleanup: {
         cloudflare: {
           wranglerConfigOwnership: {
@@ -457,15 +440,13 @@ describe("provider deployment outputs", () => {
           },
         },
       },
-      clientOutDir: "dist/client",
-      rootDir,
     })
 
     await expect(readFile(join(cloudflareDir, "wrangler.json"), "utf8").then(JSON.parse)).resolves.toEqual({
       kv_namespaces: [{ binding: "CURRENT", id: "current-namespace" }],
     })
 
-    await writeProviderDeploymentOutputs({
+    await writeOutputs(rootDir, {
       cleanup: {
         cloudflare: {
           wranglerConfigOwnership: {
@@ -479,8 +460,6 @@ describe("provider deployment outputs", () => {
           },
         },
       },
-      clientOutDir: "dist/client",
-      rootDir,
     })
     await expect(readFile(join(cloudflareDir, "wrangler.json"), "utf8").then(JSON.parse)).resolves.toEqual({
       kv_namespaces: [{ binding: "CURRENT", id: "current-namespace" }],
@@ -488,13 +467,13 @@ describe("provider deployment outputs", () => {
   })
 
   it("removes empty owned Cloudflare config arrays and output roots", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     const configFile = join(cloudflareDir, "wrangler.json")
     await mkdir(cloudflareDir, { recursive: true })
     await writeFile(configFile, "{\"kv_namespaces\":[]}\n")
 
-    await writeProviderDeploymentOutputs({
+    await writeOutputs(rootDir, {
       cleanup: {
         cloudflare: {
           wranglerConfigOwnership: {
@@ -502,8 +481,6 @@ describe("provider deployment outputs", () => {
           },
         },
       },
-      clientOutDir: "dist/client",
-      rootDir,
     })
 
     expect(existsSync(configFile)).toBe(false)
@@ -511,7 +488,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("removes empty owned Cloudflare config arrays independently of unrelated keys", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     const configFile = join(cloudflareDir, "wrangler.json")
     await mkdir(cloudflareDir, { recursive: true })
@@ -520,7 +497,7 @@ describe("provider deployment outputs", () => {
       triggers: { crons: ["0 0 * * *"] },
     }, null, 2)}\n`)
 
-    await writeProviderDeploymentOutputs({
+    await writeOutputs(rootDir, {
       cleanup: {
         cloudflare: {
           wranglerConfigOwnership: {
@@ -528,8 +505,6 @@ describe("provider deployment outputs", () => {
           },
         },
       },
-      clientOutDir: "dist/client",
-      rootDir,
     })
 
     expect(existsSync(cloudflareDir)).toBe(true)
@@ -539,7 +514,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("preserves sibling Vercel functions and config keys", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const vercelDir = createDefaultVercelOutputRoot(rootDir)
     const queueFunctionDir = join(vercelDir, "functions/api/vitehub/queues/vercel/email/email.func")
     const queueFunctionFile = join(queueFunctionDir, "index.mjs")
@@ -551,9 +526,7 @@ describe("provider deployment outputs", () => {
       version: 3,
     }, null, 2)}\n`)
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
+    await writeOutputs(rootDir, {
       vercel: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
@@ -568,7 +541,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("preserves host Vercel config when writing an isolated function", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputRoot = createDefaultVercelOutputRoot(rootDir)
     const config = {
       routes: [{ dest: "/__server", src: "/(.*)" }],
@@ -577,9 +550,7 @@ describe("provider deployment outputs", () => {
     await mkdir(outputRoot, { recursive: true })
     await writeFile(join(outputRoot, "config.json"), `${JSON.stringify(config, null, 2)}\n`, "utf8")
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
+    await writeOutputs(rootDir, {
       vercel: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
@@ -592,15 +563,13 @@ describe("provider deployment outputs", () => {
   })
 
   it("replaces owned Vercel function config", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputRoot = createDefaultVercelOutputRoot(rootDir)
     const functionDir = join(outputRoot, "functions", "__blob.func")
     await mkdir(functionDir, { recursive: true })
     await writeFile(join(functionDir, ".vc-config.json"), '{"stale":true}\n', "utf8")
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
+    await writeOutputs(rootDir, {
       vercel: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
@@ -615,11 +584,10 @@ describe("provider deployment outputs", () => {
   })
 
   it("serializes concurrent writes to shared provider config files", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
 
     await Promise.all([
-      writeProviderDeploymentOutputs({
-        clientOutDir: "dist/client",
+      writeOutputs(rootDir, {
         cloudflare: {
           bundleEntry: join(rootDir, "blob.mjs"),
           bundleOptions: {},
@@ -630,7 +598,6 @@ describe("provider deployment outputs", () => {
           },
           wranglerConfigKeys: ["r2_buckets"],
         },
-        rootDir,
         vercel: {
           bundleEntry: join(rootDir, "blob.mjs"),
           bundleOptions: {},
@@ -642,8 +609,7 @@ describe("provider deployment outputs", () => {
           function: { kind: "isolated", name: "blob.func" },
         },
       }),
-      writeProviderDeploymentOutputs({
-        clientOutDir: "dist/client",
+      writeOutputs(rootDir, {
         cloudflare: {
           bundleEntry: join(rootDir, "database.mjs"),
           bundleOptions: {},
@@ -654,7 +620,6 @@ describe("provider deployment outputs", () => {
           },
           wranglerConfigKeys: ["d1_databases"],
         },
-        rootDir,
         vercel: {
           bundleEntry: join(rootDir, "database.mjs"),
           bundleOptions: {},
@@ -679,7 +644,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("writes Netlify functions with static config and preserves shared config keys", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     const netlifyDir = createDefaultNetlifyOutputRoot(rootDir)
     const siblingFunction = join(netlifyDir, "functions", "other.mjs")
@@ -695,8 +660,7 @@ describe("provider deployment outputs", () => {
       redirects: [{ from: "/old", status: 301, to: "/new" }],
     }, null, 2)}\n`)
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
+    await writeOutputs(rootDir, {
       netlify: {
         config: {
           edge_functions: [{ function: "vitehub-edge", path: "/edge" }],
@@ -715,7 +679,6 @@ describe("provider deployment outputs", () => {
           functionName: "vitehub-agent",
         }],
       },
-      rootDir,
     })
 
     const functionFile = join(netlifyDir, "functions", "vitehub-agent.mjs")
@@ -735,7 +698,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("keeps committed Netlify output when backup cleanup fails", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs")
     const outputRoot = createDefaultNetlifyOutputRoot(rootDir)
     const previousOutputRoot = `${outputRoot}.previous`
@@ -746,13 +709,11 @@ describe("provider deployment outputs", () => {
       return actualFs.rmSync(path, options)
     })
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
+    await writeOutputs(rootDir, {
       netlify: {
         config: { redirects: [{ from: "/new", to: "/after" }] },
         configKeys: ["redirects"],
       },
-      rootDir,
     })
 
     await expect(readFile(join(outputRoot, "config.json"), "utf8").then(JSON.parse)).resolves.toEqual({
@@ -762,18 +723,16 @@ describe("provider deployment outputs", () => {
   })
 
   it("keeps committed provider output when transaction snapshot cleanup fails", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputRoot = createDefaultNetlifyOutputRoot(rootDir)
     vi.mocked(removeProviderOutputArtifactDir).mockClear()
     vi.mocked(removeProviderOutputArtifactDir).mockRejectedValueOnce(new Error("snapshot cleanup failed"))
 
-    await expect(writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
+    await expect(writeOutputs(rootDir, {
       netlify: {
         config: { redirects: [{ from: "/new", to: "/after" }] },
         configKeys: ["redirects"],
       },
-      rootDir,
     })).resolves.toBeUndefined()
 
     await expect(readFile(join(outputRoot, "config.json"), "utf8").then(JSON.parse)).resolves.toEqual({
@@ -783,7 +742,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("removes owned Cloudflare config keys before merging new output", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     await mkdir(cloudflareDir, { recursive: true })
     await writeFile(join(cloudflareDir, "wrangler.json"), `${JSON.stringify({
@@ -791,8 +750,7 @@ describe("provider deployment outputs", () => {
       triggers: { crons: ["0 0 * * *"] },
     }, null, 2)}\n`)
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
+    await writeOutputs(rootDir, {
       cloudflare: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
@@ -802,7 +760,6 @@ describe("provider deployment outputs", () => {
         },
         wranglerConfigKeys: ["d1_databases"],
       },
-      rootDir,
     })
 
     await expect(readFile(join(cloudflareDir, "wrangler.json"), "utf8").then(JSON.parse)).resolves.toEqual({
@@ -813,7 +770,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("removes owned Vercel config keys before merging new output", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const vercelDir = createDefaultVercelOutputRoot(rootDir)
     await mkdir(vercelDir, { recursive: true })
     await writeFile(join(vercelDir, "config.json"), `${JSON.stringify({
@@ -821,9 +778,7 @@ describe("provider deployment outputs", () => {
       version: 3,
     }, null, 2)}\n`)
 
-    await writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
+    await writeOutputs(rootDir, {
       vercel: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
@@ -839,7 +794,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("cleans omitted provider-owned artifacts and config keys", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     const workerFile = join(cloudflareDir, "worker.mjs")
     await mkdir(cloudflareDir, { recursive: true })
@@ -849,15 +804,13 @@ describe("provider deployment outputs", () => {
       workflows: [{ binding: "WORKFLOW", class_name: "Workflow", name: "workflow" }],
     }, null, 2)}\n`)
 
-    await writeProviderDeploymentOutputs({
+    await writeOutputs(rootDir, {
       cleanup: {
         cloudflare: {
           fileNames: ["worker.mjs"],
           wranglerConfigOwnership: { keys: ["workflows"] },
         },
       },
-      clientOutDir: "dist/client",
-      rootDir,
     })
 
     expect(existsSync(workerFile)).toBe(false)
@@ -867,21 +820,19 @@ describe("provider deployment outputs", () => {
   })
 
   it("removes empty Cloudflare output roots after cleanup", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     await mkdir(cloudflareDir, { recursive: true })
     await writeFile(join(cloudflareDir, "index.js"), "export default {}")
     await writeFile(join(cloudflareDir, "wrangler.json"), "{\"main\":\"index.js\"}\n")
 
-    await writeProviderDeploymentOutputs({
+    await writeOutputs(rootDir, {
       cleanup: {
         cloudflare: {
           fileNames: ["index.js"],
           wranglerConfigOwnership: { keys: ["main"] },
         },
       },
-      clientOutDir: "dist/client",
-      rootDir,
     })
 
     expect(existsSync(cloudflareDir)).toBe(false)
@@ -889,22 +840,20 @@ describe("provider deployment outputs", () => {
 
   it("preserves previous provider output when replacement output fails", async () => {
     vi.mocked(bundleEsmEntry).mockRejectedValueOnce(new Error("bundle failed"))
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     const workerFile = join(cloudflareDir, "worker.mjs")
     await mkdir(cloudflareDir, { recursive: true })
     await writeFile(workerFile, "export default {}")
     await writeFile(join(cloudflareDir, "wrangler.json"), "{\"main\":\"worker.mjs\"}\n")
 
-    await expect(writeProviderDeploymentOutputs({
+    await expect(writeOutputs(rootDir, {
       cleanup: {
         cloudflare: {
           fileNames: ["worker.mjs"],
           wranglerConfigOwnership: { keys: ["main"] },
         },
       },
-      clientOutDir: "dist/client",
-      rootDir,
       vercel: {
         bundleEntry: join(rootDir, "missing-entry.mjs"),
         bundleOptions: {},
@@ -917,23 +866,21 @@ describe("provider deployment outputs", () => {
   })
 
   it("restores standalone provider output when post-write finalization fails", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
     const workerFile = join(cloudflareDir, "worker.mjs")
     await mkdir(cloudflareDir, { recursive: true })
     await writeFile(workerFile, "old worker\n")
     await writeFile(join(cloudflareDir, "wrangler.json"), '{"main":"worker.mjs"}\n')
 
-    await expect(writeProviderDeploymentOutputs({
+    await expect(writeOutputs(rootDir, {
       afterWrite: async () => {
         throw new Error("post-write finalization failed")
       },
-      clientOutDir: "dist/client",
       cloudflare: {
         files: { "worker.mjs": "new worker\n" },
         wranglerConfig: { main: "worker.mjs" },
       },
-      rootDir,
     })).rejects.toThrow("post-write finalization failed")
 
     await expect(readFile(workerFile, "utf8")).resolves.toBe("old worker\n")
@@ -941,7 +888,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("restores published Agent sources when finalization fails", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const agentDir = join(rootDir, ".vitehub", "agent")
     const sourcesDir = join(agentDir, "sources")
     await mkdir(sourcesDir, { recursive: true })
@@ -973,7 +920,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("restores published Schedule sources when finalization fails", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const scheduleDir = join(rootDir, ".vitehub", "schedule")
     const sourcesDir = join(scheduleDir, "sources")
     await mkdir(sourcesDir, { recursive: true })
@@ -1014,7 +961,7 @@ describe("provider deployment outputs", () => {
         options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true })
       })
     })
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const serverDir = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func")
     const serverEntry = join(serverDir, "index.mjs")
     await mkdir(serverDir, { recursive: true })
@@ -1046,7 +993,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("restores the previous Vercel function when companion output fails", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const serverDir = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func")
     const outputRoot = createDefaultVercelOutputRoot(rootDir)
     const staticDir = join(outputRoot, "static")
@@ -1060,9 +1007,7 @@ describe("provider deployment outputs", () => {
     await writeFile(join(staticDir, "index.html"), "old static")
     await writeFile(join(rootDir, "dist", "client", "index.html"), "new static")
 
-    await expect(writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
+    await expect(writeOutputs(rootDir, {
       vercel: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
@@ -1079,7 +1024,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("removes first-time Vercel output when external static publication fails", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs")
     const outputRoot = createDefaultVercelOutputRoot(rootDir)
     const clientDir = join(rootDir, "dist", "client")
@@ -1093,9 +1038,7 @@ describe("provider deployment outputs", () => {
       return actualFs.renameSync(source, destination)
     })
 
-    await expect(writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
+    await expect(writeOutputs(rootDir, {
       vercel: {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
@@ -1110,7 +1053,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("removes first-time external Vercel static output when publication is cancelled", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs")
     const outputRoot = createDefaultVercelOutputRoot(rootDir)
     const clientDir = join(rootDir, "dist", "client")
@@ -1149,7 +1092,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("restores all Vercel output when cancellation begins during companion writes", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputRoot = createDefaultVercelOutputRoot(rootDir)
     const serverDir = join(outputRoot, "functions", "__server.func")
     const staticDir = join(outputRoot, "static")
@@ -1194,7 +1137,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("restores all Cloudflare output when cancellation begins during companion writes", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
     const clientDir = join(rootDir, "dist", "client")
     const staticDir = join(rootDir, "public")
@@ -1249,17 +1192,15 @@ describe("provider deployment outputs", () => {
         finishVercelWrite = resolve
       })
     })
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     let rejected = false
 
-    const output = writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
+    const output = writeOutputs(rootDir, {
       cloudflare: {
         bundleEntry: join(rootDir, "cloudflare-entry.mjs"),
         bundleOptions: {},
         wranglerConfig: {},
       },
-      rootDir,
       vercel: {
         bundleEntry: join(rootDir, "vercel-entry.mjs"),
         bundleOptions: {},
@@ -1277,19 +1218,17 @@ describe("provider deployment outputs", () => {
   })
 
   it("resolves cleanup ownership after preceding provider writes", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const cloudflareDir = createDefaultCloudflareOutputRoot(rootDir)
-    const providerWrite = writeProviderDeploymentOutputs({
+    const providerWrite = writeOutputs(rootDir, {
       cloudflare: {
         files: { "index.js": "export default {}\n" },
         wranglerConfig: { main: "index.js" },
       },
-      clientOutDir: "dist/client",
-      rootDir,
     })
     let observedConfig: string | undefined
     let observedWrapper: string | undefined
-    const cleanup = writeProviderDeploymentOutputs({
+    const cleanup = writeOutputs(rootDir, {
       cleanup: {
         cloudflare: async () => {
           observedConfig = await readFile(join(cloudflareDir, "wrangler.json"), "utf8")
@@ -1297,8 +1236,6 @@ describe("provider deployment outputs", () => {
           return { fileNames: ["index.js"], wranglerConfigOwnership: { keys: ["main"] } }
         },
       },
-      clientOutDir: "dist/client",
-      rootDir,
     })
 
     await Promise.all([providerWrite, cleanup])
@@ -1309,11 +1246,9 @@ describe("provider deployment outputs", () => {
   })
 
   it("resolves Vercel cleanup ownership after preceding provider writes", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const functionDir = join(createDefaultVercelOutputRoot(rootDir), "functions", "blob.func")
-    const providerWrite = writeProviderDeploymentOutputs({
-      clientOutDir: "dist/client",
-      rootDir,
+    const providerWrite = writeOutputs(rootDir, {
       vercel: {
         bundleEntry: join(rootDir, "blob.mjs"),
         bundleOptions: {},
@@ -1321,15 +1256,13 @@ describe("provider deployment outputs", () => {
       },
     })
     let observedFunction = false
-    const cleanup = writeProviderDeploymentOutputs({
+    const cleanup = writeOutputs(rootDir, {
       cleanup: {
         vercel: async () => {
           observedFunction = existsSync(functionDir)
           return [{ serverFunctionName: "blob.func" }]
         },
       },
-      clientOutDir: "dist/client",
-      rootDir,
     })
 
     await Promise.all([providerWrite, cleanup])
@@ -1339,22 +1272,20 @@ describe("provider deployment outputs", () => {
   })
 
   it("rejects Cloudflare companion files that conflict with the bundle outfile", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
 
-    await expect(writeProviderDeploymentOutputs({
+    await expect(writeOutputs(rootDir, {
       cloudflare: {
         bundleEntry: join(rootDir, "worker.ts"),
         bundleOptions: {},
         files: { "index.js": "export default {}\n" },
         wranglerConfig: {},
       },
-      clientOutDir: "dist/client",
-      rootDir,
     })).rejects.toMatchObject({ code: "INTERNAL_INVARIANT_FAILED", message: expect.stringContaining("the name of the bundle file") })
   })
 
   it("copies Vercel function runtime package dependency closures", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputRoot = createDefaultVercelOutputRoot(rootDir)
     const serverDir = join(outputRoot, "functions", "__server.func")
     const runtimePackageDir = await writePackage(rootDir, "@scope/runtime", {
@@ -1412,7 +1343,7 @@ describe("provider deployment outputs", () => {
     }))
 
     try {
-      const rootDir = await createTempProject()
+      const rootDir = await createTempDir()
       const { createDefaultVercelOutputRoot } = await import("../src/build/deployment-output.ts")
       const { copyVercelFunctionRuntimePackages } = await import("../src/build/vercel-runtime-packages.ts")
       const serverDir = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func")
@@ -1442,7 +1373,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("rolls back Vercel runtime packages when cancellation follows the live swap", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const serverDir = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func")
     const existingPackage = join(serverDir, "node_modules", "runtime-package")
     await writePackage(rootDir, "runtime-package")
@@ -1467,7 +1398,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("does not resolve Vercel runtime packages without server output", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const resolvePackages = vi.fn(() => [{ name: "runtime-package" }])
 
     await copyVercelFunctionRuntimePackages({
@@ -1480,7 +1411,7 @@ describe("provider deployment outputs", () => {
 
   it("traces each Vercel runtime package once when several contributions need it", async () => {
     vi.resetModules()
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const traced: string[] = []
     vi.doMock("@vercel/nft", () => ({
       nodeFileTrace: vi.fn(async (_files: string[], options: { base: string }) => {
@@ -1538,7 +1469,7 @@ describe("provider deployment outputs", () => {
     }))
 
     try {
-      const rootDir = await createTempProject()
+      const rootDir = await createTempDir()
       const { contributeProviderDeploymentOutput, createDefaultVercelOutputRoot, createProviderOutputCatalog, finalizeProviderDeploymentOutputs, resetProviderDeploymentOutputs } = await import("../src/build/deployment-output.ts")
       const nodeModules = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func", "node_modules")
       await writePackage(rootDir, "runtime-package", { exports: { ".": "./index.js" } })
@@ -1581,7 +1512,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("rejects two installations of one Vercel runtime package in one function", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const nodeModules = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func", "node_modules")
     await writePackage(rootDir, "runtime-package")
     await writePackage(join(rootDir, "feature"), "runtime-package", { version: "2.0.0" })
@@ -1599,7 +1530,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("keeps the last contribution's transitive installation when batching", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputRoot = createDefaultVercelOutputRoot(rootDir)
     const nodeModules = join(outputRoot, "functions", "__server.func", "node_modules")
     const first = join(rootDir, "first")
@@ -1621,7 +1552,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("rolls back packages in a custom Vercel output when another function fails", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputRoot = join(rootDir, "custom-output")
     const nodeModules = join(outputRoot, "functions", "__server.func", "node_modules")
     await writePackage(rootDir, "runtime-package")
@@ -1642,7 +1573,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("copies runtime packages into an explicit Node output", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
     const runtimePackageDir = await writePackage(rootDir, "runtime-package", {
       dependencies: { "runtime-dependency": "1.0.0" },
@@ -1667,7 +1598,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("copies optional Node runtime dependencies when installed", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
     const runtimePackageDir = await writePackage(rootDir, "runtime-package", {
       optionalDependencies: { "optional-runtime": "1.0.0" },
@@ -1687,7 +1618,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("keeps duplicated optional Node runtime dependencies optional", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
     await writePackage(rootDir, "runtime-package", {
       dependencies: { "optional-runtime": "1.0.0" },
@@ -1702,7 +1633,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("requires duplicated peer dependencies when the peer is not optional", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
     await writePackage(rootDir, "runtime-package", {
       optionalDependencies: { "required-peer": "1.0.0" },
@@ -1719,7 +1650,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("keeps duplicated optional peer dependencies optional", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
     await writePackage(rootDir, "runtime-package", {
       optionalDependencies: { "optional-peer": "1.0.0" },
@@ -1735,7 +1666,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("copies cyclic Node runtime package dependencies once", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
     await writePackage(rootDir, "first-runtime", { dependencies: { "second-runtime": "1.0.0" } })
     await writePackage(rootDir, "second-runtime", { dependencies: { "first-runtime": "1.0.0" } })
@@ -1751,7 +1682,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("expands required peers when a copied runtime package is revisited with peer inclusion", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
     await writePackage(rootDir, "first-runtime", { dependencies: { "shared-runtime": "1.0.0" } })
     await writePackage(rootDir, "shared-runtime", { peerDependencies: { "runtime-peer": "1.0.0" } })
@@ -1770,9 +1701,9 @@ describe("provider deployment outputs", () => {
   })
 
   it("resolves import-only Vercel runtime packages from an explicit package location", async () => {
-    const rootDir = await createTempProject()
-    const packageRoot = await createTempProject()
-    const sourceRoot = await createTempProject()
+    const rootDir = await createTempDir()
+    const packageRoot = await createTempDir()
+    const sourceRoot = await createTempDir()
     const serverDir = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func")
     const sourcePackageDir = await writePackage(sourceRoot, "import-only-runtime", {
       exports: { ".": { import: "./index.js" } },
@@ -1796,7 +1727,7 @@ describe("provider deployment outputs", () => {
     }))
 
     try {
-      const rootDir = await createTempProject()
+      const rootDir = await createTempDir()
       const { createDefaultVercelOutputRoot } = await import("../src/build/deployment-output.ts")
       const { copyVercelFunctionRuntimePackages } = await import("../src/build/vercel-runtime-packages.ts")
       const outputRoot = createDefaultVercelOutputRoot(rootDir)
@@ -1819,7 +1750,7 @@ describe("provider deployment outputs", () => {
   })
 
   it("skips optional Vercel function runtime packages when they are not installed", async () => {
-    const rootDir = await createTempProject()
+    const rootDir = await createTempDir()
     await mkdir(join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func"), { recursive: true })
 
     await expect(copyVercelFunctionRuntimePackages({

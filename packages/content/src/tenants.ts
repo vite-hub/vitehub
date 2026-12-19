@@ -1,0 +1,130 @@
+/*
+ * Tenants of Content: `content.tenant(id)`, `content.base`, and `content.tenants`.
+ *
+ * A tenant is the Workspace partition of the Content Workspace with the same string, so each tenant has its own files,
+ * refs, history, schedules, and Blob objects, and its session rows use the key `<workspace>:<tenant>`. This module
+ * parses tenant ids at the boundary, keeps the documents runtimes of the 64 most recently used tenants, and builds the
+ * document operations that the base content and each tenant share, with the tenant in every `authorize` context.
+ *
+ * A tenant runtime registers nothing global: the Workspace validation plugin of the base runtime checks the writes of
+ * every partition. So a runtime that leaves the map keeps reading and writing for a caller that still holds it, but its
+ * change listeners no longer hear writes made through the runtime that replaced it.
+ */
+import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { contentMissingReferences, contentReferences, contentUsedIn } from "./reference.ts"
+
+import type { ContentCollectionsRuntime, ContentPublishOptions, ContentRef, ContentResolveOptions, ContentRevisionsOptions } from "./collections-types.ts"
+import type { ContentAction, ContentAuthorize, ContentAuthorizeContext, ContentCanContext, ContentTenantRuntime } from "./index.ts"
+import type { ContentMissingReferencesOptions, ContentReferencesOptions } from "./reference.ts"
+import type { ContentPublishDueOptions, ContentScheduleOptions, ContentSchedulesOptions, ContentUnscheduleOptions } from "./schedules.ts"
+import type { ContentSessions } from "./sessions.ts"
+import type { ContentPurgeTrashOptions } from "./trash.ts"
+
+/** `content.tenants`: the tenants of the Content Workspace. */
+export interface ContentTenants {
+  /** The tenants that have content, sorted. A tenant that was only read is not listed. */
+  list(): Promise<string[]>
+  /** Delete the documents, history, and schedules of a tenant. A removed tenant id cannot be used again. */
+  remove(id: string): Promise<void>
+}
+
+const tenantRuntimesLimit = 64
+const tenantIdPattern = /^[a-z0-9](?:[a-z0-9.-]{0,61}[a-z0-9])?$/
+const contentActions: ReadonlySet<string> = new Set<ContentAction>(["read", "read-draft", "write", "publish"])
+
+/** A tenant id: 1 to 63 lower-case letters, digits, dots, and dashes, with a letter or digit at each end and no `..`. */
+export function parseContentTenantId(id: unknown): string {
+  if (String(id) !== id || !tenantIdPattern.test(id) || id.includes("..")) throw contentErrorDiagnostics.CONTENT_TENANT_ID_INVALID({ id })
+  return id
+}
+
+/** The document operations of one documents runtime, the base content (`tenant: null`) or one tenant. */
+export function contentDocumentOperations<TCollection extends string>(documents: () => ContentCollectionsRuntime, tenant: string | null, policy: ContentAuthorize<TCollection> | undefined, authorizeDraftRender: ((caller: Pick<ContentAuthorizeContext, "user" | "actor">) => boolean | Promise<boolean>) | undefined): ContentTenantRuntime {
+  const collections = () => [...documents().collections.values()]
+  const operations = {
+    tenant,
+    collections,
+    head: (ref: ContentRef) => documents().head(ref),
+    checkDocuments: (name: string, revision: string, canRead?: (id: string) => Promise<boolean>) => documents().checkDocuments(name, revision, canRead),
+    onChange: (ref: ContentRef, listener: (revision: string) => void) => documents().events.onChange(ref, listener),
+    // SAFETY: Each method forwards its arguments unchanged, so the overloads of ContentSessions hold.
+    sessions: {
+      report: (...args: unknown[]) => Reflect.apply(documents().sessions.report, undefined, args),
+      acquire: (...args: unknown[]) => Reflect.apply(documents().sessions.acquire, undefined, args),
+      release: (...args: unknown[]) => Reflect.apply(documents().sessions.release, undefined, args),
+      list: (collection?: string) => documents().sessions.list(collection),
+    } as ContentSessions,
+    collection: (name: string): unknown => documents().collection(name),
+    references: (collection: string, id: string, options?: ContentReferencesOptions) => contentReferences(collections(), documents().collection(collection), id, options?.ref),
+    usedIn: (collection: string, id: string, options?: ContentReferencesOptions) => contentUsedIn(collections(), documents().collection(collection).name, id, options?.ref),
+    missingReferences: (options: ContentMissingReferencesOptions = {}) => contentMissingReferences(collections(), options.ref, options.collection === undefined ? undefined : [documents().collection(options.collection)]),
+    publish: (options?: ContentPublishOptions) => documents().publish(options),
+    resolve: (path: string, options?: ContentResolveOptions) => documents().resolve(path, options),
+    supportsScheduling: () => documents().supportsScheduling(),
+    schedule: (options: ContentScheduleOptions) => documents().schedule(options),
+    schedules: (options?: ContentSchedulesOptions) => documents().schedules(options),
+    unschedule: (id: string, options?: ContentUnscheduleOptions) => documents().unschedule(id, options),
+    publishDue: (options?: ContentPublishDueOptions) => documents().publishDue(options),
+    trash: () => documents().trash(),
+    purgeTrash: (options: ContentPurgeTrashOptions) => documents().purgeTrash(options),
+    revisions: (collectionOrOptions?: string | ContentRevisionsOptions, id?: string | ContentRevisionsOptions, options?: ContentRevisionsOptions) => {
+      if (typeof collectionOrOptions !== "string") return documents().history(collectionOrOptions)
+      return typeof id === "string" ? documents().revisions(collectionOrOptions, id, options) : documents().revisions(collectionOrOptions, undefined, id)
+    },
+    async canRenderDraft(caller: Pick<ContentAuthorizeContext, "user" | "actor">): Promise<boolean> {
+      return await authorizeDraftRender?.(caller) === true
+    },
+    async can(context: ContentCanContext<TCollection>): Promise<boolean> {
+      if (context === null || Object(context) !== context || !contentActions.has(context.action)) {
+        throw contentErrorDiagnostics.CONTENT_CAN_INPUT_INVALID({ problem: "content.can() requires { user?, actor?, action: 'read' } or { user?, actor?, collection, action: 'read-draft' | 'write' | 'publish', id? }." })
+      }
+      const { user = null, actor } = context
+      if (user !== null && Object(user) !== user) {
+        throw contentErrorDiagnostics.CONTENT_CAN_INPUT_INVALID({ problem: "content.can() user must be the Auth user object or null." })
+      }
+      if (actor !== undefined && (actor === null || Object(actor) !== actor || String(actor.id) !== actor.id)) {
+        throw contentErrorDiagnostics.CONTENT_CAN_INPUT_INVALID({ problem: "content.can() actor must be an Agent Actor with an id, or undefined." })
+      }
+      if (context.action === "read") {
+        if (context.collection !== undefined || context.id !== undefined) {
+          throw contentErrorDiagnostics.CONTENT_CAN_INPUT_INVALID({ problem: "content.can({ action: 'read' }) takes no collection or id: it asks for the whole /api/content/** route. Use 'read-draft' for one collection." })
+        }
+        if (!policy) return false
+        return await policy({ user, action: "read", ...(actor === undefined ? {} : { actor }), tenant }) === true
+      }
+      const { collection, action, id } = context
+      documents().collection(collection)
+      if (!policy) return false
+      const decision: ContentAuthorizeContext<TCollection> = { user, collection, action, tenant }
+      if (actor !== undefined) decision.actor = actor
+      if (id !== undefined) decision.id = id
+      return await policy(decision) === true
+    },
+  }
+  // SAFETY: collection() returns the runtime of the definition with that name, whose fields type its documents.
+  return operations as ContentTenantRuntime
+}
+
+/** `content.tenant(id)` and `content.tenants` over the Content Workspace. `open` builds the runtime of one tenant. */
+export function createContentTenants<TRuntime>(partitions: () => ContentCollectionsRuntime["partitions"], open: (tenant: string) => TRuntime): { tenant(id: string): TRuntime, tenants: ContentTenants } {
+  const runtimes = new Map<string, TRuntime>()
+  return {
+    tenant(id) {
+      const tenant = parseContentTenantId(id)
+      let runtime = runtimes.get(tenant)
+      if (runtime === undefined) runtime = open(tenant)
+      runtimes.delete(tenant)
+      runtimes.set(tenant, runtime)
+      if (runtimes.size > tenantRuntimesLimit) runtimes.delete(runtimes.keys().next().value!)
+      return runtime
+    },
+    tenants: {
+      list: async () => await partitions().list(),
+      async remove(id) {
+        const tenant = parseContentTenantId(id)
+        await partitions().remove(tenant)
+        runtimes.delete(tenant)
+      },
+    },
+  }
+}
