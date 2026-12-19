@@ -218,6 +218,10 @@ export interface ContentDevSchedulesResult {
   schedules: ContentSchedule[]
 }
 
+export interface ContentDevTenantsResult {
+  tenants: string[]
+}
+
 export interface ContentDevUnscheduleResult {
   schedule: string
 }

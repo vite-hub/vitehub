@@ -131,6 +131,17 @@ ViteHub runs every request of the app in the tenant that `resolve` returns, once
 - **An invalid id** from `resolve` answers 400 with `CONTENT_TENANT_ID_INVALID`.
 - **No live co-editing.** With `resolve`, editors take turns with edit leases. Realtime rooms are not split by tenant yet.
 
+### Operations, CLI, and scheduled publishing
+
+Every content operation takes an optional `tenant` input, so the Console, the CLI, MCP, and an Agent can work on one tenant. It wins over the tenant of the request. Without it, the operation uses the tenant of its request. With `tenants.resolve` and no request, it fails with `CONTENT_TENANT_REQUIRED` (400). `authorize` decides with that `tenant`. The `content.tenants` operation lists the tenants whose drafts the caller may read.
+
+```bash [commands/tenants]
+pnpm vitehub content tenants
+pnpm vitehub content list posts --tenant acme
+```
+
+`--tenant <id>` works on every `vitehub content` command except `tenants`, `infer`, and `check --dir`. A `schedule` in a tenant is stored in that tenant, and the one Schedule Definition that calls `content.publishDue()` publishes the due documents of the base content and of every tenant that has a schedule. If one tenant fails, the others still publish, then the call throws. Each `published` entry names its `tenant`.
+
 ## GitHub store
 
 Set `repo` to keep documents in a Git repository instead of Blob and the Database. Published content and drafts live on separate branches, and a publish is a commit. Use this store when someone edits content files in a checkout, so local and online edits meet in Git. Without `repo`, the Blob + Database store holds the content, not the files on collection paths. It needs no GitHub access.
@@ -223,7 +234,7 @@ export default defineContent({
 })
 ```
 
-After a publish commit, Content calls `invalidate` with the collection tag and one tag per published document, 100 tags at a time. A rename drops both ids, and a published deletion drops the document tag. A scheduled publish goes through `publish()`, so it drops tags too. If a call throws, Content tries that batch once more. If it fails again, the publish stays a success, Content logs `CONTENT_INVALIDATE_FAILED`, and `result.cache.failed` lists the tags of the batches that are still cached. The Console document action does not show `result.cache`, so a failure there only reaches the log. Put the tags on the cache with [`content.tags()`](/docs/content/server-api#cache-tags), and read the [limits](/docs/guides/cache-server-results#drop-cached-entries-when-content-is-published).
+After a publish commit, Content calls `invalidate` with the collection tag and one tag per published document, 100 tags at a time. In a [tenant](#tenants), the tags carry the tenant: `content@acme:posts` and `content@acme:posts:hello`. A publish in the base content drops the tags without a tenant. A rename drops both ids, and a published deletion drops the document tag. A scheduled publish goes through `publish()`, so it drops tags too. If a call throws, Content tries that batch once more. If it fails again, the publish stays a success, Content logs `CONTENT_INVALIDATE_FAILED`, and `result.cache.failed` lists the tags of the batches that are still cached. The Console document action does not show `result.cache`, so a failure there only reaches the log. Put the tags on the cache with [`content.tags()`](/docs/content/server-api#cache-tags), and read the [limits](/docs/guides/cache-server-results#drop-cached-entries-when-content-is-published).
 
 With [pull request mode](#pull-request-mode), nothing is published until the merge. The tags drop when an instance that has already read the collection through `content.get()`, `content.list()`, `content.query()` or the content routes sees the new `branch` head: the collection tag and the tag of each document the merge changed. This also covers other server instances and a push to the branch outside `publish()`. It needs such a read: a site that only serves cached pages drops nothing until one happens, and a new instance has nothing to compare with. If the call fails there, Content logs `CONTENT_INVALIDATE_FAILED` and does not retry. A collection with no changed document drops nothing.
 

@@ -142,3 +142,45 @@ describe("invalidate", () => {
     expect(invalidate).toHaveBeenCalledWith(["content:posts", "content:posts:a"])
   })
 })
+
+describe("tenant cache tags", () => {
+  async function tenantSetup(invalidate: (tags: string[]) => Promise<void> | void) {
+    const content = defineContent({
+      workspace: await historyWorkspace(cleanup),
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { posts: documents({ path: "posts/**/*.md", fields }) },
+      invalidate,
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    return content
+  }
+
+  it("puts the tenant in the tags of content.tenant(id) and keeps the base tags as they are", async () => {
+    const content = await tenantSetup(() => {})
+    expect(content.tenant("acme").tags("posts", "a b")).toEqual(["content@acme:posts", "content@acme:posts:a%20b"])
+    expect(content.base.tags("posts", "a b")).toEqual(["content:posts", "content:posts:a%20b"])
+  })
+
+  it("gives the tags of the request's tenant, and none outside a request", async () => {
+    const content = await tenantSetup(() => {})
+    const request = (site?: string) => new Request("https://x.test/", { headers: site ? { "x-site": site } : {} })
+    await expect(content.tenants.run(request("a"), () => content.tags("posts", "x"))).resolves.toEqual(["content@a:posts", "content@a:posts:x"])
+    await expect(content.tenants.run(request(), () => content.tags("posts"))).resolves.toEqual(["content:posts"])
+    expect(() => content.tags("posts")).toThrow(expect.objectContaining({ code: "CONTENT_TENANT_REQUIRED" }))
+  })
+
+  it("drops the tags of the tenant on a tenant publish, and the base tags on a base publish", async () => {
+    const invalidate = vi.fn()
+    const content = await tenantSetup(invalidate)
+    const a = await content.tenant("a").collection("posts").save("hello", hello)
+    const result = await content.tenant("a").publish({ expect: [{ collection: "posts", id: "hello", digest: a.digest }] })
+    expect(invalidate).toHaveBeenCalledOnce()
+    expect(invalidate).toHaveBeenLastCalledWith(["content@a:posts", "content@a:posts:hello"])
+    expect(result.cache).toEqual({ dropped: ["content@a:posts", "content@a:posts:hello"], failed: [] })
+    const base = await content.base.collection("posts").save("hello", hello)
+    await content.base.publish({ expect: [{ collection: "posts", id: "hello", digest: base.digest }] })
+    expect(invalidate).toHaveBeenCalledTimes(2)
+    expect(invalidate).toHaveBeenLastCalledWith(["content:posts", "content:posts:hello"])
+  })
+})

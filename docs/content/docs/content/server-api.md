@@ -109,7 +109,7 @@ export const getPost = defineCachedFunction(
 )
 ```
 
-`content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`.
+`content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`. In a [tenant](#tenants), the tags carry it: `content.tenant("acme").tags("posts")` returns `["content@acme:posts"]`. With `tenants.resolve`, `content.tags()` inside a request does the same, and outside a request it throws `CONTENT_TENANT_REQUIRED`.
 
 ### Types
 
@@ -482,6 +482,8 @@ export async function tenantPosts(site: string) {
 `content.tenants.list()` returns the ids of the tenants that have a save, sorted. `content.tenants.remove(id)` deletes a tenant and its history. A removed id cannot be used again: a later save in it throws `WORKSPACE_NOT_FOUND`. A bad id throws `CONTENT_TENANT_ID_INVALID`. See [Tenants](/docs/cms/configure#tenants) for the setup.
 
 `content.tenants.run(request, callback)` runs `callback` in the tenant that `tenants.resolve` gives `request`, for code that ViteHub does not serve, such as a test or a custom server. ViteHub already runs each request of the app this way. Without `resolve`, it only runs `callback`.
+
+`content.publishDue()` of an app with `tenants` publishes the due schedules of the base content and of every tenant that has one, so it also works outside a request. See [Scheduled publishing](/docs/content/scheduling).
 
 ### Comark refs
 

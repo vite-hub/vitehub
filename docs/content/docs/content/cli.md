@@ -28,6 +28,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content collections` | List collections and singletons with path, fields, and document count per state. |
 | `vitehub content export <file>` | Create an archive of published collections and referenced Blob files. |
 | `vitehub content load <file>` | Check an archive against this app. Add `--yes` to copy missing files and publish documents. |
+| `vitehub content tenants` | List the tenants that have content and that you may read the drafts of. |
 | `vitehub content schema <collection>` | Print the fields of one collection with type, required, default, and description, then its paths, format, and URL pattern. |
 | `vitehub content list <collection>` | List one collection's documents with state, title, and field issue count. |
 | `vitehub content get <collection> [id]` | Print one document's stored file and field issues. |
@@ -55,7 +56,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 
 Omit the id for a [singleton](/docs/content/configure#singletons-and-data-files): `vitehub content edit settings` edits `settings.json`.
 
-Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. Without `--url`, it finds this project's dev server through `.vitehub/dev-server.json` or `VITEHUB_DEV_SERVER_URL` (see [Run any operation](/docs/cli/inspect#run-any-operation)). Errors go to stderr. With `--json`, they go to stdout as `{ "error": { "code", "message", "details"? } }`. Failed commands exit with status 1.
+Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. With [tenants](/docs/cms/configure#tenants), every command except `tenants`, `infer`, and `check --dir` also takes `--tenant <id>`, which runs it on the content of that tenant. Without it, the app uses the tenant of the request. Without `--url`, it finds this project's dev server through `.vitehub/dev-server.json` or `VITEHUB_DEV_SERVER_URL` (see [Run any operation](/docs/cli/inspect#run-any-operation)). Errors go to stderr. With `--json`, they go to stdout as `{ "error": { "code", "message", "details"? } }`. Failed commands exit with status 1.
 
 ## Move published Content
 
