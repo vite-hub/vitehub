@@ -1,4 +1,8 @@
+import { readUIMessageStream } from "ai"
 import { describe, expect, it, vi } from "vitest"
+
+import { defineAgent, defineCapability } from "../src/index.ts"
+import { runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
 
 const runtime = () => ({
   memo: vi.fn(),
@@ -13,8 +17,6 @@ const runtime = () => ({
 
 describe("usage context", () => {
   it("exposes normalized usage on finish and delivery context", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const deliveryUsage = vi.fn()
     const finish = vi.fn()
 
@@ -75,8 +77,6 @@ describe("usage context", () => {
   })
 
   it("exposes streamed usage on finish context", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
 
     const agent = defineAgent({
@@ -113,8 +113,6 @@ describe("usage context", () => {
   })
 
   it("preserves driver usage when output rendering replaces the result", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
 
     const agent = defineAgent({
@@ -151,9 +149,6 @@ describe("usage context", () => {
   })
 
   it("preserves async event usage before UI message stream conversion", async () => {
-    const { readUIMessageStream } = await import("ai")
-    const { defineAgent } = await import("../src/index.ts")
-    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
 
     const agent = defineAgent({
@@ -177,8 +172,6 @@ describe("usage context", () => {
   })
 
   it("exposes non-token usage details in the invocation record", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const finish = vi.fn()
 
     const agent = defineAgent({
