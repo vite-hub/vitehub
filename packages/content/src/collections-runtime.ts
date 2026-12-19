@@ -33,10 +33,10 @@ import { createCollectionHistory } from "./collection-history.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { createContentTrash } from "./trash.ts"
 import { BoundedCache, memoize } from "./bounded-cache.ts"
-import { overlayRevision, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
+import { hideFile, overlayRevision, storedFiles, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
 import { isContentSeoField } from "./seo.ts"
 import { contentLive, contentLiveRoom, contentLiveSession } from "./live.ts"
-import { mergeContentDocument } from "./merge.ts"
+import { mergeContentDocument, type ContentMergeConflict } from "./merge.ts"
 import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./sessions.ts"
 import { publishBranchPrefix } from "./source-access.ts"
 import { markPublishedRenames } from "./renames.ts"
@@ -341,7 +341,17 @@ export interface ContentDocumentStatus {
    * `override` for one the tenant saved over, and `own` for one only the tenant has.
    */
   origin?: "base" | "override" | "own"
+  /** Inside a tenant, in a collection with `tenants: "override"`: whether the tenant hides this base document. */
+  hidden?: boolean
+  /**
+   * Inside a tenant, for a document the base content has: the base digest that the tenant's override or hide started
+   * from, or the current one, and whether the base changed since. `rebase()` takes the change into an override.
+   */
+  base?: { digest: string, changed: boolean }
 }
+
+/** What `rebase()` did: the merged document it saved to the draft, or the clashes it left for the editor. */
+export type ContentRebaseResult<TData = Record<string, unknown>> = { document: ContentDocument<TData> } | { conflicts: ContentMergeConflict[] }
 
 export interface ContentStatusOptions {
   /** The locale to compare in a collection with `locales`. Defaults to the source locale. */
@@ -432,6 +442,17 @@ export interface ContentCollection<TFields extends ContentFields = ContentFields
    * the GitHub store, which keeps no trash, it only deletes.
    */
   remove(id: string, options?: ContentWriteOptions): Promise<void>
+  /**
+   * Inside a tenant, in a collection with `tenants: "override"`: drop the tenant's override or hide of a base document
+   * from the draft and return the base document. Throws `CONTENT_OVERRIDE_BASE_MISSING` when the base has no such document.
+   */
+  revert(id: string, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
+  /**
+   * Inside a tenant, merge the base changes since an override started into it, fields one by one and a Markdown body
+   * word by word, and save the result to the draft. Clashes are returned, and nothing is saved. Throws
+   * `CONTENT_OVERRIDE_BASE_MISSING` when the base has no such document.
+   */
+  rebase(id: string, options?: ContentWriteOptions): Promise<ContentRebaseResult<ContentFieldsOutput<TFields>>>
   /**
    * Move a document and its translations to another id in one `draft` revision. The published page keeps the old id
    * until the next publish. Throws `CONTENT_RENAME_TARGET_EXISTS` when the draft has `to`, and `CONTENT_RENAME_SCHEDULED`
@@ -666,12 +687,16 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     return await memoize(revisions, scope === "all" ? `all:${id}` : id, async () => {
       const view = await revisionView(id)
       const files = new Map<string, string>()
+      const hidden = new Map<string, string>()
+      const metadata = new Map<string, Record<string, unknown>>()
       const listed = scope === "all" ? [""] : documentFolders()
       await Promise.all((await Promise.all(listed.map(folder => view.list(folder, { recursive: true })))).flat().map(async (entry) => {
         if (entry.type !== "file" || (scope === "documents" && !isDocumentPath(entry.path))) return
-        files.set(entry.path, entry.digest ?? await sha256(await view.readFile(entry.path)))
+        if (entry.metadata) metadata.set(entry.path, entry.metadata)
+        const target = entry.metadata?.hidden === true ? hidden : files
+        target.set(entry.path, entry.digest ?? await sha256(await view.readFile(entry.path)))
       }))
-      return { revision: view.revision, key: view.revision.id, view, files }
+      return { revision: view.revision, key: view.revision.id, view, files, ...(hidden.size ? { hidden } : {}), ...(metadata.size ? { metadata } : {}) }
     })
   }
 
@@ -697,7 +722,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   async function baseOf(own: OpenedRevision | undefined, path: string): Promise<{ digest: string | null, base: string } | undefined> {
     if (!options.base) return
     const digest = (await options.base.published())?.files.get(path) ?? null
-    const recorded = own?.files.has(path) ? (await (await revisionView(own.revision.id)).stat(path)).metadata?.base : undefined
+    const recorded = own?.metadata?.get(path)?.base
     const base = typeof recorded === "string" ? recorded : digest
     return base === null ? undefined : { digest, base }
   }
@@ -714,6 +739,18 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const snapshot = { revision: opened.revision, view: opened.view, files, updatedAt: (paths: readonly string[]) => updatedAtOf(opened, paths) }
       baseFiles.set(opened.key, snapshot)
       return snapshot
+    },
+    async text(path, digest) {
+      const retained = await history()
+      let cursor: string | undefined
+      do {
+        const page = await retained.list({ ref: "published", path, cursor, limit: 100 })
+        for (const revision of page.revisions) {
+          const opened = await openRevision(revision)
+          if (opened.files.get(path) === digest) return await readText(opened, path)
+        }
+        cursor = page.cursor
+      } while (cursor)
     },
   }
 
@@ -1201,6 +1238,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           if (text === undefined) {
             throw contentInvalid(collection.name, id, path, [{ message: input.content === undefined ? "The write has no file content." : "The file is not UTF-8 text. Content documents are Markdown, JSON, or YAML text.", path: [] }])
           }
+          if (collection.overridable && input.partition !== undefined && input.metadata?.hidden === true && text === "") return
           const parsed = await collection.parseText(text)
           if (parsed.issues && (parsed.malformed || input.ref !== "draft")) throw contentInvalid(collection.name, collection.idFor(path), path, parsed.issues)
         }
@@ -1561,9 +1599,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     async function commitDocument(
       id: string,
       path: string,
-      change: { text: string, digest: string, data: Record<string, unknown>, body: string, issues?: ContentFieldIssue[] | undefined, derivedFrom?: ContentDerivedFrom | undefined } | { delete: true } | { to: string },
+      change: { text: string, digest: string, data: Record<string, unknown>, body: string, issues?: ContentFieldIssue[] | undefined, derivedFrom?: ContentDerivedFrom | undefined, base?: string } | { delete: true } | { to: string },
       writeOptions: ContentWriteOptions,
-      action: "save" | "remove" | "restore" | "rename",
+      action: "save" | "remove" | "restore" | "rename" | "revert" | "rebase",
       locale: string | undefined,
     ): Promise<IndexedDocument | undefined> {
       if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== null && String(writeOptions.ifDigest) !== writeOptions.ifDigest) {
@@ -1613,10 +1651,13 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             const base = head ?? (baseRef === undefined ? null : await retained.head({ ref: baseRef }))
             const opened = base ? await openRevision(base) : undefined
             const current = opened?.files.get(path) ?? null
-            const overridden = "text" in change && overridable ? await baseOf(opened, path) : undefined
-            if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== (current ?? overridden?.digest ?? null)) {
+            const hidden = opened?.hidden?.has(path) ?? false
+            const overridden = !("to" in change) && overridable ? await baseOf(opened, path) : undefined
+            const hide = action === "remove" && !hidden && typeof overridden?.digest === "string" ? hideFile(overridden.base) : undefined
+            const shown = hidden ? null : current ?? overridden?.digest ?? null
+            if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== shown) {
               throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the draft.`, {
-                actual: current ?? overridden?.digest ?? null, collection: name, expected: writeOptions.ifDigest, id, path, ref: "draft",
+                actual: shown, collection: name, expected: writeOptions.ifDigest, id, path, ref: "draft",
               })
             }
             const publishedHead = baseRef !== undefined || writeOptions.ifPublishedDigest !== undefined
@@ -1627,8 +1668,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
                 actual: published?.files.get(path) ?? null, collection: name, expected: writeOptions.ifPublishedDigest, id, path, ref: "published",
               })
             }
-            if (!("text" in change) && current === null) throw contentNotFound(name, id)
-            if ("text" in change && current === change.digest && opened && writeOptions.ifPublishedDigest === undefined) {
+            if (!("text" in change) && current === null && !hide && !(action === "revert" && hidden)) throw contentNotFound(name, id)
+            if ("text" in change && current === change.digest && change.base === undefined && opened && writeOptions.ifPublishedDigest === undefined) {
               const parsed = await parseEntry(opened, { path, digest: current })
               if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
             }
@@ -1637,7 +1678,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, touched, writeOptions.ifPublishedDigest)
             const changed = moved?.documents ?? documents
             const metadata = writeMetadata(writeOptions.metadata, { action, documents: changed, ...recorded })
-            if (action === "remove" && opened && await supportsScheduling()) {
+            if (action === "remove" && !hide && opened && await supportsScheduling()) {
               const published = (await refState("published")).opened?.files.has(path) ?? false
               trashed = { collection: name, id, ...localeKey(locale), path, revision: opened.revision.id, removedAt: new Date().toISOString(), published, ...(writeOptions.metadata ? { metadata: writeOptions.metadata } : {}) }
               await trash.record(trashed)
@@ -1648,7 +1689,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
                 ifHead: head?.id ?? null,
                 ...(writeOptions.ifPublishedDigest !== undefined ? { ifHeads: { [baseRef ?? "published"]: publishedHead?.id ?? null } } : {}),
                 ...(!head && base && baseRef !== undefined ? { startFrom: base.id } : {}),
-                changes: moved?.changes ?? ("text" in change ? { put: { [path]: overridden ? { content: change.text, metadata: { base: overridden.base } } : change.text } } : { delete: [path] }),
+                changes: moved?.changes ?? ("text" in change
+                  ? { put: { [path]: overridden ? { content: change.text, metadata: { base: change.base ?? overridden.base } } : change.text } }
+                  : hide ? { put: { [path]: hide } } : { delete: [path] }),
                 message,
                 metadata,
               }))
@@ -1759,6 +1802,46 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       await commitDocument(id, pathFor(id, locale), { delete: true }, writeOptions, "remove", locale)
     }
 
+    /** The base reader, the published base, and the tenant's own draft revision of a base document, for `revert()` and `rebase()`. */
+    async function overridden(id: string, path: string) {
+      const reader = overridable ? options.base : undefined
+      const published = await reader?.published()
+      const current = published?.files.get(path)
+      if (!reader || !published || current === undefined) throw contentErrorDiagnostics.CONTENT_OVERRIDE_BASE_MISSING({ collection: name, id })
+      return { reader, published, current, own: (await refState("draft")).opened?.overlay?.own }
+    }
+
+    async function revert(id: string, writeOptions: ContentWriteOptions = {}): Promise<IndexedDocument> {
+      const locale = localeOf(writeOptions.locale)
+      const path = pathFor(id, locale)
+      const { own } = await overridden(id, path)
+      if (own?.files.has(path) || own?.hidden?.has(path)) await commitDocument(id, path, { delete: true }, writeOptions, "revert", locale)
+      // SAFETY: The base has the document, and the draft no longer has a file of the tenant at its path.
+      return (await get(id, { ref: "draft", ...localeKey(locale) }))!
+    }
+
+    async function rebase(id: string, writeOptions: ContentWriteOptions = {}): Promise<ContentRebaseResult> {
+      const locale = localeOf(writeOptions.locale)
+      const path = pathFor(id, locale)
+      const { reader, published, current, own } = await overridden(id, path)
+      if (own?.hidden?.has(path)) throw contentNotFound(name, id)
+      const recorded = own?.metadata?.get(path)?.base
+      // SAFETY: The draft shows the base document or the tenant's override, since it does not hide it.
+      if (!own?.files.has(path) || recorded === current) return { document: (await get(id, { ref: "draft", ...localeKey(locale) }))! }
+      const [base, theirs, ours] = await Promise.all([
+        typeof recorded === "string" ? reader.text(path, recorded) : undefined,
+        published.view.readFile(path),
+        readText(own, path),
+      ])
+      const merged = mergeContentDocument(base ?? "", ours, theirs, format)
+      if ("conflicts" in merged) return merged
+      const parsed = await parseText(merged.text)
+      if (parsed.malformed) throw contentInvalid(name, id, path, parsed.issues)
+      const change = { text: merged.text, digest: await sha256(merged.text), data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: parsed.derivedFrom, base: current }
+      // SAFETY: commitDocument() returns the merged document it put on the draft.
+      return { document: (await commitDocument(id, path, change, writeOptions, "rebase", locale))! }
+    }
+
     /** Moves each locale of a document to `to`, and points the `derivedFrom` of its translations at the moved source. */
     async function renameChanges(opened: OpenedRevision, id: string, to: string) {
       const all = (locales ?? [undefined]).map(locale => ({ locale, from: pathFor(id, locale), target: pathFor(to, locale) }))
@@ -1851,6 +1934,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       ])
       const bases = (await history().then(retained => retained.forksFrom?.("draft"))) === undefined ? undefined : await trackedDraftBases(draft.revision, published.opened)
       const draftEntries = draft.opened ? entries(draft.opened.files, locale) : new Map<string, CollectionEntry>()
+      const ownDraft = overridable ? draft.opened?.overlay?.own : undefined
+      const hiddenEntries = ownDraft?.hidden ? entries(ownDraft.hidden, locale) : new Map<string, CollectionEntry>()
       const publishedEntries = published.opened ? entries(published.opened.files, locale) : new Map<string, CollectionEntry>()
       const renamedFrom = await draftRenames(name, locale, [...draftEntries.keys()].filter(key => !publishedEntries.has(key)), new Set([...publishedEntries.keys()].filter(key => !draftEntries.has(key))))
       const renamedTo = new Map([...renamedFrom].map(([to, from]) => [from, to]))
@@ -1886,12 +1971,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const statusOf = (documentId: string): ContentDocumentStatus | null => {
         const draftDigest = draftEntries.get(documentId)?.digest ?? null
         const publishedDigest = publishedEntries.get(documentId)?.digest ?? null
-        if (draftDigest === null && publishedDigest === null) return null
+        if (draftDigest === null && publishedDigest === null && !hiddenEntries.has(documentId)) return null
         const publishedOnly = bases !== undefined && draftDigest !== publishedDigest && !Object.hasOwn(bases, pathFor(documentId, locale))
         const state: ContentDocumentState = publishedOnly
           ? publishedDigest === null ? "deleted" : "published"
           : draftDigest === null
-            ? "deleted"
+            ? publishedDigest === null ? "published" : "deleted"
             : publishedDigest === null ? "draft" : draftDigest === publishedDigest ? "published" : "changed"
         const status: ContentDocumentStatus = { collection: name, id: documentId, ...localeKey(locale), state, draft: draftDigest, published: publishedDigest }
         const issues = issueCounts.get(documentId)
@@ -1912,11 +1997,16 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           const path = pathFor(documentId, locale)
           const overridden = overlay.own?.files.has(path) || published.opened?.overlay?.own?.files.has(path)
           status.origin = !overlay.base.files.has(path) ? "own" : overridden ? "override" : "base"
+          status.hidden = hiddenEntries.has(documentId)
+          const current = overlay.base.files.get(path)
+          const recorded = ownDraft?.metadata?.get(path)?.base
+          const digest = typeof recorded === "string" ? recorded : current
+          if (current !== undefined && digest !== undefined) status.base = { digest, changed: digest !== current }
         }
         return status
       }
       if (id !== undefined) return statusOf(id)
-      return [...new Set([...draftEntries.keys(), ...publishedEntries.keys()])].sort().map(statusOf).filter(entry => entry !== null)
+      return [...new Set([...draftEntries.keys(), ...publishedEntries.keys(), ...hiddenEntries.keys()])].sort().map(statusOf).filter(entry => entry !== null)
     }
 
     const published = defineCollection({
@@ -1987,7 +2077,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
     else {
       const { singularLabel, sort } = definition.kind === "documents" ? definition : {}
-      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(sort ? { sort } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, rename, status, trash: listTrash, purge,
+      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(sort ? { sort } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, revert, rebase, rename, status, trash: listTrash, purge,
         restore: (first: string, second?: string | ContentWriteOptions, third?: ContentWriteOptions) =>
           isId(second) ? restore(first, second, third) : restoreFromTrash(first, second) }
     }
@@ -2157,17 +2247,19 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         return { revision: null, documents: [] }
       }
       const targets: PublishTarget[] = expectations ?? []
+      const draftFiles = storedFiles(draft)
+      const publishedFiles = published ? storedFiles(published) : new Map<string, string>()
       if (!expectations) {
         for (const collection of selected) {
           const found = new Set<string>()
           for (const locale of collection.locales ?? [undefined]) {
             const ids = publishOptions.ids ?? [...new Set([
-              ...collection.entries(draft.files, locale).keys(),
-              ...(published ? collection.entries(published.files, locale).keys() : []),
+              ...collection.entries(draftFiles, locale).keys(),
+              ...collection.entries(publishedFiles, locale).keys(),
             ])].sort()
             for (const id of ids) {
               const path = collection.pathFor(id, locale)
-              if (!draft.files.has(path) && !published?.files.has(path)) continue
+              if (!draftFiles.has(path) && !publishedFiles.has(path)) continue
               found.add(id)
               targets.push({ collection, id, ...(locale === undefined ? {} : { locale }), path })
             }
@@ -2176,16 +2268,19 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           if (missing !== undefined) throw contentNotFound(collection.name, missing)
         }
       }
-      const put: Record<string, Uint8Array> = {}
+      const put: Record<string, Uint8Array | { content: Uint8Array, metadata: Record<string, unknown> }> = {}
       const remove: string[] = []
       const documents: ContentPublishedDocument[] = []
       const invalid: ContentInvalidDocument[] = []
       const moved: ContentPublishMismatch[] = []
       const bases = (await retained.forksFrom?.("draft")) === undefined ? undefined : await trackedDraftBases(draftHead, published)
+      const baseFiles = (await options.base?.published())?.files
+      /** Whether readers see a document at `path` on a side: a tenant reads the base document where it has no file of its own. */
+      const shows = (opened: OpenedRevision | undefined, path: string) => opened?.files.has(path) || (!opened?.hidden?.has(path) && (baseFiles?.has(path) ?? false))
       for (const { collection, id, locale, path } of targets) {
         const localized = locale === undefined ? {} : { locale }
-        const draftDigest = draft.files.get(path)
-        const publishedDigest = published?.files.get(path)
+        const draftDigest = draftFiles.get(path)
+        const publishedDigest = publishedFiles.get(path)
         if (draftDigest === publishedDigest) continue
         if (bases) {
           if (!Object.hasOwn(bases, path)) continue
@@ -2194,19 +2289,18 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             continue
           }
         }
-        if (draftDigest === undefined) {
-          remove.push(path)
-          documents.push({ collection: collection.name, id, ...localized, change: "delete" })
-          continue
+        if (draftDigest === undefined) remove.push(path)
+        else {
+          const bytes = await draft.view.readFile(path, { encoding: "binary" })
+          const parsed = draft.hidden?.has(path) ? undefined : await collection.parseText(new TextDecoder().decode(bytes))
+          if (parsed?.issues) {
+            invalid.push({ collection: collection.name, id, path, issues: parsed.issues })
+            continue
+          }
+          const metadata = draft.metadata?.get(path)
+          put[path] = metadata ? { content: bytes, metadata } : bytes
         }
-        const bytes = await draft.view.readFile(path, { encoding: "binary" })
-        const parsed = await collection.parseText(new TextDecoder().decode(bytes))
-        if (parsed.issues) {
-          invalid.push({ collection: collection.name, id, path, issues: parsed.issues })
-          continue
-        }
-        put[path] = bytes
-        documents.push({ collection: collection.name, id, ...localized, change: publishedDigest === undefined ? "add" : "update" })
+        documents.push({ collection: collection.name, id, ...localized, change: !shows(published, path) ? "add" : shows(draft, path) ? "update" : "delete" })
       }
       if (moved.length) {
         const lines = moved.map(({ collection, id, actual }) => `- ${collection}/${id}: ${actual === null ? "deleted on" : "changed on"} the published branch`)
