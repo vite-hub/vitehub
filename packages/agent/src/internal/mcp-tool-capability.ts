@@ -76,7 +76,10 @@ export interface McpToolCapabilityOptions<
   metadata?: Record<string, unknown>
   unavailableNotice?: boolean | ((servers: string[], warnings: McpAvailabilityWarning[]) => string)
   requires?: AgentCapabilityRequirement[]
-  servers: McpToolServerDefinition<TRuntimeConfig, Name>[]
+  /** The servers, or a function that gives them for each Invocation. */
+  servers: McpToolServerDefinition<TRuntimeConfig, Name>[] | ((context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => McpToolServerDefinition<TRuntimeConfig, Name>[])
+  /** Leave out a server that fails to resolve or connect, and pass it the error, instead of failing the Invocation. */
+  onServerFailure?: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>, server: string, error: unknown) => void
   toolOverrides?: McpToolOverrides
   toolName: (serverName: string, toolName: string) => string
 }
@@ -125,7 +128,7 @@ function sanitizeMetadataUrl(value: string | URL): string {
   return url.href
 }
 
-export function sanitizeMcpMetadata(value: unknown, seen = new WeakSet<object>()): unknown {
+export function sanitizeMcpMetadata(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === "function") return "[function]"
   if (typeof value === "string") return sanitizeMetadataUrl(value)
   if (!isRuntimeObject(value)) return value
@@ -413,24 +416,25 @@ export function defineMcpToolCapability<
     metadata: options.metadata,
     ...(options.requires ? { requires: options.requires } : {}),
     async resolve(context) {
+      const configured = typeof options.servers === "function" ? options.servers(context) : options.servers
       const tools: AgentToolSet = {}
       const clients: McpClient[] = []
       const leftOut: McpLeftOutServer[] = []
       const leaveOut = (index: number, phase: McpAvailabilityWarning["phase"], kind: McpFailureKind, error: unknown, connectionName: string | undefined) => {
-        const server = mcpLeftOutServer(options.servers[index]!.name, phase, kind, error, connectionName !== undefined)
+        const server = mcpLeftOutServer(configured[index]!.name, phase, kind, error, connectionName !== undefined)
         servers[index]!.status = mcpLeftOutStatus(server.warning)
         servers[index]!.kind = kind
         if (connectionName) servers[index]!.connectionName = connectionName
         leftOut.push(server)
         recordMcpLeftOutServer(context, server)
       }
-      const servers: Array<Record<string, AgentInspectionValue>> = options.servers.map(server => ({ name: server.name, status: "Not resolved" }))
+      const servers: Array<Record<string, AgentInspectionValue>> = configured.map(server => ({ name: server.name, status: "Not resolved" }))
       const publishInspection = async () => {
         if (options.inspection) await context.inspection.set({ servers, empty: servers.length ? "" : "No MCP servers configured." })
       }
       clientsByContext.set(context, clients)
       await publishInspection()
-      const definitions = await Promise.allSettled(options.servers.map(async server => await server.resolve(context)))
+      const definitions = await Promise.allSettled(configured.map(async server => await server.resolve(context)))
       for (const [index, definition] of definitions.entries()) {
         servers[index]!.status = definition.status === "rejected" ? "Resolution failed" : definition.value ? "Not discovered" : "Skipped"
         if (definition.status !== "fulfilled" || !definition.value) continue
@@ -443,6 +447,7 @@ export function defineMcpToolCapability<
         if (definition.status !== "rejected") continue
         const kind = options.degradeUnavailable ? mcpFailureKind(definition.reason) : undefined
         if (kind) leaveOut(index, "resolve", kind, definition.reason, undefined)
+        else if (options.onServerFailure) options.onServerFailure(context, configured[index]!.name, definition.reason)
         else {
           hardFailure ??= definition
         }
@@ -454,7 +459,7 @@ export function defineMcpToolCapability<
         && !isMcpClient(result.value.connection)
         && isMcpClientConfig(result.value.connection))
       const mcpRuntime = needsMcpRuntime ? await import("@ai-sdk/mcp") : undefined
-      const results = await Promise.allSettled(options.servers.map(async (server, index) => {
+      const results = await Promise.allSettled(configured.map(async (server, index) => {
         const definition = definitions[index]
         if (definition?.status !== "fulfilled") return
         const serverDefinition = definition.value
@@ -486,14 +491,15 @@ export function defineMcpToolCapability<
           }
           else {
             servers[index]!.status = "Discovery failed"
-            hardFailure ??= result
+            if (options.onServerFailure) options.onServerFailure(context, configured[index]!.name, result.reason)
+            else hardFailure ??= result
           }
         }
         else if (result.value) servers[index]!.status = "Resolved"
       }
       await publishInspection()
       if (hardFailure) throw hardFailure.reason
-      const configuredServerNames = new Set(options.servers.map(server => server.name))
+      const configuredServerNames = new Set(configured.map(server => server.name))
       for (const [serverName, overrides] of Object.entries(options.toolOverrides ?? {})) {
         if (!configuredServerNames.has(serverName)) {
           throw agentDiagnostics.AGENT_R0981({ message: `mcp({ toolOverrides }) references unknown server "${serverName}".` })

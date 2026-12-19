@@ -1,0 +1,192 @@
+/*
+ * Connects the MCP servers of loaded plugins (Agent Plugins specification 1.1.0, sections 7.2 and 9).
+ *
+ * Each valid server of each plugin becomes one server of an MCP tool capability, whose tools are named
+ * `plugin_<plugin>_<server>_<tool>`. A stdio server runs through a trusted-host `SandboxSession` that the Invocation
+ * opens on first use. Its `cwd` and a `./` command must stay in their base directory after links are resolved. An HTTP
+ * or SSE server gets its configured headers only where the request has no header of the same name, and only on the
+ * origin of its `url`: a redirect or an SSE endpoint on another origin is refused. A server can name a Connection,
+ * which then carries its requests. A server that is invalid, cannot run on this host, or fails to start or connect is
+ * left out with a report on its plugin. The other servers and components keep working.
+ */
+import type { PluginRemoteMcpServer, PluginStdioMcpServer } from "@vite-hub/internal/agent-plugins"
+import type { SandboxSession } from "@vite-hub/sandbox"
+import type { McpClientConfig } from "../mcp/types.ts"
+import type { AgentCapabilityRuntimeContext } from "../types.ts"
+import type { ResolvedMcpToolServer } from "./mcp-tool-capability.ts"
+import type { LoadedPlugin } from "./plugin-loader.ts"
+import type { PluginStdioTransport } from "./plugin-stdio-transport.ts"
+
+import { join } from "node:path"
+
+import { expandStdioServer, resolveContainedPath } from "@vite-hub/internal/agent-plugins"
+
+import { withMcpConnection } from "../capabilities/mcp.ts"
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
+import { defineMcpToolCapability, withMcpInitializationCompatibility } from "./mcp-tool-capability.ts"
+import { getLoadedPlugins } from "./plugin-loader.ts"
+import { createPluginStdioTransport, resolvePluginCommand } from "./plugin-stdio-transport.ts"
+
+export interface PluginMcpServerOptions {
+  /** The Connection that carries the requests of an HTTP or SSE server. */
+  connection: string
+}
+
+interface PluginHostSession {
+  session: SandboxSession
+  path: (hostPath: string) => string
+  realpath: (hostPath: string) => Promise<string>
+}
+
+interface PluginMcpInvocation {
+  servers: Map<string, { plugin: LoadedPlugin, server: string, transport?: PluginStdioTransport }>
+  host?: Promise<PluginHostSession & { close: () => Promise<void> }>
+}
+
+const maxRedirects = 5
+
+/** The MCP servers of the plugins that `agentPlugins()` loaded for an Invocation. */
+export function definePluginMcp(options: { servers: ReadonlyMap<string, Readonly<Record<string, PluginMcpServerOptions>>> }) {
+  const invocations = new WeakMap<AgentCapabilityRuntimeContext, PluginMcpInvocation>()
+  const capability = defineMcpToolCapability({
+    id: "agent-plugins",
+    integrityLabel: "plugin MCP",
+    invalidServerMessage: "[vitehub] A plugin MCP server gave no MCP client config.",
+    servers(context) {
+      const invocation = invocations.get(context)!
+      return getLoadedPlugins(context.context).flatMap(plugin => Object.entries(plugin.mcp?.servers ?? {}).map(([server, config]) => {
+        const name = `${plugin.key}/${server}`
+        const serverOptions = options.servers.get(plugin.key)
+        const connection = serverOptions && Object.hasOwn(serverOptions, server) ? serverOptions[server]!.connection : undefined
+        const entry: { plugin: LoadedPlugin, server: string, transport?: PluginStdioTransport } = { plugin, server }
+        invocation.servers.set(name, entry)
+        return {
+          name,
+          resolve: async (): Promise<ResolvedMcpToolServer | false> => config.type === "stdio"
+            ? await stdioServer(context, invocation, entry, config)
+            : await remoteServer(context, name, config, connection),
+        }
+      }))
+    },
+    onServerFailure(context, name, error) {
+      const entry = invocations.get(context)?.servers.get(name)
+      if (!entry) return
+      const exit = entry.transport?.exit
+      entry.plugin.reports.push({
+        code: "mcp.server-unavailable",
+        message: `MCP server "${entry.server}" could not connect: ${errorChain(error)}${exit ? ` (${exit})` : ""}`,
+        path: ["mcpServers", entry.server],
+      })
+    },
+    toolName: (server, tool) => `plugin_${server}_${tool}`.replace(/\W/g, "_"),
+  })
+
+  return {
+    async resolve(context: AgentCapabilityRuntimeContext): Promise<void> {
+      invocations.set(context, { servers: new Map() })
+      await capability.resolve!(context)
+    },
+    async close(context: AgentCapabilityRuntimeContext): Promise<void> {
+      const host = invocations.get(context)?.host
+      invocations.delete(context)
+      try {
+        await capability.close?.(context)
+      }
+      finally {
+        await (await host?.catch(() => undefined))?.close()
+      }
+    },
+  }
+}
+
+async function stdioServer(
+  context: AgentCapabilityRuntimeContext,
+  invocation: PluginMcpInvocation,
+  entry: { plugin: LoadedPlugin, server: string, transport?: PluginStdioTransport },
+  config: PluginStdioMcpServer,
+): Promise<ResolvedMcpToolServer | false> {
+  const { plugin, server } = entry
+  const report = (code: string, message: string, field?: string) => {
+    plugin.reports.push({ code, message, path: ["mcpServers", server, ...(field ? [field] : [])] })
+    return false as const
+  }
+  if (!plugin.processHost) return report("mcp.transport-unsupported", `MCP server "${server}" is a stdio server, and this host cannot start processes.`)
+  invocation.host ??= openHostSession(context.abortSignal)
+  const host = await invocation.host
+  await host.session.fs.mkdir(host.path(plugin.data), { recursive: true })
+  const directories = { root: plugin.root, data: await host.realpath(plugin.data) }
+  const expanded = expandStdioServer(config, directories)
+  const [cwd, command] = await Promise.all([
+    expanded.cwd ? resolveContainedPath(expanded.cwd, host.realpath).catch(() => undefined) : undefined,
+    resolvePluginCommand(config.command, plugin.root, host.realpath),
+  ])
+  if (!cwd) return report("mcp.server-invalid", `The cwd of MCP server "${server}" does not resolve to a directory in its base directory.`, "cwd")
+  if (!command) return report("mcp.server-invalid", `The command of MCP server "${server}" does not resolve to a file in the plugin root.`, "command")
+  entry.transport = createPluginStdioTransport(host.session, { args: expanded.args, command, cwd: host.path(cwd), directories, env: expanded.env })
+  return { connection: withMcpInitializationCompatibility({ transport: entry.transport }), skills: false }
+}
+
+async function openHostSession(signal: AbortSignal | undefined): Promise<PluginHostSession & { close: () => Promise<void> }> {
+  // SAFETY: The split specifier keeps the optional Sandbox package out of the bundle; it resolves to @vite-hub/sandbox.
+  const { useSandbox } = await import("@vite-hub/" + "sandbox") as typeof import("@vite-hub/sandbox")
+  const [error, session] = await useSandbox(undefined, { cwd: "/", driver: "trusted-host" }).open({ signal })
+  if (error) throw error
+  const path = (hostPath: string) => join(session.cwd, hostPath)
+  return {
+    close: () => session.close(),
+    path,
+    async realpath(hostPath) {
+      if (!session.fs.realpath) throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "cannot resolve real paths" })
+      return await session.fs.realpath(path(hostPath))
+    },
+    session,
+  }
+}
+
+async function remoteServer(context: AgentCapabilityRuntimeContext, name: string, config: PluginRemoteMcpServer, connection: string | undefined): Promise<ResolvedMcpToolServer> {
+  const transport = { type: config.type === "sse" ? "sse" as const : "http" as const, url: config.url }
+  const bound = connection ? await withMcpConnection(context, name, { connection, transport }) : null
+  // SAFETY: withMcpConnection() returns an http or sse transport config with the URL of `transport`.
+  const configured = (bound?.config.transport ?? transport) as Extract<McpClientConfig["transport"], { url: string }>
+  const mcp: McpClientConfig = {
+    ...bound?.config,
+    transport: { ...configured, fetch: pluginRemoteFetch(config.url, config.headers ?? {}, configured.fetch ?? globalThis.fetch) },
+  }
+  return { connection: withMcpInitializationCompatibility(mcp), ...(bound ? { connectionBinding: bound.binding } : {}), skills: false }
+}
+
+/**
+ * A fetch that adds the configured headers that a request does not already have, follows redirects on the origin of
+ * `url`, and refuses a request or a redirect to another origin, so that configured headers never leave their origin.
+ */
+export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, string>>, fetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  const origin = new URL(url).origin
+  return async (input, init) => {
+    const request = new Request(input, init)
+    const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text()
+    const outgoing = new Headers(request.headers)
+    for (const [name, value] of Object.entries(headers)) {
+      if (!outgoing.has(name)) outgoing.set(name, value)
+    }
+    let target = new URL(request.url)
+    for (let redirects = 0; ; redirects++) {
+      if (target.origin !== origin) throw pluginDiagnostics.AGENT_PLUGIN_MCP_ORIGIN_REFUSED({ from: origin, kind: redirects ? "redirect" : "request", to: target.origin })
+      const response = await fetch(target, { body, headers: outgoing, method: request.method, redirect: "manual", signal: request.signal })
+      const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null
+      if (location === null) return response
+      await response.body?.cancel()
+      if (redirects === maxRedirects) throw pluginDiagnostics.AGENT_PLUGIN_MCP_REDIRECT_LIMIT({ max: maxRedirects, url })
+      target = new URL(location, target)
+    }
+  }
+}
+
+function errorChain(error: unknown): string {
+  const messages: string[] = []
+  for (let current = error; current !== undefined && messages.length < 5; current = current instanceof Error ? current.cause : undefined) {
+    const message = current instanceof Error ? current.message : String(current)
+    if (!messages.includes(message)) messages.push(message)
+    if (!(current instanceof Error)) break
+  }
+  return messages.join(": ")
+}
