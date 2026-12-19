@@ -1,6 +1,6 @@
 import { unwrapCloudflareQueueBody } from "../src/internal/cloudflare-envelope.ts"
 import * as v from "valibot"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 
 import { queueCapabilities } from "../src/internal/capabilities.ts"
 
@@ -173,15 +173,11 @@ it("forwards a transaction to the Postgres engine without accepting other unsupp
   })
   const enqueue = vi.spyOn(engine, "enqueue").mockImplementation(async (_queue, entries) => entries.map(entry => entry.id))
   const client = createPostgresQueueClient(engine, "audit")
-  try {
-    await expect(client.send("event", { transaction })).resolves.toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
-    expect(enqueue).toHaveBeenCalledWith("audit", [expect.objectContaining({ payload: "event" })], transaction)
-    await expect(client.send("event", { region: "iad1", transaction })).resolves.toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
-    expect(enqueue).toHaveBeenCalledTimes(1)
-  }
-  finally {
-    await engine.close()
-  }
+  onTestFinished(() => engine.close())
+  await expect(client.send("event", { transaction })).resolves.toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
+  expect(enqueue).toHaveBeenCalledWith("audit", [expect.objectContaining({ payload: "event" })], transaction)
+  await expect(client.send("event", { region: "iad1", transaction })).resolves.toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+  expect(enqueue).toHaveBeenCalledTimes(1)
 })
 
 it.each(["cloudflare", "local", "vercel", "postgres"] as const)("rejects a Database transaction without Postgres persistence under %s rules", async (provider) => {
@@ -234,16 +230,12 @@ it("checks the payload with the schema of the Queue Definition and sends nothing
 
 it("sends with a Date delay as the seconds until that time", async () => {
   vi.useFakeTimers({ now: 0, toFake: ["Date"] })
-  try {
-    const send = vi.fn(async () => undefined)
-    const client = createCloudflareQueueClient({ driver: "cloudflare", binding: { send, sendBatch: vi.fn() } })
-    expect((await client.send("event", { delay: new Date(90_000) }))[0]).toBeUndefined()
-    expect(send).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ delaySeconds: 90 }))
-    expect((await client.send("event", { delay: new Date(Number.NaN) }))[0]).toMatchObject({ code: "RUNTIME_DELAY_INVALID" })
-  }
-  finally {
-    vi.useRealTimers()
-  }
+  onTestFinished(() => { vi.useRealTimers() })
+  const send = vi.fn(async () => undefined)
+  const client = createCloudflareQueueClient({ driver: "cloudflare", binding: { send, sendBatch: vi.fn() } })
+  expect((await client.send("event", { delay: new Date(90_000) }))[0]).toBeUndefined()
+  expect(send).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ delaySeconds: 90 }))
+  expect((await client.send("event", { delay: new Date(Number.NaN) }))[0]).toMatchObject({ code: "RUNTIME_DELAY_INVALID" })
 })
 
 it("tells the longest delay of each driver", () => {

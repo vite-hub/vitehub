@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { isRecord } from "@vite-hub/internal/object"
@@ -12,16 +11,14 @@ import { setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { createNetlifyQueueClient } from "../src/drivers/netlify.ts"
 import { handleHostedNetlifyQueueRequest, isNetlifyQueueDeliveryAuthorized } from "../src/runtime/hosted-netlify.ts"
 import { hubQueue } from "../src/vite.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { NetlifyAsyncWorkloadsSDK, QueueJob } from "../src/types.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   setQueueRuntimeRegistry(undefined)
   vi.unstubAllEnvs()
   vi.useRealTimers()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 function netlifyClient(sendStatus: "failed" | "succeeded" = "succeeded") {
@@ -155,8 +152,7 @@ describe("netlify build", () => {
   })
 
   it("registers the delivery route and writes the workloads when Nitro builds for Netlify", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-netlify-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-queue-netlify-")
     await mkdir(join(root, ".git"))
     vi.stubEnv("NETLIFY", undefined)
     vi.stubEnv("NETLIFY_LOCAL", undefined)
@@ -184,8 +180,7 @@ describe("netlify build", () => {
   })
 
   it("refuses a site with its own Netlify functions directory", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-netlify-functions-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-queue-netlify-functions-")
     await writeFile(join(root, "welcome.queue.ts"), "export default { run: async () => undefined }\n")
     await mkdir(join(root, "netlify/functions"), { recursive: true })
     const config = { command: "build", nitro: { preset: "netlify" }, root }
@@ -199,8 +194,7 @@ describe("netlify build", () => {
     { base: ".", functions: "apps/shop/.netlify/v1/vitehub-queue" },
     { base: "apps", functions: "shop/.netlify/v1/vitehub-queue" },
   ])("uses the Netlify base $base rather than the package directory", async ({ base, functions }) => {
-    const repo = await mkdtemp(join(tmpdir(), "vitehub-queue-netlify-monorepo-"))
-    roots.push(repo)
+    const repo = await tempDir("vitehub-queue-netlify-monorepo-")
     const root = join(repo, "apps/shop")
     await mkdir(root, { recursive: true })
     await mkdir(join(repo, ".git"))

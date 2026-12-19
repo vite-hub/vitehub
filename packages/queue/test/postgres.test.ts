@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto"
 import { resolve } from "node:path"
 
 import postgres from "postgres"
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { defineDatabase } from "@vite-hub/database"
 import { registerRunScope } from "@vite-hub/runtime/internal/run-scope"
@@ -20,6 +20,7 @@ import { loadQueueClient, namedQueueHandle } from "../src/runtime/client.ts"
 import { createQueueClient } from "../src/internal/runtime/create-client.ts"
 import { isPostgresJsSql } from "../src/internal/postgres-driver.ts"
 import { createPostgresQueueClient, createPostgresQueueEngine } from "../src/drivers/postgres.ts"
+import { deferred } from "./support/deferred.ts"
 
 import type { ChildProcess } from "node:child_process"
 import type { PostgresQueueEngine, PostgresQueueEngineOptions } from "../src/drivers/postgres.ts"
@@ -43,14 +44,6 @@ async function closeDatabaseClient(client: unknown) {
 
 function isQueryable(value: unknown): value is { query: (...args: unknown[]) => unknown } {
   return typeof value === "object" && value !== null && "query" in value && typeof value.query === "function"
-}
-
-function createGate() {
-  let resolve!: () => void
-  const promise = new Promise<void>((resolvePromise) => {
-    resolve = resolvePromise
-  })
-  return { promise, resolve }
 }
 
 function table(): string {
@@ -176,27 +169,25 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     connection.searchParams.set("search_path", `${name}_schema`)
     await admin`create schema ${schema}`
     let runtime: PostgresQueueEngine | undefined
-    try {
-      await admin`create role ${role}`
-      await engine({ connection: { url: connection.href }, table: name }).status()
-      await admin`grant usage on schema ${schema} to ${role}`
-      await admin`grant select, insert, update, delete on all tables in schema ${schema} to ${role}`
-      connection.searchParams.set("role", roleName)
-      runtime = engine({ connection: { url: connection.href }, table: name })
-      await runtime.start()
-      await runtime.status()
-      const client = createPostgresQueueClient(runtime, "jobs")
-      const options = { dedupeFor: "1h", idempotencyKey: "key" } as const
-      const [error, receipt] = await client.send({}, options)
-      expect(error).toBeUndefined()
-      expect(receipt).toEqual({ messageId: expect.any(String), status: "queued" })
-      expect(await client.send({}, options)).toEqual([undefined, { messageId: receipt?.messageId, status: "duplicate" }])
-    }
-    finally {
+    onTestFinished(async () => {
       await runtime?.close()
       await admin`drop schema ${schema} cascade`
       await admin`drop role if exists ${role}`
-    }
+    })
+    await admin`create role ${role}`
+    await engine({ connection: { url: connection.href }, table: name }).status()
+    await admin`grant usage on schema ${schema} to ${role}`
+    await admin`grant select, insert, update, delete on all tables in schema ${schema} to ${role}`
+    connection.searchParams.set("role", roleName)
+    runtime = engine({ connection: { url: connection.href }, table: name })
+    await runtime.start()
+    await runtime.status()
+    const client = createPostgresQueueClient(runtime, "jobs")
+    const options = { dedupeFor: "1h", idempotencyKey: "key" } as const
+    const [error, receipt] = await client.send({}, options)
+    expect(error).toBeUndefined()
+    expect(receipt).toEqual({ messageId: expect.any(String), status: "queued" })
+    expect(await client.send({}, options)).toEqual([undefined, { messageId: receipt?.messageId, status: "duplicate" }])
   })
 
   it.each(["URL", "borrowed client"])("claims and retries jobs without postgres.js type discovery (%s)", async (source) => {
@@ -210,17 +201,15 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       run: job => void handled.push(job.payload),
       table: name,
     })
-    try {
-      await consumer.status()
-      await sql!`insert into ${sql!(name)} (id, message_id, queue, payload, status) values (gen_random_uuid(), 'dead', 'jobs', '42', 'dead')`
-      await consumer.start()
-      await expect(consumer.retryDead("jobs")).resolves.toEqual({ retried: 1, skipped: [] })
-      await until(async () => handled, values => values.includes(42), 4000)
-    }
-    finally {
+    onTestFinished(async () => {
       await consumer.close()
       await client?.end()
-    }
+    })
+    await consumer.status()
+    await sql!`insert into ${sql!(name)} (id, message_id, queue, payload, status) values (gen_random_uuid(), 'dead', 'jobs', '42', 'dead')`
+    await consumer.start()
+    await expect(consumer.retryDead("jobs")).resolves.toEqual({ retried: 1, skipped: [] })
+    await until(async () => handled, values => values.includes(42), 4000)
   })
 
   it("handles an idle control pool connection being closed by Postgres", async () => {
@@ -231,17 +220,15 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const db = createNodePostgresDatabase(definition, { binding: "DB" })
     const consumer = engine({ connection: { client: db.$client }, table: table() })
     const warn = vi.spyOn(console, "warn")
-    try {
-      await consumer.status()
-      await until(async () => warn.mock.calls, calls => calls.some(([message]) => String(message).includes("idle postgres control connection")), 4000)
-      await expect(consumer.status()).resolves.toMatchObject({ durability: "shared" })
-    }
-    finally {
+    onTestFinished(async () => {
       warn.mockRestore()
       await consumer.close()
       await closeDatabaseClient(db.$client)
       vi.unstubAllEnvs()
-    }
+    })
+    await consumer.status()
+    await until(async () => warn.mock.calls, calls => calls.some(([message]) => String(message).includes("idle postgres control connection")), 4000)
+    await expect(consumer.status()).resolves.toMatchObject({ durability: "shared" })
   })
 
   it("creates the table once when several instances start at the same time", async () => {
@@ -292,7 +279,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
         enable_hashjoin: "off", enable_mergejoin: "off", enable_material: "off", enable_hashagg: "off", enable_sort: "off",
       },
     })
-    const gate = createGate()
+    const gate = deferred()
     let active = 0
     let peak = 0
     const handler = async () => {
@@ -322,7 +309,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
 
   it("keeps an expired local delivery tracked when renewals fail", async () => {
     const name = table()
-    const gate = createGate()
+    const gate = deferred()
     const started: QueueJob[] = []
     const handler = async (job: QueueJob) => {
       started.push(job)
@@ -339,35 +326,33 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       end $$`)
     await sql!.unsafe(`create trigger reject_renew before update on ${name} for each row execute function ${name}_reject_renew()`)
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
-    try {
-      await consumer.start()
-      await createPostgresQueueClient(consumer, "jobs").send({})
-      await until(async () => started.length, count => count > 0)
-      await new Promise(resolve => setTimeout(resolve, 1500))
-      expect(errors).toHaveBeenCalledWith(expect.stringContaining("cannot renew"), expect.any(Error))
-      expect(started).toHaveLength(1)
-      expect(started[0]?.signal).toMatchObject({ aborted: true, reason: { code: "QUEUE_CLAIM_LOST" } })
-      expect((await consumer.jobs())[0]?.attempts).toBe(1)
-      let drained = false
-      const closed = consumer.close().then(() => { drained = true })
-      await new Promise(resolve => setTimeout(resolve, 50))
-      expect(drained).toBe(false)
-      gate.resolve()
-      await closed
-      const rows = await sql!`select attempts, status from ${sql!(name)}`
-      expect(rows).toEqual([{ attempts: 1, status: "running" }])
-    }
-    finally {
+    onTestFinished(async () => {
       gate.resolve()
       await consumer.close()
       errors.mockRestore()
       await sql!.unsafe(`drop function ${name}_reject_renew() cascade`)
-    }
+    })
+    await consumer.start()
+    await createPostgresQueueClient(consumer, "jobs").send({})
+    await until(async () => started.length, count => count > 0)
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("cannot renew"), expect.any(Error))
+    expect(started).toHaveLength(1)
+    expect(started[0]?.signal).toMatchObject({ aborted: true, reason: { code: "QUEUE_CLAIM_LOST" } })
+    expect((await consumer.jobs())[0]?.attempts).toBe(1)
+    let drained = false
+    const closed = consumer.close().then(() => { drained = true })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(drained).toBe(false)
+    gate.resolve()
+    await closed
+    const rows = await sql!`select attempts, status from ${sql!(name)}`
+    expect(rows).toEqual([{ attempts: 1, status: "running" }])
   })
 
   it.each(["complete", "retry", "dead"] as const)("does not %s a superseded claim with the same worker ID", async (outcome) => {
     const name = table()
-    const gate = createGate()
+    const gate = deferred()
     let started = false
     const consumer = engine({
       run: async () => {
@@ -380,21 +365,19 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       workerId: "reused-worker",
     })
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
-    try {
-      await consumer.start()
-      await createPostgresQueueClient(consumer, "jobs").send({})
-      await until(async () => started, value => value)
-      await sql!`update ${sql!(name)} set attempts = 2, locked_until = now() + interval '60 seconds'`
-      gate.resolve()
-      await consumer.close()
-      const rows = await sql!`select status, attempts, locked_by, locked_until > now() + interval '30 seconds' as held from ${sql!(name)}`
-      expect(rows).toEqual([expect.objectContaining({ status: "running", attempts: 2, locked_by: "reused-worker", held: true })])
-    }
-    finally {
+    onTestFinished(async () => {
       gate.resolve()
       await consumer.close()
       errors.mockRestore()
-    }
+    })
+    await consumer.start()
+    await createPostgresQueueClient(consumer, "jobs").send({})
+    await until(async () => started, value => value)
+    await sql!`update ${sql!(name)} set attempts = 2, locked_until = now() + interval '60 seconds'`
+    gate.resolve()
+    await consumer.close()
+    const rows = await sql!`select status, attempts, locked_by, locked_until > now() + interval '30 seconds' as held from ${sql!(name)}`
+    expect(rows).toEqual([expect.objectContaining({ status: "running", attempts: 2, locked_by: "reused-worker", held: true })])
   })
 
   it("aborts a handler whose claim another worker took, and drops its staged writes", async () => {
@@ -413,8 +396,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       }
       attempt.outcome = "committed"
     })
-    const stalled = createGate()
-    const second = createGate()
+    const stalled = deferred()
+    const second = deferred()
     let first: QueueJob | undefined
     const w1 = engine({
       run: async (job) => {
@@ -706,17 +689,15 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       run: () => { throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres", queueCapabilities("postgres")) },
       table: name,
     })
-    try {
-      const ids = await consumer.enqueue("jobs", Array.from({ length: 105 }, (_, n) => ({ id: `job-${n}`, payload: n })))
-      await consumer.start()
-      await until(() => consumer.status(), status => status.queues.jobs?.pending === 0 && status.queues.jobs.running === 0)
-      expect((await consumer.status()).queues.jobs).toEqual({ dead: 105, pending: 0, running: 0 })
-      expect(await consumer.job(ids[0]!)).toMatchObject({ error: { code: "QUEUE_OPERATION_UNSUPPORTED" }, payload: 0, state: "dead" })
-      expect(await consumer.clear({ state: "dead" })).toBe(105)
-    }
-    finally {
+    onTestFinished(() => {
       log.mockRestore()
-    }
+    })
+    const ids = await consumer.enqueue("jobs", Array.from({ length: 105 }, (_, n) => ({ id: `job-${n}`, payload: n })))
+    await consumer.start()
+    await until(() => consumer.status(), status => status.queues.jobs?.pending === 0 && status.queues.jobs.running === 0)
+    expect((await consumer.status()).queues.jobs).toEqual({ dead: 105, pending: 0, running: 0 })
+    expect(await consumer.job(ids[0]!)).toMatchObject({ error: { code: "QUEUE_OPERATION_UNSUPPORTED" }, payload: 0, state: "dead" })
+    expect(await consumer.clear({ state: "dead" })).toBe(105)
   })
 
   it("runs jobs on the connection of a Database whose URL comes from another variable", async () => {
@@ -729,21 +710,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const db = createPostgresDatabase(definition, { binding: "DB" })
     const ran: QueueJob[] = []
     setQueueRuntimeRegistry({ jobs: async () => ({ run: (job: QueueJob) => void ran.push(job) }) })
-    try {
-      startPostgresQueue({ database: "default", driver: "postgres" }, async () => ({ default: { db } }))
-      const client = await createPostgresQueueRuntimeClient({ database: "default", driver: "postgres", queue: "jobs" })
-      const [error] = await client.send({ n: 1 })
-      expect(error).toBeUndefined()
-      await client.send({ n: 2 }, { delay: "1m" })
-      await until(async () => ran.length, count => count === 1, 10_000)
-      expect(ran[0]?.payload).toEqual({ n: 1 })
-      const store = await getQueueRuntimeJobStore()
-      expect(store?.base).toBe(`postgres://${new URL(url!).hostname}:${new URL(url!).port}${new URL(url!).pathname} (table vitehub_queue_jobs)`)
-      const [pending] = await store!.jobs()
-      expect(pending?.availableAt).toBeInstanceOf(Date)
-      expect(pending!.availableAt.getTime() - Date.now()).toBeGreaterThan(50_000)
-    }
-    finally {
+    onTestFinished(async () => {
       await closePostgresQueues()
       setQueueRuntimeRegistry(undefined)
       Object.assign(process.env, saved)
@@ -751,7 +718,19 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       if (saved.QUEUE_POSTGRES_URL === undefined) delete process.env.QUEUE_POSTGRES_URL
       await expect(db.execute("select 1")).resolves.toBeDefined()
       await (db.$client as postgres.Sql).end()
-    }
+    })
+    startPostgresQueue({ database: "default", driver: "postgres" }, async () => ({ default: { db } }))
+    const client = await createPostgresQueueRuntimeClient({ database: "default", driver: "postgres", queue: "jobs" })
+    const [error] = await client.send({ n: 1 })
+    expect(error).toBeUndefined()
+    await client.send({ n: 2 }, { delay: "1m" })
+    await until(async () => ran.length, count => count === 1, 10_000)
+    expect(ran[0]?.payload).toEqual({ n: 1 })
+    const store = await getQueueRuntimeJobStore()
+    expect(store?.base).toBe(`postgres://${new URL(url!).hostname}:${new URL(url!).port}${new URL(url!).pathname} (table vitehub_queue_jobs)`)
+    const [pending] = await store!.jobs()
+    expect(pending?.availableAt).toBeInstanceOf(Date)
+    expect(pending!.availableAt.getTime() - Date.now()).toBeGreaterThan(50_000)
   })
 
   it("runs jobs on the pg Pool of a node-postgres Database when postgres.js is not installed", async () => {
@@ -772,22 +751,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const config = { database: "default", driver: "postgres" } as const
     setQueueRuntimeRegistry({ [queue]: async () => ({ run: (job: QueueJob) => void ran.push(job.payload) }) })
     setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
-    try {
-      startPostgresQueue(config, async () => ({ default: { db } }))
-      expect((await namedQueueHandle(queue).send("job"))[0]).toBeUndefined()
-      expect((await namedQueueHandle(queue).send("later", { delay: "1m" }))[0]).toBeUndefined()
-      await until(async () => ran, values => values.includes("job"), 8000)
-      const store = await getQueueRuntimeJobStore()
-      expect(store?.base).toBe(`postgres://${new URL(url!).hostname}:${new URL(url!).port}${new URL(url!).pathname} (table vitehub_queue_jobs)`)
-      await until(() => store!.jobs({ queue }), jobs => jobs.length === 1 && jobs[0]?.state === "pending")
-      expect(await store!.clear({ queue })).toBe(1)
-      expect(query.mock.calls.some(([text]) => String(text).includes("vitehub_queue_jobs"))).toBe(true)
-      await db.transaction(async (tx) => {
-        expect((await namedQueueHandle(queue).send("in-transaction", { transaction: tx }))[0]).toBeUndefined()
-      })
-      await until(async () => ran, values => values.includes("in-transaction"), 8000)
-    }
-    finally {
+    onTestFinished(async () => {
       vi.doUnmock("postgres")
       await closePostgresQueues()
       setQueueRuntimeConfig(undefined)
@@ -795,7 +759,20 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       await expect(db.execute("select 1")).resolves.toBeDefined()
       await closeDatabaseClient(db.$client)
       vi.unstubAllEnvs()
-    }
+    })
+    startPostgresQueue(config, async () => ({ default: { db } }))
+    expect((await namedQueueHandle(queue).send("job"))[0]).toBeUndefined()
+    expect((await namedQueueHandle(queue).send("later", { delay: "1m" }))[0]).toBeUndefined()
+    await until(async () => ran, values => values.includes("job"), 8000)
+    const store = await getQueueRuntimeJobStore()
+    expect(store?.base).toBe(`postgres://${new URL(url!).hostname}:${new URL(url!).port}${new URL(url!).pathname} (table vitehub_queue_jobs)`)
+    await until(() => store!.jobs({ queue }), jobs => jobs.length === 1 && jobs[0]?.state === "pending")
+    expect(await store!.clear({ queue })).toBe(1)
+    expect(query.mock.calls.some(([text]) => String(text).includes("vitehub_queue_jobs"))).toBe(true)
+    await db.transaction(async (tx) => {
+      expect((await namedQueueHandle(queue).send("in-transaction", { transaction: tx }))[0]).toBeUndefined()
+    })
+    await until(async () => ran, values => values.includes("in-transaction"), 8000)
   })
 
   it.each(["send", "job operation", "worker poll"])("follows Database connection replacement through %s", async (refresh) => {
@@ -809,38 +786,36 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const config = { database: "default", driver: "postgres" } as const
     setQueueRuntimeRegistry({ [queue]: async () => ({ run: (job: QueueJob) => void ran.push(job.payload) }) })
     setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
-    try {
-      startPostgresQueue(config, async () => ({ default: { db } }))
-      const held = await loadQueueClient(queue)
-      expect((await held.send("before"))[0]).toBeUndefined()
-      await until(async () => ran, values => values.includes("before"))
-      const previous = db.$client as postgres.Sql
-      const replacement = new URL(url!)
-      replacement.searchParams.set("application_name", `queue-${randomUUID()}`)
-      process.env.VITEHUB_TEST_QUEUE_DATABASE_URL = replacement.href
-      await db.execute("select 1")
-      expect(db.$client).not.toBe(previous)
-      await previous.end()
-
-      if (refresh === "job operation") await (await getQueueRuntimeJobStore())!.jobs()
-      if (refresh === "worker poll") {
-        const producer = engine({ connection: { client: sql! }, table: "vitehub_queue_jobs" })
-        await createPostgresQueueClient(producer, queue).send("external")
-        await until(async () => ran, values => values.includes("external"), 8000)
-      }
-      expect(await loadQueueClient(queue)).toBe(held)
-      expect((await held.send("held"))[0]).toBeUndefined()
-      expect((await namedQueueHandle(queue).send("named"))[0]).toBeUndefined()
-      expect((await held.sendBatch([{ payload: "batch" }]))[0]).toBeUndefined()
-      await until(async () => ran, values => ["held", "named", "batch"].every(value => values.includes(value)), 8000)
-    }
-    finally {
+    onTestFinished(async () => {
       await closePostgresQueues()
       setQueueRuntimeConfig(undefined)
       setQueueRuntimeRegistry(undefined)
       await (db.$client as postgres.Sql).end()
       vi.unstubAllEnvs()
+    })
+    startPostgresQueue(config, async () => ({ default: { db } }))
+    const held = await loadQueueClient(queue)
+    expect((await held.send("before"))[0]).toBeUndefined()
+    await until(async () => ran, values => values.includes("before"))
+    const previous = db.$client as postgres.Sql
+    const replacement = new URL(url!)
+    replacement.searchParams.set("application_name", `queue-${randomUUID()}`)
+    process.env.VITEHUB_TEST_QUEUE_DATABASE_URL = replacement.href
+    await db.execute("select 1")
+    expect(db.$client).not.toBe(previous)
+    await previous.end()
+
+    if (refresh === "job operation") await (await getQueueRuntimeJobStore())!.jobs()
+    if (refresh === "worker poll") {
+      const producer = engine({ connection: { client: sql! }, table: "vitehub_queue_jobs" })
+      await createPostgresQueueClient(producer, queue).send("external")
+      await until(async () => ran, values => values.includes("external"), 8000)
     }
+    expect(await loadQueueClient(queue)).toBe(held)
+    expect((await held.send("held"))[0]).toBeUndefined()
+    expect((await namedQueueHandle(queue).send("named"))[0]).toBeUndefined()
+    expect((await held.sendBatch([{ payload: "batch" }]))[0]).toBeUndefined()
+    await until(async () => ran, values => ["held", "named", "batch"].every(value => values.includes(value)), 8000)
   }, 15_000)
 
   it.each(["standalone", "local app"])("creates a send-only direct Postgres client in a %s", async (mode) => {
@@ -851,22 +826,20 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const handler = vi.fn()
     setQueueRuntimeRegistry({ [queue]: async () => ({ run: handler }) })
     if (mode === "local app") setQueueRuntimeConfig({ driver: "local" }, factory)
-    try {
-      const client = await createQueueClient({ driver: "postgres", queue })
-      expect((await client.send("one"))[0]).toBeUndefined()
-      expect((await client.sendBatch([{ payload: "two" }]))[0]).toBeUndefined()
-      await new Promise(resolve => setTimeout(resolve, 1200))
-      expect(factory).not.toHaveBeenCalled()
-      expect(handler).not.toHaveBeenCalled()
-      const rows = await sql!`select status, attempts from vitehub_queue_jobs where queue = ${queue}`
-      expect(rows).toEqual([{ status: "pending", attempts: 0 }, { status: "pending", attempts: 0 }])
-    }
-    finally {
+    onTestFinished(async () => {
       await closePostgresQueues()
       setQueueRuntimeConfig(undefined)
       setQueueRuntimeRegistry(undefined)
       vi.unstubAllEnvs()
-    }
+    })
+    const client = await createQueueClient({ driver: "postgres", queue })
+    expect((await client.send("one"))[0]).toBeUndefined()
+    expect((await client.sendBatch([{ payload: "two" }]))[0]).toBeUndefined()
+    await new Promise(resolve => setTimeout(resolve, 1200))
+    expect(factory).not.toHaveBeenCalled()
+    expect(handler).not.toHaveBeenCalled()
+    const rows = await sql!`select status, attempts from vitehub_queue_jobs where queue = ${queue}`
+    expect(rows).toEqual([{ status: "pending", attempts: 0 }, { status: "pending", attempts: 0 }])
   })
 
   it("reports a dead job whose idempotency key a newer live job holds", async () => {
@@ -923,16 +896,14 @@ describe.skipIf(!url)("postgres Queue provider", () => {
         return null;
       end;
     $$`
-    try {
-      await sql!`create trigger complete_first_job after update on ${jobs} for each row
-        when (new.message_id = 'job-1' and new.status = 'pending') execute function ${complete}()`
-      await expect(consumer.retryDead("jobs")).resolves.toEqual({ retried: 500, skipped: ["job-501"] })
-      await expect(consumer.job("job-1")).resolves.toBeUndefined()
-      await expect(consumer.job("job-501")).resolves.toMatchObject({ state: "dead" })
-    }
-    finally {
+    onTestFinished(async () => {
       await sql!`drop function ${complete}() cascade`
-    }
+    })
+    await sql!`create trigger complete_first_job after update on ${jobs} for each row
+      when (new.message_id = 'job-1' and new.status = 'pending') execute function ${complete}()`
+    await expect(consumer.retryDead("jobs")).resolves.toEqual({ retried: 500, skipped: ["job-501"] })
+    await expect(consumer.job("job-1")).resolves.toBeUndefined()
+    await expect(consumer.job("job-501")).resolves.toMatchObject({ state: "dead" })
   })
 
   it("clears pending and dead jobs, and keeps running jobs", async () => {
@@ -970,8 +941,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
 
   it("renews during drain, then lets another worker reclaim after the deadline", async () => {
     const name = table()
-    const gate = createGate()
-    const nextGate = createGate()
+    const gate = deferred()
+    const nextGate = deferred()
     const firstRuns: QueueJob[] = []
     const nextRuns: QueueJob[] = []
     const first = engine({
@@ -982,30 +953,28 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       lockSeconds: 1, table: name,
       run: async (job) => { nextRuns.push(job); await nextGate.promise },
     })
-    try {
-      await first.start()
-      const [, sent] = await createPostgresQueueClient(first, "jobs").send({})
-      await until(async () => firstRuns.length, count => count === 1)
-      const closing = first.close()
-      await new Promise(resolve => setTimeout(resolve, 1050))
-      const [duringDrain] = await sql!`select locked_until > now() as held from ${sql!(name)}`
-      expect(duringDrain!.held).toBe(true)
-      await closing
-      await expect(sql!`select 1`).resolves.toBeDefined()
-      await next.start()
-      await until(async () => nextRuns.length, count => count === 1, 4000)
-      expect(nextRuns[0]).toMatchObject({ attempts: 2, id: sent!.messageId })
-      gate.resolve()
-      await new Promise(resolve => setTimeout(resolve, 100))
-      expect(await next.job(sent!.messageId!)).toMatchObject({ attempts: 2, state: "running" })
-      nextGate.resolve()
-      await until(() => next.jobs(), jobs => jobs.length === 0)
-    }
-    finally {
+    onTestFinished(async () => {
       gate.resolve()
       nextGate.resolve()
       await Promise.all([first.close(), next.close()])
-    }
+    })
+    await first.start()
+    const [, sent] = await createPostgresQueueClient(first, "jobs").send({})
+    await until(async () => firstRuns.length, count => count === 1)
+    const closing = first.close()
+    await new Promise(resolve => setTimeout(resolve, 1050))
+    const [duringDrain] = await sql!`select locked_until > now() as held from ${sql!(name)}`
+    expect(duringDrain!.held).toBe(true)
+    await closing
+    await expect(sql!`select 1`).resolves.toBeDefined()
+    await next.start()
+    await until(async () => nextRuns.length, count => count === 1, 4000)
+    expect(nextRuns[0]).toMatchObject({ attempts: 2, id: sent!.messageId })
+    gate.resolve()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(await next.job(sent!.messageId!)).toMatchObject({ attempts: 2, state: "running" })
+    nextGate.resolve()
+    await until(() => next.jobs(), jobs => jobs.length === 0)
   }, 10_000)
 
   it("runs 1,000 jobs exactly once over 3 processes", async () => {
@@ -1112,17 +1081,15 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
     const config = { database: "default", driver: "postgres" } as const
     setQueueRuntimeRegistry({ [queue]: async () => ({ run: (job: QueueJob) => void ran.push(job.payload) }) })
     setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
-    try {
-      if (workers) startPostgresQueue(config, async () => ({ default: { db } }))
-      await run(db, queue, ran)
-    }
-    finally {
+    onTestFinished(async () => {
       await closePostgresQueues()
       setQueueRuntimeConfig(undefined)
       setQueueRuntimeRegistry(undefined)
       await closeDatabaseClient(db.$client)
       vi.unstubAllEnvs()
-    }
+    })
+    if (workers) startPostgresQueue(config, async () => ({ default: { db } }))
+    await run(db, queue, ran)
   }
 
   const jobsOf = (queue: string) => sql!<{ status: string }[]>`select status from vitehub_queue_jobs where queue = ${queue}`
@@ -1161,32 +1128,30 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
       if (warm) await engine({ table: name }).status()
       const producer = engine({ table: name, connection: { client: app } })
       const client = createPostgresQueueClient(producer, "jobs")
-      const gate = createGate()
+      const gate = deferred()
       let entered = 0
       let timeout: ReturnType<typeof setTimeout> | undefined
       const deadline = new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error("Transactional sends waited for a slot in the app pool")), 5_000)
       })
-      try {
-        const sends = await Promise.allSettled(Array.from({ length: app.options.max }, (_, index) => db.transaction(async (tx) => {
-          if (++entered === app.options.max) gate.resolve()
-          await Promise.race([gate.promise, deadline])
-          return await Promise.race([client.send(index, { transaction: tx }), deadline])
-        })))
-        expect(sends).toEqual(Array.from({ length: app.options.max }, () => ({ status: "fulfilled", value: [undefined, expect.objectContaining({ status: "queued" })] })))
-        expect(await producer.jobs()).toHaveLength(app.options.max)
-      }
-      finally {
+      onTestFinished(() => {
         clearTimeout(timeout)
-      }
+      })
+      const sends = await Promise.allSettled(Array.from({ length: app.options.max }, (_, index) => db.transaction(async (tx) => {
+        if (++entered === app.options.max) gate.resolve()
+        await Promise.race([gate.promise, deadline])
+        return await Promise.race([client.send(index, { transaction: tx }), deadline])
+      })))
+      expect(sends).toEqual(Array.from({ length: app.options.max }, () => ({ status: "fulfilled", value: [undefined, expect.objectContaining({ status: "queued" })] })))
+      expect(await producer.jobs()).toHaveLength(app.options.max)
     }, false)
   }, 15_000)
 
   it.each(["postgres-js", "node-postgres"] as const)("rejects retained and in-flight %s sends after rollback", async (driver) => {
     await withRuntime(driver, async (db) => {
       const producer = engine({ table: table() })
-      const ready = createGate()
-      const waiting = createGate()
+      const ready = deferred()
+      const waiting = deferred()
       const client = createPostgresQueueClient(producer, "jobs", async () => {
         waiting.resolve()
         await ready.promise
@@ -1236,12 +1201,10 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
       expect(driverError).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("not the `tx` of `db.transaction()`") })
       await expect(namedQueueHandle(queue).send("outside", { delay: "1h" })).resolves.toMatchObject([undefined, { status: "queued" }])
       const other = postgres(otherUrl(), { onnotice: () => {} })
-      try {
-        expect(await other`select payload from vitehub_queue_jobs where queue = ${queue}`).toEqual([{ payload: "outside" }])
-      }
-      finally {
+      onTestFinished(async () => {
         await other.end()
-      }
+      })
+      expect(await other`select payload from vitehub_queue_jobs where queue = ${queue}`).toEqual([{ payload: "outside" }])
       const mainTable = await sql!`select 1 from pg_tables where tablename = 'vitehub_queue_jobs'`
       expect(mainTable.length ? [...await jobsOf(queue)] : []).toEqual([])
     })
