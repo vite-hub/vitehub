@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { createRenderer, nextTick, ssrContextKey } from "vue"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { nextTick } from "vue"
 import { afterEach, expect, it, vi } from "vitest"
+
+import { memoryRouter, mountHeadless } from "./support/console-harness.ts"
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock("../src/console/runtime/client/request", async importOriginal => ({
@@ -13,12 +14,6 @@ vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default
 vi.mock("../src/console/runtime/components/console-usage.vue", () => ({ default: {} }))
 
 import ConsoleApp from "../src/console/runtime/components/console-app.vue"
-
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
 
 interface AgentsState {
   detailsMaximized: boolean
@@ -35,35 +30,25 @@ interface AgentsState {
   sessionsOpen: boolean
 }
 
-let unmount: (() => void) | undefined
 afterEach(() => {
-  unmount?.()
   mocks.request.mockReset()
 })
 
 async function mountAgents(path: string) {
   mocks.request.mockImplementation(() => new Promise(() => {}))
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [
-      { component: {}, name: "vitehub-console-agents", path: "/agents" },
-      { component: {}, name: "vitehub-console-agent", path: "/agents/:agent" },
-      { component: {}, name: "vitehub-console-invocation", path: "/agents/:agent/invocations/:invocation" },
-      { component: {}, name: "vitehub-console-usage", path: "/usage" },
-    ],
-  })
-  await router.push(path)
+  const router = await memoryRouter([
+    { component: {}, name: "vitehub-console-agents", path: "/agents" },
+    { component: {}, name: "vitehub-console-agent", path: "/agents/:agent" },
+    { component: {}, name: "vitehub-console-invocation", path: "/agents/:agent/invocations/:invocation" },
+    { component: {}, name: "vitehub-console-usage", path: "/usage" },
+  ], path)
   const push = vi.spyOn(router, "push")
-  const app = renderer.createApp({ ...ConsoleApp, render: () => null }, {
+  const { state } = mountHeadless<AgentsState>(ConsoleApp, {
     agentsBase: "/agents-api", apiBase: "/invocations", capabilitiesBase: "/capabilities", definitionsBase: "/definitions",
     kvBase: "/kv", searchBase: "/search", sectionsBase: "/sections", usageBase: "/usage-api",
-  })
-  app.use(router)
-  app.provide(ssrContextKey, {})
-  const instance = app.mount({})
-  unmount = () => app.unmount()
+  }, { plugins: [router] })
   await nextTick()
-  return { push, router, state: (instance.$ as unknown as { setupState: AgentsState }).setupState }
+  return { push, router, state }
 }
 
 it("restores the session filters, the details panel, and its tab from the URL", async () => {

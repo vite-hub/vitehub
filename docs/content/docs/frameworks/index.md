@@ -19,22 +19,4 @@ ViteHub runs in a Nuxt app, in a Vite app, and in a Vite app that already runs N
 
 Every framework can also read an optional `vitehub.config.ts`. See [Config file](/docs/reference/config-file).
 
-To pick a deployment host, read [Hosts](/docs/hosts).
-
-::card-group
-:::card{title="Nuxt" icon="i-simple-icons-nuxt" to="/docs/frameworks/nuxt"}
-Register the `vite-hub/nuxt` module and set options in `nuxt.config.ts`.
-:::
-
-:::card{title="Nuxt server auto-imports" icon="i-lucide-folder-tree" to="/docs/frameworks/nuxt-server-auto-imports"}
-The server folders that the module scans and the helpers it imports.
-:::
-
-:::card{title="Vite" icon="i-simple-icons-vite" to="/docs/frameworks/vite"}
-Add `vitehub()` to `vite.config.ts`. It includes Nitro 3.
-:::
-
-:::card{title="Nitro" icon="i-lucide-server" to="/docs/frameworks/nitro"}
-Keep `nitro()` and `nitro.config.ts`, and add `vitehub()` before `nitro()`.
-:::
-::
+To pick a deployment host, read [Hosts](/docs/hosts). For Nuxt's scanned folders and server helpers, read [Nuxt server auto-imports](/docs/frameworks/nuxt-server-auto-imports).
