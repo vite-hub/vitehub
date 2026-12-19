@@ -133,6 +133,52 @@ function context(runtimeConfig: Record<string, unknown> = {}) {
   } as never
 }
 
+function docsModelAgent() {
+  return withExplicitWorkspaceName(defineAgent({
+    workspace: {},
+    driver: { model: {} as never },
+  }), { workspace: "docs" })
+}
+
+async function collectStreamEvents(agent: Parameters<typeof streamAgentInline>[0]) {
+  const stream = await streamAgentInline(agent, context(), { messages: [] })
+  const events: unknown[] = []
+  for await (const event of stream as AsyncIterable<unknown>) {
+    events.push(event)
+  }
+  return events
+}
+
+function queueAutoCommit(path: string, message: string) {
+  diff.mockResolvedValueOnce({
+    entries: [{ after: { type: "file" }, path, type: "added" }],
+    to: "next",
+  })
+  resolveWorkspaceAutoCommit.mockReturnValueOnce({ message, paths: [path] })
+}
+
+function toolOutputAvailable(stdout: string) {
+  return {
+    output: { stdout },
+    toolCallId: "call-1",
+    type: "tool-output-available",
+  }
+}
+
+function fullStreamOf(...events: unknown[]) {
+  return {
+    fullStream: (async function* () {
+      yield* events
+    })(),
+  }
+}
+
+function expectFallbackPrompt(text: string) {
+  expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
+    prompt: expect.stringContaining(text),
+  }))
+}
+
 function readonlyWorkspaceFacade(): ReadonlyWorkspaceFacade {
   return readonlyWorkspaceTestFixture({
     fs: { exists, list, readFile, stat },
@@ -847,14 +893,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("auto-commits write-mode workspace changes when rules request it", async () => {
-    diff.mockResolvedValueOnce({
-      entries: [{ after: { type: "file" }, path: "inbox/audio.md", type: "added" }],
-      to: "next",
-    })
-    resolveWorkspaceAutoCommit.mockReturnValueOnce({
-      message: "chore: archive audio",
-      paths: ["inbox/audio.md"],
-    })
+    queueAutoCommit("inbox/audio.md", "chore: archive audio")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -890,14 +929,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("rebases and retries racing Workspace auto-commits", async () => {
-    diff.mockResolvedValueOnce({
-      entries: [{ after: { type: "file" }, path: "inbox/audio.md", type: "added" }],
-      to: "next",
-    })
-    resolveWorkspaceAutoCommit.mockReturnValueOnce({
-      message: "chore: archive audio",
-      paths: ["inbox/audio.md"],
-    })
+    queueAutoCommit("inbox/audio.md", "chore: archive audio")
     snapshot
       .mockRejectedValueOnce(new ViteHubError("WORKSPACE_CONFLICT", "Remote Workspace changed."))
       .mockRejectedValueOnce(new ViteHubError("WORKSPACE_CONFLICT", "Remote Workspace changed again."))
@@ -915,14 +947,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("bounds conflicting Workspace auto-commit retries", async () => {
-    diff.mockResolvedValueOnce({
-      entries: [{ after: { type: "file" }, path: "inbox/audio.md", type: "added" }],
-      to: "next",
-    })
-    resolveWorkspaceAutoCommit.mockReturnValueOnce({
-      message: "chore: archive audio",
-      paths: ["inbox/audio.md"],
-    })
+    queueAutoCommit("inbox/audio.md", "chore: archive audio")
     snapshot.mockRejectedValue(new ViteHubError("WORKSPACE_CONFLICT", "Remote Workspace changed."))
 
     const agent = withExplicitWorkspaceName(defineAgent({
@@ -938,14 +963,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("turns workspace commit into a default auto-commit rule", async () => {
-    diff.mockResolvedValueOnce({
-      entries: [{ after: { type: "file" }, path: "notes/day.md", type: "added" }],
-      to: "next",
-    })
-    resolveWorkspaceAutoCommit.mockReturnValueOnce({
-      message: "chore: archive notes",
-      paths: ["notes/day.md"],
-    })
+    queueAutoCommit("notes/day.md", "chore: archive notes")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -971,14 +989,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("applies auto-commit from an owned workspace with an inherited name", async () => {
-    diff.mockResolvedValueOnce({
-      entries: [{ after: { type: "file" }, path: "notes/day.md", type: "added" }],
-      to: "next",
-    })
-    resolveWorkspaceAutoCommit.mockReturnValueOnce({
-      message: "chore: archive notes",
-      paths: ["notes/day.md"],
-    })
+    queueAutoCommit("notes/day.md", "chore: archive notes")
     const workspace = Object.assign(Object.create({ name: "spoofed-reference" }), {
       commit: "chore: archive notes",
       mode: "write",
@@ -1004,14 +1015,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("applies workspace commit to matching rules without their own commit", async () => {
-    diff.mockResolvedValueOnce({
-      entries: [{ after: { type: "file" }, path: "notes/day.md", type: "added" }],
-      to: "next",
-    })
-    resolveWorkspaceAutoCommit.mockReturnValueOnce({
-      message: "chore: archive notes",
-      paths: ["notes/day.md"],
-    })
+    queueAutoCommit("notes/day.md", "chore: archive notes")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -1043,14 +1047,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("does not conflict workspace commit fallback with capability workspace rules", async () => {
-    diff.mockResolvedValueOnce({
-      entries: [{ after: { type: "file" }, path: "review/summary.md", type: "added" }],
-      to: "next",
-    })
-    resolveWorkspaceAutoCommit.mockReturnValueOnce({
-      message: "chore: archive review",
-      paths: ["review/summary.md"],
-    })
+    queueAutoCommit("review/summary.md", "chore: archive review")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       capabilities: [
@@ -1089,14 +1086,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("auto-commits write-mode workspace changes after raw stream results are consumed", async () => {
-    diff.mockResolvedValueOnce({
-      entries: [{ after: { type: "file" }, path: "inbox/stream.md", type: "added" }],
-      to: "next",
-    })
-    resolveWorkspaceAutoCommit.mockReturnValueOnce({
-      message: "chore: archive stream",
-      paths: ["inbox/stream.md"],
-    })
+    queueAutoCommit("inbox/stream.md", "chore: archive stream")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -1121,14 +1111,7 @@ describe("defineAgent workspace option", () => {
   })
 
   it("auto-commits write-mode workspace changes after raw Response bodies are consumed", async () => {
-    diff.mockResolvedValueOnce({
-      entries: [{ after: { type: "file" }, path: "inbox/response.md", type: "added" }],
-      to: "next",
-    })
-    resolveWorkspaceAutoCommit.mockReturnValueOnce({
-      message: "chore: archive response",
-      paths: ["inbox/response.md"],
-    })
+    queueAutoCommit("inbox/response.md", "chore: archive response")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -1532,10 +1515,7 @@ describe("defineAgent workspace option", () => {
 
   it("rebinds synthetic workspace runs with an explicit workspace name", async () => {
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
     await agent.run!(context())
 
@@ -1712,91 +1692,46 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes streamed answers when tool loops stop without text after AI SDK tool outputs", async () => {
-    agentStream.mockResolvedValueOnce({
-      fullStream: (async function* () {
-        yield {
-          output: { stdout: "client.py:7: posthog_client = Posthog()" },
-          toolCallId: "call-1",
-          type: "tool-output-available",
-        }
-      })(),
-    })
+    agentStream.mockResolvedValueOnce(fullStreamOf(
+      toolOutputAvailable("client.py:7: posthog_client = Posthog()"),
+    ))
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
-    const stream = await streamAgentInline(agent, context(), { messages: [] })
-    const events: unknown[] = []
-    for await (const event of stream as AsyncIterable<unknown>) {
-      events.push(event)
-    }
+    const events = await collectStreamEvents(agent)
 
     expect(events).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
-    expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining("client.py:7"),
-    }))
+    expectFallbackPrompt("client.py:7")
   })
 
   it("synthesizes streamed answers when tool loops finish with tool calls after pre-tool text", async () => {
-    agentStream.mockResolvedValueOnce({
-      fullStream: (async function* () {
-        yield { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" }
-        yield {
-          output: { stdout: "summary.md:1: final summary from subagent" },
-          toolCallId: "call-1",
-          type: "tool-output-available",
-        }
-        yield { finishReason: "tool-calls", type: "finish" }
-      })(),
-    })
+    agentStream.mockResolvedValueOnce(fullStreamOf(
+      { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" },
+      toolOutputAvailable("summary.md:1: final summary from subagent"),
+      { finishReason: "tool-calls", type: "finish" },
+    ))
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
-    const stream = await streamAgentInline(agent, context(), { messages: [] })
-    const events: unknown[] = []
-    for await (const event of stream as AsyncIterable<unknown>) {
-      events.push(event)
-    }
+    const events = await collectStreamEvents(agent)
 
     expect(events).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
-    expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining("summary.md:1"),
-    }))
+    expectFallbackPrompt("summary.md:1")
   })
 
   it("synthesizes streamed answers when tool output follows pre-tool text without final text", async () => {
-    agentStream.mockResolvedValueOnce({
-      fullStream: (async function* () {
-        yield { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" }
-        yield {
-          output: { stdout: "screenshots/login-version-badge-desktop.png" },
-          toolCallId: "call-1",
-          type: "tool-output-available",
-        }
-        yield { finishReason: "stop", type: "finish" }
-      })(),
-    })
+    agentStream.mockResolvedValueOnce(fullStreamOf(
+      { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" },
+      toolOutputAvailable("screenshots/login-version-badge-desktop.png"),
+      { finishReason: "stop", type: "finish" },
+    ))
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
-    const stream = await streamAgentInline(agent, context(), { messages: [] })
-    const events: unknown[] = []
-    for await (const event of stream as AsyncIterable<unknown>) {
-      events.push(event)
-    }
+    const events = await collectStreamEvents(agent)
 
     expect(events).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
-    expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining("screenshots/login-version-badge-desktop.png"),
-    }))
+    expectFallbackPrompt("screenshots/login-version-badge-desktop.png")
   })
 
   it("synthesizes streamed answers from finish-step tool results", async () => {
@@ -1817,21 +1752,12 @@ describe("defineAgent workspace option", () => {
       })(),
     })
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
-    const stream = await streamAgentInline(agent, context(), { messages: [] })
-    const events: unknown[] = []
-    for await (const event of stream as AsyncIterable<unknown>) {
-      events.push(event)
-    }
+    const events = await collectStreamEvents(agent)
 
     expect(events).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
-    expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining("screenshots/login-version-badge-desktop.png"),
-    }))
+    expectFallbackPrompt("screenshots/login-version-badge-desktop.png")
   })
 
   it("synthesizes streamed answers from step finish callback tool results", async () => {
@@ -1847,29 +1773,18 @@ describe("defineAgent workspace option", () => {
         ],
       })
 
-      return {
-        fullStream: (async function* () {
-          yield { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" }
-          yield { finishReason: "tool-calls", type: "finish" }
-        })(),
-      }
+      return fullStreamOf(
+        { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" },
+        { finishReason: "tool-calls", type: "finish" },
+      )
     })
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
-    const stream = await streamAgentInline(agent, context(), { messages: [] })
-    const events: unknown[] = []
-    for await (const event of stream as AsyncIterable<unknown>) {
-      events.push(event)
-    }
+    const events = await collectStreamEvents(agent)
 
     expect(events).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
-    expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining("Browser evidence from callback"),
-    }))
+    expectFallbackPrompt("Browser evidence from callback")
   })
 
   it("keeps final stream text when callback evidence is only supporting evidence", async () => {
@@ -1885,24 +1800,15 @@ describe("defineAgent workspace option", () => {
         ],
       })
 
-      return {
-        fullStream: (async function* () {
-          yield { id: "msg-1", text: "Final review summary.", type: "text-delta" }
-          yield { finishReason: "stop", type: "finish" }
-        })(),
-      }
+      return fullStreamOf(
+        { id: "msg-1", text: "Final review summary.", type: "text-delta" },
+        { finishReason: "stop", type: "finish" },
+      )
     })
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
-    const stream = await streamAgentInline(agent, context(), { messages: [] })
-    const events: unknown[] = []
-    for await (const event of stream as AsyncIterable<unknown>) {
-      events.push(event)
-    }
+    const events = await collectStreamEvents(agent)
 
     expect(events).toContainEqual({ id: "msg-1", text: "Final review summary.", type: "text-delta" })
     expect(events).not.toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
@@ -1914,12 +1820,10 @@ describe("defineAgent workspace option", () => {
     agentStream.mockImplementationOnce(async function (this: { settings: { tools: Record<string, { execute: (input: unknown) => Promise<unknown> }> } }) {
       await this.settings.tools.run_browser.execute({ message: "capture one desktop screenshot" })
 
-      return {
-        fullStream: (async function* () {
-          yield { id: "msg-1", text: "I will capture browser evidence.", type: "text-delta" }
-          yield { finishReason: "tool-calls", type: "finish" }
-        })(),
-      }
+      return fullStreamOf(
+        { id: "msg-1", text: "I will capture browser evidence.", type: "text-delta" },
+        { finishReason: "tool-calls", type: "finish" },
+      )
     })
 
     const agent = withExplicitWorkspaceName(defineAgent({
@@ -1933,35 +1837,20 @@ describe("defineAgent workspace option", () => {
       }],
     }), { workspace: "docs" })
 
-    const stream = await streamAgentInline(agent, context(), { messages: [] })
-    const events: unknown[] = []
-    for await (const event of stream as AsyncIterable<unknown>) {
-      events.push(event)
-    }
+    const events = await collectStreamEvents(agent)
 
     expect(runBrowser).toHaveBeenCalledWith({ message: "capture one desktop screenshot" })
     expect(events).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
-    expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining("Browser evidence from execute"),
-    }))
+    expectFallbackPrompt("Browser evidence from execute")
   })
 
   it("uses the latest user text for streamed workspace fallback before finish events", async () => {
-    agentStream.mockResolvedValueOnce({
-      fullStream: (async function* () {
-        yield {
-          output: { stdout: "client.py:7: posthog_client = Posthog()" },
-          toolCallId: "call-1",
-          type: "tool-output-available",
-        }
-        yield { finishReason: "stop", type: "finish" }
-      })(),
-    })
+    agentStream.mockResolvedValueOnce(fullStreamOf(
+      toolOutputAvailable("client.py:7: posthog_client = Posthog()"),
+      { finishReason: "stop", type: "finish" },
+    ))
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
     const runtime = Object.assign(context(), { run: { messageId: "first", runId: "run-1" } })
     const stream = await streamAgentInline(agent, runtime, {
@@ -1980,33 +1869,18 @@ describe("defineAgent workspace option", () => {
       { id: "workspace-fallback", text: "fallback answer", type: "text-delta" },
       { reason: "stop", type: "finish" },
     ])
-    expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining("User message:\nWhere is Posthog initialized?\n\n"),
-    }))
+    expectFallbackPrompt("User message:\nWhere is Posthog initialized?\n\n")
   })
 
   it("emits streamed workspace fallback text before abort events", async () => {
-    agentStream.mockResolvedValueOnce({
-      fullStream: (async function* () {
-        yield {
-          output: { stdout: "client.py:7: posthog_client = Posthog()" },
-          toolCallId: "call-1",
-          type: "tool-output-available",
-        }
-        yield { reason: "The operation was aborted due to timeout", type: "abort" }
-      })(),
-    })
+    agentStream.mockResolvedValueOnce(fullStreamOf(
+      toolOutputAvailable("client.py:7: posthog_client = Posthog()"),
+      { reason: "The operation was aborted due to timeout", type: "abort" },
+    ))
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
-    const stream = await streamAgentInline(agent, context(), { messages: [] })
-    const events: unknown[] = []
-    for await (const event of stream as AsyncIterable<unknown>) {
-      events.push(event)
-    }
+    const events = await collectStreamEvents(agent)
 
     expect(events).toEqual([
       { error: undefined, id: "call-1", name: "tool", output: { stdout: "client.py:7: posthog_client = Posthog()" }, type: "tool-result" },
@@ -2018,69 +1892,39 @@ describe("defineAgent workspace option", () => {
   it("synthesizes streamed answers from stream-only AI SDK results", async () => {
     agentStream.mockResolvedValueOnce({
       stream: (async function* () {
-        yield {
-          output: { stdout: "screenshots/login-version-badge-desktop.png" },
-          toolCallId: "call-1",
-          type: "tool-output-available",
-        }
+        yield toolOutputAvailable("screenshots/login-version-badge-desktop.png")
         yield { finishReason: "tool-calls", type: "finish" }
       })(),
     } as never)
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
-    const stream = await streamAgentInline(agent, context(), { messages: [] })
-    const events: unknown[] = []
-    for await (const event of stream as AsyncIterable<unknown>) {
-      events.push(event)
-    }
+    const events = await collectStreamEvents(agent)
 
     expect(events).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
     expect(events).toContainEqual({ reason: "stop", type: "finish" })
-    expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining("screenshots/login-version-badge-desktop.png"),
-    }))
+    expectFallbackPrompt("screenshots/login-version-badge-desktop.png")
   })
 
   it("synthesizes streamed answers from async iterable AI SDK results", async () => {
     agentStream.mockResolvedValueOnce((async function* () {
-      yield {
-        output: { stdout: "screenshots/login-version-badge-desktop.png" },
-        toolCallId: "call-1",
-        type: "tool-output-available",
-      }
+      yield toolOutputAvailable("screenshots/login-version-badge-desktop.png")
       yield { finishReason: "tool-calls", type: "finish" }
     })() as never)
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
-    const stream = await streamAgentInline(agent, context(), { messages: [] })
-    const events: unknown[] = []
-    for await (const event of stream as AsyncIterable<unknown>) {
-      events.push(event)
-    }
+    const events = await collectStreamEvents(agent)
 
     expect(events).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
     expect(events).toContainEqual({ finishReason: "stop", type: "finish" })
-    expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining("screenshots/login-version-badge-desktop.png"),
-    }))
+    expectFallbackPrompt("screenshots/login-version-badge-desktop.png")
   })
 
   it("preserves stream result methods when wrapping workspace fallback streams", async () => {
     class StreamResult {
       fullStream = (async function* () {
-        yield {
-          output: { stdout: "client.py:7: posthog_client = Posthog()" },
-          toolCallId: "call-1",
-          type: "tool-output-available",
-        }
+        yield toolOutputAvailable("client.py:7: posthog_client = Posthog()")
         yield { finishReason: "stop", type: "finish" }
       })()
 
@@ -2100,10 +1944,7 @@ describe("defineAgent workspace option", () => {
     }
     agentStream.mockResolvedValueOnce(new StreamResult())
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
     const stream = await streamAgentInline(agent, context(), { messages: [] }, { output: "ui-message-stream" }) as ReadableStream<unknown>
     const messages: unknown[] = []
@@ -2490,10 +2331,7 @@ describe("defineAgent workspace option", () => {
   it("does not load AGENTS.md as implicit instructions", async () => {
     readFile.mockResolvedValueOnce("Workspace instructions")
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
     await agent.run!(context())
 
@@ -2517,10 +2355,7 @@ describe("defineAgent workspace option", () => {
 
   it("does not attach workspace tools unless explicitly requested", async () => {
 
-    const agent = withExplicitWorkspaceName(defineAgent({
-      workspace: {},
-      driver: { model: {} as never },
-    }), { workspace: "docs" })
+    const agent = docsModelAgent()
 
     await agent.run!(context())
 

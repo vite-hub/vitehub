@@ -112,9 +112,7 @@ Change `console.authorize` in this app so that read-only callers get `'<section>
 
 `'<section>:read'` permits only `kind: 'read'` operations and calls marked read-only by `readOnlyWhen` across Console RPC, `vitehub <namespace> --url`, agent tools, and MCP. It blocks writes such as Schedule runs, `channels.replay`, `agents.invoke`, and `media.upload`, and the Console hides them. If both `'kv:read'` and `'kv'` are granted, the full grant wins.
 
-A team member with the role `member` and no app grant gets the same read-only view for each section, whatever `authorize` returns. The Console signs `readOnly: true` for this member. See [Read-only callers](/docs/console/signed-requests#read-only-callers).
-
-Plain section grants include writes (`'kv'` sets and deletes keys, `'blob'` uploads and deletes files, `'rate-limits'` resets counters). Use `'<section>:read'` for read-only roles, such as `{ sections: ['kv:read', 'blob:read'] }`.
+A team member with the role `member` and no app grant gets the same read-only view for each section, whatever `authorize` returns. See [Read-only callers](/docs/console/signed-requests#read-only-callers).
 
 ## Grant one Blob store
 
@@ -122,16 +120,7 @@ Plain section grants include writes (`'kv'` sets and deletes keys, `'blob'` uplo
 Change `console.authorize` in this app so that Content editors get only the Blob store that serves their media, such as `'blob:media'`. Follow https://vitehub.dev/docs/console/access#grant-one-blob-store
 ::
 
-```ts [server/console-authorize.ts]
-import { defineConsoleAuthorize } from 'vite-hub/console/auth'
-
-export default defineConsoleAuthorize((context) => {
-  if (context.via !== 'console') return false
-  if (context.team?.role === 'owner') return true
-  // `media` is the served store. The `default` store keeps the Content workspace.
-  return { sections: ['content', 'comments', 'blob:media'] }
-})
-```
+Return `'blob:<store>'` from `defineConsoleAuthorize()`, as [Write authorize](#write-authorize) shows with `'blob:media'` (where `media` is the served store and `default` keeps the Content workspace).
 
 `'blob'` allows the Blob operations (`blob.list`, `head`, `get`, `put`, `delete`, `media` and `variants`) on every store, `'blob:<store>'` on one store, and `'blob:<store>:read'` only its reads. A call without `store` uses `default`, and a call to a store outside the grant gets `403` with `CONSOLE_ACCESS_DENIED` and the grant it needs, such as `'blob:default'`. `blob.list` returns only the allowed `stores`.
 

@@ -1,6 +1,6 @@
 import { H3 } from "h3"
 import * as v from "valibot"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { array, CollectionCursorError, defineCollection } from "../src/index.ts"
 import { defineCollectionHandler } from "../src/server.ts"
@@ -80,12 +80,8 @@ describe("array()", () => {
   it("does not read prototype properties through field paths", async () => {
     const collection = articles([{ title: "Guide" }])
     Object.defineProperty(Object.prototype, "collectionLeak", { configurable: true, value: "secret" })
-    try {
-      await expect(collection.page({ query: { "__proto__.collectionLeak": ["secret"] } as never })).resolves.toMatchObject({ items: [], total: 0 })
-    }
-    finally {
-      Reflect.deleteProperty(Object.prototype, "collectionLeak")
-    }
+    onTestFinished(() => void Reflect.deleteProperty(Object.prototype, "collectionLeak"))
+    await expect(collection.page({ query: { "__proto__.collectionLeak": ["secret"] } as never })).resolves.toMatchObject({ items: [], total: 0 })
   })
 
   it("ignores null and undefined filter values from server callers", async () => {
@@ -145,14 +141,10 @@ describe("array()", () => {
     const localeCompare = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (this: string, that: string) {
       return swedish.compare(this, that)
     })
-    try {
-      const second = await collection.page({ cursor: first.nextCursor!, limit: 1, query: {} })
-      expect([...first.items, ...second.items]).toEqual([{ name: "Åland" }, { name: "Zebra" }])
-      expect(second.facets?.name?.map(facet => facet.value)).toEqual(["Åland", "Zebra"])
-    }
-    finally {
-      localeCompare.mockRestore()
-    }
+    onTestFinished(() => localeCompare.mockRestore())
+    const second = await collection.page({ cursor: first.nextCursor!, limit: 1, query: {} })
+    expect([...first.items, ...second.items]).toEqual([{ name: "Åland" }, { name: "Zebra" }])
+    expect(second.facets?.name?.map(facet => facet.value)).toEqual(["Åland", "Zebra"])
   })
 
   it("sorts strings without case or accents first, then by code unit, without the runtime collation", async () => {
