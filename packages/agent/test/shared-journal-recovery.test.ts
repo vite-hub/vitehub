@@ -658,7 +658,7 @@ describe("step log of an inline Chat turn", () => {
     first.wake()
   })
 
-  it("keeps the steps when another starting process claims the Chat retry", async () => {
+  it.each(["its own key", "an older inline index record"])("keeps the steps in %s when another starting process claims the Chat retry", async (storage) => {
     const { files, id, order, restarted, turns } = await interruptOrderTurn(true)
     const other = await startProcess(files, [], { order, stepLog: true })
     await drainInlineChatInvocations({ timeoutMs: 0 })
@@ -679,8 +679,20 @@ describe("step log of an inline Chat turn", () => {
       restarted.boot()
       await vi.waitFor(() => expect(released).toBe(true), { timeout: 5_000 })
       expect(await other.store.getSummary(id)).toMatchObject({ status: "failed" })
+      const records = await other.state.get<Record<string, { hasSteps?: boolean, runId: string }>>(indexKey)
+      const [saved] = Object.values(records ?? {})
+      expect(saved?.hasSteps).toBe(true)
+      expect(saved).not.toHaveProperty("steps")
+      const key = `${indexKey}:steps:${saved!.runId}`
+      expect(await other.state.get(key)).toHaveLength(stepKeys.length)
+      if (storage === "an older inline index record") {
+        const inline = Object.fromEntries(Object.entries(saved!).filter(([name]) => name !== "hasSteps"))
+        await other.state.set(indexKey, { ...records, [saved!.runId]: { ...inline, steps: await other.state.get(key) } })
+        await other.state.delete(key)
+      }
       other.boot()
       await vi.waitFor(async () => expect((await turns()).map(turn => turn.status).sort()).toEqual(["completed", "failed"]), { timeout: 10_000 })
+      expect(await other.state.get(key)).toBeNull()
       expect(order.prompts[1]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
       expect(order.lookup).toHaveBeenCalledOnce()
       expect(order.charge).toHaveBeenCalledOnce()

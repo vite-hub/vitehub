@@ -23,7 +23,7 @@
  * This module does not create the Chat instance or find the Channel registrations. `resumeInterruptedChatInvocations`
  * in `routes.ts` does that.
  */
-import { acquireLockWith, releaseLockWith, requireAtomicAgentStateLock } from "../internal/state-lock.ts"
+import { type AgentStateCacheMutation, acquireLockWith, releaseLockWith, requireAtomicAgentStateLock } from "../internal/state-lock.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import { Chat, Message } from "chat"
 import { resolveChatErrorFallbackText } from "../chat-trigger.ts"
@@ -51,6 +51,7 @@ export interface InlineChatInvocation extends InlineChatTurn {
 }
 
 export interface InterruptedChatRecord {
+  hasSteps?: true
   steps?: readonly AgentInvocationStep[]
   agentName: string
   channelId?: string
@@ -97,10 +98,14 @@ export function interruptedChatIndexKey(keyPrefix: string): string {
   return `${keyPrefix}vitehub:interrupted-chat`
 }
 
+export function interruptedChatStepsKey(keyPrefix: string, runId: string): string {
+  return `${interruptedChatIndexKey(keyPrefix)}:steps:${runId}`
+}
+
 export async function updateInterruptedChatIndex(
   state: StateAdapter,
   keyPrefix: string,
-  update: (records: Record<string, InterruptedChatRecord>) => void | Promise<void>,
+  update: (records: Record<string, InterruptedChatRecord>, mutations: AgentStateCacheMutation[]) => void | Promise<void>,
 ): Promise<void> {
   const atomic = requireAtomicAgentStateLock(state)
   const cache = atomic.forCacheLocks?.() ?? atomic
@@ -114,10 +119,15 @@ export async function updateInterruptedChatIndex(
     const [current] = acquired.values
     // SAFETY: This private index is written only with InterruptedChatRecord values below.
     const records = isRuntimeRecord(current) ? { ...current } as Record<string, InterruptedChatRecord> : {}
+    const mutations: AgentStateCacheMutation[] = []
+    const saved = Object.values(records).filter(record => record.hasSteps)
     let committed: boolean
     try {
-      await update(records)
-      committed = (await releaseLockWith(cache, acquired.lock, [Object.keys(records).length
+      await update(records, mutations)
+      for (const { runId } of saved) {
+        if (!records[runId]?.hasSteps) mutations.push({ type: "delete", key: interruptedChatStepsKey(keyPrefix, runId) })
+      }
+      committed = (await releaseLockWith(cache, acquired.lock, [...mutations, Object.keys(records).length
         ? { type: "set", key, value: records }
         : { type: "delete", key }], [])).committed
     }
