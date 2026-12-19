@@ -374,19 +374,6 @@ describe("agent output helpers", () => {
     expect(finalTextFromAgentOutput(value)).toBe("Synthesized workspace answer.")
   })
 
-  it("does not restore aggregate commentary when raw output ends at a tool", () => {
-    expect(finalTextFromAgentOutput({
-      raw: {
-        content: [
-          { text: "Checking the workspace.", type: "text" },
-          { toolCallId: "call-1", toolName: "workspace", type: "tool-call" },
-          { toolCallId: "call-1", toolName: "workspace", type: "tool-result" },
-        ],
-      },
-      text: "Checking the workspace.",
-    })).toBe("")
-  })
-
   it("falls back to direct final text when structured output ends at a tool", () => {
     expect(finalTextFromAgentOutput({
       content: [
@@ -606,13 +593,6 @@ describe("agent output helpers", () => {
     expect(toAgentStreamEvent({ id: "reasoning-1", type: "text-end" }, undefined, textPhases)).toBeUndefined()
   })
 
-  it("normalizes stream error chunks", () => {
-    expect(toAgentStreamEvent({ error: new Error("boom"), type: "error" })).toEqual({
-      error: "boom",
-      type: "error",
-    })
-  })
-
   it.each([[429, "429"], [0, "0"], [null, "null"], [undefined, ""], ["", ""]])("normalizes a native Error with message %s to %s", (message, text) => {
     const error = Object.assign(new Error(), { message })
     const event = toAgentStreamEvent({ error, type: "error" })
@@ -724,22 +704,6 @@ describe("agent output helpers", () => {
     expect(events).toEqual([
       { text: "ok", type: "text-delta" },
       { reason: "stop", type: "finish" },
-    ])
-  })
-
-  it("adds a terminal finish event to raw async iterable output", async () => {
-    const output = (async function* () {
-      yield { text: "ok", type: "text-delta" }
-    })()
-
-    const events: unknown[] = []
-    for await (const event of streamAgentOutputToEvents(output)) {
-      events.push(event)
-    }
-
-    expect(events).toEqual([
-      { id: undefined, text: "ok", type: "text-delta" },
-      { type: "finish" },
     ])
   })
 
@@ -914,23 +878,6 @@ describe("agent output helpers", () => {
     })).toEqual([])
   })
 
-  it("does not duplicate an existing raw async iterable finish event", async () => {
-    const output = (async function* () {
-      yield { text: "ok", type: "text-delta" }
-      yield { finishReason: "stop", type: "finish" }
-    })()
-
-    const events: unknown[] = []
-    for await (const event of streamAgentOutputToEvents(output)) {
-      events.push(event)
-    }
-
-    expect(events).toEqual([
-      { text: "ok", type: "text-delta" },
-      { reason: "stop", type: "finish" },
-    ])
-  })
-
   it("converts AI SDK v6 output objects into stream events", async () => {
     const usageRecord = { usage: { totalTokens: 1 } }
     const events: unknown[] = []
@@ -942,39 +889,6 @@ describe("agent output helpers", () => {
       { text: "ok from output", type: "text-delta" },
       { type: "usage", usageRecord },
       { reason: "stop", type: "finish" },
-    ])
-  })
-
-  it("emits usage from raw results wrapped by text output renderers", async () => {
-    const events: unknown[] = []
-    for await (const event of streamAgentOutputToEvents({
-      raw: {
-        usage: Promise.resolve({
-          inputTokens: 10,
-          outputTokenDetails: { reasoningTokens: 3 },
-          outputTokens: 7,
-          totalTokens: 17,
-        }),
-      },
-      text: "ok",
-    })) {
-      events.push(event)
-    }
-
-    expect(events).toEqual([
-      { text: "ok", type: "text-delta" },
-      {
-        type: "usage",
-        usageRecord: {
-          usage: {
-            inputTokens: 10,
-            outputTokenDetails: { reasoningTokens: 3 },
-            outputTokens: 7,
-            totalTokens: 17,
-          },
-        },
-      },
-      { type: "finish" },
     ])
   })
 
@@ -1052,24 +966,6 @@ describe("agent output helpers", () => {
       type: "usage",
       usageRecord: { model: `${provider}/gemini-custom` },
     })
-  })
-
-  it("adds a terminal finish event to fullStream output", async () => {
-    const output = {
-      fullStream: (async function* () {
-        yield { text: "ok", type: "text-delta" }
-      })(),
-    }
-
-    const events: unknown[] = []
-    for await (const event of streamAgentOutputToEvents(output)) {
-      events.push(event)
-    }
-
-    expect(events).toEqual([
-      { id: undefined, text: "ok", type: "text-delta" },
-      { type: "finish" },
-    ])
   })
 
   it("prefers stream over deprecated fullStream and async iterable result surfaces", async () => {

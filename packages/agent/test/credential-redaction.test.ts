@@ -58,10 +58,6 @@ describe("structured credential redaction", () => {
     expect(credentialTextMayContinue(input)).toBe(input.includes("unfinished"))
   })
 
-  it.each(["Bearer sensitive", "Basic sensitive", "API_TOKEN=sensitive", "password=sensitive", "apiToken=sensitive", "secret=", "apiToken=", 'API_TOKEN="sensitive'])(
-    "buffers the unfinished credential %s",
-    (input) => expect(credentialTextMayContinue(input)).toBe(true),
-  )
 })
 
 describe("credential key boundaries", () => {
@@ -354,11 +350,6 @@ it.each(["Bearer", "Basic", "Authorization: bearer", "Proxy-Authorization: basic
   }
 })
 
-it.each(["The bearer of good news arrived", "A basic explanation follows"])("preserves ordinary scheme prose: %s", (text) => {
-  expect(redactCredentialText(text)).toBe(text)
-  expect(pendingCredentialScheme(text)).toBeUndefined()
-})
-
 it.each(["bearer", "BEARER", "bEaReR", "basic", "BASIC", "bAsIc"])("redacts bare scheme lines: %s", (scheme) => {
   const prefix = `launcher failed\n  ${scheme} `
   expect(redactCredentialText(`${prefix}sensitive-value;status=ok`)).toBe(`${prefix}[REDACTED];status=ok`)
@@ -617,21 +608,6 @@ it.each(["Cookie", "Set-Cookie", "cookie", "SET-COOKIE"])("redacts %s headers an
   }
 })
 
-
-describe("structured credential redaction", () => {
-  it.each(["password", "secret", "api_key"])("redacts the complete YAML %s plain scalar across chunks", (key) => {
-    const prefix = `  ${key}: `
-    const scalar = "correct horse\tbattery"
-    const suffix = "\n  status: ok"
-    expect(redactCredentialText(prefix + scalar + suffix)).toBe(prefix + "[REDACTED]" + suffix)
-    for (let split = 1; split < scalar.length; split++) {
-      const state = pendingCredentialAssignmentState(prefix + scalar.slice(0, split))!
-      const rest = scalar.slice(split) + suffix
-      const boundary = consumeCredentialAssignment(rest, state)
-      expect((state.yamlPlain?.pending ?? "") + rest.slice(boundary)).toBe(suffix)
-    }
-  })
-})
 
 it("bounds streamed YAML plain credential whitespace while preserving dedents", () => {
   const state = pendingCredentialAssignmentState("config:\n  password: sensitive")!

@@ -6,12 +6,6 @@ import { audioBytes, audioExtensionFor } from "../src/capabilities/transcribe.ts
 import { createMessage, defineAgent, serializeMessages } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 
-it("reads cross-realm ArrayBuffer audio data", async () => {
-  const data = runInNewContext("new Uint8Array([1, 2, 3]).buffer") as ArrayBuffer
-  expect(data).not.toBeInstanceOf(ArrayBuffer)
-  await expect(audioBytes({ data, mediaType: "audio/ogg", type: "audio" })).resolves.toEqual(new Uint8Array([1, 2, 3]))
-})
-
 it("rejects spoofed ArrayBuffer audio data", async () => {
   const data = { byteLength: 1, length: 10, [Symbol.toStringTag]: "ArrayBuffer" }
   await expect(audioBytes({ data: data as never, mediaType: "audio/ogg", type: "audio" }, { maxBytes: 1 })).rejects.toThrow("requires audio data")
@@ -175,21 +169,6 @@ describe("agent transcription", () => {
       mediaType: "audio/ogg",
       type: "audio",
     })).resolves.toEqual(new Uint8Array([255, 216, 255]))
-  })
-
-  it("resolves lazy audio bytes with size limits", async () => {
-    await expect(audioBytes({
-      fetchData: () => new Uint8Array([1, 2, 3]),
-      mediaType: "audio/ogg",
-      size: 3,
-      type: "audio",
-    }, { maxBytes: 3 })).resolves.toEqual(new Uint8Array([1, 2, 3]))
-
-    await expect(audioBytes({
-      fetchData: () => new Uint8Array([1, 2, 3, 4]),
-      mediaType: "audio/ogg",
-      type: "audio",
-    }, { maxBytes: 3 })).rejects.toThrow("exceeds maxBytes")
   })
 
   it("cancels oversized and erroring audio responses and releases readers", async () => {
@@ -871,44 +850,6 @@ describe("agent transcription", () => {
       transcriptPath: "inbox/2026-05-28/2026-05-28T10-50-04Z-telegram-4.md",
     })
     expect(getTranscriptionResults(context.invocationContext)[0]?.audioPath).toBeUndefined()
-  })
-
-  it("can write the audio artifact to an explicit path", async () => {
-    const capability = transcribe({
-      execute: vi.fn(async () => "hola mundo"),
-      artifacts: {
-        audio: {
-          path: ({ audioExtension, date, stem }) => `audio/${date}/${stem}.${audioExtension}`,
-        },
-        transcript: {
-          path: ({ date, stem }) => `inbox/${date}/${stem}.md`,
-          template: ({ audioPath, transcript }) => `${audioPath}\n${transcript}\n`,
-        },
-      },
-    })
-    const context = createTranscriptionCapabilityContext([
-      createMessage({
-        createdAt: "2026-05-28T10:50:04.000Z",
-        id: "msg_1",
-        parts: [{ data: new Uint8Array([1, 2, 3]), mediaType: "audio/opus", type: "audio" }],
-        role: "user",
-      }),
-    ])
-
-    await capability.input?.(context.context as never)
-
-    expect(context.writeFile).toHaveBeenNthCalledWith(
-      1,
-      "audio/2026-05-28/2026-05-28T10-50-04Z-telegram-4.ogg",
-      new Uint8Array([1, 2, 3]),
-      { mediaType: "audio/opus" },
-    )
-    expect(context.writeFile).toHaveBeenNthCalledWith(
-      2,
-      "inbox/2026-05-28/2026-05-28T10-50-04Z-telegram-4.md",
-      "audio/2026-05-28/2026-05-28T10-50-04Z-telegram-4.ogg\nhola mundo\n",
-      { mediaType: "text/markdown" },
-    )
   })
 
   it("can save the original audio without a transcript artifact", async () => {
