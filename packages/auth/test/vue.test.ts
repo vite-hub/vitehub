@@ -91,6 +91,11 @@ describe("Vue Auth composables", () => {
     expect(betterAuth.calls).toEqual([["signIn.social", { provider: "github" }], ["signOut"]])
   })
 
+  it("returns the client that it was given", () => {
+    const client = createAuthClient({ basePath: "/auth" })
+    expect(useUserSession(client).client).toBe(client)
+  })
+
   it("uses Nuxt's configured client in both default session composables", async () => {
     vi.stubGlobal("window", {})
     const client = createAuthClient({ basePath: "/custom-auth" })
@@ -539,6 +544,19 @@ describe("signOut() of useUserSession()", () => {
     await signOut()
 
     expect(steps).toEqual(["listener after signOut", "listener done", "open /goodbye", "open undefined"])
+  })
+
+  it("lets the Nuxt module open the next page", async () => {
+    signedIn()
+    const handler = vi.fn()
+    setSignOutHandler(handler)
+    const { signOut } = useUserSession(createAuthClient())
+
+    await signOut({ redirectTo: "/goodbye" })
+    await signOut()
+
+    expect(handler.mock.calls).toEqual([["/goodbye"], [undefined]])
+    expect(pageLoads).not.toHaveBeenCalled()
   })
 
   const logout = "https://idp.example.com/logout?id_token_hint=token"

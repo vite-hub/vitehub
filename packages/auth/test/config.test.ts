@@ -916,6 +916,16 @@ describe("resolveAuthViteConfig", () => {
     expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toBe(false)
   })
 
+  it("reads `generateId: 'uuid'` so that Postgres gets uuid IDs", async () => {
+    const rootDir = await createTempProject()
+    await writeAuthSource(rootDir, "server/auth.ts", [
+      "import { defineAuth } from 'vite-hub/auth'",
+      "import { authDatabase } from 'vite-hub/auth/database'",
+      "export default defineAuth({ database: authDatabase(), advanced: { database: { generateId: 'uuid' } } })",
+    ])
+    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default", schema: { generateId: "uuid" } })
+  })
+
   it.each(["'serial'", "false"])("rejects ID strategies that the owned tables cannot store: %s", async (strategy) => {
     const rootDir = await createTempProject()
     await writeAuthSource(rootDir, "server/auth.ts", [
