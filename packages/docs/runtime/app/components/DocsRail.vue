@@ -83,7 +83,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <PrimitiveRail ref="rail" :label="`${site.name} navigation`" class="vh-docs-rail" :class="{ 'vh-docs-rail-labeled': labeled }">
+  <PrimitiveRail ref="rail" :label="`${site.name} navigation`" :pinned="labeled" class="vh-docs-rail" :class="{ 'vh-docs-rail-labeled': labeled }">
     <!-- Like the header brand, it opens the home page. -->
     <template v-if="brand || toggle" #header="{ expanded }">
       <div v-if="brand" class="vh-docs-rail-brand-row">
@@ -91,7 +91,7 @@ onBeforeUnmount(() => {
           :text="staticBadge?.tooltip || brandLabel"
           :content="{ side: 'right', sideOffset: 6 }"
           :delay="150"
-          :disabled="(expanded || (labeled && !!site.badge?.to)) && !staticBadge?.tooltip"
+          :disabled="expanded && !staticBadge?.tooltip"
         >
           <PrimitiveRailItem :as="NuxtLink" v-bind="brandLink" :label="brandLabel" class="vh-docs-rail-brand">
             <DocsBrandMark v-if="site.logo" />
@@ -103,7 +103,7 @@ onBeforeUnmount(() => {
           </PrimitiveRailItem>
         </Tooltip>
         <Tooltip
-          v-if="site.badge?.to && (expanded || labeled)"
+          v-if="site.badge?.to && expanded"
           :text="site.badge.tooltip ?? undefined"
           :disabled="!site.badge.tooltip"
           :content="{ side: 'right', sideOffset: 6 }"
@@ -140,7 +140,7 @@ onBeforeUnmount(() => {
           :text="entry.title"
           :content="{ side: 'right', sideOffset: 6 }"
           :delay="150"
-          :disabled="expanded || !!labeled"
+          :disabled="expanded"
         >
           <PrimitiveRailItem
             v-if="railIcon"
@@ -196,30 +196,9 @@ onBeforeUnmount(() => {
   --vh-docs-rail-fade-bottom: 1.5rem;
 }
 
-/* The labeled rail of the mobile menu: a fixed column with every label. Long labels wrap. */
+/* The labeled rail of the mobile menu is a pinned rail in a narrower column. */
 .vh-docs-rail-labeled.vh-primitive-rail {
   width: 10.5rem;
-}
-
-.vh-docs-rail-labeled.vh-primitive-rail :deep(.vh-primitive-rail__surface) {
-  width: 100%;
-}
-
-.vh-docs-rail-labeled :deep(.vh-primitive-rail__item) {
-  height: auto;
-  min-height: var(--vh-primitive-rail-item);
-}
-
-.vh-docs-rail-labeled :deep(.vh-primitive-rail__icon) {
-  height: var(--vh-primitive-rail-item);
-  align-self: flex-start;
-}
-
-.vh-docs-rail-labeled :deep(.vh-primitive-rail__label) {
-  opacity: 1;
-  padding-block: 0.25rem;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 .vh-docs-rail-brand-row {
