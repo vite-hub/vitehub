@@ -13,33 +13,7 @@ Use it for project files, docs, generated state, and controlled writeback. Do no
 
 ## Add a read-only Workspace
 
-Turn on `agent` and `workspace`:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { agent: true, workspace: true },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ agent: true, workspace: true }),
-  ],
-})
-```
-:::
-::
-
-Declare a Source and give a model-backed Driver a read-only shell:
+Enable `agent: true` and `workspace: true` in your [ViteHub config](/docs/workspace/get-started), then declare a Source and give a model-backed Driver a read-only shell:
 
 ```ts [server/agents/docs/agent.ts]
 import { defineAgent } from 'vite-hub/agent'
@@ -81,16 +55,7 @@ export default defineWorkspace({
 })
 ```
 
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { workspaceShell } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  driver: { model: 'openai/gpt-5.1-mini' },
-  capabilities: [workspaceShell({ mode: 'read' })],
-  workspace: 'product-docs',
-})
-```
+Reference the Workspace by name (`workspace: 'product-docs'`) in any Agent Definition, as shown below.
 
 ## Scope access by Invoker
 
@@ -152,8 +117,4 @@ After the provider ends, the host can call `checkout.push(cwd)`. It refreshes so
 | Caller-specific file scope | Access plus a trusted Agent Invoker |
 | Provider working directory | A write-mode Workspace |
 
-Check the resolved Workspace, Sources, and access policy with the [CLI](/docs/cli) before production.
-
-## Next steps
-
-Use [Chat History](/docs/agents/chat-history-sessions) for earlier messages. Connect [Channels](/docs/channels/agent-channels) for messages from a web chat or another service.
+Check the resolved Workspace, Sources, and access policy with the [CLI](/docs/cli) before production. Use [Chat History](/docs/agents/chat-history-sessions) for earlier messages, or connect [Channels](/docs/channels/agent-channels) for web chat and external services.

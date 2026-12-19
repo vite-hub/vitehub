@@ -66,16 +66,10 @@ validation error as `error.cause`, and the Driver does not run. An interception 
 Driver runs. See [Accept structured data](/docs/agents/agent-definitions#accept-structured-data)
 and [Finish before the Driver](/docs/agents/agent-definitions#finish-before-the-driver).
 
-Pass `runtimeContext` when the behavior depends on a host Runtime Context,
-request metadata, or a stream's background lifetime:
-
-```ts fragment
-const [error, result] = await runAgent(agent, { prompt: 'Ada' }, { runtimeContext })
-```
-
-Pass a test Runtime Context with the parts the Agent uses. Fake network and
-storage at your app's boundary. Do not fake the Capability lifecycle when you
-test Capability setup or cleanup.
+Pass `{ runtimeContext }` as the third argument to `runAgent()` when the
+behavior depends on a host Runtime Context, request metadata, or a stream's
+background lifetime. Fake network and storage at your app's boundary. Do not
+fake the Capability lifecycle when you test Capability setup or cleanup.
 
 ## Run the model Driver without an AI key
 
@@ -165,42 +159,15 @@ it('calls the weather tool and answers from its result', async () => {
 - Each scope gets a free loopback port. Routing uses the test worker's
   environment, so `emulateModels()` rejects overlapping scopes in one worker.
 
-Pick the right tool for the question:
-
-- Use `MockLanguageModelV3` from `ai/test` for logic in your own code. It runs
-  in memory and is faster.
-- Use `emulateModels()` for the HTTP request, the gateway, and the tool loop of
-  the model Driver.
-- Use an [Eval](/docs/agents/evals) for model quality. An Eval on the emulator
-  scores your rules, not a model.
+Use `MockLanguageModelV3` from `ai/test` when you only need a fast in-memory
+mock for logic in your own code. Use an [Eval](/docs/agents/evals) for model
+quality; an Eval on the emulator scores your rules, not a model.
 
 ## Score model behavior with an Eval
 
-An Eval runs a real Agent Definition inline. Keep credentials and the model in
-the Agent file, and put the scenario and scorer in `*.eval.ts`:
-
-```ts [server/agents/support.eval.ts] fragment
-import { callsTool, defineEval, textContains } from 'vite-hub/agent/eval'
-import support from './support'
-
-export default defineEval({
-  agent: support,
-  scenarios: [{
-    name: 'answers from the support Source',
-    input: { prompt: 'Where is the billing retry policy?' },
-    scorers: [
-      callsTool('shell'),
-      textContains('billing'),
-    ],
-  }],
-})
-```
-
-Run one file:
-
-```bash
-pnpm vitehub agent eval server/agents/support.eval.ts
-```
+An [Eval](/docs/agents/evals) runs a real Agent Definition inline from a
+`*.eval.ts` file with `pnpm vitehub agent eval <file>`. Keep credentials and the
+model in the Agent file, and put scenarios and scorers in the Eval.
 
 Use a custom scorer when the rule is not a string match, and keep it to one
 observation. A scenario can read the normalized `observation`, response text,
@@ -218,52 +185,35 @@ settings, use a separate Agent Definition.
 
 ## Run a local smoke test
 
-After you add or move an Agent file, start the Vite dev server and run the
-Agent with `agent dev`:
+After you add or move an Agent file, start `pnpm vite dev` and run a smoke test,
+inspect the resolved Definition (without running the Driver), or test a
+Capability CLI directly:
 
 ```bash
-pnpm vite dev
 pnpm vitehub agent dev --agent support --prompt 'Summarize the support policy.'
-```
-
-This checks discovery, the dev route, input preparation, Capability setup,
-the Driver, and streamed output together.
-
-To run this smoke test with no AI key, set `agent.models.emulate`. `vite dev`
-then starts the AI emulator, and model Driver Agents answer from your rules.
-See [Run on the AI emulator](/docs/agents/agent-drivers#run-on-the-ai-emulator).
-
-`--timeout <milliseconds>` sets the stream inactivity timeout, for a long tool
-or provider turn that needs more time between events. It is not a deadline for
-the whole Invocation. With `--cli` or a direct Workspace command, `--timeout`
-is a wall-clock command deadline instead.
-
-Before you debug model output, inspect the resolved Definition as JSON:
-
-```bash
 pnpm vitehub agent get support --json
-```
-
-Check the Driver, Capabilities, Workspace Sources, instructions, warnings, and
-metadata. `agent get` does not run the Driver. The
-[CLI reference](/docs/cli/agents#inspect-an-agent-definition) lists the
-route and authentication needs for a dev server.
-
-For a Capability CLI, add `--cli`:
-
-```bash
 pnpm vitehub agent dev --agent support --cli inventory -- items list --json
 ```
 
-This runs the command directly. It does not test if a model picks that tool,
-so keep an Eval for tool choice.
+`agent dev` checks discovery, the dev route, input preparation, Capability
+setup, the Driver, and streamed output together. To run it without an AI key,
+set `agent.models.emulate` (see [Run Agents with no AI key](/docs/agents/no-ai-key)).
+`--timeout <milliseconds>` sets the stream inactivity timeout between events
+(not a full-Invocation deadline), or the wall-clock command deadline with
+`--cli` or a direct Workspace command.
+
+`agent get` prints the resolved Driver, Capabilities, Workspace Sources,
+instructions, warnings, and metadata; see the
+[CLI reference](/docs/cli/agents#inspect-an-agent-definition) for route and auth
+needs. `--cli` runs the command directly without testing model tool choice, so
+keep an Eval for tool choice.
 
 ## Check provider readiness
 
-Provider-backed Agents need a provider executable and an authentication path:
-local credentials, or a `gateway` that replaces them. `vitehub agent get` does
-not call the provider. To run the readiness probe, call the `status.get`
-operation of the Console endpoint for the Agent:
+Provider-backed Agents need a provider executable and an authentication path
+(local credentials or a `gateway`). `vitehub agent get` does not call the
+provider. Call `status.get` on the Console endpoint to run `agent.status()`
+without starting an Agent turn:
 
 ```bash
 curl -X POST \
@@ -272,18 +222,14 @@ curl -X POST \
   'http://localhost:5173/_vitehub/rpc/status.get'
 ```
 
-The dev server takes this call without a signature when the app has no
-`console` option or sets `console: { auth: false }`. A deployed app takes only
-[signed requests](/docs/console/signed-requests): use a
-`vitehub` command with `--url` and `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` there.
-
-This calls `agent.status()`. `ready` means the probe found enough executable,
-authentication, and quota evidence. It runs no Agent turn. See
-[Provider status](/docs/agents/provider-status) for access and response details.
-
+The dev server accepts unsigned calls when `console` is unset or
+`{ auth: false }`; deployed apps require
+[signed requests](/docs/console/signed-requests) (`--url` and
+`VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`). See
+[Provider status](/docs/agents/provider-status) for response fields and caching.
 After readiness passes, run a short real provider smoke test with tight
-provider permissions. Status can be `unknown` when the provider shows no quota
-evidence. That does not prove a turn will fail.
+permissions. Status can be `unknown` when the provider shows no quota evidence,
+which does not prove a turn will fail.
 
 ## Verify failures at the right layer
 
@@ -299,10 +245,3 @@ Fix the first layer that fails:
 Keep the command and its result with the change. If the change affects
 discovery, a route, a provider, or persistence, a passing unit test does not
 replace a host smoke test.
-
-## Related guides
-
-- [Invocations](/docs/agents/invocations)
-- [Evals](/docs/agents/evals)
-- [Agent Drivers](/docs/agents/agent-drivers)
-- [Runtime policy](/docs/agents/runtime-policy)
