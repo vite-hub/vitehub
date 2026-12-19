@@ -72,8 +72,8 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     const title = async (tenant: string | null, cookie: string) => {
       const response = await handler.fetch(at(tenant, undefined, cookie))
       expect(response.status).toBe(200)
-      // SAFETY: the content handler answers a document read with { data } of the posts fields.
-      return (await response.json() as { data: { title: string } }).data.title
+      const body: { data: { title: string } } = await response.json()
+      return body.data.title
     }
 
     expect(await title("a", cookie)).toBe("Draft in a")
