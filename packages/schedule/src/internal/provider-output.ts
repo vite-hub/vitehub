@@ -25,7 +25,6 @@ import type { DiscoveredScheduleDefinition } from "../types.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 import { isIanaTimeZone } from "@vite-hub/internal/runtime/time-zone"
 import { isRecord } from "@vite-hub/internal/object"
-import * as v from "valibot"
 
 export const schedulePackageName = "@vite-hub/schedule"
 const scheduleStaticRuntimeImport = "@vite-hub/schedule/internal/runtime/static"
@@ -37,6 +36,10 @@ const denoCronFileName = "deno-cron.mjs"
 const generatedRegistryFileName = "registry.mjs"
 
 type ImportResolver = (specifier: string) => string
+
+function isEnoent(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT"
+}
 
 function readStringArray(value: unknown): string[] {
   return Array.isArray(value)
@@ -163,9 +166,13 @@ function validateDefinitionProviderCron(cron: string, definition: DiscoveredSche
   validateProviderCron(cron, definition.name)
 }
 
+function findScheduleCall(file: string) {
+  return findDefaultExportCall(scanSourceFile(file), ["defineSchedule"])
+}
+
 /** Reads the `cron` option of a `defineSchedule()` call. Returns `undefined` when it is missing or not a static string. */
 export function readStaticScheduleCronOption(file: string): string | undefined {
-  const definition = findDefaultExportCall(scanSourceFile(file), ["defineSchedule"])
+  const definition = findScheduleCall(file)
   return (definition?.options && staticString(findProperty(definition.options, "cron")?.value)) || undefined
 }
 
@@ -183,7 +190,7 @@ function readStaticScheduleCron(file: string, scheduleName: string): string {
  * when it is present but dynamic.
  */
 export function readStaticScheduleTimeZone(file: string): string | null | undefined {
-  const definition = findDefaultExportCall(scanSourceFile(file), ["defineSchedule"])
+  const definition = findScheduleCall(file)
   const property = definition?.options && findProperty(definition.options, "timeZone")
   if (!property) return undefined
   return property.value ? staticString(property.value) ?? null : null
@@ -195,12 +202,12 @@ export function readStaticScheduleTimeZone(file: string): string | null | undefi
  */
 export function readStaticScheduleTiming(file: string): { cron: string, timeZone?: string } | undefined {
   if (!existsSync(file)) return undefined
-  const definition = findDefaultExportCall(scanSourceFile(file), ["defineSchedule"])
-  if (!definition) return undefined
-  const cron = staticString(definition.options && findProperty(definition.options, "cron")?.value)
-  const timeZone = definition.options && findProperty(definition.options, "timeZone")
-  if (!cron || (timeZone && !(timeZone.value && staticString(timeZone.value)))) return undefined
-  const zone = timeZone?.value && staticString(timeZone.value)
+  const definition = findScheduleCall(file)
+  if (!definition?.options) return undefined
+  const cron = staticString(findProperty(definition.options, "cron")?.value)
+  const timeZone = findProperty(definition.options, "timeZone")
+  const zone = timeZone?.value ? staticString(timeZone.value) : undefined
+  if (!cron || (timeZone && !zone)) return undefined
   return zone ? { cron, timeZone: zone } : { cron }
 }
 
@@ -264,12 +271,7 @@ function renderProviderEntry(file: string, registryFile: string, provider: "clou
     ...renderHostScheduleInventory(file, Object.entries(cronOverrides)),
     "",
     workflowRuntime?.native ? "setVercelWorkflowRuntimeModules(workflowApi, workflowRuntime)" : "",
-    "async function loadScheduleDefinition(name) {",
-    "  const loader = scheduleRegistry[name]",
-    "  if (!loader) return undefined",
-    "  const loaded = await loader()",
-    "  return unwrapScheduleDefinition(loaded)",
-    "}",
+    ...loadScheduleDefinitionSnippet,
     "",
     `const cronOverrides = ${JSON.stringify(cronOverrides)}`,
     "// UTC cron that the host runs for each Schedule with a timeZone. Each wake checks the local time.",
@@ -434,12 +436,7 @@ function renderDenoCronEntry(file: string, registryFile: string, crons: Map<stri
     "",
     `const scheduleCrons = ${JSON.stringify(scheduleCrons, null, 2)}`,
     "",
-    "async function loadScheduleDefinition(name) {",
-    "  const loader = scheduleRegistry[name]",
-    "  if (!loader) return undefined",
-    "  const loaded = await loader()",
-    "  return unwrapScheduleDefinition(loaded)",
-    "}",
+    ...loadScheduleDefinitionSnippet,
     "",
     "for (const { cron, cronName, denoCron, inTimeZone, name } of scheduleCrons) {",
     "  Deno.cron(cronName, denoCron, async () => {",
@@ -466,6 +463,54 @@ function createSchedulePublicAliasPlugin(): Rolldown.Plugin {
       if (source === "@vite-hub/schedule" || source === "vite-hub/schedule") return schedulePublicEntry
     },
   }
+}
+
+const loadScheduleDefinitionSnippet = [
+  "async function loadScheduleDefinition(name) {",
+  "  const loader = scheduleRegistry[name]",
+  "  return loader ? unwrapScheduleDefinition(await loader()) : undefined",
+  "}",
+]
+
+function bundleScheduleEntry(
+  entry: string,
+  output: string,
+  options: {
+    alias?: Record<string, string>
+    banner?: string
+    conditions?: string[]
+    define?: Record<string, string>
+    external: string[]
+    packages?: "external"
+    platform: "neutral" | "node"
+    plugins?: Rolldown.Plugin[]
+    rootDir: string
+    signal?: AbortSignal
+    workingDir?: string
+  },
+) {
+  return bundleEsmEntry(entry, output, {
+    ...options,
+    format: "esm",
+    plugins: [createSchedulePublicAliasPlugin(), ...(options.plugins ?? [])],
+  })
+}
+
+async function cleanupEmptyVercelConfig(
+  vercelConfig: unknown,
+  outputRoot: string,
+  configFile: string,
+  rootDir: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (!isDeepStrictEqual(vercelConfig, createVercelConfigJson())) return false
+  const outputFiles = await readdir(outputRoot)
+  signal?.throwIfAborted()
+  if (outputFiles.length !== 1 || outputFiles[0] !== "config.json") return false
+  await rm(configFile, { force: true })
+  signal?.throwIfAborted()
+  await removeEmptyDirectories(outputRoot, rootDir)
+  return true
 }
 
 async function writeProviderEntries(
@@ -555,13 +600,12 @@ export async function writeVercelScheduleFunctions(options: {
     await mkdir(functionDir, { recursive: true })
     options.signal?.throwIfAborted()
     await writeFile(wrapperFile, renderProviderEntry(wrapperFile, options.registryFile, "vercel", definition.name, options.workflow, utcCrons, timeZoneCrons), "utf8")
-    await bundleEsmEntry(wrapperFile, functionFile, {
+    await bundleScheduleEntry(wrapperFile, functionFile, {
       alias: options.bundleAlias,
       define: options.bundleDefines,
       external: [cloudflareRuntimeExternal, ...(options.bundleExternal ?? [])],
-      format: "esm",
       platform: "node",
-      plugins: [createSchedulePublicAliasPlugin(), ...(options.workflow?.bundlePlugins ?? [])],
+      plugins: options.workflow?.bundlePlugins,
       rootDir: options.sourceRootDir ?? options.rootDir,
       signal: options.signal,
       workingDir: options.sourceRootDir ?? options.rootDir,
@@ -583,8 +627,8 @@ export async function writeVercelScheduleFunctions(options: {
 
   options.signal?.throwIfAborted()
   const configFile = resolve(outputRoot, "config.json")
-  const previousConfig = await readFile(configFile).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return undefined
+  const previousConfig = await readFile(configFile).catch((error: unknown) => {
+    if (isEnoent(error)) return undefined
     throw error
   })
   let installedFunctionRoot = false
@@ -595,7 +639,7 @@ export async function writeVercelScheduleFunctions(options: {
       renameSync(functionRoot, backupFunctionRoot)
     }
     catch (error) {
-      if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
+      if (!isEnoent(error)) throw error
     }
     try {
       if (definitions.length) {
@@ -615,7 +659,7 @@ export async function writeVercelScheduleFunctions(options: {
       options.signal?.throwIfAborted()
     }
     catch (error) {
-      if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
+      if (!isEnoent(error)) throw error
       if (!definitions.length) {
         await removeEmptyDirectories(functionRoot, options.rootDir)
         options.signal?.throwIfAborted()
@@ -626,26 +670,15 @@ export async function writeVercelScheduleFunctions(options: {
     }
     const schedulePathPrefix = "/api/vitehub/schedules/vercel/"
     const rawPreviousCrons = vercelConfig.crons
-    const previousCrons = Array.isArray(rawPreviousCrons)
-      ? rawPreviousCrons.filter(isVercelCron)
-      : []
-    const hasMalformedCrons = rawPreviousCrons !== undefined
-      && (!Array.isArray(rawPreviousCrons) || previousCrons.length !== rawPreviousCrons.length)
+    const previousCrons = Array.isArray(rawPreviousCrons) ? rawPreviousCrons.filter(isVercelCron) : []
+    const hasMalformedCrons = rawPreviousCrons !== undefined && (!Array.isArray(rawPreviousCrons) || previousCrons.length !== rawPreviousCrons.length)
     const existingCrons = previousCrons.filter(cron => !cron.path.startsWith(schedulePathPrefix))
     if (!definitions.length && !hasMalformedCrons && existingCrons.length === previousCrons.length) {
       await removeEmptyDirectories(functionRoot, options.rootDir)
       options.signal?.throwIfAborted()
       if (previousCrons.length === 0) {
         delete vercelConfig.crons
-        if (isDeepStrictEqual(vercelConfig, createVercelConfigJson())) {
-          const outputFiles = await readdir(outputRoot)
-          options.signal?.throwIfAborted()
-          if (outputFiles.length === 1 && outputFiles[0] === "config.json") {
-            await rm(configFile, { force: true })
-            options.signal?.throwIfAborted()
-            await removeEmptyDirectories(outputRoot, options.rootDir)
-          }
-        }
+        await cleanupEmptyVercelConfig(vercelConfig, outputRoot, configFile, options.rootDir, options.signal)
       }
       publicationCompleted = true
       return
@@ -654,21 +687,12 @@ export async function writeVercelScheduleFunctions(options: {
       path: getVercelSchedulePath(definition.name),
       schedule: crons.get(definition.name)!,
     }))]
-    if (nextCrons.length) {
-      vercelConfig.crons = nextCrons
-    }
-    else {
-      delete vercelConfig.crons
-    }
+    if (nextCrons.length) vercelConfig.crons = nextCrons
+    else delete vercelConfig.crons
     if (!definitions.length) {
       await removeEmptyDirectories(functionRoot, options.rootDir)
       options.signal?.throwIfAborted()
-      const outputFiles = await readdir(outputRoot)
-      options.signal?.throwIfAborted()
-      if (outputFiles.length === 1 && outputFiles[0] === "config.json" && isDeepStrictEqual(vercelConfig, createVercelConfigJson())) {
-        await rm(configFile, { force: true })
-        options.signal?.throwIfAborted()
-        await removeEmptyDirectories(outputRoot, options.rootDir)
+      if (await cleanupEmptyVercelConfig(vercelConfig, outputRoot, configFile, options.rootDir, options.signal)) {
         publicationCompleted = true
         return
       }
@@ -773,13 +797,11 @@ async function writeNetlifyScheduleFunctions(options: {
         const wrapperFile = `${output.file}.source.mjs`
         await writeFile(wrapperFile, output.source, { encoding: "utf8", signal: options.signal })
         try {
-          await bundleEsmEntry(wrapperFile, output.file, {
+          await bundleScheduleEntry(wrapperFile, output.file, {
             alias: options.bundleAlias,
             define: options.bundleDefines,
             external: [cloudflareRuntimeExternal, ...(options.bundleExternal ?? [])],
-            format: "esm",
             platform: "node",
-            plugins: [createSchedulePublicAliasPlugin()],
             rootDir: options.sourceRootDir ?? options.rootDir,
             signal: options.signal,
             workingDir: options.sourceRootDir ?? options.rootDir,
@@ -887,15 +909,13 @@ async function writeCloudflareScheduleOutput(options: {
   }
 
   await Promise.all([
-    bundleEsmEntry(options.bundleEntry, resolve(outputRoot, main), {
+    bundleScheduleEntry(options.bundleEntry, resolve(outputRoot, main), {
       alias: options.bundleAlias,
       define: options.bundleDefines,
       banner: `// ${cloudflareScheduleWorkerMarker}`,
       conditions: ["workerd", "worker", "browser", "default"],
       external: [cloudflareRuntimeExternal, "node:*"],
-      format: "esm",
       platform: "neutral",
-      plugins: [createSchedulePublicAliasPlugin()],
       rootDir: options.sourceRootDir ?? options.rootDir,
       signal: options.signal,
     }),
@@ -918,26 +938,16 @@ interface CloudflareOutputState {
   main: string
 }
 
-const cloudflareOutputStateSchema = v.object({
-  crons: v.array(v.string()),
-  main: v.pipe(v.string(), v.nonEmpty()),
-})
-
-const wranglerConfigRecordSchema = v.record(v.string(), v.unknown())
-
 async function readCloudflareOutputState(file: string): Promise<CloudflareOutputState | undefined> {
-  let source: string
-  try {
-    source = await readFile(file, "utf8")
-  }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+  const source = await readFile(file, "utf8").catch((error: unknown) => {
+    if (isEnoent(error)) return undefined
     throw error
-  }
+  })
+  if (source === undefined) return
   try {
     const raw: unknown = JSON.parse(source)
-    const parsed = v.safeParse(cloudflareOutputStateSchema, raw)
-    return parsed.success ? parsed.output : undefined
+    if (!isRecord(raw) || typeof raw.main !== "string" || !raw.main || !Array.isArray(raw.crons) || !raw.crons.every((entry): entry is string => typeof entry === "string")) return
+    return { crons: raw.crons, main: raw.main }
   }
   catch {
     return
@@ -950,35 +960,23 @@ async function cleanCloudflareScheduleOutput(rootDir: string, stateFile: string,
   const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
   const configFile = resolve(outputRoot, "wrangler.json")
   const workerFile = resolve(outputRoot, state.main)
-  let ownsWorker = false
-  try {
-    ownsWorker = (await readFile(workerFile, "utf8")).includes(cloudflareScheduleWorkerMarker)
-  }
-  catch (error) {
-    // SAFETY: Node.js filesystem rejections expose errno codes through NodeJS.ErrnoException.
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-  }
-  let configSource: string | undefined
-  try {
-    configSource = await readFile(configFile, "utf8")
-  }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-  }
+  const readOptional = (path: string) => readFile(path, "utf8").catch((error: unknown) => {
+    if (isEnoent(error)) return undefined
+    throw error
+  })
+  const [workerSource, configSource] = await Promise.all([readOptional(workerFile), readOptional(configFile)])
+  const ownsWorker = workerSource?.includes(cloudflareScheduleWorkerMarker) ?? false
 
   if (configSource !== undefined) {
     const rawConfig: unknown = JSON.parse(configSource)
-    const config = v.parse(wranglerConfigRecordSchema, rawConfig)
-    const triggers = typeof config.triggers === "object" && config.triggers !== null
-      ? config.triggers as Record<string, unknown>
-      : undefined
-    const crons = Array.isArray(triggers?.crons)
-      ? triggers.crons.filter((cron): cron is string => typeof cron === "string" && !state.crons.includes(cron))
-      : []
-    if (triggers) {
-      config.triggers = { ...triggers, crons }
+    if (isRecord(rawConfig)) {
+      const triggers = isRecord(rawConfig.triggers) ? rawConfig.triggers : undefined
+      if (triggers) {
+        const crons = readStringArray(triggers.crons).filter(cron => !state.crons.includes(cron))
+        rawConfig.triggers = { ...triggers, crons }
+      }
+      await writeFile(configFile, `${JSON.stringify(rawConfig, null, 2)}\n`, "utf8")
     }
-    await writeFile(configFile, `${JSON.stringify(config, null, 2)}\n`, "utf8")
   }
   await Promise.all([
     ...(ownsWorker ? [rm(workerFile, { force: true })] : []),
@@ -1016,14 +1014,12 @@ export async function generateProviderOutputsWithinLock(options: GenerateProvide
       const stagedDenoCronFile = `${artifacts.denoCronFile}.vitehub-tmp`
       try {
         await writeFile(stagedDenoCronInputFile, renderDenoCronEntry(artifacts.denoCronFile, artifacts.registryFile, crons, options.runtimeImport, timeZoneCrons), "utf8")
-        await bundleEsmEntry(stagedDenoCronInputFile, stagedDenoCronFile, {
+        await bundleScheduleEntry(stagedDenoCronInputFile, stagedDenoCronFile, {
           alias: options.bundleAlias,
           define: options.bundleDefines,
           external: [...builtinModules, ...builtinModules.map(name => `node:${name}`), ...(options.bundleExternal ?? [])],
-          format: "esm",
           packages: "external",
           platform: "neutral",
-          plugins: [createSchedulePublicAliasPlugin()],
           rootDir: options.sourceRootDir ?? options.rootDir,
           signal: options.signal,
         })

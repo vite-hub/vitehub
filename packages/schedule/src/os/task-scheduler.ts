@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 
 import { arithmeticStep, isDayRestricted, isMonthRestricted, isWeekdayRestricted, range, runsEveryDay, timesOfDay } from "./cron.ts"
 import { osScheduleErrors } from "./errors.ts"
-import { commandOutput, escapeXml, generatedHeader, pathsFor } from "./host.ts"
+import { commandOutput, escapeXml, generatedHeader, pad2 as pad, pathsFor, removeFiles } from "./host.ts"
 import { clockChanges, machineFieldsOrError } from "./time-zone.ts"
 
 import type { Result } from "@vite-hub/runtime"
@@ -120,10 +120,6 @@ export function taskTriggers(fields: CronFields, clock: { timeZone: string, chan
 
 function powerShellString(value: string): string {
   return `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`
-}
-
-function pad(value: number): string {
-  return String(value).padStart(2, "0")
 }
 
 function renderDaySchedule(schedule: DaySchedule): string[] {
@@ -393,10 +389,7 @@ export function createTaskSchedulerDriver(host: OsHost, scope: OsScheduleScope):
         if (error) return [error, undefined]
       }
       const logFile = wrapperText === undefined ? undefined : parseTaskWrapperLog(wrapperText)
-      const removed: string[] = []
-      for (const path of [wrapper, ...(logFile ? [logFile] : [])]) {
-        if (await host.fs.rm(path)) removed.push(path)
-      }
+      const removed = await removeFiles(host, [wrapper, logFile])
       for (const directory of [defaultLogDir(name), join(root, name), join(root, "ViteHub", "schedules"), join(root, "ViteHub")]) await host.fs.rmdirIfEmpty(directory)
       return [undefined, { name, platform: "win32", scope, removed, existed: task.installed || wrapperText !== undefined }]
     },

@@ -276,23 +276,16 @@ function moduleImportSpecifier(fromFile: string, targetFile: string): string {
 
 function cloneNitroConfig(value: unknown): NitroConfig {
   const nitro = isObject(value) ? { ...value } : {}
-  if (Array.isArray(nitro.plugins)) {
-    nitro.plugins = [...nitro.plugins]
-  }
+  if (Array.isArray(nitro.plugins)) nitro.plugins = [...nitro.plugins]
   if (isObject(nitro.cloudflare)) {
-    const cloudflare = { ...nitro.cloudflare }
-    if (isObject(cloudflare.wrangler)) {
-      const wrangler = { ...cloudflare.wrangler }
-      if (isObject(wrangler.triggers)) {
-        const triggers = { ...wrangler.triggers }
-        if (Array.isArray(triggers.crons)) {
-          triggers.crons = triggers.crons.filter((cron): cron is string => typeof cron === "string")
-        }
-        wrangler.triggers = triggers
+    const wrangler = isObject(nitro.cloudflare.wrangler) ? { ...nitro.cloudflare.wrangler } : undefined
+    if (wrangler && isObject(wrangler.triggers)) {
+      wrangler.triggers = {
+        ...wrangler.triggers,
+        ...(Array.isArray(wrangler.triggers.crons) ? { crons: wrangler.triggers.crons.filter((cron): cron is string => typeof cron === "string") } : {}),
       }
-      cloudflare.wrangler = wrangler
     }
-    nitro.cloudflare = cloudflare
+    nitro.cloudflare = { ...nitro.cloudflare, ...(wrangler ? { wrangler } : {}) }
   }
   return nitro as NitroConfig
 }
@@ -765,6 +758,13 @@ interface WriteNitroSchedulePluginOptions {
   runtimeImport?: string
 }
 
+function writeRegistryFiles(file: string, definitions: DiscoveredScheduleDefinition[], importBase?: string) {
+  return [
+    writeFileIfChanged(file, createRuntimeRegistryContents(file, definitions)),
+    writeFileIfChanged(file.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(importBase)),
+  ]
+}
+
 async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedulePluginOptions): Promise<string> {
   const pluginFile = resolve(root, generatedNitroSchedulePlugin)
   const moduleFile = resolve(root, generatedNitroScheduleModule)
@@ -794,21 +794,11 @@ async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedul
       runtimeImport: options.runtimeImport,
     })),
   ]
-  if (inventoryRegistryFile) {
-    writes.push(writeFileIfChanged(inventoryRegistryFile, createRuntimeRegistryContents(inventoryRegistryFile, options.inventoryDefinitions)))
-    writes.push(writeFileIfChanged(inventoryRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase)))
-  }
-  if (startedRegistryFile) {
-    writes.push(writeFileIfChanged(startedRegistryFile, createRuntimeRegistryContents(startedRegistryFile, options.startableDefinitions)))
-    writes.push(writeFileIfChanged(startedRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase)))
-  }
-  if (options.processRuntime) {
-    writes.push(writeFileIfChanged(staticRegistryFile, createRuntimeRegistryContents(staticRegistryFile, options.staticDefinitions)))
-    writes.push(writeFileIfChanged(staticRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase)))
-  }
+  if (inventoryRegistryFile) writes.push(...writeRegistryFiles(inventoryRegistryFile, options.inventoryDefinitions, options.importBase))
+  if (startedRegistryFile) writes.push(...writeRegistryFiles(startedRegistryFile, options.startableDefinitions, options.importBase))
+  if (options.processRuntime) writes.push(...writeRegistryFiles(staticRegistryFile, options.staticDefinitions, options.importBase))
   if (options.providerDefinitions.length > 0) {
-    writes.push(writeFileIfChanged(providerRegistryFile, createRuntimeRegistryContents(providerRegistryFile, options.providerDefinitions)))
-    writes.push(writeFileIfChanged(providerRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase)))
+    writes.push(...writeRegistryFiles(providerRegistryFile, options.providerDefinitions, options.importBase))
     const runnerFile = resolve(root, generatedNitroScheduleRunner)
     const vercelHandlerFile = resolve(root, generatedNitroVercelHandler)
     const runtimeImport = options.runtimeImport ?? scheduleStaticRuntimeModule
@@ -828,18 +818,9 @@ async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedul
   return generatedNitroSchedulePlugin
 }
 
-function hasServerScheduleDefinitions(definitions: DiscoveredScheduleDefinition[]): boolean {
-  return definitions.some(isServerScheduleDefinition)
-}
-
-function hasViteSuffixScheduleDefinitions(definitions: DiscoveredScheduleDefinition[]): boolean {
-  return definitions.some(definition => definition.source === "vite-suffix")
-}
-
 function selectNitroScheduleDefinitions(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions): DiscoveredScheduleDefinition[] {
   if (options.providerOutput === false || options.providerOutput === "standalone") return []
-  if (options.providerOutput === "nitro") return definitions
-  return definitions.filter(isServerScheduleDefinition)
+  return options.providerOutput === "nitro" ? definitions : definitions.filter(isServerScheduleDefinition)
 }
 
 function selectHostCronDefinitions(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions): DiscoveredScheduleDefinition[] {
@@ -869,7 +850,7 @@ async function inspectScheduleResources(definitions: DiscoveredScheduleDefinitio
 
 function selectStandaloneProviderSource(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions): DiscoveredScheduleDefinition["source"] | undefined {
   if (options.providerOutput === "auto" || options.providerOutput === undefined) {
-    return hasServerScheduleDefinitions(definitions) ? "vite-suffix" : undefined
+    return definitions.some(isServerScheduleDefinition) ? "vite-suffix" : undefined
   }
 }
 
@@ -881,8 +862,7 @@ function shouldInstallNitroSchedulePlugin(definitions: DiscoveredScheduleDefinit
 function shouldEmitStandaloneProviderOutput(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions): boolean {
   if (options.providerOutput === false || options.providerOutput === "nitro") return false
   if (options.providerOutput === "standalone") return definitions.length > 0
-  if (hasServerScheduleDefinitions(definitions)) return hasViteSuffixScheduleDefinitions(definitions)
-  return definitions.length > 0
+  return definitions.some(isServerScheduleDefinition) ? definitions.some(d => d.source === "vite-suffix") : definitions.length > 0
 }
 
 function readNitroPreset(nitro: unknown): string {
@@ -1034,30 +1014,22 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
     }
   }
 
-  async function collectPluginScheduleContributions(plugins: readonly unknown[] | undefined, roots: ReturnType<typeof resolveSchedulePluginRoots>, dirs = serverDirs) {
-    return await collectScheduleContributions(plugins, { projectRoot: roots.projectRoot, root: roots.viteRoot, serverDirs: dirs })
+  function discoveryOptionsFor(roots: ReturnType<typeof resolveSchedulePluginRoots>, dirs = serverDirs) {
+    return { contributions, rootDir: roots.viteRoot, serverDirs: dirs, serverRootDir: roots.projectRoot }
   }
 
   function discoverRegistrySchedules() {
-    if (!projectRoot || !viteRoot) {
-      return []
-    }
-
-    return discoverScheduleDefinitions({
-      contributions,
-      rootDir: viteRoot,
-      serverDirs,
-      serverRootDir: projectRoot,
-    })
+    return projectRoot && viteRoot ? discoverScheduleDefinitions(discoveryOptionsFor({ projectRoot, viteRoot })) : []
   }
 
-  function createRegistryContents() {
-    return renderScheduleRegistryModule(discoverRegistrySchedules())
-  }
-
-  async function writeRegistryTypes(roots: ReturnType<typeof resolveSchedulePluginRoots>, definitions: DiscoveredScheduleDefinition[]) {
-    const startable = discoverStartableScheduleDefinitions({ contributions, timers: options.timers, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
+  async function syncDiscovery(roots: ReturnType<typeof resolveSchedulePluginRoots>, plugins: readonly unknown[] | undefined, checkWorkflow = false) {
+    contributions = await collectScheduleContributions(plugins, { projectRoot: roots.projectRoot, root: roots.viteRoot, serverDirs })
+    const startable = discoverStartableScheduleDefinitions({ ...discoveryOptionsFor(roots), timers: options.timers })
+    if (checkWorkflow) assertScheduleWorkflowPlugin(plugins, startable)
+    const definitions = discoverScheduleDefinitions(discoveryOptionsFor(roots))
     await writeScheduleTypes(roots.projectRoot, definitions, startable, internalOptions.importBase)
+    emitStandaloneProviderOutput = (options.runtime === undefined || options.providerOutput === "standalone") && shouldEmitStandaloneProviderOutput(definitions, options)
+    standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
   }
 
   const plugin: Plugin & ContributingPlugin<"workflows"> = {
@@ -1069,7 +1041,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
         const dirs = context.serverDirs ? [...context.serverDirs] : serverDirs
         return scheduleTimerWorkflowContributions({
           timers: options.timers,
-          contributions: await collectPluginScheduleContributions(context.plugins, roots, dirs),
+          contributions: await collectScheduleContributions(context.plugins, { projectRoot: roots.projectRoot, root: roots.viteRoot, serverDirs: dirs }),
           rootDir: roots.viteRoot,
           serverDirs: dirs,
           serverRootDir: roots.projectRoot,
@@ -1080,17 +1052,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       command = env.command
       serverDirs = config[VITEHUB_SERVER_DIRS] ?? serverDirs
       const roots = resolveSchedulePluginRoots(config.root || process.cwd(), options)
-      contributions = await collectPluginScheduleContributions(config.plugins, roots)
-      if (command === "build") assertScheduleWorkflowPlugin(config.plugins, discoverStartableScheduleDefinitions({ contributions, timers: options.timers, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot }))
-      const definitions = discoverScheduleDefinitions({
-        contributions,
-        rootDir: roots.viteRoot,
-        serverDirs,
-        serverRootDir: roots.projectRoot,
-      })
-      await writeRegistryTypes(roots, definitions)
-      emitStandaloneProviderOutput = (options.runtime === undefined || options.providerOutput === "standalone") && shouldEmitStandaloneProviderOutput(definitions, options)
-      standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
+      await syncDiscovery(roots, config.plugins, command === "build")
       const nitroOptions: InternalScheduleNitroConfigOptions = {
         ...options,
         command: env.command,
@@ -1115,11 +1077,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       const roots = resolveSchedulePluginRoots(config.root, options)
       projectRoot = roots.projectRoot
       viteRoot = roots.viteRoot
-      contributions = await collectPluginScheduleContributions(config.plugins, roots)
-      const definitions = discoverRegistrySchedules()
-      await writeRegistryTypes(roots, definitions)
-      emitStandaloneProviderOutput = (options.runtime === undefined || options.providerOutput === "standalone") && shouldEmitStandaloneProviderOutput(definitions, options)
-      standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
+      await syncDiscovery(roots, config.plugins)
       const storage = processStorageOptions(name => hasVitePlugin(config.plugins, name))
       const replay = typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function"
       const resolvedCommand = config.command ?? (replay ? command : undefined)
@@ -1173,7 +1131,10 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
         environment.moduleGraph.invalidateModule(registry)
         if (environment.config.consumer === "server") environment.hot.send({ type: "full-reload" })
       }
-      if (projectRoot && viteRoot) return writeRegistryTypes({ projectRoot, viteRoot }, discoverRegistrySchedules())
+      if (projectRoot && viteRoot) {
+        const roots = { projectRoot, viteRoot }
+        return writeScheduleTypes(projectRoot, discoverRegistrySchedules(), discoverStartableScheduleDefinitions({ ...discoveryOptionsFor(roots), timers: options.timers }), internalOptions.importBase)
+      }
     },
     resolveId: {
       filter: { id: /^#vitehub\/schedule\/registry$/ },
@@ -1195,9 +1156,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
     load: {
       filter: { id: /^\0#vitehub\/schedule\/registry$/ },
       handler(id) {
-        if (id === RESOLVED_SCHEDULE_REGISTRY_ID) {
-          return createRegistryContents()
-        }
+        if (id === RESOLVED_SCHEDULE_REGISTRY_ID) return renderScheduleRegistryModule(discoverRegistrySchedules())
       },
     },
     buildApp: providerOutputEnvironment.buildApp,

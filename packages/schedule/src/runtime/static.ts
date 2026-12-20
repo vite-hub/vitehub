@@ -13,6 +13,7 @@ import { isScheduleDate, validateScheduledAt } from "./date.ts"
 import { cronWithWeekdayNames, isScheduleDue, latestCronMinute } from "./due.ts"
 import { isLoggedScheduleError, logScheduleRun, rememberLoggedScheduleError } from "./log.ts"
 import { toRunId } from "./run-id.ts"
+import { unwrapStaticDefinition } from "./unwrap.ts"
 
 export { cronWithWeekdayNames }
 
@@ -361,56 +362,28 @@ function isCallable(value: unknown): value is CallableFunction {
   return typeof value === "function" || (typeof value === "undefined" && value !== undefined)
 }
 
-function readCloudflareWaitUntil(event: CloudflareScheduledEventLike): ((promise: Promise<unknown>) => void) | undefined {
+function cloudflareEventContexts(event: CloudflareScheduledEventLike): Record<string, unknown>[] {
   const context = isRecord(event.context) ? event.context : undefined
-  const cloudflareContext = isRecord(context?.cloudflare) ? context.cloudflare : undefined
-  const platformContext = isRecord(context?._platform) ? context._platform : undefined
-  const platformCloudflareContext = isRecord(platformContext?.cloudflare) ? platformContext.cloudflare : undefined
-  const request = isRecord(event.req) ? event.req : undefined
-  const runtime = isRecord(request?.runtime) ? request.runtime : undefined
-  const runtimeCloudflare = isRecord(runtime?.cloudflare) ? runtime.cloudflare : undefined
-  const owners = [
-    event,
-    context,
-    cloudflareContext,
-    isRecord(cloudflareContext?.context) ? cloudflareContext.context : undefined,
-    platformCloudflareContext,
-    isRecord(platformCloudflareContext?.context) ? platformCloudflareContext.context : undefined,
-    request,
-    runtimeCloudflare,
-    isRecord(runtimeCloudflare?.context) ? runtimeCloudflare.context : undefined,
-  ]
-  for (const owner of owners) {
-    const waitUntil = owner?.waitUntil
-    if (isCallable(waitUntil)) {
-      return promise => Reflect.apply(waitUntil, owner, [promise])
-    }
+  const cf = isRecord(context?.cloudflare) ? context.cloudflare : undefined
+  const platformCf = isRecord(context?._platform) && isRecord(context._platform.cloudflare) ? context._platform.cloudflare : undefined
+  const runtimeCf = isRecord(event.req) && isRecord(event.req.runtime) && isRecord(event.req.runtime.cloudflare) ? event.req.runtime.cloudflare : undefined
+  return [event, context, cf, isRecord(cf?.context) ? cf.context : undefined, platformCf, isRecord(platformCf?.context) ? platformCf.context : undefined, isRecord(event.req) ? event.req : undefined, runtimeCf, isRecord(runtimeCf?.context) ? runtimeCf.context : undefined]
+    .filter((owner): owner is Record<string, unknown> => owner !== undefined)
+}
+
+function readCloudflareWaitUntil(event: CloudflareScheduledEventLike): ((promise: Promise<unknown>) => void) | undefined {
+  for (const owner of cloudflareEventContexts(event)) {
+    const waitUntil = owner.waitUntil
+    if (isCallable(waitUntil)) return promise => Reflect.apply(waitUntil, owner, [promise])
   }
 }
 
 function readCloudflareEventEnv(event: CloudflareScheduledEventLike): Record<string, unknown> | undefined {
-  if (isRecord(event.env)) return event.env
-  const context = isRecord(event.context) ? event.context : undefined
-  const cloudflareContext = isRecord(context?.cloudflare) ? context.cloudflare : undefined
-  if (isRecord(cloudflareContext?.env)) return cloudflareContext.env
-  const platformContext = isRecord(context?._platform) ? context._platform : undefined
-  const platformCloudflareContext = isRecord(platformContext?.cloudflare) ? platformContext.cloudflare : undefined
-  if (isRecord(platformCloudflareContext?.env)) return platformCloudflareContext.env
-  const request = isRecord(event.req) ? event.req : undefined
-  const runtime = isRecord(request?.runtime) ? request.runtime : undefined
-  const runtimeCloudflare = isRecord(runtime?.cloudflare) ? runtime.cloudflare : undefined
-  return isRecord(runtimeCloudflare?.env) ? runtimeCloudflare.env : undefined
-}
-
-function isStaticScheduleDefinition(value: unknown): value is ScheduleDefinition & { cron: string } {
-  return isRecord(value)
-    && Object.hasOwn(value, "cron")
-    && typeof value.cron === "string"
-    && Object.hasOwn(value, "run")
-    && typeof value.run === "function"
+  for (const owner of cloudflareEventContexts(event)) {
+    if (isRecord(owner.env)) return owner.env
+  }
 }
 
 export function unwrapScheduleDefinition(loaded: unknown): (ScheduleDefinition & { cron: string }) | undefined {
-  const candidate = isRecord(loaded) && Object.hasOwn(loaded, "default") ? loaded.default : loaded
-  return isStaticScheduleDefinition(candidate) ? candidate : undefined
+  return unwrapStaticDefinition(loaded)
 }

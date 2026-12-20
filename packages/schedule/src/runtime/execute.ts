@@ -11,6 +11,7 @@ import { parseScheduledAt, validateScheduledAt } from "./date.ts"
 import { logScheduleRun } from "./log.ts"
 import { normalizeRunSource, toRunId } from "./run-id.ts"
 import { markLoggedScheduleError, normalizeScheduleRuntimeError } from "./static.ts"
+import { unwrapDefinitionExport, unwrapStaticDefinition } from "./unwrap.ts"
 import { getScheduleRunStore } from "./state.ts"
 import { runWithScheduleWaitUntil } from "./wait-until.ts"
 
@@ -151,36 +152,16 @@ function toRunContext(run: ScheduleRunRecord, attempt: number, payload: unknown,
   }
 }
 
-async function completeRun(run: ScheduleRunRecord, attempt: ScheduleRunAttemptRecord, response: ScheduleRunRecord["response"], store: ScheduleRunStore = getScheduleRunStore()): Promise<ScheduleRunRecord> {
+async function finishRun(
+  run: ScheduleRunRecord,
+  attempt: ScheduleRunAttemptRecord,
+  status: "completed" | "failed",
+  extra: { error?: ScheduleRunError, response?: ScheduleRunRecord["response"] },
+  store: ScheduleRunStore = getScheduleRunStore(),
+): Promise<ScheduleRunRecord> {
   const now = new Date()
-  await store.updateAttempt(attempt.id, {
-    completedAt: now,
-    status: "completed",
-    updatedAt: now,
-  })
-  return requireUpdatedRun(await store.updateRun(run.id, {
-    completedAt: now,
-    response,
-    status: "completed",
-    updatedAt: now,
-  }))
-}
-
-async function failRun(run: ScheduleRunRecord, attempt: ScheduleRunAttemptRecord, error: unknown, store: ScheduleRunStore = getScheduleRunStore()): Promise<ScheduleRunRecord> {
-  const now = new Date()
-  const serializedError = toRunError(error)
-  await store.updateAttempt(attempt.id, {
-    completedAt: now,
-    error: serializedError,
-    status: "failed",
-    updatedAt: now,
-  })
-  return requireUpdatedRun(await store.updateRun(run.id, {
-    completedAt: now,
-    error: serializedError,
-    status: "failed",
-    updatedAt: now,
-  }))
+  await store.updateAttempt(attempt.id, { completedAt: now, ...(extra.error ? { error: extra.error } : {}), status, updatedAt: now })
+  return requireUpdatedRun(await store.updateRun(run.id, { completedAt: now, ...extra, status, updatedAt: now }))
 }
 
 const stoppedAttemptError: ScheduleRunError = {
@@ -255,14 +236,14 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
   }
   catch (error) {
     const logged = logScheduleRun(runLog, startedAt, "failure", { error: normalizeScheduleRuntimeError(error), ...waitUntil })
-    const failed = await recordRun(() => failRun(run, attempt, error, runStore))
+    const failed = await recordRun(() => finishRun(run, attempt, "failed", { error: toRunError(error) }, runStore))
     await emitRunFailed({ event: "schedule.failed", schedule: failed.scheduleId, runId: failed.id, error: toRunFailedError(error), failedAt: (failed.completedAt ?? new Date()).toISOString() })
     if (options.captureHandlerFailure) return failed
     if (logged) options.onRunLogged?.()
     throw error
   }
   logScheduleRun(runLog, startedAt, "success", waitUntil)
-  return await recordRun(() => completeRun(run, attempt, response, runStore))
+  return await recordRun(() => finishRun(run, attempt, "completed", { response }, runStore))
 }
 
 export async function executeStaticSchedule(options: ExecuteStaticScheduleOptions): Promise<ScheduleRunRecord> {
@@ -279,23 +260,14 @@ export async function executeStaticSchedule(options: ExecuteStaticScheduleOption
   })
 }
 
-function isScheduleDefinition(value: unknown, cron: boolean): value is ScheduleDefinition {
-  return isObjectRecord(value)
-    && Object.hasOwn(value, "run")
-    && typeof value.run === "function"
-    && (!cron || (Object.hasOwn(value, "cron") && typeof value.cron === "string"))
-}
-
 export async function loadStaticScheduleDefinition(name: string, registry: ScheduleDefinitionRegistry, cron = true): Promise<ScheduleDefinition | undefined> {
   const entry = Object.hasOwn(registry, name) ? registry[name] : undefined
-  const loaded: unknown = typeof entry === "function" ? await entry() : undefined
-  const record = isObjectRecord(loaded) ? loaded : undefined
-  const definition = record && isScheduleDefinition(record, cron)
-    ? record
-    : record && Object.hasOwn(record, "default") && isScheduleDefinition(record.default, cron)
-      ? record.default
-      : undefined
-  return definition
+  if (typeof entry !== "function") return undefined
+  const loaded: unknown = await entry()
+  if (cron) return unwrapStaticDefinition(loaded)
+  const direct = isObjectRecord(loaded) && Object.hasOwn(loaded, "run") && typeof loaded.run === "function" ? loaded : undefined
+  // SAFETY: Direct or default-exported definitions are verified to expose a callable `run` property above.
+  return (direct ?? unwrapDefinitionExport(loaded)) as ScheduleDefinition | undefined
 }
 
 export async function resolveManualSchedule(registry: ScheduleDefinitionRegistry, name: string): Promise<ScheduleDefinition> {
