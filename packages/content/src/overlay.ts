@@ -5,14 +5,13 @@
  * revision, so caches and Comark Sources reload when either side moves. A save of a base document in a tenant writes
  * the whole document, with the base digest it started from in the file metadata `base`.
  */
-import type { WorkspaceRevision, WorkspaceRevisionView } from "@vite-hub/workspace/internal/files"
 import type { ContentRevision } from "./collections-runtime.ts"
 
 /** A revision of a ref with the digest of each document path. `overlay` holds the two sides of a tenant's merged revision. */
 export interface OpenedRevision {
-  revision: WorkspaceRevision
+  revision: ContentRevision
   key: string
-  view: Pick<WorkspaceRevisionView, "readFile" | "preload" | "lastChanged">
+  view: Pick<import("@vite-hub/workspace/internal/files").WorkspaceRevisionView, "readFile" | "preload" | "lastChanged">
   files: ReadonlyMap<string, string>
   overlay?: { own: OpenedRevision | undefined, base: ContentBaseRevision }
 }
