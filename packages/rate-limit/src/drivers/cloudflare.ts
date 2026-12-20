@@ -32,6 +32,7 @@ export function cloudflareRateLimitDriver(options: CloudflareRateLimitDriverOpti
     capabilities: {
       algorithms: rateLimitAlgorithmsOf(cloudflareRateLimitCapabilities),
       enforcement: "best-effort",
+      keyLimit: false,
       rejectedAttempts: "unknown",
       scope: "location",
       windows: [10_000, 60_000],
