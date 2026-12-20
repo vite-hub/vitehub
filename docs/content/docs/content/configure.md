@@ -18,7 +18,8 @@ icon: i-lucide-sliders-horizontal
 | `seed` | `Record<string, string>` | Initial published files for a new store. See [Start with published documents](#start-with-published-documents). |
 | `store` | `{ database?, blob?, workspace?, type?, repo?, branch?, draftBranch?, root?, publish? }` | Names the resources of the default store, or picks the GitHub store. Plain literal values only. See [CMS options](/docs/cms/configure#options). Not with `workspace`. |
 | `workspace` | `string` | Your own Workspace for `collections`. Without it, `collections` use the default store. It needs retained history. Not with `store`. |
-| `authorize` | `'console'` or `({ user, actor?, collection, action, id? }) => boolean \| Promise<boolean>` | Access policy that every Content reader and surfaces check with `content.can()`. See [Access](#access). |
+| `authorize` | `'console'` or `({ user, actor?, collection, action, id?, tenant }) => boolean \| Promise<boolean>` | Access policy that every Content reader and surfaces check with `content.can()`. See [Access](#access). |
+| `tenants` | `true` or `{ resolve? }` | Separate content for each tenant, in one Blob + Database store. `resolve({ request })` returns the tenant id of a request, or `null` for the base content. See [Tenants](/docs/cms/configure#tenants). |
 | `route` | `boolean` | The `/api/content/**` route. `true` (default) serves it. `false` serves no `/api/content/**`. |
 | `access` | `'public'` | Serves `/api/content/**` and every other reader to everyone without asking `authorize` for `read`. `authorize` still decides writes and publishing. See [Public access](#public-access). |
 | `live` | `'auto' \| false` | Live co-editing of Markdown. `auto` (default) turns it on when Realtime is on and the host has a room driver. See [Live editing](/docs/content/editing-together#live-editing). |
@@ -452,6 +453,7 @@ export default defineContent({
 | `action` | `read` for a request to a Content reader, such as `/api/content/**` or `/llms-full.txt`, `read-draft` to open a collection and its drafts, `write` for save, remove, and restore, or `publish`. |
 | `collection` | The collection name. `undefined` for `read`, because one request can read every Source and collection. |
 | `id` | The document, if the action targets one. |
+| `tenant` | The tenant of `content.tenant(id)` or of the request, or `null` for the base content. See [Tenants](/docs/cms/configure#tenants). |
 
 One policy covers people and Agents. Check `actor` to give Agents less than their user:
 
