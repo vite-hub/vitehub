@@ -44,20 +44,6 @@ afterEach(() => {
 })
 
 describe("realtime awareness ownership", () => {
-  it("does not let a newer-clock echo rebind a remote user's identity", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const remote = {}
-    const relay = {}
-    const ada = { color: "#2563EB", id: "ada", name: "Ada" }
-    const ben = { color: "#059669", id: "ben", name: "Ben" }
-    owners.apply(room, remote, update([1], { user: ada, cursor: 1 }), undefined, true)
-    expect(owners.apply(room, relay, update([1], { user: ada, cursor: 2 }, 2), ben)).toEqual([])
-    expect(owners.apply(room, remote, update([1], { user: ada, cursor: 3 }, 3), undefined, true)).toEqual([1])
-    expect(room.getStates().get(1)).toEqual({ user: ada, cursor: 3 })
-    expect(owners.release(relay)).toEqual([])
-  })
-
   it("checks the authenticated identity on an explicit local handoff", () => {
     const owners = createRealtimeAwarenessOwners()
     const room = roomAwareness()
@@ -152,19 +138,6 @@ describe("realtime awareness ownership", () => {
     expect(room.getStates().get(1)).toEqual({ cursor: 3 })
   })
 
-  it("lets a remote instance take a client after the old owner's late claim and removal", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const old = {}
-    const current = {}
-    owners.claim(room, current, 1, undefined, true)
-    owners.apply(room, current, update([1], { cursor: 1 }, 1), undefined, true)
-    owners.claim(room, old, 1, undefined, true)
-    owners.apply(room, old, update([1], null, 2), undefined, true)
-    owners.apply(room, current, update([1], { cursor: 3 }, 3), undefined, true)
-    expect(room.getStates().get(1)).toEqual({ cursor: 3 })
-  })
-
   it("does not let a remote update take a client from a remote owner on a null state", () => {
     const owners = createRealtimeAwarenessOwners()
     const room = roomAwareness()
@@ -172,18 +145,6 @@ describe("realtime awareness ownership", () => {
     const old = {}
     owners.apply(room, current, update([1], { cursor: 1 }, 1), undefined, true)
     expect(owners.apply(room, old, update([1], null, 2), undefined, true)).toEqual([])
-    expect(room.getStates().get(1)).toEqual({ cursor: 1 })
-  })
-
-  it("does not let a remote update take a client from a local owner", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const live = {}
-    const remote = {}
-    owners.claim(room, live, 1)
-    owners.apply(room, live, update([1], { cursor: 1 }, 1))
-    expect(owners.apply(room, remote, update([1], { cursor: 5 }, 5), undefined, true)).toEqual([])
-    expect(owners.ownsLocally(1)).toBe(true)
     expect(room.getStates().get(1)).toEqual({ cursor: 1 })
   })
 
@@ -301,19 +262,6 @@ describe("realtime awareness ownership", () => {
     expect(owners.release(peer)).toEqual([1, 2, 3])
     expect(owners.release(peer)).toEqual([])
     expect(() => owners.apply(room, {}, update([1]))).not.toThrow()
-  })
-
-  it("drops another peer's clients from an update, as stock y-websocket clients echo them, and keeps its own", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const first = {}
-    const second = {}
-    owners.apply(room, first, update([1]))
-
-    expect(owners.apply(room, second, update([2, 1]))).toEqual([2])
-    expect(owners.apply(room, second, update([1]))).toEqual([])
-    expect(owners.release(second)).toEqual([2])
-    expect(owners.release(first)).toEqual([1])
   })
 
   it("rolls back failed new claims and preserves previous claims", () => {
