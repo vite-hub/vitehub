@@ -166,6 +166,7 @@ async function runProcess<TEvent extends PluginHookEvent>(
   const signal = options.signal
   if (signal?.aborted) return { failure: "aborted before launch", stderr: "" }
   if (!options.session.spawn) return { failure: "the Sandbox cannot start processes", stderr: "" }
+  if (command.includes("=")) return { failure: "env would interpret the command as an assignment", stderr: "" }
   let child: SandboxProcess
   try {
     child = await options.session.spawn("sh", ["-c", launchScript, command, ...args], {
@@ -179,7 +180,8 @@ async function runProcess<TEvent extends PluginHookEvent>(
   }
   let stopped: string | undefined
   const stop = (reason: string) => {
-    stopped ??= reason
+    if (stopped) return
+    stopped = reason
     child.kill("KILL").catch(() => undefined)
   }
   const timeout = options.timeout ?? 60_000
@@ -187,6 +189,7 @@ async function runProcess<TEvent extends PluginHookEvent>(
   const onAbort = () => stop("aborted")
   signal?.addEventListener("abort", onAbort, { once: true })
   try {
+    if (signal?.aborted) onAbort()
     if (!child.stdin) {
       stop("the Sandbox does not forward stdin")
     }
@@ -202,6 +205,10 @@ async function runProcess<TEvent extends PluginHookEvent>(
     ])
     if (stopped) return { failure: stopped, code: exit.code, stderr }
     return { code: exit.code, stdout, stderr }
+  }
+  catch (error) {
+    stop("process error")
+    return { failure: error instanceof Error ? error.message : String(error), stderr: "" }
   }
   finally {
     clearTimeout(timer)
