@@ -411,7 +411,7 @@ export function publicPostgresTablesCreatedBySql(sql: string): string[] {
 const renameTo = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${qualifiedName})\s+RENAME\s+TO\s+(${qualifiedName})`, "i")
 const setSchema = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${qualifiedName}\s+SET\s+SCHEMA\b`, "i")
 const writeInto = new RegExp(String.raw`^(?:(?:INSERT|REPLACE)(?:\s+OR\s+\w+)?\s+INTO|UPDATE(?:\s+OR\s+\w+)?(?:\s+ONLY)?)\s+(${qualifiedName})`, "i")
-const keepsRows = /^(?:ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+(?:INDEX|VIEW|TRIGGER|TYPE|SEQUENCE|SCHEMA)|CREATE\s+(?:TYPE|SCHEMA|SEQUENCE|EXTENSION)|DELETE|TRUNCATE|PRAGMA|COMMENT\s+ON|SELECT)\b/i
+const keepsRows = /^(?:ALTER\s+(?:TABLE|INDEX)|CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+(?:INDEX|VIEW|TRIGGER|TYPE|SEQUENCE|SCHEMA)|CREATE\s+(?:TYPE|SCHEMA|SEQUENCE|EXTENSION)|DELETE|TRUNCATE|PRAGMA|COMMENT\s+ON|SELECT)\b/i
 const changesSearchPath = /^(?:SET|RESET|SELECT|DO|CALL|(?:CREATE|DROP|ALTER)\s+SCHEMA|CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?TEMP(?:ORARY)?)\b/i
 const sourceTable = new RegExp(String.raw`^\s+(?:ONLY\s+)?(${qualifiedName})(?:\s+(?:AS\s+)?${identifier})?(\s*,)?`, "i")
 
@@ -574,7 +574,7 @@ function trackNewTables(statement: string, tables: NewTables) {
       const dropsAtCommit = tables.dialect === "postgresql" && keywordIndexes(body, "ON")
         .some(index => /^ON\s+COMMIT\s+DROP\b/i.test(body.slice(index)))
       forgetUnqualifiedAlias(table)
-      if (!dropsAtCommit && readsOnlyNewRows(body)) add(table)
+      if (!dropsAtCommit && (!hasKeywordOutsideQuotes(body, "AS") || readsOnlyNewRows(body))) add(table)
       else forget(table)
     }
     return
