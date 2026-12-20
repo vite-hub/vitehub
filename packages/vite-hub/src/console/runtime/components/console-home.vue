@@ -248,13 +248,13 @@ onBeforeUnmount(() => {
             <ConsoleState
               icon="i-lucide-cloud-off"
               title="Could not load sections"
-              :error="error"
+              :error
               :retry="loadSections"
             />
           </template>
           <template v-else>
             <header class="vitehub-overview__header">
-              <ConsoleAppLogo :app="app" class="size-10! shrink-0 rounded-lg! text-lg!" />
+              <ConsoleAppLogo :app class="size-10! shrink-0 rounded-lg! text-lg!" />
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
                   <h1 class="truncate text-xl font-semibold tracking-tight text-highlighted" :title="app.name">{{ app.name }}</h1>
@@ -270,7 +270,7 @@ onBeforeUnmount(() => {
             </header>
 
             <ul v-if="loading" class="vitehub-overview__kpis" aria-hidden="true">
-              <li v-for="index in 4" :key="index" data-slot="skeleton" class="h-[4.5rem] rounded-lg" />
+              <li v-for="index in 4" :key="index" data-slot="skeleton" class="h-18 rounded-lg" />
             </ul>
             <ul v-else-if="kpis.length" class="vitehub-overview__kpis" aria-label="Summary">
               <li v-for="kpi in kpis" :key="kpi.id" class="vitehub-overview__kpi">
@@ -291,7 +291,7 @@ onBeforeUnmount(() => {
                   </Button>
                 </header>
                 <div v-if="loading" class="vitehub-overview__tiles" aria-hidden="true">
-                  <div v-for="index in skeletonRows" :key="index" data-slot="skeleton" class="h-[4.25rem] rounded-lg" />
+                  <div v-for="index in skeletonRows" :key="index" data-slot="skeleton" class="h-17 rounded-lg" />
                 </div>
                 <div v-else-if="!primitiveRows.length" class="grid justify-items-start gap-1 p-4">
                   <h3 class="text-sm font-medium text-highlighted">Add your first primitive</h3>
@@ -365,7 +365,7 @@ onBeforeUnmount(() => {
                     </a>
                   </header>
                   <div class="vitehub-overview__deployment">
-                    <p v-if="build.commit?.message" class="line-clamp-2 text-sm text-highlighted [overflow-wrap:anywhere]">{{ build.commit.message }}</p>
+                    <p v-if="build.commit?.message" class="line-clamp-2 text-sm text-highlighted wrap-anywhere">{{ build.commit.message }}</p>
                     <p class="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted">
                       <img v-if="authorAvatar && authorAvatar !== failedAvatar" :key="authorAvatar" :src="authorAvatar" alt="" width="16" height="16" class="size-4 shrink-0 rounded-full" loading="lazy" referrerpolicy="no-referrer" @error="failedAvatar = authorAvatar">
                       <span v-if="build.commit?.author ?? build.commit?.login" class="truncate">{{ build.commit?.author ?? build.commit?.login }}</span>
