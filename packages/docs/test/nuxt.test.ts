@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { stripTypeScriptTypes } from "node:module"
-import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { promisify } from "node:util"
 
@@ -16,6 +15,7 @@ import { docsAgentCopy, docsReportDetails } from "../src/agent-copy.ts"
 import { createDocsManifest } from "../src/manifest.ts"
 import { docsMcpInstallLinks, findDocsPage } from "../src/navigation.ts"
 import { checkDocsLinks } from "../src/check-links.ts"
+import { tempDirSync, writeFilesSync } from "./support/temp.ts"
 
 type Hook = (...args: never[]) => unknown
 const hooks = new Map<string, Hook[]>()
@@ -71,7 +71,6 @@ vi.mock("node:module", async (importOriginal) => {
 const { default: setup } = await import("../src/nuxt.ts")
 const { extendPages } = await import("@nuxt/kit")
 const moduleDependencies = (setup as unknown as { moduleDependencies: (nuxt: unknown) => Promise<Record<string, unknown>> }).moduleDependencies
-const roots: string[] = []
 const nuxtCallHook = vi.fn(async (_name: string) => {})
 
 async function devFiles(nitro: { virtual?: Record<string, string | (() => string)> }, dir: string): Promise<DocsDevFiles> {
@@ -96,13 +95,11 @@ afterEach(async () => {
   hooks.clear()
   templates.clear()
   handlers.length = 0
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
 async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, layers: Array<{ cwd?: string, config: Record<string, unknown> }> = [], iconOptions: Record<string, unknown> = {}) {
-  const buildDir = mkdtempSync(join(tmpdir(), "docs-nuxt-"))
+  const buildDir = tempDirSync("docs-nuxt-")
   templateDir = buildDir
-  roots.push(buildDir)
   const options = {
     rootDir: resolve(import.meta.dirname, "fixtures"), buildDir, serverDir: "/missing-server",
     srcDir: "/app", appDir: "/node_modules/nuxt-nightly/dist/app", dev, build: { transpile: [] }, appConfig: {}, extensions: [".js", ".ts", ".vue"], _layers: layers,
@@ -123,15 +120,27 @@ async function setupDocs(docs: DocsModuleOptions, appBase = "/", dev = false, la
 }
 
 function appWithDocs(files: Record<string, string>, ownApp = false) {
-  const root = mkdtempSync(join(tmpdir(), "docs-app-"))
-  roots.push(root)
-  for (const [file, title] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, "content", file)), { recursive: true })
-    writeFileSync(join(root, "content", file), `---\ntitle: ${title}\n---\n`)
-  }
-  mkdirSync(join(root, "app"))
-  if (ownApp) writeFileSync(join(root, "app/app.vue"), "<template><NuxtLayout><NuxtPage /></NuxtLayout></template>\n")
+  const entries: Record<string, string> = Object.fromEntries(
+    Object.entries(files).map(([file, title]) => [`content/${file}`, `---\ntitle: ${title}\n---\n`]),
+  )
+  if (ownApp) entries["app/app.vue"] = "<template><NuxtLayout><NuxtPage /></NuxtLayout></template>\n"
+  const root = tempDirSync("docs-app-", entries)
+  mkdirSync(join(root, "app"), { recursive: true })
   return { dir: join(root, "content"), srcDir: join(root, "app") }
+}
+
+const homeContent = (prefix: string, extra: Record<string, string> = {}) =>
+  tempDirSync(prefix, { "docs/index.md": "---\ntitle: Home\n---\n# Home", ...extra })
+
+async function initCompiledCheck(publicDir: string, files: Record<string, string>, nitroOptions: Record<string, unknown> = {}) {
+  writeFilesSync(publicDir, files)
+  const compiled: Array<() => Promise<void>> = []
+  const nitro = {
+    options: { output: { publicDir }, ...nitroOptions },
+    hooks: { hook: (name: string, callback: () => Promise<void>) => { if (name === "compiled") compiled.push(callback) } },
+  }
+  await callHook("nitro:init", nitro)
+  return { compiled, nitro }
 }
 
 async function callHook(name: string, ...args: unknown[]) {
@@ -265,10 +274,7 @@ describe("docs in an existing app", () => {
     const app = appWithDocs({ "docs/guide/index.md": "Guide" })
     const options = await setupDocs({ dir: app.dir })
     const publicDir = join(options.buildDir, "public")
-    mkdirSync(join(publicDir, "docs/guide"), { recursive: true })
-    writeFileSync(join(publicDir, "docs/guide.html"), `<a href="/">Home</a><a href="/pricing">Pricing</a>`)
-    const compiled: Array<() => Promise<void>> = []
-    await callHook("nitro:init", { options: { output: { publicDir } }, hooks: { hook: (_name: "compiled", callback: () => Promise<void>) => compiled.push(callback) } })
+    const { compiled } = await initCompiledCheck(publicDir, { "docs/guide.html": `<a href="/">Home</a><a href="/pricing">Pricing</a>` })
     await expect(compiled[0]!()).resolves.toBeUndefined()
     writeFileSync(join(publicDir, "docs/guide.html"), `<a href="/docs/missing">Missing</a><a href="/raw/docs/missing.md">Raw</a>`)
     await expect(compiled[0]!()).rejects.toThrow(/\/docs\/missing, which has no page or file[\s\S]*\/raw\/docs\/missing\.md/)
@@ -366,17 +372,11 @@ describe("docs Nuxt setup", () => {
     const options = await setupDocs({}, appBase)
     Object.assign(options, { linkChecker: { excludeLinks: ["/badge.svg"] } })
     const publicDir = join(options.buildDir, "public")
-    mkdirSync(publicDir)
-    writeFileSync(join(publicDir, "index.html"), `<a href="${appBase}docs/old">Old</a><a href="${appBase}mcp">MCP</a><img src="/badge.svg">`)
-    const compiled: Array<() => Promise<void>> = []
-    const nitro = {
-      options: {
-        routeRules: { "/docs/old": { redirect: "/docs/start" } },
-        output: { publicDir },
-      },
-      hooks: { hook: (name: string, callback: () => Promise<void>) => name === "compiled" && compiled.push(callback) },
-    }
-    for (const hook of hooks.get("nitro:init") ?? []) await hook(nitro as never)
+    const { compiled } = await initCompiledCheck(
+      publicDir,
+      { "index.html": `<a href="${appBase}docs/old">Old</a><a href="${appBase}mcp">MCP</a><img src="/badge.svg">` },
+      { routeRules: { "/docs/old": { redirect: "/docs/start" } } },
+    )
     expect(compiled).toHaveLength(1)
     await expect(compiled[0]!()).resolves.toBeUndefined()
     writeFileSync(join(publicDir, "index.html"), `<a href="${appBase}docs/missing">Missing</a>`)
@@ -390,7 +390,7 @@ describe("docs Nuxt setup", () => {
     expect(files).toContainEqual(expect.stringMatching(/^comark-[0-9a-f]{10}\.css$/))
     expect(files).toContainEqual(expect.stringMatching(/^kit-[0-9a-f]{10}\.css$/))
     rmSync(join(options.buildDir, "docs"), { recursive: true, force: true })
-    for (const hook of hooks.get("build:before") ?? []) await hook()
+    await callHook("build:before")
     expect(readdirSync(stylesDir).sort()).toEqual(files)
   })
 
@@ -450,15 +450,14 @@ describe("docs Nuxt setup", () => {
   })
 
   it("links comark-ui's style.css with the layer order first, marked for each package but comark-time", async () => {
-    const root = mkdtempSync(join(tmpdir(), "docs-comark-"))
-    roots.push(root)
-    mkdirSync(join(root, "node_modules/comark-ui/dist"), { recursive: true })
-    writeFileSync(join(root, "node_modules/comark-ui/package.json"), JSON.stringify({
-      name: "comark-ui",
-      dependencies: { "comark-zoom": "*", "comark-time": "*", "comark-include": "*", "shiki": "*" },
-      exports: { "./package.json": "./package.json", "./style.css": "./dist/style.css" },
-    }))
-    writeFileSync(join(root, "node_modules/comark-ui/dist/style.css"), ".cz{}\n.ctm{}\n.cmm{}")
+    const root = tempDirSync("docs-comark-", {
+      "node_modules/comark-ui/package.json": JSON.stringify({
+        name: "comark-ui",
+        dependencies: { "comark-zoom": "*", "comark-time": "*", "comark-include": "*", "shiki": "*" },
+        exports: { "./package.json": "./package.json", "./style.css": "./dist/style.css" },
+      }),
+      "node_modules/comark-ui/dist/style.css": ".cz{}\n.ctm{}\n.cmm{}",
+    })
     comarkApp.root = root
     onTestFinished(() => { comarkApp.root = "" })
     const options = await setupDocs({})
@@ -483,12 +482,7 @@ describe("docs Nuxt setup", () => {
 
   it("reports a link to the MCP endpoint when the site turns MCP off", async () => {
     const options = await setupDocs({ mcp: false })
-    const publicDir = join(options.buildDir, "public")
-    mkdirSync(publicDir)
-    writeFileSync(join(publicDir, "index.html"), `<a href="/mcp">MCP</a>`)
-    const compiled: Array<() => Promise<void>> = []
-    const nitro = { options: { routeRules: {}, output: { publicDir } }, hooks: { hook: (_name: "compiled", callback: () => Promise<void>) => compiled.push(callback) } }
-    for (const hook of hooks.get("nitro:init") ?? []) await hook(nitro as never)
+    const { compiled } = await initCompiledCheck(join(options.buildDir, "public"), { "index.html": `<a href="/mcp">MCP</a>` }, { routeRules: {} })
     await expect(compiled[0]!()).rejects.toThrow(/\/mcp, which has no page or file/)
   })
 
@@ -511,14 +505,9 @@ describe("docs Nuxt setup", () => {
     expect(excluded("/docs/kv/configure?tab=node#missing")).toBe(true)
     expect(excluded("/docs/kv/configure-extra#missing")).toBe(false)
     const publicDir = join(options.buildDir, "public")
-    mkdirSync(publicDir)
-    writeFileSync(join(publicDir, "index.html"), `<a href="/docs/kv/configure#missing">Configure</a>`)
-    const compiled: Array<() => Promise<void>> = []
-    const nitro = { options: { routeRules: {}, output: { publicDir } }, hooks: { hook: (_name: "compiled", callback: () => Promise<void>) => compiled.push(callback) } }
-    for (const hook of hooks.get("nitro:init") ?? []) await hook(nitro as never)
+    const { compiled } = await initCompiledCheck(publicDir, { "index.html": `<a href="/docs/kv/configure#missing">Configure</a>` }, { routeRules: {} })
     await expect(compiled[0]!()).rejects.toThrow(/\/docs\/kv\/configure, which has no page or file/)
-    mkdirSync(join(publicDir, "docs/kv"), { recursive: true })
-    writeFileSync(join(publicDir, "docs/kv/configure.html"), `<h2 id="present">Present</h2>`)
+    writeFilesSync(publicDir, { "docs/kv/configure.html": `<h2 id="present">Present</h2>` })
     await expect(compiled[0]!()).rejects.toThrow(/has no element with id "missing"/)
   })
 
@@ -526,11 +515,7 @@ describe("docs Nuxt setup", () => {
     const options = await setupDocs({ linkChecker: { excludeLinks: [`${appBase}blog/**`, new RegExp(`^${appBase}media/`)] } }, appBase)
     Object.assign(options, { linkChecker: { excludeLinks: [`${appBase}badge.svg`] } })
     const publicDir = join(options.buildDir, "public")
-    mkdirSync(publicDir)
-    writeFileSync(join(publicDir, "index.html"), `<a href="${appBase}blog/post">Post</a><img src="${appBase}media/icon.svg"><img src="${appBase}badge.svg">`)
-    const compiled: Array<() => Promise<void>> = []
-    const nitro = { options: { output: { publicDir } }, hooks: { hook: (_name: "compiled", callback: () => Promise<void>) => compiled.push(callback) } }
-    for (const hook of hooks.get("nitro:init") ?? []) await hook(nitro as never)
+    const { compiled } = await initCompiledCheck(publicDir, { "index.html": `<a href="${appBase}blog/post">Post</a><img src="${appBase}media/icon.svg"><img src="${appBase}badge.svg">` })
     await expect(compiled[0]!()).resolves.toBeUndefined()
     writeFileSync(join(publicDir, "index.html"), `<a href="${appBase}missing">Missing</a>`)
     await expect(compiled[0]!()).rejects.toThrow(/no page or file/)
@@ -539,19 +524,13 @@ describe("docs Nuxt setup", () => {
   it.each(["/", "/portal/"])("accepts server-rendered and Console links using Nitro's prerender policy under %s", async (appBase) => {
     const options = await setupDocs({}, appBase)
     const publicDir = join(options.buildDir, "public")
-    mkdirSync(publicDir)
     const paths = ["blog", "blog/post", "changelog", "media/illustrations/edit-this-site-dark.svg", "feed.xml", "api/time", "dynamic/page", "_vitehub", "_vitehub/sign-in", "_vitehub/content", "_vitehub/comments"]
-    writeFileSync(join(publicDir, "index.html"), paths.map(path => `<a href="${appBase}${path}#intro">${path}</a>`).join(""))
-    const compiled: Array<() => Promise<void>> = []
-    const nitro = {
-      options: {
-        output: { publicDir },
-        routeRules: { "/blog/**": { prerender: false, swr: 60 }, "/blog/static": { prerender: true }, "/dynamic/:slug": { prerender: false } },
-        prerender: { ignore: ["/changelog", "/media/**", /^\/feed\./g, (path: string) => path === "/api/time", "/_vitehub", `${appBase}_vitehub`] },
-      },
-      hooks: { hook: (name: string, callback: () => Promise<void>) => name === "compiled" && compiled.push(callback) },
-    }
-    for (const hook of hooks.get("nitro:init") ?? []) await hook(nitro as never)
+    const prerender = { ignore: ["/changelog", "/media/**", /^\/feed\./g, (path: string) => path === "/api/time", "/_vitehub", `${appBase}_vitehub`] }
+    const { compiled } = await initCompiledCheck(
+      publicDir,
+      { "index.html": paths.map(path => `<a href="${appBase}${path}#intro">${path}</a>`).join("") },
+      { routeRules: { "/blog/**": { prerender: false, swr: 60 }, "/blog/static": { prerender: true }, "/dynamic/:slug": { prerender: false } }, prerender },
+    )
     await expect(compiled[0]!()).resolves.toBeUndefined()
     for (const path of ["blog/static", "blogger", "missing"]) {
       writeFileSync(join(publicDir, "index.html"), `<a href="${appBase}${path}">Missing</a>`)
@@ -560,7 +539,7 @@ describe("docs Nuxt setup", () => {
     writeFileSync(join(publicDir, "changelog.html"), '<h2 id="intro">Changes</h2>')
     writeFileSync(join(publicDir, "index.html"), `<a href="${appBase}changelog#missing">Missing fragment</a>`)
     await expect(compiled[0]!()).rejects.toThrow('no element with id "missing"')
-    nitro.options.prerender.ignore = []
+    prerender.ignore = []
     writeFileSync(join(publicDir, "index.html"), `<a href="${appBase}_vitehub">Console</a>`)
     await expect(compiled[0]!()).rejects.toThrow(/_vitehub, which has no page or file/)
   })
@@ -590,12 +569,10 @@ describe("docs Nuxt setup", () => {
   })
 
   it("reads source files in development through Vite, writes raw copies from the right directory and loads configured components", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "docs-sources-"));
-    roots.push(dir);
-    for (const name of ["a", "b"]) {
-      mkdirSync(join(dir, name));
-      writeFileSync(join(dir, name, "index.md"), `---\ntitle: ${name}\n---\nSource ${name}`);
-    }
+    const dir = tempDirSync("docs-sources-", {
+      "a/index.md": "---\ntitle: a\n---\nSource a",
+      "b/index.md": "---\ntitle: b\n---\nSource b",
+    })
     const options = await setupDocs(
       {
         base: "/",
@@ -607,53 +584,51 @@ describe("docs Nuxt setup", () => {
       },
       "/",
       true,
-    );
-    const nitro: { serverAssets?: unknown[], virtual?: Record<string, string | (() => string)> } = {};
-    for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never);
-    expect(nitro.serverAssets ?? []).toEqual([]);
-    mkdirSync(join(options.buildDir, "docs/agent/docs_1"), { recursive: true });
-    writeFileSync(join(options.buildDir, "docs/agent/docs_1/index.md"), "Agent copy b");
-    const files = await devFiles(nitro, dir);
-    expect(await files.read("docs-0", "index.md")).toBe("---\ntitle: a\n---\nSource a");
-    expect(await files.read("docs-1", "index.md")).toBe("---\ntitle: b\n---\nSource b");
-    expect(await files.read("docs-agent", "docs_1/index.md")).toBe("Agent copy b");
+    )
+    const nitro: { serverAssets?: unknown[], virtual?: Record<string, string | (() => string)> } = {}
+    await callHook("nitro:config", nitro)
+    expect(nitro.serverAssets ?? []).toEqual([])
+    writeFilesSync(options.buildDir, { "docs/agent/docs_1/index.md": "Agent copy b" })
+    const files = await devFiles(nitro, dir)
+    expect(await files.read("docs-0", "index.md")).toBe("---\ntitle: a\n---\nSource a")
+    expect(await files.read("docs-1", "index.md")).toBe("---\ntitle: b\n---\nSource b")
+    expect(await files.read("docs-agent", "docs_1/index.md")).toBe("Agent copy b")
     for (const [store, file] of [["docs-0", "missing.md"], ["docs-agent", "constructor"], ["__proto__", "index.md"], ["docs-0", "../b/index.md"]]) {
-      expect(await files.read(store!, file!)).toBeNull();
+      expect(await files.read(store!, file!)).toBeNull()
     }
-    expect(templates.get("docs/custom-components.mjs")?.()).toContain("markdown-components.ts");
-    expect(watchContent.mock.calls.map((call) => call[0])).toEqual([
+    expect(templates.get("docs/custom-components.mjs")?.()).toContain("markdown-components.ts")
+    expect(watchContent.mock.calls.map(call => call[0])).toEqual([
       join(dir, "a"),
       join(dir, "b"),
-    ]);
-  });
+    ])
+  })
 
   it("reads pages from disk in development when Nitro builds the server without Vite", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "docs-nitro-bundler-"));
-    roots.push(dir);
-    mkdirSync(join(dir, "guide"));
-    writeFileSync(join(dir, "guide/install.md"), "---\ntitle: Install\n---\nRun pnpm add lumen.");
-    const options = await setupDocs({ base: "/", sources: [{ source: dir, mount: "/docs" }] }, "/", true);
-    options.experimental.nitroViteEnvironment = false;
-    const nitro: { virtual?: Record<string, string | (() => string)> } = {};
-    for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never);
-    const template = nitro.virtual?.["#docs/files"];
-    if (typeof template !== "function") throw new Error("#docs/files is not generated in development");
-    const file = join(dir, "docs-files.mjs");
-    writeFileSync(file, template());
-    const script = join(dir, "verify.mjs")
-    writeFileSync(script, `
-      import assert from "node:assert/strict";
-      import { writeFile } from "node:fs/promises";
-      import files from "./docs-files.mjs";
-      assert.equal(files.has("docs-0", "guide/install.md"), true);
-      assert.equal(await files.read("docs-0", "guide/install.md"), "---\\ntitle: Install\\n---\\nRun pnpm add lumen.");
-      assert.equal(await files.read("docs-0", "missing.md"), null);
-      await writeFile(new URL("./guide/install.md", import.meta.url), "---\\ntitle: Install\\n---\\nRun pnpm add lumen@2.");
-      assert.equal(await files.read("docs-0", "guide/install.md"), "---\\ntitle: Install\\n---\\nRun pnpm add lumen@2.");
-    `)
-    await promisify(execFile)(process.execPath, [script])
+    const dir = tempDirSync("docs-nitro-bundler-", {
+      "guide/install.md": "---\ntitle: Install\n---\nRun pnpm add lumen.",
+    })
+    const options = await setupDocs({ base: "/", sources: [{ source: dir, mount: "/docs" }] }, "/", true)
+    options.experimental.nitroViteEnvironment = false
+    const nitro: { virtual?: Record<string, string | (() => string)> } = {}
+    await callHook("nitro:config", nitro)
+    const template = nitro.virtual?.["#docs/files"]
+    if (typeof template !== "function") throw new Error("#docs/files is not generated in development")
+    writeFilesSync(dir, {
+      "docs-files.mjs": template(),
+      "verify.mjs": `
+        import assert from "node:assert/strict";
+        import { writeFile } from "node:fs/promises";
+        import files from "./docs-files.mjs";
+        assert.equal(files.has("docs-0", "guide/install.md"), true);
+        assert.equal(await files.read("docs-0", "guide/install.md"), "---\\ntitle: Install\\n---\\nRun pnpm add lumen.");
+        assert.equal(await files.read("docs-0", "missing.md"), null);
+        await writeFile(new URL("./guide/install.md", import.meta.url), "---\\ntitle: Install\\n---\\nRun pnpm add lumen@2.");
+        assert.equal(await files.read("docs-0", "guide/install.md"), "---\\ntitle: Install\\n---\\nRun pnpm add lumen@2.");
+      `,
+    })
+    await promisify(execFile)(process.execPath, [join(dir, "verify.mjs")])
     expect(readFileSync(join(dir, "guide/install.md"), "utf8")).toContain("lumen@2")
-  });
+  })
 
   it("serves packed Markdown in standalone Workerd and restarts on a content edit", async () => {
     const app = appWithDocs({ "docs/index.md": "Home" })
@@ -664,33 +639,32 @@ describe("docs Nuxt setup", () => {
     const config: { virtual?: Record<string, () => string> } = {}
     await callHook("nitro:config", config)
     await callHook("nitro:init", { options: { ...config, devServer: { runner: "miniflare" } } })
-    const fixture = mkdtempSync(join(tmpdir(), "docs-workerd-"))
-    roots.push(fixture)
-    writeFileSync(join(fixture, "files.mjs"), config.virtual!["#docs/files"]!())
     const runtime = readFileSync(new URL("../src/runtime/files.ts", import.meta.url), "utf8")
-    writeFileSync(join(fixture, "runtime.mjs"), stripTypeScriptTypes(runtime.replace("#docs/files", "./files.mjs")))
-    writeFileSync(join(fixture, "test.mjs"), `
-      import { readDocsFile } from "./runtime.mjs";
-      export default { async test() {
-        if (!(await readDocsFile("docs", "docs/index.md"))?.includes("# Home")) throw new Error("Missing page");
-        if (await readDocsFile("docs", "missing.md") !== null) throw new Error("Unexpected page");
-      } };
-    `)
-    const configPath = join(fixture, "config.capnp")
-    writeFileSync(configPath, `
-      using Workerd = import "/workerd/workerd.capnp";
-      const config :Workerd.Config = (services = [(name = "docs", worker = (
-        compatibilityDate = "2026-07-30",
-        compatibilityFlags = ["nodejs_compat"],
-        modules = [(name = "test.mjs", esModule = embed "test.mjs"),
-                   (name = "runtime.mjs", esModule = embed "runtime.mjs"),
-                   (name = "files.mjs", esModule = embed "files.mjs")]
-      ))]);
-    `)
+    const fixture = tempDirSync("docs-workerd-", {
+      "files.mjs": config.virtual!["#docs/files"]!(),
+      "runtime.mjs": stripTypeScriptTypes(runtime.replace("#docs/files", "./files.mjs")),
+      "test.mjs": `
+        import { readDocsFile } from "./runtime.mjs";
+        export default { async test() {
+          if (!(await readDocsFile("docs", "docs/index.md"))?.includes("# Home")) throw new Error("Missing page");
+          if (await readDocsFile("docs", "missing.md") !== null) throw new Error("Unexpected page");
+        } };
+      `,
+      "config.capnp": `
+        using Workerd = import "/workerd/workerd.capnp";
+        const config :Workerd.Config = (services = [(name = "docs", worker = (
+          compatibilityDate = "2026-07-30",
+          compatibilityFlags = ["nodejs_compat"],
+          modules = [(name = "test.mjs", esModule = embed "test.mjs"),
+                     (name = "runtime.mjs", esModule = embed "runtime.mjs"),
+                     (name = "files.mjs", esModule = embed "files.mjs")]
+        ))]);
+      `,
+    })
     const { createRequire: createNodeRequire } = await vi.importActual<typeof import("node:module")>("node:module")
     const require = createNodeRequire(import.meta.url)
     const { default: workerd } = require("workerd") as { default: string }
-    await promisify(execFile)(workerd, ["test", configPath])
+    await promisify(execFile)(workerd, ["test", join(fixture, "config.capnp")])
 
     vi.useFakeTimers()
     writeFileSync(page, "---\ntitle: Home\n---\n# Updated")
@@ -725,10 +699,10 @@ describe("docs Nuxt setup", () => {
     expect(readFileSync(join(copied, "guide/start.md"), "utf8")).toBe("---\ntitle: Start\n---\nFrom a Source");
     expect(existsSync(join(copied, "draft.md"))).toBe(false);
     const nitro: { serverAssets?: unknown[], virtual?: Record<string, string | (() => string)> } = {};
-    for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never);
+    await callHook("nitro:config", nitro);
     expect(nitro.serverAssets ?? []).toEqual([]);
     rmSync(join(options.buildDir, "docs"), { recursive: true, force: true });
-    for (const hook of hooks.get("build:before") ?? []) await hook();
+    await callHook("build:before");
     expect(readFileSync(join(copied, "guide/start.md"), "utf8")).toContain("From a Source");
     expect(readFileSync(join(options.buildDir, "docs/agent/docs_0/guide/start.md"), "utf8")).toContain("Rewritten.");
     if (!dev) {
@@ -763,22 +737,20 @@ describe("docs Nuxt setup", () => {
     });
     expect(findDocsPage(manifestTemplate() as never, "/skills/catalog")?.page).toMatchObject({ title: "All skills" });
     rmSync(join(options.buildDir, "docs"), { recursive: true, force: true });
-    for (const hook of hooks.get("build:before") ?? []) await hook();
+    await callHook("build:before");
     expect(seen).toEqual(["---\ntitle: All skills\n---\nEvery skill"]);
   });
 
   it("packs the pages and rewritten agent copies of a build into one module instead of a server asset per file", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "docs-packed-"));
-    roots.push(dir);
-    for (const name of ["a", "b"]) {
-      mkdirSync(join(dir, name));
-      writeFileSync(join(dir, name, "index.md"), `---\ntitle: ${name}\n---\nSource ${name}`);
-    }
-    await setupDocs({ base: "/", sources: [{ source: join(dir, "a"), mount: "/a" }, { source: join(dir, "b"), mount: "/b" }], rawMarkdown: markdown => `${markdown}\nRewritten.` });
-    const nitro: { serverAssets?: Array<{ baseName: string }>, virtual?: Record<string, string | (() => string)> } = {};
-    for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never);
-    expect(nitro.serverAssets?.filter(asset => asset.baseName.startsWith("docs")) ?? []).toEqual([]);
-    for (const hook of hooks.get("build:before") ?? []) await hook();
+    const dir = tempDirSync("docs-packed-", {
+      "a/index.md": "---\ntitle: a\n---\nSource a",
+      "b/index.md": "---\ntitle: b\n---\nSource b",
+    })
+    await setupDocs({ base: "/", sources: [{ source: join(dir, "a"), mount: "/a" }, { source: join(dir, "b"), mount: "/b" }], rawMarkdown: markdown => `${markdown}\nRewritten.` })
+    const nitro: { serverAssets?: Array<{ baseName: string }>, virtual?: Record<string, string | (() => string)> } = {}
+    await callHook("nitro:config", nitro)
+    expect(nitro.serverAssets?.filter(asset => asset.baseName.startsWith("docs")) ?? []).toEqual([])
+    await callHook("build:before")
     const template = nitro.virtual?.["#docs/files"];
     if (typeof template !== "function") throw new Error("#docs/files is not generated at build time");
     const { default: files } = await import(`data:text/javascript,${encodeURIComponent(template())}`) as { default: DocsPackedFiles };
@@ -829,14 +801,12 @@ describe("docs Nuxt setup", () => {
 
   it("observes the first pages when a missing content directory is created", async () => {
     vi.useFakeTimers()
-    const root = mkdtempSync(join(tmpdir(), "docs-new-content-"))
-    roots.push(root)
+    const root = tempDirSync("docs-new-content-")
     const content = join(root, "nested/content")
     await setupDocs({ dir: content, base: "/docs" }, "/", true)
     await callHook("vite:serverCreated", devServer().server)
     expect(watchContent).toHaveBeenCalledWith(root, { recursive: true }, expect.any(Function))
-    mkdirSync(join(content, "docs"), { recursive: true })
-    writeFileSync(join(content, "docs/index.md"), "---\ntitle: First page\n---\n# First page")
+    writeFilesSync(content, { "docs/index.md": "---\ntitle: First page\n---\n# First page" })
     const changed = watchContent.mock.calls.at(-1)![2]!
     changed("rename", "nested")
     await vi.advanceTimersByTimeAsync(100)
@@ -847,23 +817,21 @@ describe("docs Nuxt setup", () => {
   it.each([false, true])(
     "serializes raw transformations across edits, multiple sources: %s",
     async (multiple) => {
-      vi.useFakeTimers();
-      const content = mkdtempSync(join(tmpdir(), "docs-edits-"));
-      roots.push(content);
-      mkdirSync(join(content, "docs"));
-      const page = join(content, "docs/index.md");
-      writeFileSync(page, "---\ntitle: Page\n---\n# Original");
-      let release!: () => void;
+      vi.useFakeTimers()
+      const content = tempDirSync("docs-edits-", {
+        "docs/index.md": "---\ntitle: Page\n---\n# Original",
+        "other/index.md": "---\ntitle: Other\n---\n# Original",
+      })
+      const page = join(content, "docs/index.md")
+      const second = join(content, "other")
+      let release!: () => void
       const blocked = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+        release = resolve
+      })
       const transform = vi.fn(async (source: string) => {
-        if (source.includes("Older")) await blocked;
-        return `${source}\nFor agents.`;
-      });
-      const second = join(content, "other");
-      mkdirSync(second);
-      writeFileSync(join(second, "index.md"), "---\ntitle: Other\n---\n# Original");
+        if (source.includes("Older")) await blocked
+        return `${source}\nFor agents.`
+      })
       const options = await setupDocs(
         {
           dir: content,
@@ -879,27 +847,27 @@ describe("docs Nuxt setup", () => {
         },
         "/",
         true,
-      );
-      const changed = watchContent.mock.calls[0]![2]!;
-      const changedSecond = multiple ? watchContent.mock.calls[1]![2]! : changed;
-      writeFileSync(page, "---\ntitle: Page\n---\n# Older");
-      changed("change", multiple ? "index.md" : "docs/index.md");
-      await vi.advanceTimersByTimeAsync(100);
-      await vi.waitFor(() => expect(transform).toHaveBeenCalledTimes(1));
-      writeFileSync(multiple ? join(second, "index.md") : page, "---\ntitle: Page\n---\n# Newer");
-      changedSecond("change", multiple ? "index.md" : "docs/index.md");
-      await vi.advanceTimersByTimeAsync(100);
-      const concurrent = transform.mock.calls.length;
-      release();
-      expect(concurrent).toBe(1);
+      )
+      const changed = watchContent.mock.calls[0]![2]!
+      const changedSecond = multiple ? watchContent.mock.calls[1]![2]! : changed
+      writeFileSync(page, "---\ntitle: Page\n---\n# Older")
+      changed("change", multiple ? "index.md" : "docs/index.md")
+      await vi.advanceTimersByTimeAsync(100)
+      await vi.waitFor(() => expect(transform).toHaveBeenCalledTimes(1))
+      writeFileSync(multiple ? join(second, "index.md") : page, "---\ntitle: Page\n---\n# Newer")
+      changedSecond("change", multiple ? "index.md" : "docs/index.md")
+      await vi.advanceTimersByTimeAsync(100)
+      const concurrent = transform.mock.calls.length
+      release()
+      expect(concurrent).toBe(1)
       await vi.waitFor(() => expect(
         readFileSync(
           join(options.buildDir, multiple ? "docs/agent/docs_1/index.md" : "docs/agent/docs_0/docs/index.md"),
           "utf8",
         ),
-      ).toContain("Newer"));
+      ).toContain("Newer"))
     },
-  );
+  )
 
   function devServer(nitro = true) {
     const files = { id: "#docs/files" }
@@ -916,10 +884,7 @@ describe("docs Nuxt setup", () => {
 
   it("shows a new page in development without a restart", async () => {
     vi.useFakeTimers()
-    const content = mkdtempSync(join(tmpdir(), "docs-new-page-"))
-    roots.push(content)
-    mkdirSync(join(content, "docs"))
-    writeFileSync(join(content, "docs/index.md"), "---\ntitle: Home\n---\n# Home")
+    const content = homeContent("docs-new-page-")
     const options = await setupDocs({ dir: content }, "/", true)
     const { server, files } = devServer()
     await callHook("vite:serverCreated", server)
@@ -936,10 +901,7 @@ describe("docs Nuxt setup", () => {
 
   it("makes Nuxt's own run for an added page wait for the new manifest", async () => {
     vi.useFakeTimers()
-    const content = mkdtempSync(join(tmpdir(), "docs-wait-"))
-    roots.push(content)
-    mkdirSync(join(content, "docs"))
-    writeFileSync(join(content, "docs/index.md"), "---\ntitle: Home\n---\n# Home")
+    const content = homeContent("docs-wait-")
     await setupDocs({ dir: content }, "/", true)
     await callHook("vite:serverCreated", devServer().server)
     writeFileSync(join(content, "docs/new.md"), "---\ntitle: New page\n---\n# New page")
@@ -952,10 +914,7 @@ describe("docs Nuxt setup", () => {
 
   it("updates both manifests when a second save arrives before Nuxt evaluates the templates", async () => {
     vi.useFakeTimers()
-    const content = mkdtempSync(join(tmpdir(), "docs-overlapping-saves-"))
-    roots.push(content)
-    mkdirSync(join(content, "docs/guide"), { recursive: true })
-    writeFileSync(join(content, "docs/guide/index.md"), "---\ntitle: Guide\n---\n# Guide")
+    const content = tempDirSync("docs-overlapping-saves-", { "docs/guide/index.md": "---\ntitle: Guide\n---\n# Guide" })
     await setupDocs({ dir: content }, "/", true)
     await callHook("vite:serverCreated", devServer().server)
     const save = (title: string) => {
@@ -973,38 +932,31 @@ describe("docs Nuxt setup", () => {
         stop.promise,
       ])
     })
-    try {
-      save("First save")
-      await vi.advanceTimersByTimeAsync(100)
-      await vi.waitFor(() => expect(updateTemplates).toHaveBeenCalledTimes(1))
-      save("Second save")
-      resume.resolve()
-      await vi.advanceTimersByTimeAsync(100)
-      await vi.waitFor(() => {
-        expect(generated).toEqual(manifests.map(() => expect.stringContaining("Second save")))
-        expect(updateTemplates).toHaveBeenCalledTimes(2)
-      })
-    }
-    finally {
+    onTestFinished(() => {
       resume.resolve()
       stop.resolve(undefined)
-    }
+    })
+    save("First save")
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.waitFor(() => expect(updateTemplates).toHaveBeenCalledTimes(1))
+    save("Second save")
+    resume.resolve()
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.waitFor(() => {
+      expect(generated).toEqual(manifests.map(() => expect.stringContaining("Second save")))
+      expect(updateTemplates).toHaveBeenCalledTimes(2)
+    })
   })
 
   it.each(["add", "remove"])("restarts when a directory %s changes the inferred docs base", async (event) => {
     vi.useFakeTimers()
-    const content = mkdtempSync(join(tmpdir(), "docs-inferred-base-"))
-    roots.push(content)
-    writeFileSync(join(content, "about.md"), "---\ntitle: About\n---\n# About")
+    const content = tempDirSync("docs-inferred-base-", { "about.md": "---\ntitle: About\n---\n# About" })
     const docs = join(content, "docs")
     if (event === "remove") mkdirSync(docs)
     const options = await setupDocs({ dir: content }, "/", true)
     expect(options.runtimeConfig.public.docs.base).toBe(event === "add" ? "/" : "/docs")
     await callHook("vite:serverCreated", devServer().server)
-    if (event === "add") {
-      mkdirSync(join(docs, "guide"), { recursive: true })
-      writeFileSync(join(docs, "guide/index.md"), "---\ntitle: Guide\n---\n# Guide")
-    }
+    if (event === "add") writeFilesSync(docs, { "guide/index.md": "---\ntitle: Guide\n---\n# Guide" })
     else rmSync(docs, { recursive: true })
     watchContent.mock.calls[0]![2]!("rename", "docs")
     await vi.advanceTimersByTimeAsync(100)
@@ -1017,10 +969,7 @@ describe("docs Nuxt setup", () => {
     ["a page moves the docs mount", true, "about.md"],
   ])("restarts development when %s", async (_case, nitro, file) => {
     vi.useFakeTimers()
-    const content = mkdtempSync(join(tmpdir(), "docs-restart-"))
-    roots.push(content)
-    mkdirSync(join(content, "docs"))
-    writeFileSync(join(content, "docs/index.md"), "---\ntitle: Home\n---\n# Home")
+    const content = homeContent("docs-restart-")
     await setupDocs({ dir: content }, "/", true)
     await callHook("vite:serverCreated", devServer(nitro).server)
     writeFileSync(join(content, file), "---\ntitle: New page\n---\n# New page")
@@ -1032,12 +981,8 @@ describe("docs Nuxt setup", () => {
 
   it("restarts development when a page becomes a playground, so its workspace module and isolated route follow", async () => {
     vi.useFakeTimers()
-    const content = mkdtempSync(join(tmpdir(), "docs-workspace-restart-"))
-    roots.push(content)
-    mkdirSync(join(content, "docs"))
-    writeFileSync(join(content, "docs/index.md"), "---\ntitle: Home\n---\n# Home")
+    const content = homeContent("docs-workspace-restart-", { "docs/play.md": "---\ntitle: Play\n---\n# Play" })
     const page = join(content, "docs/play.md")
-    writeFileSync(page, "---\ntitle: Play\n---\n# Play")
     await setupDocs({ dir: content }, "/", true)
     await callHook("vite:serverCreated", devServer().server)
     writeFileSync(page, "---\ntitle: Play\nlayout: playground\nexamples:\n  - id: hello\n    label: Hello\n    dir: examples/hello\n---\n# Play")
@@ -1049,11 +994,8 @@ describe("docs Nuxt setup", () => {
 
   it("reloads Nitro once when a page or its agent copy changes", async () => {
     vi.useFakeTimers()
-    const content = mkdtempSync(join(tmpdir(), "docs-copies-"))
-    roots.push(content)
-    mkdirSync(join(content, "docs"))
+    const content = tempDirSync("docs-copies-", { "docs/index.md": "---\ntitle: Page\n---\n# Tools" })
     const page = join(content, "docs/index.md")
-    writeFileSync(page, "---\ntitle: Page\n---\n# Tools")
     const options = await setupDocs({ dir: content, rawMarkdown: source => source.replace("# Tools", "# Tools for agents") }, "/", true)
     const { server, files, moduleOf } = devServer()
     await callHook("vite:serverCreated", server)
@@ -1104,10 +1046,7 @@ describe("docs Nuxt setup", () => {
   })
 
   it("keeps Vite from reloading Nitro for a page, which the docs watcher reloads after the manifest", async () => {
-    const content = mkdtempSync(join(tmpdir(), "docs-hot-"))
-    roots.push(content)
-    mkdirSync(join(content, "docs"))
-    writeFileSync(join(content, "docs/index.md"), "---\ntitle: Home\n---\n# Home")
+    const content = homeContent("docs-hot-")
     await setupDocs({ dir: content }, "/", true)
     const config: { plugins?: Array<{ name: string, applyToEnvironment: (environment: { name: string }) => boolean, hotUpdate: { handler: (options: { file: string }) => unknown } }> } = {}
     await callHook("vite:extend", { config })
@@ -1124,28 +1063,27 @@ describe("docs Nuxt setup", () => {
     const options = await setupDocs({ parser: "./docs.parser.ts" })
     expect(templates.get("docs/parser.mjs")?.()).toBe(`export { default } from ${JSON.stringify(resolve(options.rootDir, "docs.parser.ts"))}\nexport const githubRepo = null\n`)
     const nitro: { alias?: Record<string, string> } = {}
-    for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never)
+    await callHook("nitro:config", nitro)
     expect(nitro.alias?.["#docs/parser"]).toBe(join(options.buildDir, "docs/parser.mjs"))
   })
 
   it("loads each Vue file of the examples folder in the page and gives its source to the parser", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "docs-examples-"))
-    writeFileSync(join(dir, "ButtonExample.vue"), "<template><DemoButton /></template>\n")
-    writeFileSync(join(dir, "notes.md"), "Not an example.\n")
+    const dir = tempDirSync("docs-examples-", {
+      "ButtonExample.vue": "<template><DemoButton /></template>\n",
+      "notes.md": "Not an example.\n",
+    })
     const options = await setupDocs({ examples: dir })
     expect(options.watch).not.toContain(dir)
     const nitro: { alias?: Record<string, string> } = {}
-    for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never)
+    await callHook("nitro:config", nitro)
 
     expect(templates.get("docs/examples.mjs")?.()).toBe(`export default {\n  "ButtonExample": () => import(${JSON.stringify(join(dir, "ButtonExample.vue"))}),\n}\n`)
     expect(templates.get("docs/example-sources.mjs")?.()).toBe(`export default {"ButtonExample":"<template><DemoButton /></template>\\n"}\n`)
     expect(nitro.alias?.["#docs/example-sources"]).toBe(join(options.buildDir, "docs/example-sources.mjs"))
-    rmSync(dir, { recursive: true, force: true })
   })
 
   it.each(["absolute", "relative"])("watches external examples and refreshes both maps on %s events", async (pathKind) => {
-    const dir = mkdtempSync(join(tmpdir(), "docs-examples-watch-"))
-    roots.push(dir)
+    const dir = tempDirSync("docs-examples-watch-")
     const file = join(dir, "ButtonExample.vue")
     const options = await setupDocs({ examples: dir }, "/", true)
     expect(options.watch).toContain(dir)
@@ -1157,8 +1095,7 @@ describe("docs Nuxt setup", () => {
       }
     })
     const notify = async (event: string) => {
-      const path = pathKind === "absolute" ? file : relative(options.srcDir, file)
-      for (const hook of hooks.get("builder:watch") ?? []) await hook(event as never, path as never)
+      await callHook("builder:watch", event, pathKind === "absolute" ? file : relative(options.srcDir, file))
     }
 
     for (const [event, source] of [["add", "<template>First</template>"], ["change", "<template>Edited</template>"]] as const) {
@@ -1182,19 +1119,18 @@ describe("docs Nuxt setup", () => {
       bytes.writeUInt32BE(height, 20)
       return bytes
     }
-    const app = mkdtempSync(join(tmpdir(), "docs-public-app-"))
-    const layer = mkdtempSync(join(tmpdir(), "docs-public-layer-"))
-    roots.push(app, layer)
-    mkdirSync(join(app, "public/screenshots"), { recursive: true })
-    writeFileSync(join(app, "public/screenshots/console.png"), png(1280, 720))
-    writeFileSync(join(app, "public/logo.png"), png(64, 64))
-    writeFileSync(join(app, "public/notes.txt"), "Not a picture.\n")
-    mkdirSync(join(layer, "assets"), { recursive: true })
-    writeFileSync(join(layer, "assets/logo.png"), png(32, 32))
-    writeFileSync(join(layer, "assets/banner.png"), png(1200, 300))
+    const app = tempDirSync("docs-public-app-", {
+      "public/screenshots/console.png": png(1280, 720),
+      "public/logo.png": png(64, 64),
+      "public/notes.txt": "Not a picture.\n",
+    })
+    const layer = tempDirSync("docs-public-layer-", {
+      "assets/logo.png": png(32, 32),
+      "assets/banner.png": png(1200, 300),
+    })
     const options = await setupDocs({}, "/", false, [{ cwd: app, config: { srcDir: join(app, "app") } }, { cwd: layer, config: { srcDir: join(layer, "app"), dir: { public: "assets" } } }])
     const nitro: { alias?: Record<string, string> } = {}
-    for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never)
+    await callHook("nitro:config", nitro)
 
     const sizes = JSON.parse((await templates.get("docs/image-sizes.mjs")?.() ?? "").replace(/^export default /, ""))
     expect(sizes).toEqual({ "/screenshots/console.png": [1280, 720], "/logo.png": [64, 64], "/banner.png": [1200, 300] })
@@ -1206,20 +1142,19 @@ describe("docs Nuxt setup", () => {
     expect(templates.get("docs/parser.mjs")?.()).toBe("export default {}\nexport const githubRepo = null\n")
   })
 
-  it("gives the parser the site's repository, where issue references link", async () => {
+  function stubGitHubStars() {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ stargazers_count: 42 })))
-    onTestFinished(() => {
-      vi.unstubAllGlobals()
-    })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+  }
+
+  it("gives the parser the site's repository, where issue references link", async () => {
+    stubGitHubStars()
     await setupDocs({ github: { repo: "vite-hub/vitehub" } })
     expect(templates.get("docs/parser.mjs")?.()).toContain(`export const githubRepo = "vite-hub/vitehub"`)
   })
 
   it("tells agents in the llms files to report a problem to the repository's issues, unless the site opts out", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ stargazers_count: 42 })))
-    onTestFinished(() => {
-      vi.unstubAllGlobals()
-    })
+    stubGitHubStars()
     const agent = () => JSON.parse(templates.get("docs/agent.mjs")!().replace(/^export default /, ""))
 
     await setupDocs({ github: { repo: "vite-hub/vitehub" }, llms: { details: "Rules for agents." } })
@@ -1240,10 +1175,7 @@ describe("docs Nuxt setup", () => {
   })
 
   it("ends each raw page with where to report a problem", async () => {
-    const content = mkdtempSync(join(tmpdir(), "docs-report-"))
-    roots.push(content)
-    mkdirSync(join(content, "docs"), { recursive: true })
-    writeFileSync(join(content, "docs/index.md"), "---\ntitle: Home\n---\nHello")
+    const content = tempDirSync("docs-report-", { "docs/index.md": "---\ntitle: Home\n---\nHello" })
     const manifest = await createDocsManifest({ dir: content, base: "/docs" })
     const page = findDocsPage(manifest, "/docs")!.page
     const copy = docsAgentCopy(manifest, page, "Hello", "https://docs.example.com", "https://github.com/acme/docs/issues")
@@ -1252,10 +1184,7 @@ describe("docs Nuxt setup", () => {
   })
 
   it("writes relative Markdown links against the rendered page below the app base", async () => {
-    const content = mkdtempSync(join(tmpdir(), "docs-links-"))
-    roots.push(content)
-    mkdirSync(join(content, "docs/guide"), { recursive: true })
-    writeFileSync(join(content, "docs/guide/current.md"), "---\ntitle: Current\n---\n[Next](./next)")
+    const content = tempDirSync("docs-links-", { "docs/guide/current.md": "---\ntitle: Current\n---\n[Next](./next)" })
     const manifest = await createDocsManifest({ dir: content, base: "/docs" })
     const copy = docsAgentCopy(manifest, findDocsPage(manifest, "/docs/guide/current")!.page, readFileSync(join(content, "docs/guide/current.md"), "utf8"), "https://docs.example.com/portal")
     expect(copy.markdown).toContain("[Next](https://docs.example.com/portal/docs/guide/next)")
@@ -1292,7 +1221,7 @@ describe("docs Nuxt setup", () => {
       routeRules: { "/": { headers: { Link: '</llms.txt>; rel="describedby"' } } },
       prerender: { routes: ["/blog"] },
     }
-    for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never)
+    await callHook("nitro:config", nitro)
     expect(nitro.runtimeConfig.agentDiscovery.links[0]).toEqual({ href: "/portal/llms.txt", anchor: "/portal/" })
     expect(nitro.runtimeConfig.agentDiscovery.links[1]?.href).toBe("/portal/.well-known/skills/index.json")
     expect(nitro.runtimeConfig.public.agentDiscovery.resources[0]?.href).toBe("/portal/sitemap.md")
@@ -1318,12 +1247,11 @@ describe("docs search checks", () => {
   async function prerender(docs: DocsModuleOptions, routes: Array<{ route: string, contents: string }>, appBase = "/", root?: string) {
     hooks.clear()
     const options = await setupDocs(docs, appBase)
-    options.rootDir = root ?? mkdtempSync(join(tmpdir(), "docs-seo-hints-"))
-    if (!root) roots.push(options.rootDir)
+    options.rootDir = root ?? tempDirSync("docs-seo-hints-")
     appRoot = options.rootDir
     const nitroHooks = new Map<string, Hook[]>()
     const nitro = { options: {}, hooks: { hook: (name: string, hook: Hook) => nitroHooks.set(name, [...nitroHooks.get(name) ?? [], hook]) } }
-    for (const hook of hooks.get("nitro:init") ?? []) await hook(nitro as never)
+    await callHook("nitro:init", nitro)
     await callHook("nitro:build:before", nitro)
     for (const { route, contents } of routes) {
       const html = route.endsWith(".xml") ? {} : { fileName: `${route}.html`, contentType: "text/html;charset=utf-8" }
@@ -1449,8 +1377,7 @@ describe("docs search checks", () => {
 })
 
 it("uses the module-owned Takumi renderer in dev and prerender without shipping a runtime renderer", async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), "docs-og-"))
-  roots.push(rootDir)
+  const rootDir = tempDirSync("docs-og-")
   const dependencies = await moduleDependencies({ options: { rootDir, modules: [], alias: {}, docs: { comments: false } } })
   const renderer = Object.entries(dependencies).find(([name]) => name.includes("nuxt-og-image"))?.[1]
   expect(renderer).toMatchObject({
@@ -1463,13 +1390,9 @@ it("uses the module-owned Takumi renderer in dev and prerender without shipping 
 
 describe("docs Comments", () => {
   function app(modules: unknown[], docs?: DocsModuleOptions, comments = true) {
-    const rootDir = mkdtempSync(join(tmpdir(), "docs-comments-"))
-    roots.push(rootDir)
-    writeFileSync(join(rootDir, "package.json"), "{}\n")
-    if (comments) {
-      mkdirSync(join(rootDir, "node_modules/@vite-hub/comments"), { recursive: true })
-      writeFileSync(join(rootDir, "node_modules/@vite-hub/comments/package.json"), JSON.stringify({ name: "@vite-hub/comments", exports: { "./package.json": "./package.json" } }))
-    }
+    const files: Record<string, string> = { "package.json": "{}\n" }
+    if (comments) files["node_modules/@vite-hub/comments/package.json"] = JSON.stringify({ name: "@vite-hub/comments", exports: { "./package.json": "./package.json" } })
+    const rootDir = tempDirSync("docs-comments-", files)
     return { options: { rootDir, modules, alias: {}, ...(docs ? { docs } : {}) } }
   }
   const docsModule = Object.assign(() => undefined, { getMeta: async () => ({ name: "@vite-hub/docs" }) })
@@ -1549,14 +1472,12 @@ describe("docs Comments", () => {
 
   describe("workspace pages", () => {
     function pages(rootDir: string) {
-      const page = (path: string, frontmatter: string) => {
-        mkdirSync(dirname(join(rootDir, "content/docs", path)), { recursive: true })
-        writeFileSync(join(rootDir, "content/docs", path), `---\ntitle: Page\n${frontmatter}---\nText.\n`)
-      }
-      page("guide.md", "")
-      page("lesson.md", "layout: learn\nfixture: kv\n")
-      page("playground.md", "layout: playground\nexamples:\n  - { id: hello, label: Hello, dir: examples/hello }\n")
-      page("render.md", "layout: playground\nrender: app/playground/render.ts\nexamples:\n  - { id: page, label: Page, dir: examples/page }\n")
+      writeFilesSync(join(rootDir, "content/docs"), {
+        "guide.md": "---\ntitle: Page\n---\nText.\n",
+        "lesson.md": "---\ntitle: Page\nlayout: learn\nfixture: kv\n---\nText.\n",
+        "playground.md": "---\ntitle: Page\nlayout: playground\nexamples:\n  - { id: hello, label: Hello, dir: examples/hello }\n---\nText.\n",
+        "render.md": "---\ntitle: Page\nlayout: playground\nrender: app/playground/render.ts\nexamples:\n  - { id: page, label: Page, dir: examples/page }\n---\nText.\n",
+      })
       return rootDir
     }
 
