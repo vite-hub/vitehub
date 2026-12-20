@@ -83,11 +83,16 @@ test("slow intake and Linux I/O pressure must coincide, with bounded sampling, r
   for (let i = 0; i < 64; i++) monitor.record(slow);
   await vi.waitFor(() => expect(monitor.localPaused()).toBe(true));
   expect(sample).toHaveBeenCalledTimes(2);
-  now += 30_001;
-  expect(monitor.localPaused()).toBe(false);
+  now += 6000;
   sample.mockRejectedValueOnce(new Error("not available"));
   monitor.record(slow);
   await vi.waitFor(() => expect(monitor.health().sampleFailures).toBe(1));
+  expect(monitor.localPaused()).toBe(true);
+  now += 24_001;
+  expect(monitor.localPaused()).toBe(false);
+  sample.mockRejectedValueOnce(new Error("not available"));
+  monitor.record(slow);
+  await vi.waitFor(() => expect(monitor.health().sampleFailures).toBe(2));
   expect(monitor.localPaused()).toBe(false);
   now += 6000;
   monitor.record(slow);

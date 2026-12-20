@@ -550,16 +550,39 @@ A store without a `driver` uses `s3` when the build has NuxtHub's variables: `S3
 
 An `s3` or `gcs` store can reach its bucket without an access key or a service account key. Each request runs with a short-lived credential from the host.
 
-On Cloudflare Workers, add a [`federated_credentials` binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/federated-credentials/) to the Wrangler config, and set `binding` on the store to its name. The binding signs each request outside the Worker. ViteHub does not add the binding for you.
+On Cloudflare Workers, add a [`federated_credentials` binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/federated-credentials/) in `nitro.cloudflare.wrangler`, and set `binding` on the store to its name. The binding signs each request outside the Worker. ViteHub does not add the binding for you.
 
-```jsonc [wrangler.jsonc]
-{
-  "federated_credentials": [
-    { "binding": "MEDIA_AWS", "provider": "aws", "role_arn": "arn:aws:iam::123456789012:role/media", "region": "eu-west-1" },
-    { "binding": "MEDIA_GCP", "provider": "gcp", "workload_identity_provider": "projects/123456789012/locations/global/workloadIdentityPools/workers/providers/cloudflare" }
-  ]
-}
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts] fragment
+nitro: {
+  cloudflare: {
+    wrangler: {
+      federated_credentials: [
+        { binding: 'MEDIA_AWS', provider: 'aws', role_arn: 'arn:aws:iam::123456789012:role/media', region: 'eu-west-1' },
+        { binding: 'MEDIA_GCP', provider: 'gcp', workload_identity_provider: 'projects/123456789012/locations/global/workloadIdentityPools/workers/providers/cloudflare' },
+      ],
+    },
+  },
+},
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts] fragment
+nitro: {
+  cloudflare: {
+    wrangler: {
+      federated_credentials: [
+        { binding: 'MEDIA_AWS', provider: 'aws', role_arn: 'arn:aws:iam::123456789012:role/media', region: 'eu-west-1' },
+        { binding: 'MEDIA_GCP', provider: 'gcp', workload_identity_provider: 'projects/123456789012/locations/global/workloadIdentityPools/workers/providers/cloudflare' },
+      ],
+    },
+  },
+},
+```
+:::
+::
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}

@@ -1404,7 +1404,8 @@ export class PullRequestInbox {
       else { s.status = 'waiting'; s.handled = s.generation; s.reasons = [] }
       if (s.status === 'terminal' && result.mergedHead === head && head) s.mergedHead = head
       if (s.status !== 'terminal' && s.progressBudget?.exhausted && s.progressBudget.head === head) {
-        s.status = 'waiting'; s.nextAt = 0; s.reasons = ['no-progress-budget-exhausted']
+        s.status = 'waiting'; s.reasons = ['no-progress-budget-exhausted']
+        if (!result.retry) s.nextAt = 0
         const due = (s.progressBudget.exhaustedAt ?? this.clock()) + progressCooldownMs
         if (s.wait) s.wait.retryAt = Math.min(s.wait.retryAt ?? due, due)
       }
