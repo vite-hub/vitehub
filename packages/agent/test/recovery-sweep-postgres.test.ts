@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
-import { mkdir, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
@@ -15,7 +16,6 @@ import { agentInvocationPostgresClient } from "../src/invocations/postgres-clien
 import { createPostgresAgentInvocationStore } from "../src/invocations/postgres-store.ts"
 
 import type { ChildProcess } from "node:child_process"
-import { tempDir } from "./support/temp-dir-g.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const fixture = fileURLToPath(new URL("./fixtures/recovery-sweep-postgres.mjs", import.meta.url))
@@ -74,7 +74,7 @@ describe.skipIf(!url)("Agent recovery sweep on a Postgres server", () => {
 
   beforeAll(async () => {
     sql = postgres(url!, { max: 1, onnotice: () => {} })
-    rootDir = await tempDir("vitehub-recovery-sweep-")
+    rootDir = await mkdtemp(join(tmpdir(), "vitehub-recovery-sweep-"))
     await writeFile(join(rootDir, "package.json"), JSON.stringify({ dependencies: { postgres: "*" }, private: true }))
     await mkdir(join(rootDir, "node_modules"))
     await symlink(fileURLToPath(new URL("../node_modules/postgres", import.meta.url)), join(rootDir, "node_modules/postgres"), "dir")
@@ -87,6 +87,7 @@ describe.skipIf(!url)("Agent recovery sweep on a Postgres server", () => {
   afterAll(async () => {
     for (const child of children) child.process.kill("SIGKILL")
     await sql.end()
+    await rm(rootDir, { force: true, recursive: true })
   })
 
   it("fails the Invocation of a killed process within one sweep interval, with one sweeper at a time", async () => {
