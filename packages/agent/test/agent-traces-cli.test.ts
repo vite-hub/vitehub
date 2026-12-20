@@ -43,6 +43,12 @@ describe("vitehub agent traces", () => {
     expect(out()).toContain("--cursor next")
   })
 
+  it("keeps the cursor when no runs match on this page", async () => {
+    const { context, out } = setup({ "traces.list": { cursor: "next", traces: [] } })
+    expect(await runAgentTracesCli(["list", "--origin", "otlp"], context)).toBe(0)
+    expect(out()).toContain("--cursor next")
+  })
+
   it("prints the JSON result with --json", async () => {
     const { context, out } = setup({ "traces.get": { trace } })
     expect(await runAgentTracesCli(["get", "otlp_a", "--json"], context)).toBe(0)
@@ -52,9 +58,11 @@ describe("vitehub agent traces", () => {
   it("asks for content only with --content", async () => {
     const { context, out, sent } = setup({ "traces.get": { content: { input: "hi" }, trace } })
     expect(await runAgentTracesCli(["get", "otlp_a"], context)).toBe(0)
+    expect(out()).not.toContain("hi")
     expect(await runAgentTracesCli(["get", "otlp_a", "--content"], context)).toBe(0)
     expect(sent().map(call => call.input)).toEqual([{ id: "otlp_a" }, { content: true, id: "otlp_a" }])
     expect(out()).toContain(line)
+    expect(out()).toContain("hi")
   })
 
   it("lists spans with their timing and tokens", async () => {
@@ -63,6 +71,15 @@ describe("vitehub agent traces", () => {
     expect(await runAgentTracesCli(["spans", "otlp_a", "--kind", "chat", "--limit", "10"], context)).toBe(0)
     expect(sent()[0]).toEqual({ input: { id: "otlp_a", kind: "chat", limit: 10 }, operation: "traces.spans" })
     expect(out()).toContain("chat  claude  ok      1200ms    120")
+  })
+
+  it("prints retained tool arguments only with --content", async () => {
+    const span = { content: { input: "lookup" }, id: "a", kind: "tool", name: "search", startedAt: trace.startedAt, status: "ok" }
+    const { context, out } = setup({ "traces.spans": { spans: [span] } })
+    expect(await runAgentTracesCli(["spans", trace.id, "--json"], context)).toBe(0)
+    expect(out()).not.toContain("lookup")
+    expect(await runAgentTracesCli(["spans", trace.id, "--content"], context)).toBe(0)
+    expect(out()).toContain("lookup")
   })
 
   it("imports each line of a JSONL file through traces.import", async () => {

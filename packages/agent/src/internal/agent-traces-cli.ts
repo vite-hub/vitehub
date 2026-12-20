@@ -117,7 +117,7 @@ function nextPage(cursor: string | undefined): string {
 }
 
 function formatList(output: v.InferOutput<typeof schemas.list>): string {
-  if (!output.traces.length) return "No runs match.\n"
+  if (!output.traces.length) return output.cursor ? `No runs match on this page.\n${nextPage(output.cursor)}` : "No runs match.\n"
   return `${table([["ID", "ORIGIN", "STATUS", "SUMMARY"], ...output.traces.map(trace => [trace.id, trace.origin, trace.status, trace.summary.line])])}\n${nextPage(output.cursor)}`
 }
 
@@ -131,14 +131,16 @@ function formatTrace(trace: Trace, content: Record<string, unknown> | undefined)
 
 function formatSpans(output: v.InferOutput<typeof schemas.spans>): string {
   if (!output.spans.length) return "This run has no spans.\n"
+  const showContent = output.spans.some(span => span.content && Object.keys(span.content).length)
   const rows = output.spans.map(span => [
     span.kind,
     span.tool ?? span.model ?? span.name,
     span.status,
     span.durationMs === undefined ? "-" : `${span.durationMs}ms`,
     span.inputTokens === undefined && span.outputTokens === undefined ? "-" : String((span.inputTokens ?? 0) + (span.outputTokens ?? 0)),
+    ...(showContent ? [JSON.stringify(span.content ?? {})] : []),
   ])
-  return `${table([["KIND", "NAME", "STATUS", "DURATION", "TOKENS"], ...rows])}\n${output.cursor ? `\nMore spans: pass --cursor ${output.cursor}\n` : ""}`
+  return `${table([["KIND", "NAME", "STATUS", "DURATION", "TOKENS", ...(showContent ? ["CONTENT"] : [])], ...rows])}\n${output.cursor ? `\nMore spans: pass --cursor ${output.cursor}\n` : ""}`
 }
 
 function compact(input: Record<string, unknown>): Record<string, unknown> {
@@ -151,16 +153,20 @@ function inputOf(command: Exclude<Command, "import">, parsed: ParsedArgs): Recor
   return compact({ content: parsed.content || undefined, cursor: parsed.cursor, id: parsed.positional, kind: parsed.kind, limit: parsed.limit })
 }
 
-function view(command: Exclude<Command, "import">, value: unknown): { text: string, value: unknown } | undefined {
+function view(command: Exclude<Command, "import">, value: unknown, content: boolean): { text: string, value: unknown } | undefined {
   if (command === "list") {
     const output = v.safeParse(schemas.list, value)
     return output.success ? { text: formatList(output.output), value: output.output } : undefined
   }
   if (command === "get") {
     const output = v.safeParse(schemas.get, value)
+    if (output.success && !content) delete output.output.content
     return output.success ? { text: formatTrace(output.output.trace, output.output.content), value: output.output } : undefined
   }
   const output = v.safeParse(schemas.spans, value)
+  if (output.success && !content) {
+    for (const span of output.output.spans) delete span.content
+  }
   return output.success ? { text: formatSpans(output.output), value: output.output } : undefined
 }
 
@@ -197,7 +203,7 @@ async function runCommand(command: Command, args: string[], context: AgentTraces
   if (command === "import") return await runImport(parsed, call, context)
   const called = await callOperationFromCli(call, `traces.${command}`, inputOf(command, parsed))
   if (!called.ok) return failed(parsed, context, called.failure)
-  const shown = view(command, called.output)
+  const shown = view(command, called.output, parsed.content)
   if (!shown) return writeCliFailure(parsed.json, context, { message: `The traces.${command} operation answered with an invalid result.` })
   context.stdout.write(parsed.json ? `${JSON.stringify(shown.value, null, 2)}\n` : shown.text)
   return 0
