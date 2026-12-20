@@ -125,17 +125,7 @@ To serve the docs at another prefix, rename the folder and set `base`: `content/
 
 ## Put the docs in your own shell
 
-A host app that has its own header, section links, and `⌘K` search can keep them. In an app with its own `app.vue`, the docs draw only the sidebar and the page. Remove `embed` from the tutorial configuration or set it to these defaults in `nuxt.config.ts`:
-
-```ts [host/nuxt.config.ts] fragment
-export default defineNuxtConfig({
-  modules: ['vite-hub/docs/nuxt'],
-  docs: {
-    site: { name: 'Acme', url: 'https://acme.dev' },
-    embed: { header: false, rail: false, search: 'host' },
-  },
-})
-```
+A host app that has its own header, section links, and `⌘K` search can keep them. In an app with its own `app.vue`, the docs draw only the sidebar and the page. Remove `embed` from the tutorial configuration in `nuxt.config.ts` to use these defaults.
 
 | Option | Default | What it does |
 | --- | --- | --- |
