@@ -39,6 +39,18 @@ async function app() {
   return new H3().get("/api/_docs/page/**", page).get("/api/_docs/search.json", search)
 }
 
+async function kvContext() {
+  const { default: manifest } = await import("#docs/manifest")
+  const { findDocsPage } = await import("../src/navigation.ts")
+  return { manifest, page: findDocsPage(manifest, "/docs/kv")!.page }
+}
+
+function patchField<T extends object, K extends keyof T>(target: T, key: K, value: T[K]) {
+  const original = target[key]
+  target[key] = value
+  onTestFinished(() => { target[key] = original })
+}
+
 it("parses each page once for concurrent page and search requests", async () => {
   const server = await app()
   const page = () =>
@@ -59,12 +71,8 @@ it("parses each page once for concurrent page and search requests", async () => 
 })
 
 it.each([undefined, "docs-1"])("reads packed production pages from %s through Content without Nitro server assets", async (source) => {
-  const { default: manifest } = await import("#docs/manifest")
-  const { findDocsPage } = await import("../src/navigation.ts")
-  const page = findDocsPage(manifest, "/docs/kv")!.page
-  const original = page.source
-  page.source = source
-  onTestFinished(() => { page.source = original })
+  const { page } = await kvContext()
+  patchField(page, "source", source)
   const markdown = "# Packed page\n\nOnly in the production bundle.\n"
   const bytes = Buffer.from(markdown)
   const rewritten = Buffer.from("# Agent copy\n\nRewritten for agents.\n")
@@ -90,9 +98,7 @@ it.each([undefined, "docs-1"])("reads packed production pages from %s through Co
 })
 
 it("serves exact raw URLs and reads only the requested page on a cold runtime", async () => {
-  const { default: manifest } = await import("#docs/manifest")
-  const { findDocsPage } = await import("../src/navigation.ts")
-  const page = findDocsPage(manifest, "/docs/kv")!.page
+  const { manifest, page } = await kvContext()
   const fixtures = [
     { ...page, path: "/docs/Guide", file: "upper.md" },
     { ...page, path: "/docs/guide", file: "lower.md" },
@@ -123,9 +129,7 @@ it("serves exact raw URLs and reads only the requested page on a cold runtime", 
 
 it("looks up raw URLs relative to the app base even when it contains /raw/", async () => {
   config.appBase = "/raw/portal/"
-  const { default: manifest } = await import("#docs/manifest")
-  const { findDocsPage } = await import("../src/navigation.ts")
-  const page = findDocsPage(manifest, "/docs/kv")!.page
+  const { manifest, page } = await kvContext()
   manifest.pages.push({ ...page, path: "/portal/raw/docs/missing", file: "unrelated.md" })
   onTestFinished(() => { manifest.pages.pop() })
   read.mockImplementation((store: string, file: string) => store === "docs" ? `Body of ${file}` : null)
@@ -194,12 +198,8 @@ it("serves a page from the parse that built the search index", async () => {
 })
 
 it("returns parsed credits beside a cached page document", async () => {
-  const { default: manifest } = await import("#docs/manifest")
-  const { findDocsPage } = await import("../src/navigation.ts")
-  const page = findDocsPage(manifest, "/docs/kv")!.page
-  const credits = page.credits
-  onTestFinished(() => { page.credits = credits })
-  page.credits = "Built with [Comark](https://comark.dev)."
+  const { page } = await kvContext()
+  patchField(page, "credits", "Built with [Comark](https://comark.dev).")
   const server = await app()
   for (let i = 0; i < 2; i++) {
     const response = await server.fetch(new Request("https://docs.example.com/api/_docs/page/docs/kv.json"))
@@ -212,12 +212,8 @@ it("returns parsed credits beside a cached page document", async () => {
 })
 
 it("keeps page keywords in the cached search index", async () => {
-  const { default: manifest } = await import("#docs/manifest")
-  const { findDocsPage } = await import("../src/navigation.ts")
-  const page = findDocsPage(manifest, "/docs/kv")!.page
-  const keywords = page.keywords
-  onTestFinished(() => { page.keywords = keywords })
-  page.keywords = ["key value", "TTL"]
+  const { page } = await kvContext()
+  patchField(page, "keywords", ["key value", "TTL"])
   const server = await app()
   for (let i = 0; i < 2; i++) {
     const response = await server.fetch(new Request("https://docs.example.com/api/_docs/search.json"))
@@ -229,12 +225,8 @@ it("keeps page keywords in the cached search index", async () => {
 })
 
 it("keeps identical file names apart for each mapped source", async () => {
-  const { default: manifest } = await import("#docs/manifest")
-  const { findDocsPage } = await import("../src/navigation.ts")
-  const page = findDocsPage(manifest, "/docs/kv")!.page
-  const source = page.source
-  onTestFinished(() => { page.source = source })
-  page.source = "docs-1"
+  const { page } = await kvContext()
+  patchField(page, "source", "docs-1")
   const reads = vi.fn(async (store: string) => `# From ${store}.`)
   read.mockImplementation((store: string) => reads(store))
   const { readDocsPage } = await import("../src/runtime/content.ts")
@@ -249,12 +241,8 @@ it("keeps identical file names apart for each mapped source", async () => {
 })
 
 it("reads mapped page and search content from the configured storage mount", async () => {
-  const { default: manifest } = await import("#docs/manifest")
-  const { findDocsPage } = await import("../src/navigation.ts")
-  const page = findDocsPage(manifest, "/docs/kv")!.page
-  const source = page.source
-  onTestFinished(() => { page.source = source })
-  page.source = "docs-1"
+  const { page } = await kvContext()
+  patchField(page, "source", "docs-1")
   const mapped = vi.fn(async (_file: string) => "# Mapped page\n\nOnly in mapped content.")
   read.mockImplementation((store: string, file: string) => store === "docs-1" ? mapped(file) : getItem(file))
   const server = await app()
@@ -293,15 +281,14 @@ it("searches unloaded panel pages while excluding hidden pages on the server", a
   const { createDocsSearch, docsManifestPages } = await import("../src/navigation.ts")
   const section = manifest.sections.find(section => section.id === "kv")!
   const original = section.pages
-  onTestFinished(() => { section.pages = original })
   const page = original[0]!
-  section.pages = [
+  patchField(section, "pages", [
     ...original,
     { ...page, id: "diagnostics", path: "/docs/kv/diagnostics", panel: true },
     { ...page, id: "diagnostics/kv_invalid_cursor", path: "/docs/kv/diagnostics/kv_invalid_cursor", sourceTitle: "KV_INVALID_CURSOR", seo: { index: false }, navigation: true },
     { ...page, id: "hidden", path: "/docs/kv/hidden", file: "hidden.md", navigation: false },
     { ...page, id: "hidden-code", path: "/docs/kv/hidden-code", seo: { index: false }, navigation: false },
-  ]
+  ])
   const appManifest = docsAppManifest(manifest, { panels: true }).manifest
   expect(docsManifestPages(appManifest).some(page => page.path.endsWith("/kv_invalid_cursor"))).toBe(false)
   const server = await app()
