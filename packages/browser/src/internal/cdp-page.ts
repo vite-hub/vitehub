@@ -40,31 +40,26 @@ interface CDPCookie {
   value: string
 }
 
-interface QueuedPageOperation<TResult> {
-  promise: Promise<TResult>
-  release(): void
-}
-
 const blockedNavigationErrors: ReadonlySet<string> = new Set(["net::ERR_BLOCKED_BY_CLIENT", "net::ERR_EMPTY_RESPONSE", "net::ERR_TUNNEL_CONNECTION_FAILED"])
 
-const namedKeyMetadata: Record<string, { code: string, virtualKeyCode: number }> = {
-  ArrowDown: { code: "ArrowDown", virtualKeyCode: 40 },
-  ArrowLeft: { code: "ArrowLeft", virtualKeyCode: 37 },
-  ArrowRight: { code: "ArrowRight", virtualKeyCode: 39 },
-  ArrowUp: { code: "ArrowUp", virtualKeyCode: 38 },
-  Backspace: { code: "Backspace", virtualKeyCode: 8 },
-  Delete: { code: "Delete", virtualKeyCode: 46 },
-  End: { code: "End", virtualKeyCode: 35 },
-  Enter: { code: "Enter", virtualKeyCode: 13 },
-  Escape: { code: "Escape", virtualKeyCode: 27 },
-  Home: { code: "Home", virtualKeyCode: 36 },
-  PageDown: { code: "PageDown", virtualKeyCode: 34 },
-  PageUp: { code: "PageUp", virtualKeyCode: 33 },
-  Tab: { code: "Tab", virtualKeyCode: 9 },
-}
+const namedKeyMetadata = new Map<string, { code: string, virtualKeyCode: number }>([
+  ["ArrowDown", { code: "ArrowDown", virtualKeyCode: 40 }],
+  ["ArrowLeft", { code: "ArrowLeft", virtualKeyCode: 37 }],
+  ["ArrowRight", { code: "ArrowRight", virtualKeyCode: 39 }],
+  ["ArrowUp", { code: "ArrowUp", virtualKeyCode: 38 }],
+  ["Backspace", { code: "Backspace", virtualKeyCode: 8 }],
+  ["Delete", { code: "Delete", virtualKeyCode: 46 }],
+  ["End", { code: "End", virtualKeyCode: 35 }],
+  ["Enter", { code: "Enter", virtualKeyCode: 13 }],
+  ["Escape", { code: "Escape", virtualKeyCode: 27 }],
+  ["Home", { code: "Home", virtualKeyCode: 36 }],
+  ["PageDown", { code: "PageDown", virtualKeyCode: 34 }],
+  ["PageUp", { code: "PageUp", virtualKeyCode: 33 }],
+  ["Tab", { code: "Tab", virtualKeyCode: 9 }],
+])
 
 function keyEventMetadata(key: string) {
-  const named = namedKeyMetadata[key]
+  const named = namedKeyMetadata.get(key)
   const letter = /^[a-z]$/i.test(key) ? key.toUpperCase() : undefined
   const digit = /^[0-9]$/.test(key) ? key : undefined
   const code = named?.code ?? (letter ? `Key${letter}` : digit ? `Digit${digit}` : key === " " ? "Space" : undefined)
@@ -170,15 +165,23 @@ function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
   return bytes
 }
 
+async function pollUntil(deadline: number, operation: string, check: (remainingMs: number) => Promise<boolean>): Promise<void> {
+  do {
+    if (await check(Math.max(0, deadline - Date.now()))) return
+    await new Promise(resolve => setTimeout(resolve, Math.min(50, Math.max(0, deadline - Date.now()))))
+  } while (Date.now() < deadline)
+  throw browserProviderError("cdp", operation)
+}
+
+type RunQueued = <TResult>(operation: string, run: () => Promise<TResult>, timeoutMs?: number, invalidateOnTimeout?: boolean) => Promise<TResult>
+
 class CDPBrowserLocator implements BrowserLocator {
   constructor(
     private readonly send: AttachedPage["send"],
     private readonly locator: LocatorSpec,
     private readonly clickLocator: (locator: LocatorSpec) => Promise<void>,
-    private readonly queuePageOperation: <TResult>(operation: () => Promise<TResult>) => QueuedPageOperation<TResult>,
     private readonly assertPageUsable: () => void,
-    private readonly invalidatePage: (error: Error) => void,
-    private readonly runQueued: <TResult>(operation: string, run: () => Promise<TResult>) => Promise<TResult>,
+    private readonly runQueued: RunQueued,
     private readonly kitesurf: boolean,
   ) {}
 
@@ -188,31 +191,15 @@ class CDPBrowserLocator implements BrowserLocator {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     invalidateOnTimeout = true,
   ): Promise<TResult> {
-    this.assertPageUsable()
     const operationName = `${operation} Browser locator ${JSON.stringify(this.locator.selector)}`
-    let expired = false
-    let started = false
-    const evaluation = this.queuePageOperation(async () => {
-      if (expired) throw browserProviderError("cdp", operationName)
-      this.assertPageUsable()
-      started = true
-      return await this.send<{
-        exceptionDetails?: unknown
-        result?: { value?: TResult }
-      }>("Runtime.evaluate", {
-        awaitPromise: true,
-        expression: locatorExpression(operation, this.locator, value),
-        returnByValue: true,
-      })
-    })
-    const result = await withBrowserTimeout(evaluation.promise, () => browserProviderError("cdp", operationName), {
-      timeoutMs,
-      onTimeout: (error) => {
-        expired = true
-        evaluation.release()
-        if (started && invalidateOnTimeout) this.invalidatePage(error)
-      },
-    })
+    const result = await this.runQueued(operationName, () => this.send<{
+      exceptionDetails?: unknown
+      result?: { value?: TResult }
+    }>("Runtime.evaluate", {
+      awaitPromise: true,
+      expression: locatorExpression(operation, this.locator, value),
+      returnByValue: true,
+    }), timeoutMs, invalidateOnTimeout)
     return evaluateResult(result, operationName)
   }
 
@@ -262,15 +249,11 @@ class CDPBrowserLocator implements BrowserLocator {
   }
 
   async waitFor(options: BrowserLocatorWaitOptions = {}): Promise<void> {
-    const timeoutMs = timeoutOf(options)
-    const deadline = Date.now() + timeoutMs
-    const operation = `wait for Browser locator ${JSON.stringify(this.locator.selector)}`
-    do {
-      const remainingMs = Math.max(0, deadline - Date.now())
-      if (await this.evaluate<boolean>("visible", undefined, remainingMs, false)) return
-      await new Promise(resolve => setTimeout(resolve, Math.min(50, Math.max(0, deadline - Date.now()))))
-    } while (Date.now() < deadline)
-    throw browserProviderError("cdp", operation)
+    await pollUntil(
+      Date.now() + timeoutOf(options),
+      `wait for Browser locator ${JSON.stringify(this.locator.selector)}`,
+      remainingMs => this.evaluate<boolean>("visible", undefined, remainingMs, false),
+    )
   }
 }
 
@@ -426,6 +409,37 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     pageQueue = pageQueue.then(() => completed, () => completed)
     return { promise: result, release }
   }
+  const runBarrier = (
+    operation: string,
+    timeoutMs: number,
+    run: (signal: AbortSignal) => Promise<void>,
+    onStartedTimeout?: (error: Error) => void,
+  ) => {
+    assertPageUsable()
+    let expired = false
+    let started = false
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, pageStopped.signal])
+    const barrier = pageQueue.then(async () => {
+      if (expired) return
+      assertPageUsable()
+      started = true
+      await run(signal)
+    })
+    pageQueue = barrier.catch(() => {})
+    return withBrowserTimeout(barrier, () => browserProviderError("cdp", operation), {
+      timeoutMs,
+      onTimeout: (error) => {
+        expired = true
+        controller.abort(error)
+        if (started) {
+          onStartedTimeout?.(error)
+          invalidatePage(error)
+        }
+      },
+    })
+  }
+
   let clickFailure: unknown
   const runClick = async (locator: LocatorSpec, signal: AbortSignal) => {
     let pointerDown = false
@@ -445,18 +459,14 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       const event = params as { frameId?: unknown }
       if (eventSessionId === sessionId && event.frameId === mainFrameId) navigationRequested = true
     })
-    const stopLoading = client.on("Page.frameStoppedLoading", (params, eventSessionId) => {
+    const onNavigationDone = (params: unknown, eventSessionId?: string) => {
       const event = params as { frameId?: unknown }
       if (eventSessionId !== sessionId || event.frameId !== mainFrameId || !navigationRequested) return
       navigationStopped = true
       resolveStopped()
-    })
-    const stopSameDocumentNavigation = client.on("Page.navigatedWithinDocument", (params, eventSessionId) => {
-      const event = params as { frameId?: unknown }
-      if (eventSessionId !== sessionId || event.frameId !== mainFrameId || !navigationRequested) return
-      navigationStopped = true
-      resolveStopped()
-    })
+    }
+    const stopLoading = client.on("Page.frameStoppedLoading", onNavigationDone)
+    const stopSameDocumentNavigation = client.on("Page.navigatedWithinDocument", onNavigationDone)
     signal.addEventListener("abort", abortNavigation, { once: true })
     try {
       const result = await sendWithSignal<{ exceptionDetails?: unknown, result?: { value?: { x: number, y: number } } }>(signal, "Runtime.evaluate", {
@@ -496,35 +506,18 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
   const clickLocator = (locator: LocatorSpec) => {
     assertPageUsable()
     if (clickFailure) return Promise.reject(clickFailure)
-    let expired = false
-    let started = false
-    const controller = new AbortController()
-    const barrier = pageQueue.then(async () => {
-      if (expired) return
-      assertPageUsable()
-      if (clickFailure) throw clickFailure
-      started = true
-      await runClick(locator, AbortSignal.any([controller.signal, pageStopped.signal]))
-    })
-    pageQueue = barrier.catch(() => {})
-    return withBrowserTimeout(
-      barrier,
-      () => browserProviderError("cdp", `click Browser locator ${JSON.stringify(locator.selector)}`),
-      {
-        timeoutMs: DEFAULT_TIMEOUT_MS,
-        onTimeout: (error) => {
-          expired = true
-          controller.abort(error)
-          if (started) {
-            clickFailure ??= error
-            invalidatePage(error)
-          }
-        },
+    return runBarrier(
+      `click Browser locator ${JSON.stringify(locator.selector)}`,
+      DEFAULT_TIMEOUT_MS,
+      async (signal) => {
+        if (clickFailure) throw clickFailure
+        await runClick(locator, signal)
       },
+      (error) => { clickFailure ??= error },
     )
   }
 
-  const runQueued = async <TResult>(operation: string, run: () => Promise<TResult>, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<TResult> => {
+  const runQueued: RunQueued = async <TResult>(operation: string, run: () => Promise<TResult>, timeoutMs = DEFAULT_TIMEOUT_MS, invalidateOnTimeout = true): Promise<TResult> => {
     assertPageUsable()
     let expired = false
     let started = false
@@ -539,7 +532,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       onTimeout: (error) => {
         expired = true
         queued.release()
-        if (started) invalidatePage(error)
+        if (started && invalidateOnTimeout) invalidatePage(error)
       },
     })
   }
@@ -643,13 +636,12 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       return await evaluatePageText("location.href", "read the page URL")
     },
     async waitForLoad(options = {}) {
-      const deadline = Date.now() + timeoutOf(options)
       const operation = "wait for the page to load"
-      do {
-        if (await evaluatePage("document.readyState", operation, Math.max(1, deadline - Date.now())) === "complete") return
-        await new Promise(resolve => setTimeout(resolve, Math.min(50, Math.max(0, deadline - Date.now()))))
-      } while (Date.now() < deadline)
-      throw browserProviderError("cdp", operation)
+      await pollUntil(
+        Date.now() + timeoutOf(options),
+        operation,
+        async remainingMs => await evaluatePage("document.readyState", operation, Math.max(1, remainingMs)) === "complete",
+      )
     },
     async content() {
       const doctype = "document.doctype ? new XMLSerializer().serializeToString(document.doctype) : \"\""
@@ -667,14 +659,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       }
       const lifecycleEvents = waitUntil === "networkidle" ? ["load", "networkIdle"] : ["load"]
       const operation = `navigate to ${JSON.stringify(url)}`
-      let expired = false
-      let started = false
-      const controller = new AbortController()
-      const signal = AbortSignal.any([controller.signal, pageStopped.signal])
-      const barrier = pageQueue.then(async () => {
-        if (expired) return
-        assertPageUsable()
-        started = true
+      await runBarrier(operation, timeoutMs, async (signal) => {
         let navigationLoaderId: string | undefined
         const seen = new Map<string, Set<string>>()
         const reached = (loaderId: string) => lifecycleEvents.every(name => seen.get(loaderId)?.has(name))
@@ -724,28 +709,13 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           stopLoad()
         }
       })
-      pageQueue = barrier.catch(() => {})
-      await withBrowserTimeout(barrier, () => browserProviderError("cdp", operation), {
-        timeoutMs,
-        onTimeout: (error) => {
-          expired = true
-          controller.abort(error)
-          if (started) invalidatePage(error)
-        },
-      })
     },
     locator(selector: string, options: BrowserLocatorOptions = {}) {
-      return new CDPBrowserLocator(send, { selector, ...options }, clickLocator, queuePageOperation, assertPageUsable, invalidatePage, runQueued, kitesurf)
+      return new CDPBrowserLocator(send, { selector, ...options }, clickLocator, assertPageUsable, runQueued, kitesurf)
     },
     async press(key) {
-      assertPageUsable()
       const metadata = keyEventMetadata(key)
-      let expired = false
-      let started = false
-      const dispatch = queuePageOperation(async () => {
-        if (expired) throw browserProviderError("cdp", `press Browser key ${JSON.stringify(key)}`)
-        assertPageUsable()
-        started = true
+      await runQueued(`press Browser key ${JSON.stringify(key)}`, async () => {
         let keyDown = false
         try {
           await send("Input.dispatchKeyEvent", { key, ...metadata, text: key === "Enter" ? "\r" : [...key].length === 1 ? key : undefined, type: "keyDown" })
@@ -756,14 +726,6 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           if (keyDown) invalidatePage(error instanceof Error ? error : browserProviderError("cdp", "release the Browser key"))
           throw error
         }
-      })
-      await withBrowserTimeout(dispatch.promise, () => browserProviderError("cdp", `press Browser key ${JSON.stringify(key)}`), {
-        timeoutMs: DEFAULT_TIMEOUT_MS,
-        onTimeout: (error) => {
-          expired = true
-          dispatch.release()
-          if (started) invalidatePage(error)
-        },
       })
     },
   }

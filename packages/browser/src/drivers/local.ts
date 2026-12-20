@@ -167,24 +167,6 @@ function resolveExecutable(options: LocalBrowserOptions, extensions: boolean): s
   return executablePath
 }
 
-function isString(value: unknown): value is string {
-  try {
-    return String(value) === value
-  }
-  catch {
-    return false
-  }
-}
-
-function isNumber(value: unknown): value is number {
-  try {
-    return Number(value) === value
-  }
-  catch {
-    return false
-  }
-}
-
 async function openPort(): Promise<number> {
   return await new Promise((resolve, reject) => {
     const server = createServer()
@@ -192,7 +174,7 @@ async function openPort(): Promise<number> {
     server.once("error", reject)
     server.listen(0, "127.0.0.1", () => {
       const address = server.address()
-      const port = isPlainObject(address) && isNumber(address.port) ? address.port : undefined
+      const port = isPlainObject(address) && typeof address.port === "number" ? address.port : undefined
       server.close((error) => {
         if (error) reject(error)
         else if (port === undefined) reject(browserErrorDiagnostics.BROWSER_R0005({ message: "Failed to reserve a local browser port." }))
@@ -200,10 +182,6 @@ async function openPort(): Promise<number> {
       })
     })
   })
-}
-
-function chromiumRefusesSandboxAsRoot(): boolean {
-  return process.getuid?.() === 0
 }
 
 function readStartupStderr(child: ChildProcess): { stop: () => void, text: () => string } {
@@ -254,7 +232,7 @@ async function waitForEndpoint(port: number, child: ChildProcess, timeout: numbe
           })
           if (response.ok) {
             const value: unknown = await response.json()
-            if (isPlainObject(value) && isString(value.webSocketDebuggerUrl)) return value.webSocketDebuggerUrl
+            if (isPlainObject(value) && typeof value.webSocketDebuggerUrl === "string") return value.webSocketDebuggerUrl
           }
         }
         catch (error) {
@@ -306,17 +284,13 @@ function proxiedNetwork(proxy: string): string[] {
   ]
 }
 
-function removeProfile(profile: string): Promise<void> {
-  return rm(profile, { force: true, recursive: true, maxRetries: 3 })
-}
-
 export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<CDPBrowserConnection> {
   return localBrowserWithEgress(options, {})
 }
 
 /** `localBrowser()` with the options of its egress proxy, such as the DNS lookup. Tests use it to fake DNS answers. */
 export function localBrowserWithEgress(options: LocalBrowserOptions, egress: EgressProxyOptions): BrowserDriver<CDPBrowserConnection> {
-  if (options?.executablePath !== undefined && (!options.executablePath || !isString(options.executablePath))) {
+  if (options?.executablePath !== undefined && (typeof options.executablePath !== "string" || !options.executablePath)) {
     throw browserErrorDiagnostics.BROWSER_R0007({ message: "[vitehub:browser] localBrowser() executablePath must be a non-empty string." })
   }
   const startupTimeout = options.startupTimeout === undefined ? 15_000 : parseDuration(options.startupTimeout, "startupTimeout")
@@ -365,7 +339,7 @@ export function localBrowserWithEgress(options: LocalBrowserOptions, egress: Egr
           "--use-mock-keychain",
           `--remote-debugging-port=${port}`,
           `--user-data-dir=${profile}`,
-          ...(options.sandbox === false || chromiumRefusesSandboxAsRoot() ? ["--no-sandbox"] : []),
+          ...(options.sandbox === false || process.getuid?.() === 0 ? ["--no-sandbox"] : []),
           "about:blank",
           ...(options.args || []),
           ...network,
@@ -387,7 +361,7 @@ export function localBrowserWithEgress(options: LocalBrowserOptions, egress: Egr
             }
             finally {
               await proxy?.close()
-              await removeProfile(profile!)
+              await rm(profile!, { force: true, recursive: true, maxRetries: 3 })
             }
           },
           connection,
@@ -399,7 +373,7 @@ export function localBrowserWithEgress(options: LocalBrowserOptions, egress: Egr
       catch (error) {
         if (child) await stopProcess(child).catch(() => {})
         await proxy?.close().catch(() => {})
-        if (profile) await removeProfile(profile).catch(() => {})
+        if (profile) await rm(profile, { force: true, recursive: true, maxRetries: 3 }).catch(() => {})
         const code = getViteHubErrorShape(error)?.code
         if (code === "BROWSER_OPERATION_UNSUPPORTED") {
           if (optional) return await driver.open({ ...openOptions, extensions: undefined })
