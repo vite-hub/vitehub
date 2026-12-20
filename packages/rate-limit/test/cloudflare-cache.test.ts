@@ -1,25 +1,22 @@
 import { mockEvent } from "h3"
-import { afterEach, describe, expect, it, vi } from "vitest"
-
-vi.mock("../src/limiter.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/limiter.ts")>()
-  return {
-    ...actual,
-    createRateLimiter: vi.fn(actual.createRateLimiter),
-  }
-})
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { getCloudflareRateLimitBindingName } from "../src/drivers/cloudflare.ts"
 import { rateLimitDurableObjectBinding } from "../src/drivers/durable-object.ts"
-import { checkRateLimit, createRateLimiter, requireRateLimit } from "../src/index.ts"
+import { checkRateLimit, requireRateLimit } from "../src/index.ts"
+import * as limiter from "../src/limiter.ts"
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
 import { memoryDurableObjects } from "./fixtures/memory-durable-object.ts"
 
 import type { H3Event } from "h3"
 
+beforeEach(() => {
+  vi.spyOn(limiter, "createRateLimiter")
+})
+
 afterEach(() => {
   setRateLimitRuntimeConfig({ driver: "memory" })
-  vi.mocked(createRateLimiter).mockClear()
+  vi.restoreAllMocks()
 })
 
 function requestEvent(env: Record<string, unknown>): H3Event {
@@ -37,7 +34,7 @@ describe("Cloudflare Rate Limiter caching", () => {
     await requireRateLimit(event, "uploads", { limit: 10, window: "1m" })
     await checkRateLimit(event, "uploads", { limit: 10, window: "60s" })
 
-    expect(createRateLimiter).toHaveBeenCalledTimes(1)
+    expect(limiter.createRateLimiter).toHaveBeenCalledTimes(1)
     expect(limit).toHaveBeenCalledTimes(3)
   })
 
@@ -50,7 +47,7 @@ describe("Cloudflare Rate Limiter caching", () => {
     await requireRateLimit(event, "uploads", { key: "user-1", limit: 5, window: "1m" })
     await checkRateLimit(event, "uploads", { key: "user-2", limit: 5, window: "60s" })
 
-    expect(createRateLimiter).toHaveBeenCalledTimes(1)
+    expect(limiter.createRateLimiter).toHaveBeenCalledTimes(1)
   })
 
   it("isolates limiters across different bindings, names, policies, and Durable Object namespaces", async () => {
@@ -67,11 +64,11 @@ describe("Cloudflare Rate Limiter caching", () => {
     await checkRateLimit(requestEvent({ [uploadsKey]: firstBinding }), "uploads", { limit: 10, window: "10s" })
     await checkRateLimit(requestEvent({ [uploadsKey]: firstBinding }), "uploads", { failure: "allow", limit: 10, window: "1m" })
 
-    expect(createRateLimiter).toHaveBeenCalledTimes(6)
+    expect(limiter.createRateLimiter).toHaveBeenCalledTimes(6)
     expect(firstBinding.limit).toHaveBeenCalledTimes(5)
     expect(secondBinding.limit).toHaveBeenCalledTimes(1)
 
-    vi.mocked(createRateLimiter).mockClear()
+    vi.mocked(limiter.createRateLimiter).mockClear()
     const durableObject = memoryDurableObjects()
     const doEvent = requestEvent({ [rateLimitDurableObjectBinding]: durableObject })
 
@@ -79,12 +76,12 @@ describe("Cloudflare Rate Limiter caching", () => {
     await checkRateLimit(doEvent, "uploads", { key: "user", limit: 1, window: "1m" })
     await checkRateLimit(doEvent, "exports", { key: "user", limit: 1, window: "1m" })
     await checkRateLimit(doEvent, "uploads", { algorithm: "sliding-window", key: "user", limit: 1, window: "1m" })
-    expect(createRateLimiter).toHaveBeenCalledTimes(3)
+    expect(limiter.createRateLimiter).toHaveBeenCalledTimes(3)
 
     setRateLimitRuntimeConfig({ driver: "durable-object", namespace: "staging" })
     const [, staging] = await checkRateLimit(doEvent, "uploads", { key: "user", limit: 1, window: "1m" })
     expect(staging).toMatchObject({ remaining: 0, used: 1 })
-    expect(createRateLimiter).toHaveBeenCalledTimes(4)
+    expect(limiter.createRateLimiter).toHaveBeenCalledTimes(4)
   })
 
   it("bounds cached limiters per binding when policies are generated dynamically", async () => {
@@ -95,14 +92,14 @@ describe("Cloudflare Rate Limiter caching", () => {
     for (let limit = 1; limit <= 257; limit++) {
       await checkRateLimit(event, "dynamic", { limit, window: "1m" })
     }
-    expect(createRateLimiter).toHaveBeenCalledTimes(257)
+    expect(limiter.createRateLimiter).toHaveBeenCalledTimes(257)
 
     // Still cached (entry 257).
     await checkRateLimit(event, "dynamic", { limit: 257, window: "1m" })
-    expect(createRateLimiter).toHaveBeenCalledTimes(257)
+    expect(limiter.createRateLimiter).toHaveBeenCalledTimes(257)
 
     // Evicted oldest entry (entry 1) is recreated on demand.
     await checkRateLimit(event, "dynamic", { limit: 1, window: "1m" })
-    expect(createRateLimiter).toHaveBeenCalledTimes(258)
+    expect(limiter.createRateLimiter).toHaveBeenCalledTimes(258)
   })
 })
