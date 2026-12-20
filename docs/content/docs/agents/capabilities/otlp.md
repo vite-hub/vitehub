@@ -104,7 +104,7 @@ The configuration event is not a user message. The trace content policy controls
 
 Capability tool start, finish, and error events carry `capability.id`; unused Capabilities add none. Tool input and output need content export.
 
-Agent instructions are prompt content, left out by default. Turn them on for a trusted receiver:
+Prompts, instructions, tool calls and error details are left out by default. Turn on only the categories a trusted receiver needs, or pass `content: true` for all of them:
 
 ```ts
 import { otlp } from 'vite-hub/agent/capabilities'
@@ -112,12 +112,22 @@ import { otlp } from 'vite-hub/agent/capabilities'
 otlp({
   endpoint: process.env.OTLP_ENDPOINT!,
   content: {
-    inputs: true,
-    instructions: true,
-    outputs: true,
+    messages: true,
+    systemInstructions: true,
   },
 })
 ```
+
+| Category | Sends |
+| --- | --- |
+| `messages` | User, assistant and tool messages, and run input and output. |
+| `systemInstructions` | System messages and Agent instructions. |
+| `tools` | Tool descriptions and schemas in the Agent configuration. |
+| `toolCalls` | Tool call input and output. |
+| `content` | Capability inspection state and other free-form content. |
+| `errors` | Full error messages and stacks. Without it, messages are cut at 500 characters and stacks are dropped. |
+
+The older `inputs` and `outputs` options still enable their respective directions for messages, tool calls and capability metadata. Shared content requires both options. The older `instructions` option enables `systemInstructions` and `tools`. Explicit category settings take precedence over the older options.
 
 Secret-shaped metadata keys become `[redacted]`. Keep receiver credentials in `headers`; the endpoint and headers never appear in Agent metadata.
 
