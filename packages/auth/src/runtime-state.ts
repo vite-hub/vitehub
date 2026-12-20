@@ -9,8 +9,6 @@ export type AuthAccessIdentityResolver = (request: Request, event: AuthRequestIn
 interface AuthRequestProviders {
   ready: Map<string, ViteHubAuth>
   pending: WeakMap<object, Map<string, ViteHubAuth>>
-  byInput?: Map<string, ViteHubAuth>
-  usesRequest?: boolean
 }
 
 export interface AuthRuntimeState {

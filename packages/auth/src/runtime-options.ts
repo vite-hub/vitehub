@@ -254,60 +254,32 @@ function readRawProcessEnvironment() {
 }
 
 /**
- * Canonical key for all request inputs passed to a `defineAuth(fn)` callback that does not read `context.request`.
+ * Canonical key for all request inputs passed to a `defineAuth(fn)` callback that opts into input caching.
  * Uses `optionsKey` so primitive/plain values compare by value and bindings/class instances compare by identity.
  */
 export function authRequestInputKey(input: {
   env: Record<string, unknown>
   event?: ViteHubContext
-  request?: Pick<Request, "headers" | "url">
+  request: Pick<Request, "headers" | "url">
+  trusted?: boolean
 }): string | undefined {
-  const client = input.request && clientRequest(input.request)
+  const client = clientRequest(input.request)
   const publicOrigins = configuredPublicOrigins()
-  const publicOrigin = client ? configuredAppOrigin(client) : undefined
-  const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
-  const proxiedOrigin = client ? publicOrigin ?? forwardedRequestOrigin(client) : undefined
+  const publicOrigin = configuredAppOrigin(client)
+  const clientUrlOrigin = publicOrigin ?? new URL(client.url).origin
+  const proxiedOrigin = publicOrigin ?? forwardedRequestOrigin(client)
+  // Resolve proxy trust before sharing an instance across forwarded hosts.
+  if (input.trusted === undefined && proxiedOrigin !== clientUrlOrigin) return undefined
   return optionsKey([
     input.env,
     authCloudflareEnv(input.event) ?? null,
-    clientUrlOrigin ?? null,
-    proxiedOrigin ?? null,
+    clientUrlOrigin,
+    input.trusted ? proxiedOrigin : clientUrlOrigin,
     publicOrigin ?? null,
     publicOrigins,
     isDevelopmentServer(),
     readRawProcessEnvironment(),
   ])
-}
-
-function hasNonPlainObject(value: unknown): boolean {
-  return typeof value === "object" && value !== null && !isPlainObject(value)
-}
-
-function callbackSnapshotKey(
-  snapshot: AuthRuntimeOptions & Record<string, unknown>,
-  databaseName: string | undefined,
-): string | undefined {
-  const {
-    access,
-    components: _components,
-    console: _console,
-    database,
-    plugins,
-    route: _route,
-    ...rest
-  } = snapshot
-  const databaseKey = databaseName !== undefined
-    ? databaseName
-    : typeof database === "function" ? "fn" : database ?? null
-  const policyKey = isPlainObject(access) && isPlainObject(access.policy)
-    ? { recheck: access.policy.recheck ?? null }
-    : null
-  const pluginsKey = Array.isArray(plugins)
-    ? plugins.map(plugin => isPlainObject(plugin) && typeof plugin.id === "string"
-        ? [plugin.id, typeof plugin.version === "string" ? plugin.version : null]
-        : plugin)
-    : plugins ?? null
-  return optionsKey([rest, databaseKey, policyKey, pluginsKey], { ignoreFunctions: true })
 }
 
 /**
@@ -320,41 +292,27 @@ export function resolveAuthOptions(
     env?: (event?: ViteHubContext) => Record<string, unknown>
     event?: ViteHubContext
     request?: Pick<Request, "headers" | "url">
-    resolvedEnv?: Record<string, unknown>
   } = {},
 ) {
   const { request } = input
   const callback = typeof definition.options === "function"
   const usesContext = !request || callback
-  const env = usesContext ? input.resolvedEnv ?? input.env?.(input.event) ?? {} : {}
+  const env = usesContext ? input.env?.(input.event) ?? {} : {}
   const client = request && clientRequest(request)
-  const publicOrigins = configuredPublicOrigins()
   const publicOrigin = client ? configuredAppOrigin(client) : undefined
   const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
   const proxiedOrigin = client ? publicOrigin ?? forwardedRequestOrigin(client) : undefined
-  let accessedRequest = false
   const resolveAt = (origin: string | undefined) => {
-    let readRequest = false
     const context: AuthRuntimeContext = {
       env,
+      ...(request && !definition.cacheByInput ? { request } : {}),
       requestOrigin: usesContext && origin ? origin : "http://localhost",
-    }
-    if (request) {
-      Object.defineProperty(context, "request", {
-        configurable: true,
-        enumerable: true,
-        get() {
-          readRequest = true
-          return request
-        },
-      })
     }
     // SAFETY: The callback returns AuthRuntimeOptions and the static branch is typed as AuthRuntimeOptions by AuthDefinition.
     const declared = (callback
       // SAFETY: `callback` is true only when definition.options is the AuthDefinitionResolver branch.
       ? (definition.options as AuthDefinitionResolver)(context)
       : definition.options) as AuthRuntimeOptions & Record<string, unknown>
-    if (readRequest) accessedRequest = true
     return { declared, trusted: trustsProxyHeaders(declared) }
   }
   let resolved = resolveAt(clientUrlOrigin)
@@ -366,7 +324,6 @@ export function resolveAuthOptions(
     }
   }
   const { declared, trusted } = resolved
-  const effectiveOrigin = trusted && proxiedOrigin ? proxiedOrigin : clientUrlOrigin
   let requestRuntimeOptions = (callback ? declared : {}) as AuthRuntimeOptions & Record<string, unknown>
   if (client) {
     const requestOrigin = trusted && proxiedOrigin ? proxiedOrigin : client.url
@@ -386,12 +343,6 @@ export function resolveAuthOptions(
   let environment: ProviderEnvironment | undefined
   const resolveEnvironment = () => environment ??= readProviderEnvironment(resolveSnapshot(), input.event)
   return {
-    accessedRequest,
-    get canCacheByInput() {
-      if (!callback || accessedRequest) return false
-      const current = resolveSnapshot()
-      return !hasNonPlainObject(current.database) && !hasNonPlainObject(current.secondaryStorage)
-    },
     get options() { return resolveSnapshot() },
     get providerOptions() {
       const options = resolveSnapshot()
@@ -400,22 +351,11 @@ export function resolveAuthOptions(
       return withResolvedSecrets(withWebContainerCookies(withPasswordHasher(stripViteHubOptions(definition, options, environment))), environment)
     },
     get providerKey() {
+      if (callback && definition.cacheByInput && request) {
+        return authRequestInputKey({ env, event: input.event, request, trusted })
+      }
       const snapshot = resolveSnapshot()
       const database = authDatabaseName(snapshot.database)
-      if (callback && !accessedRequest) {
-        const inputs = optionsKey([
-          env,
-          authCloudflareEnv(input.event) ?? null,
-          effectiveOrigin ?? null,
-          publicOrigin ?? null,
-          publicOrigins,
-          isDevelopmentServer(),
-          resolveEnvironment(),
-        ])
-        if (inputs === undefined) return undefined
-        const output = callbackSnapshotKey(snapshot, database)
-        return output === undefined ? undefined : `cb:${inputs}|${output}`
-      }
       const keyed = database === undefined ? snapshot : { ...snapshot, database: undefined }
       return optionsKey([keyed, database ?? null, resolveEnvironment()])
     },

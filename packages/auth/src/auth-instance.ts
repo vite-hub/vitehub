@@ -77,20 +77,6 @@ function cachedAuth<TAuth>(definition: AuthDefinition): TAuth {
 
 const maxRequestProviders = 16
 
-function getProvidersEntry(definition: AuthDefinition) {
-  const state = getAuthRuntimeState()
-  state.providers ??= new WeakMap()
-  let providers = state.providers.get(definition)
-  if (!providers) state.providers.set(definition, providers = { ready: new Map(), pending: new WeakMap() })
-  return providers
-}
-
-function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
-  if (map.has(key)) return
-  map.set(key, value)
-  if (map.size > maxRequestProviders) map.delete(map.keys().next().value!)
-}
-
 /**
  * The instance for these resolved options. Requests with an equal key share it once its context has resolved. Until
  * then only the request that started it gets it, because a Worker settles a promise only in the request that created
@@ -100,20 +86,18 @@ export function requestProvider(
   definition: AuthDefinition,
   resolved: { readonly providerKey: string | undefined, readonly providerOptions: AuthBetterAuthRuntimeOptions },
   request: Pick<Request, "url">,
-  inputCacheKey?: string,
 ): ViteHubAuth {
   const key = resolved.providerKey
   if (key === undefined) return createAuthenticationProvider(resolved.providerOptions)
-  const providers = getProvidersEntry(definition)
+  const state = getAuthRuntimeState()
+  state.providers ??= new WeakMap()
+  let providers = state.providers.get(definition)
+  if (!providers) state.providers.set(definition, providers = { ready: new Map(), pending: new WeakMap() })
   const { ready, pending } = providers
   const cached = ready.get(key)
   if (cached) {
     ready.delete(key)
     ready.set(key, cached)
-    if (inputCacheKey !== undefined) {
-      providers.byInput ??= new Map()
-      setBounded(providers.byInput, inputCacheKey, cached)
-    }
     return cached
   }
   let starting = pending.get(request)
@@ -126,11 +110,9 @@ export function requestProvider(
   const owner = starting
   void Promise.resolve(auth.$context).then(() => {
     owner.delete(key)
-    setBounded(ready, key, auth)
-    if (inputCacheKey !== undefined) {
-      providers.byInput ??= new Map()
-      setBounded(providers.byInput, inputCacheKey, auth)
-    }
+    if (ready.has(key)) return
+    ready.set(key, auth)
+    if (ready.size > maxRequestProviders) ready.delete(ready.keys().next().value!)
   }, () => {
     owner.delete(key)
   })
@@ -152,20 +134,16 @@ export function authForRequest(
       get providerOptions() { return createBetterAuthOptions(definition) },
     }, request) as RegisteredAuth
   }
-  const envResolver = envResolverFor(definition)
-  if (typeof definition.options === "function") {
-    const env = envResolver?.(event) ?? {}
-    const providers = getAuthRuntimeState().providers?.get(definition)
-    const inputKey = providers?.usesRequest ? undefined : authRequestInputKey({ env, event, request })
-    const cached = inputKey !== undefined ? providers?.byInput?.get(inputKey) : undefined
-    if (cached && providers?.byInput) {
-      providers.byInput.delete(inputKey!)
-      providers.byInput.set(inputKey!, cached)
-      return cached as RegisteredAuth
+  if (definition.cacheByInput && typeof definition.options === "function") {
+    const env = envResolverFor(definition)?.(event) ?? {}
+    const providerKey = authRequestInputKey({ env, event, request })
+    const resolve = () => resolveAuthOptions(definition, { request, event, env: () => env })
+    const resolved = providerKey === undefined ? resolve() : {
+      providerKey,
+      get providerOptions() { return resolve().providerOptions },
     }
-    const resolved = resolveAuthOptions(definition, { request, event, resolvedEnv: env })
-    if (resolved.accessedRequest) getProvidersEntry(definition).usesRequest = true
-    return requestProvider(definition, resolved, request, resolved.canCacheByInput ? inputKey : undefined) as RegisteredAuth
+    // SAFETY: Both paths construct the registered provider from the same Auth Definition.
+    return requestProvider(definition, resolved, request) as RegisteredAuth
   }
-  return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolver }), request) as RegisteredAuth
+  return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) }), request) as RegisteredAuth
 }

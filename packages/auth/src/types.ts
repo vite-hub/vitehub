@@ -251,6 +251,8 @@ export type AuthDefinitionInput = AuthDefinitionOptions | AuthDefinitionResolver
 
 export interface AuthDefinition<TOptions extends AuthDefinitionInput = AuthDefinitionInput> {
   options: TOptions
+  /** The callback depends only on environment and origin and receives no request. */
+  cacheByInput?: true
 }
 
 /** One file of the resolved source list, with what it adds. `vitehub inspect definitions` lists them. */

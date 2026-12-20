@@ -74,6 +74,21 @@ describe("Auth request instances", () => {
     expect(provider.betterAuth).toHaveBeenCalledOnce()
   })
 
+  it.each(["direct", "guard"])("isolates deferred tenant hooks through the %s lookup", async (lookup) => {
+    const definition = defineAuth(ctx => ({
+      appName: "ViteHub",
+      databaseHooks: { user: { create: { before: async (user: Record<string, unknown>) => ({ data: { ...user, tenant: ctx.request?.headers.get("x-tenant") } }) } } },
+    }))
+    const guard = withAuth(() => "ok", definition)
+    for (const tenant of ["first", "second"]) {
+      const req = new Request("https://app.example/", { headers: { "x-tenant": tenant, cookie: "session=1" } })
+      if (lookup === "direct") await authForRequest(req, undefined, definition).$context
+      else await guard(req)
+    }
+    const hooks = provider.betterAuth.mock.calls.map(([options]) => options.databaseHooks.user.create.before())
+    expect(await Promise.all(hooks)).toEqual([{ data: { tenant: "first" } }, { data: { tenant: "second" } }])
+  })
+
   it("reuses the instance of a callback that constructs plugins and closures, and isolates changed inputs", async () => {
     const resolver = vi.fn(({ env, requestOrigin }: { env: Record<string, unknown>, requestOrigin: string }) => ({
       appName: "ViteHub",
@@ -84,7 +99,7 @@ describe("Auth request instances", () => {
       plugins: [admin({ defaultRole: String(env.DEFAULT_ROLE ?? "user") })],
       access: { routes: [{ route: "/private/**", authorize: () => true }] },
     }))
-    const definition = defineAuth(resolver)
+    const definition = defineAuth(resolver, { cacheByInput: true })
     let currentEnv: Record<string, unknown> = { SECRET: "first-secret-at-least-32-characters", DEFAULT_ROLE: "user" }
     setAuthRuntimeEnvResolver(() => currentEnv, definition)
 
@@ -93,6 +108,7 @@ describe("Auth request instances", () => {
       await first.$context
       expect(authForRequest(request("https://app.example/two"), undefined, definition)).toBe(first)
       expect(resolver).toHaveBeenCalledOnce()
+      expect(resolver.mock.calls[0]?.[0]).not.toHaveProperty("request")
       expect(provider.betterAuth).toHaveBeenCalledOnce()
 
       const guard = withAuth(() => "ok", definition)
@@ -130,9 +146,10 @@ describe("Auth request instances", () => {
     class D1Binding {}
     const definition = defineAuth(({ env }) => ({
       appName: "ViteHub",
+      // SAFETY: The mock provider only captures this adapter and never calls it.
       database: (() => env.DB) as never,
       plugins: [admin()],
-    }))
+    }), { cacheByInput: true })
     setAuthRuntimeEnvResolver(() => ({ DB: new D1Binding() }), definition)
     try {
       const first = authForRequest(request("https://app.example/one"), undefined, definition)
@@ -146,7 +163,7 @@ describe("Auth request instances", () => {
       setAuthRuntimeEnvResolver(undefined, definition)
     }
 
-    const cfDefinition = defineAuth(() => ({ appName: "ViteHub", plugins: [admin()] }))
+    const cfDefinition = defineAuth(() => ({ appName: "ViteHub", plugins: [admin()] }), { cacheByInput: true })
     const cfFirst = authForRequest(
       request("https://app.example/one"),
       requestEvent(request("https://app.example/one"), { DB: new D1Binding() }),

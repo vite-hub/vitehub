@@ -12,14 +12,10 @@ function isPlainData(value: object): boolean {
   return Array.isArray(value) ? prototype === Array.prototype : prototype === Object.prototype || prototype === null
 }
 
-function writeKey(value: unknown, parts: string[], parents: Set<object>, ignoreFunctions: boolean): boolean {
+function writeKey(value: unknown, parts: string[], parents: Set<object>): boolean {
   if (typeof value === "symbol") return false
   if (typeof value === "string") {
     parts.push(JSON.stringify(value))
-    return true
-  }
-  if (typeof value === "function" && ignoreFunctions) {
-    parts.push("fn")
     return true
   }
   if (value === null || (typeof value !== "object" && typeof value !== "function")) {
@@ -35,7 +31,7 @@ function writeKey(value: unknown, parts: string[], parents: Set<object>, ignoreF
   parts.push(Array.isArray(value) ? "[" : "{")
   for (const [name, descriptor] of Object.entries(descriptors)) {
     parts.push(JSON.stringify(name), ":")
-    if (!writeKey(descriptor.value, parts, parents, ignoreFunctions)) return false
+    if (!writeKey(descriptor.value, parts, parents)) return false
     parts.push(",")
   }
   parts.push(Array.isArray(value) ? "]" : "}")
@@ -48,7 +44,7 @@ function writeKey(value: unknown, parts: string[], parents: Set<object>, ignoreF
  * value. Functions, class instances, and bindings compare by identity, so a value that one request creates, such as an
  * adapter for its Cloudflare bindings, never gives its instance to another request. A symbol gives no key.
  */
-export function optionsKey(value: unknown, options?: { ignoreFunctions?: boolean }): string | undefined {
+export function optionsKey(value: unknown): string | undefined {
   const parts: string[] = []
-  return writeKey(value, parts, new Set(), options?.ignoreFunctions === true) ? parts.join("") : undefined
+  return writeKey(value, parts, new Set()) ? parts.join("") : undefined
 }
