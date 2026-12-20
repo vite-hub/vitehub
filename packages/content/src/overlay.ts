@@ -7,14 +7,13 @@
  * with an empty file at its path whose metadata is `{ hidden: true, base }`: the hide is a draft commit that publishes
  * and rolls back like any edit, and reverting it deletes the file. `openRevision()` keeps hide files out of `files`.
  */
-import type { WorkspaceRevision, WorkspaceRevisionView } from "@vite-hub/workspace/internal/files"
 import type { ContentRevision } from "./collections-runtime.ts"
 
 /** A revision of a ref with the digest of each document path. `overlay` holds the two sides of a tenant's merged revision. */
 export interface OpenedRevision {
-  revision: WorkspaceRevision
+  revision: ContentRevision
   key: string
-  view: Pick<WorkspaceRevisionView, "readFile" | "preload" | "lastChanged">
+  view: Pick<import("@vite-hub/workspace/internal/files").WorkspaceRevisionView, "readFile" | "preload" | "lastChanged">
   files: ReadonlyMap<string, string>
   /** The digest of each hide file. */
   hidden?: ReadonlyMap<string, string>
