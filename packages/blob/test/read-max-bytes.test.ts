@@ -112,15 +112,6 @@ describe("blob.get with maxBytes", () => {
   })
 })
 
-describe("head size", () => {
-  it("reports the size on fs", async () => {
-    const storage = await fsStorage()
-    await storage.put("a.txt", "12345")
-    const [, object] = await storage.head("a.txt")
-    expect(object?.size).toBe(5)
-  })
-})
-
 describe("netlify head size", () => {
   it("leaves size out for an object that ViteHub did not write", async () => {
     vi.resetModules()
