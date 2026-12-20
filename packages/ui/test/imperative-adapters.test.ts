@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 
-import { mount } from "@vue/test-utils";
 import { nextTick, reactive, toRaw } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mountTest } from "./support/dom.ts";
 
 interface TreeModelStub {
   cleanUp: ReturnType<typeof vi.fn>;
@@ -31,11 +31,31 @@ interface CodeViewModelStub {
 
 const treeState = vi.hoisted(() => ({ instances: [] as TreeModelStub[] }));
 const codeViewState = vi.hoisted<{ instances: CodeViewModelStub[] }>(() => ({ instances: [] }));
-const diffState = vi.hoisted<{
-  files: DiffModelStub[];
-  diffs: DiffModelStub[];
-  unresolvedFiles: DiffModelStub[];
-}>(() => ({ files: [], diffs: [], unresolvedFiles: [] }));
+const diffState = vi.hoisted(() => {
+  const files: DiffModelStub[] = [];
+  const diffs: DiffModelStub[] = [];
+  const unresolvedFiles: DiffModelStub[] = [];
+  const createStub = (bucket: DiffModelStub[], key: "file" | "fileDiff") => class {
+    host?: HTMLElement;
+    cleanUp = vi.fn(() => this.host?.replaceChildren());
+    render = vi.fn((payload: Record<string, unknown>) => {
+      const container = payload.fileContainer as HTMLElement;
+      this.host = container;
+      container.textContent = (payload[key] as { name: string }).name;
+    });
+    options?: unknown;
+    setOptions = vi.fn((options: unknown) => {
+      this.options = options;
+    });
+    setSelectedLines = vi.fn();
+
+    constructor(options?: unknown) {
+      this.options = options;
+      bucket.push(this);
+    }
+  };
+  return { files, diffs, unresolvedFiles, createStub };
+});
 
 vi.mock("@pierre/trees", () => ({
   FILE_TREE_TAG_NAME: "div",
@@ -71,60 +91,9 @@ vi.mock("@pierre/diffs", async (importOriginal) => ({
     }
   },
   DIFFS_TAG_NAME: "div",
-  File: class {
-    host?: HTMLElement;
-    cleanUp = vi.fn(() => this.host?.replaceChildren());
-    render = vi.fn(({ fileContainer, file }) => {
-      this.host = fileContainer;
-      fileContainer.textContent = file.name;
-    });
-    options?: unknown;
-    setOptions = vi.fn((options: unknown) => {
-      this.options = options;
-    });
-    setSelectedLines = vi.fn();
-
-    constructor(options?: unknown) {
-      this.options = options;
-      diffState.files.push(this);
-    }
-  },
-  FileDiff: class {
-    host?: HTMLElement;
-    cleanUp = vi.fn(() => this.host?.replaceChildren());
-    render = vi.fn(({ fileContainer, fileDiff }) => {
-      this.host = fileContainer;
-      fileContainer.textContent = fileDiff.name;
-    });
-    options?: unknown;
-    setOptions = vi.fn((options: unknown) => {
-      this.options = options;
-    });
-    setSelectedLines = vi.fn();
-
-    constructor(options?: unknown) {
-      this.options = options;
-      diffState.diffs.push(this);
-    }
-  },
-  UnresolvedFile: class {
-    host?: HTMLElement;
-    cleanUp = vi.fn(() => this.host?.replaceChildren());
-    render = vi.fn(({ fileContainer, file }) => {
-      this.host = fileContainer;
-      fileContainer.textContent = file.name;
-    });
-    options?: unknown;
-    setOptions = vi.fn((options: unknown) => {
-      this.options = options;
-    });
-    setSelectedLines = vi.fn();
-
-    constructor(options?: unknown) {
-      this.options = options;
-      diffState.unresolvedFiles.push(this);
-    }
-  },
+  File: diffState.createStub(diffState.files, "file"),
+  FileDiff: diffState.createStub(diffState.diffs, "fileDiff"),
+  UnresolvedFile: diffState.createStub(diffState.unresolvedFiles, "file"),
   getSingularPatch: (patch: string) => ({ isPartial: true, name: patch }),
   parseDiffFromFile: vi.fn(
     (oldFile: { name?: string } | null, newFile: { name?: string } | null) => ({
@@ -168,7 +137,7 @@ beforeEach(() => {
 describe("Pierre lifecycle adapters", () => {
   it("disables Pierre's pointer-only diff interactions", async () => {
     const unsafeOptions: FileDiffOptions<unknown, unknown> = { enableLineSelection: true, expandUnchanged: false };
-    mount(PierreDiff, { props: { options: unsafeOptions, patch: "first.patch" } });
+    mountTest(PierreDiff, { props: { options: unsafeOptions, patch: "first.patch" } });
     await flushRender();
 
     expect(diffState.diffs[0]!.setOptions).toHaveBeenCalledWith(
@@ -182,9 +151,9 @@ describe("Pierre lifecycle adapters", () => {
 
   it("disables Pierre's pointer-only interactions in every code view", async () => {
     const file = { contents: "const ready = true", name: "ready.ts" };
-    mount(PierreFile, { props: { file, options: { enableLineSelection: true } } });
-    mount(PierreUnresolvedFile, { props: { file, options: { enableLineSelection: true } } });
-    mount(PierreCodeView, {
+    mountTest(PierreFile, { props: { file, options: { enableLineSelection: true } } });
+    mountTest(PierreUnresolvedFile, { props: { file, options: { enableLineSelection: true } } });
+    mountTest(PierreCodeView, {
       props: {
         items: [{ file, id: "ready", type: "file" }],
         options: { enableLineSelection: true },
@@ -208,7 +177,7 @@ describe("Pierre lifecycle adapters", () => {
     const first = treeState.instances[0]!;
     new PierreFileTree({ paths: ["second.ts"] });
     const second = treeState.instances[1]!;
-    const wrapper = mount(FileTree, { props: { model: first as never } });
+    const wrapper = mountTest(FileTree, { props: { model: first as never } });
 
     expect(first.render).toHaveBeenCalledOnce();
     await wrapper.setProps({ model: second as never });
@@ -231,7 +200,7 @@ describe("Pierre lifecycle adapters", () => {
   });
 
   it("cleans up the active component-owned FileTree model on teardown", () => {
-    const wrapper = mount(FileTree, { props: { paths: ["owned.ts"] } });
+    const wrapper = mountTest(FileTree, { props: { paths: ["owned.ts"] } });
     const owned = treeState.instances[0]!;
 
     wrapper.unmount();
@@ -241,7 +210,7 @@ describe("Pierre lifecycle adapters", () => {
   });
 
   it("clears an empty diff and creates a valid instance for later input", async () => {
-    const wrapper = mount(PierreDiff, { props: { patch: "first.patch" } });
+    const wrapper = mountTest(PierreDiff, { props: { patch: "first.patch" } });
     await flushRender();
 
     const first = diffState.diffs[0]!;
@@ -264,7 +233,7 @@ describe("Pierre lifecycle adapters", () => {
 
   it("renders file-content comparisons and forwards controlled selection", async () => {
     const selectedLines = { end: 2, start: 1 };
-    const wrapper = mount(PierreDiff, {
+    const wrapper = mountTest(PierreDiff, {
       props: {
         newFile: { contents: "new", name: "new.ts" },
         oldFile: null,
@@ -287,7 +256,7 @@ describe("Pierre lifecycle adapters", () => {
   it("reparses reactive file contents and parse options", async () => {
     const newFile = reactive({ contents: "new", name: "status.ts" });
     const options = reactive({ parseDiffOptions: { context: 3 } });
-    const wrapper = mount(PierreDiff, { props: { newFile, oldFile: null, options } });
+    mountTest(PierreDiff, { props: { newFile, oldFile: null, options } });
     await flushRender();
 
     expect(parseDiffFromFile).toHaveBeenCalledOnce();
@@ -306,17 +275,15 @@ describe("Pierre lifecycle adapters", () => {
       expect.objectContaining({ contents: "newer" }),
       expect.objectContaining({ context: 9 }),
     );
-
-    wrapper.unmount();
   });
 
   it("owns File and UnresolvedFile lifecycles", async () => {
     const file = reactive({ contents: "const ready = true", name: "ready.ts" });
     const unresolvedFile = reactive({ contents: "<<<<<<< current", name: "conflict.ts" });
-    const fileWrapper = mount(PierreFile, {
+    const fileWrapper = mountTest(PierreFile, {
       props: { file },
     });
-    const unresolvedWrapper = mount(PierreUnresolvedFile, {
+    const unresolvedWrapper = mountTest(PierreUnresolvedFile, {
       props: { file: unresolvedFile },
     });
     await flushRender();
@@ -344,16 +311,16 @@ describe("Pierre lifecycle adapters", () => {
     const fileAnnotations = [
       { lineNumber: 1, metadata: null },
     ] satisfies LineAnnotation<unknown>[];
-    const diffWrapper = mount(PierreDiff, {
+    const diffWrapper = mountTest(PierreDiff, {
       props: { patch: "change.ts", lineAnnotations: diffAnnotations },
     });
-    const fileWrapper = mount(PierreFile, {
+    const fileWrapper = mountTest(PierreFile, {
       props: {
         file: { contents: "const ready = true", name: "ready.ts" },
         lineAnnotations: fileAnnotations,
       },
     });
-    const unresolvedWrapper = mount(PierreUnresolvedFile, {
+    const unresolvedWrapper = mountTest(PierreUnresolvedFile, {
       props: {
         file: { contents: "<<<<<<< current", name: "conflict.ts" },
         lineAnnotations: diffAnnotations,
@@ -377,15 +344,11 @@ describe("Pierre lifecycle adapters", () => {
     expect(diffState.unresolvedFiles[0]!.render).toHaveBeenLastCalledWith(
       expect.objectContaining({ lineAnnotations: [] }),
     );
-
-    diffWrapper.unmount();
-    fileWrapper.unmount();
-    unresolvedWrapper.unmount();
   });
 
   it("sets up and cleans the virtualized CodeView model", async () => {
     const items = [{ file: { contents: "ok", name: "status.ts" }, id: "status", type: "file" }] as const;
-    const wrapper = mount(PierreCodeView, { props: { items, selectedLines: null } });
+    const wrapper = mountTest(PierreCodeView, { props: { items, selectedLines: null } });
     await flushRender();
 
     const instance = codeViewState.instances[0]!;
@@ -403,7 +366,7 @@ describe("Pierre lifecycle adapters", () => {
   it("scrolls the virtualized CodeView to each new selection", async () => {
     const items = [{ file: { contents: "ok", name: "status.ts" }, id: "status", type: "file" }] as const;
     const range = { end: 9, start: 6 };
-    const wrapper = mount(PierreCodeView, {
+    const wrapper = mountTest(PierreCodeView, {
       props: { items, scrollToSelectedLines: true, selectedLines: { id: "status", range } },
     });
     await flushRender();
@@ -418,14 +381,12 @@ describe("Pierre lifecycle adapters", () => {
     await wrapper.setProps({ selectedLines: { id: "status", range: { end: 2, start: 2 } } });
     await flushRender();
     expect(instance.scrollTo).toHaveBeenCalledTimes(2);
-
-    wrapper.unmount();
   });
 
   it.each([
-    ["PierreFile", () => diffState.files[0]!, () => mount(PierreFile, { props: { file: { contents: "const a = 1", name: "a.ts" }, selectedLines: { end: 1, start: 1 } } })],
-    ["PierreUnresolvedFile", () => diffState.unresolvedFiles[0]!, () => mount(PierreUnresolvedFile, { props: { file: { contents: "<<<<<<< current", name: "a.ts" }, selectedLines: { end: 1, start: 1 } } })],
-    ["PierreDiff", () => diffState.diffs[0]!, () => mount(PierreDiff, { props: { patch: "a.patch", selectedLines: { end: 1, start: 1 } } })],
+    ["PierreFile", () => diffState.files[0]!, () => mountTest(PierreFile, { props: { file: { contents: "const a = 1", name: "a.ts" }, selectedLines: { end: 1, start: 1 } } })],
+    ["PierreUnresolvedFile", () => diffState.unresolvedFiles[0]!, () => mountTest(PierreUnresolvedFile, { props: { file: { contents: "<<<<<<< current", name: "a.ts" }, selectedLines: { end: 1, start: 1 } } })],
+    ["PierreDiff", () => diffState.diffs[0]!, () => mountTest(PierreDiff, { props: { patch: "a.patch", selectedLines: { end: 1, start: 1 } } })],
   ] as const)("%s lets Pierre skip a render when only the selection changes", async (_name, instance, mountView) => {
     const wrapper = mountView();
     await flushRender();
@@ -442,14 +403,12 @@ describe("Pierre lifecycle adapters", () => {
     await wrapper.setProps({ options: { disableFileHeader: true } });
     await flushRender();
     expect(instance().render.mock.lastCall![0].forceRender).toBe(true);
-
-    wrapper.unmount();
   });
 
   it("invalidates in-place diff and annotation changes without copying the diff", async () => {
     const fileDiff = reactive({ hunks: [], isPartial: true, name: "a.ts" });
     const lineAnnotations = reactive<DiffLineAnnotation<unknown>[]>([]);
-    const wrapper = mount(PierreDiff, { props: { fileDiff: fileDiff as unknown as FileDiffMetadata, lineAnnotations } });
+    mountTest(PierreDiff, { props: { fileDiff: fileDiff as unknown as FileDiffMetadata, lineAnnotations } });
     await flushRender();
     const render = diffState.diffs[0]!.render;
     const first = render.mock.lastCall![0];
@@ -466,8 +425,6 @@ describe("Pierre lifecycle adapters", () => {
     expect(third.forceRender).toBe(true);
     expect(third.fileDiff).toBe(toRaw(fileDiff));
     expect(third.fileDiff).toMatchObject({ name: "b.ts" });
-
-    wrapper.unmount();
   });
 
   it("forwards in-place option and versioned CodeView item updates", async () => {
@@ -476,8 +433,8 @@ describe("Pierre lifecycle adapters", () => {
     const items = reactive<CodeViewItem<unknown>[]>([
       { file: codeViewFile, id: "status", type: "file", version: 1 },
     ]);
-    const diffWrapper = mount(PierreDiff, { props: { options, patch: "change.ts" } });
-    const codeViewWrapper = mount(PierreCodeView, { props: { items } });
+    mountTest(PierreDiff, { props: { options, patch: "change.ts" } });
+    mountTest(PierreCodeView, { props: { items } });
     await flushRender();
 
     options.diffStyle = "unified";
@@ -493,8 +450,5 @@ describe("Pierre lifecycle adapters", () => {
       expect.objectContaining({ diffStyle: "unified" }),
     );
     expect(codeViewState.instances[0]!.setItems).toHaveBeenCalledTimes(2);
-
-    diffWrapper.unmount();
-    codeViewWrapper.unmount();
   });
 });

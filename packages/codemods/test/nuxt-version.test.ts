@@ -1,58 +1,24 @@
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { join, relative } from "node:path"
-import { fileURLToPath } from "node:url"
+import { readdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
 
-import { afterAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { subset } from "semver"
 import { parse } from "yaml"
 
-import { codemods, runCli, runMigration } from "../src/index.ts"
+import { codemods, runMigration } from "../src/index.ts"
 import { nitroRange } from "../src/shared/nuxt-version.ts"
+import { cli } from "./support/codemod.ts"
+import { createApp, packageRoot, readDependencies as dependencies, readText, snapshotDir as snapshot } from "./support/temp.ts"
 
-const packageRoot = fileURLToPath(new URL("..", import.meta.url))
-const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url))
-const scratch = join(packageRoot, ".tmp/nuxt-version-test")
+const repositoryRoot = join(packageRoot, "../..")
+const app = (_name: string, files: Record<string, string>) => createApp(files)
 
 const nuxt4App = {
   ".env.example": "# @public @type=url\nNUXT_PUBLIC_API_BASE=https://api.example.com\n",
   "nuxt.config.ts": "export default defineNuxtConfig({\n  modules: ['nuxt-safe-runtime-config'],\n  safeRuntimeConfig: { envSchema: '.env.example' },\n})\n",
   "package.json": `${JSON.stringify({ name: "shop", private: true, dependencies: { "nuxt": "^4.2.0", "nuxt-safe-runtime-config": "^0.3.2" } }, null, 2)}\n`,
 }
-
-async function app(name: string, files: Record<string, string>): Promise<string> {
-  const directory = join(scratch, name)
-  await rm(directory, { recursive: true, force: true })
-  await mkdir(directory, { recursive: true })
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(directory, path, ".."), { recursive: true })
-    await writeFile(join(directory, path), content)
-  }
-  return directory
-}
-
-async function snapshot(directory: string): Promise<Record<string, string>> {
-  const files: Record<string, string> = {}
-  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue
-    const path = join(entry.parentPath, entry.name)
-    files[relative(directory, path)] = await readFile(path, "utf8")
-  }
-  return files
-}
-
-async function cli(args: string[]) {
-  let stdout = ""
-  let stderr = ""
-  const code = await runCli(args, { stdout: text => stdout += text, stderr: text => stderr += text })
-  return { code, stdout, stderr }
-}
-
-async function dependencies(directory: string): Promise<Record<string, string>> {
-  return JSON.parse(await readFile(join(directory, "package.json"), "utf8")).dependencies
-}
-
-afterAll(() => rm(scratch, { recursive: true, force: true }))
 
 function withDependencies(extra: Record<string, string>): string {
   return `${JSON.stringify({ name: "shop", private: true, dependencies: { "nuxt-safe-runtime-config": "^0.3.2", ...extra } }, null, 2)}\n`
@@ -86,7 +52,7 @@ describe("codemods that add vite-hub/nuxt before Nuxt 4.7", () => {
     expect(result.stderr).toBe("")
     expect(result.code).toBe(0)
     expect(await dependencies(directory)).toEqual({ "nuxt": "npm:nuxt-nightly@5x", "vite-hub": ">=0.5.1 <1" })
-    expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).toContain("'vite-hub/nuxt'")
+    expect(await readText(directory, "nuxt.config.ts")).toContain("'vite-hub/nuxt'")
     expect(result.stdout).toContain("npm:nuxt-nightly@5x")
   })
 
@@ -124,7 +90,7 @@ describe("codemods that add vite-hub/nuxt before Nuxt 4.7", () => {
       expect(result.code).toBe(0)
       expect(result.stdout).not.toContain("npm:nuxt-nightly@5x")
       expect(await dependencies(directory)).toEqual({ nuxt: "^4.2.0" })
-      expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).not.toContain("vite-hub/nuxt")
+      expect(await readText(directory, "nuxt.config.ts")).not.toContain("vite-hub/nuxt")
     }
   })
 
@@ -256,7 +222,7 @@ describe("codemods that add vite-hub/nuxt on Nuxt 4.7", () => {
     expect(result.code).toBe(0)
     expect(await dependencies(directory)).toEqual({ "nitro": nitroRange, "nuxt": "^4.7.0", "vite-hub": ">=0.5.1 <1" })
     expect(result.stdout).toContain(`package.json now lists nitro "${nitroRange}" in dependencies.`)
-    expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).toContain("'vite-hub/nuxt'")
+    expect(await readText(directory, "nuxt.config.ts")).toContain("'vite-hub/nuxt'")
   })
 
   it("shows the nitro line in a dry run and writes nothing", async () => {
@@ -280,7 +246,7 @@ describe("codemods that add vite-hub/nuxt on Nuxt 4.7", () => {
     const directory = await app(`nitro-listed-${section}`, { ...nuxt4App, "package.json": `${JSON.stringify(manifest, null, 2)}\n` })
     const migration = await runMigration({ cwd: directory })
     expect(migration.notes.join("\n")).not.toContain("nitro")
-    const written = JSON.parse(await readFile(join(directory, "package.json"), "utf8"))
+    const written = JSON.parse(await readText(directory, "package.json"))
     expect(written.dependencies).toMatchObject(extra)
     expect(written.devDependencies).toEqual(manifest.devDependencies)
   })
@@ -308,7 +274,7 @@ describe("codemods that add vite-hub/nuxt on Nuxt 4.7", () => {
       const result = await cli([...args, directory])
       expect(result.code).toBe(0)
       expect(result.stdout).toContain(`package.json listed nitro "${nitro}"`)
-      const written = JSON.parse(await readFile(join(directory, "package.json"), "utf8"))
+      const written = JSON.parse(await readText(directory, "package.json"))
       expect(written[section].nitro).toBe(nitroRange)
       expect(section === "dependencies" ? written.devDependencies : written.dependencies.nitro).toBeUndefined()
     }
@@ -340,7 +306,7 @@ describe("codemods that add vite-hub/nuxt on Nuxt 4.7", () => {
     const web = join(directory, "apps/web")
     expect((await cli([web])).code).toBe(0)
     expect(await dependencies(web)).toMatchObject({ nitro: nitroRange, nuxt: "catalog:" })
-    expect(await readFile(join(directory, "pnpm-workspace.yaml"), "utf8")).toBe("catalog:\n  nuxt: ^4.7.0\n")
+    expect(await readText(directory, "pnpm-workspace.yaml")).toBe("catalog:\n  nuxt: ^4.7.0\n")
   })
 
   it("adds no nitro to an app that the codemods only clean up", async () => {
