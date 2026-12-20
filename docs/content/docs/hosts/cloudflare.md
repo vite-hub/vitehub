@@ -65,11 +65,6 @@ export default defineNuxtConfig({
     publicUrl: 'https://notes.example.com',
     database: true,
   },
-  nitro: {
-    cloudflare: {
-      wrangler: { vars: { NOTES_MODE: 'public' } },
-    },
-  },
 })
 ```
 :::
@@ -88,15 +83,20 @@ export default defineConfig({
       database: true,
     }),
   ],
-  nitro: {
-    cloudflare: {
-      wrangler: { vars: { NOTES_MODE: 'public' } },
-    },
-  },
 })
 ```
 :::
 ::
+
+To set a Worker variable in either example, add this property at the top level of the config object:
+
+```ts fragment
+nitro: {
+  cloudflare: {
+    wrangler: { vars: { NOTES_MODE: 'public' } },
+  },
+},
+```
 
 Do not copy ids or bindings from `.output/server/wrangler.json` into a project file. Keep a project Wrangler config only when a tool outside the build reads it, such as a Deploy to Cloudflare template, or while you move an app from NuxtHub. Then [A project Wrangler config](#a-project-wrangler-config) tells you how ViteHub merges it.
 
@@ -476,7 +476,7 @@ Set `browser: true` (or `browser: { remote: true }` to use hosted Browser Run du
 
 ## Read a binding
 
-For a Cloudflare feature that no primitive covers, such as a Range request on R2 or a `send_email` binding, declare the binding in `nitro.cloudflare.wrangler`, run `wrangler types` for `Cloudflare.Env` types, and read it with `getHostBinding()` from `vite-hub/runtime`:
+For a Cloudflare feature that no primitive covers, such as a Range request on R2 or a `send_email` binding, declare the binding in `nitro.cloudflare.wrangler`, build the app, run `wrangler types --config .output/server/wrangler.json` for `Cloudflare.Env` types, and read it with `getHostBinding()` from `vite-hub/runtime`:
 
 ```ts [server/routes/videos/[file].ts] fragment
 import { defineEventHandler, getRouterParam } from "vite-hub/server";
