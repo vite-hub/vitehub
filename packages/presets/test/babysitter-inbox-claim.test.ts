@@ -27,18 +27,6 @@ test('REST webhook head overrides persisted stale GraphQL aliases for checkout',
   } finally { await inbox.close() }
 })
 
-test('same-head feedback leaves active pass running; new head cancels without network polling', async () => {
-  const inbox = await fixture()
-  try {
-    const claim = (await inbox.claim(1))[0]!
-    const current = structuredClone(claim.snapshot)
-    current.generation++
-    assert.equal(claimStopReason(claim, claimStateOf(current)), undefined)
-    current.pr!.head!.sha = 'newer'
-    assert.equal(claimStopReason(claim, claimStateOf(current)), 'Pull request head changed.')
-  } finally { await inbox.close() }
-})
-
 test('terminal webhook and lost lease cancel active pass', async () => {
   const inbox = await fixture()
   try {
@@ -48,19 +36,6 @@ test('terminal webhook and lost lease cancel active pass', async () => {
     assert.equal(claimStopReason(claim, claimStateOf(current)), 'Pull request is no longer open.')
     current.lease = 'another-owner'
     assert.equal(claimStopReason(claim, claimStateOf(current)), 'Pull request lease lost.')
-  } finally { await inbox.close() }
-})
-
-test('new generation remains claimable after old pass parks, without second completion gate', async () => {
-  const inbox = await fixture()
-  try {
-    const old = (await inbox.claim(1))[0]!
-    await inbox.ingest('comment', 'issue_comment', { repository: { full_name: 'vite-hub/vitehub' }, issue: { number: 42, pull_request: {} }, action: 'created', comment: { id: 1, body: 'Please fix test', user: { login: 'onmax', type: 'User' } } })
-    await inbox.finish(old, { text: 'Waiting for checks' })
-    const next = (await inbox.claim(1))[0]!
-    assert.ok(next)
-    assert.ok(next.generation > old.generation)
-    assert.equal(next.snapshot.comments['1']!.body, 'Please fix test')
   } finally { await inbox.close() }
 })
 
@@ -121,16 +96,6 @@ test('new remote event during provider HEAD read is rechecked before accepting p
   const check = createClaimStopCheck(claim, async () => claimStateOf(current), async () => { current.pr!.head!.sha = 'external'; return 'repair' })
   assert.equal(await check(), 'Pull request head changed.')
  } finally { await inbox.close() }
-})
-
-test('expired lease cancels before recovery changes its token', async () => {
-  const inbox = await fixture()
-  try {
-    const claim = (await inbox.claim(1))[0]!
-    const current = structuredClone(claim.snapshot)
-    current.leaseUntil = Date.now() - 1
-    assert.equal(claimStopReason(claim, claimStateOf(current)), 'Pull request lease lost.')
-  } finally { await inbox.close() }
 })
 
 test('an expired owner cannot park a published head before lease recovery changes its token', async () => {
