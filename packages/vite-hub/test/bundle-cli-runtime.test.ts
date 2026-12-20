@@ -1,35 +1,30 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
+
+import { tempDir } from "./support/temp-dir.ts"
 
 const execFileAsync = promisify(execFile)
 const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url))
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
 
 it("reads the bundle report without loading the project", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-bundle-cli-"))
-  roots.push(root)
-  await writeFile(join(root, "package.json"), JSON.stringify({ name: "bundle-cli-fixture", private: true, type: "module" }))
-  await writeFile(join(root, "vite.config.mjs"), "throw new Error('the project config was loaded')\n")
-  await mkdir(join(root, ".vitehub/bundle"), { recursive: true })
-  await writeFile(join(root, ".vitehub/bundle/nitro.json"), JSON.stringify({
-    build: "fixture-build",
-    chunks: [{ bytes: 2048, entry: true, file: "index.mjs", gzip: 1024, modules: [{ bytes: 2048, dynamicImports: [], id: "server/routes/index.ts", imports: [] }], startup: true }],
-    environment: "nitro",
-    host: "node-server",
-    outDir: ".output/server",
-    schemaVersion: 1,
-    side: "server",
-  }))
+  const root = await tempDir("vitehub-bundle-cli-", {
+    "package.json": JSON.stringify({ name: "bundle-cli-fixture", private: true, type: "module" }),
+    "vite.config.mjs": "throw new Error('the project config was loaded')\n",
+    ".vitehub/bundle/nitro.json": JSON.stringify({
+      build: "fixture-build",
+      chunks: [{ bytes: 2048, entry: true, file: "index.mjs", gzip: 1024, modules: [{ bytes: 2048, dynamicImports: [], id: "server/routes/index.ts", imports: [] }], startup: true }],
+      environment: "nitro",
+      host: "node-server",
+      outDir: ".output/server",
+      schemaVersion: 1,
+      side: "server",
+    }),
+  })
 
   const { stdout } = await execFileAsync(process.execPath, [bin, "bundle"], { cwd: root, env: { ...process.env, NO_COLOR: "1" }, timeout: 10_000 })
 
@@ -38,21 +33,20 @@ it("reads the bundle report without loading the project", async () => {
 })
 
 it("explains an explicit project-relative file when another file has the same name", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-bundle-cli-file-"))
-  roots.push(root)
-  await mkdir(join(root, ".vitehub/bundle"), { recursive: true })
-  await writeFile(join(root, "package.json"), '{"private":true}')
-  await writeFile(join(root, ".vitehub/bundle/client.json"), JSON.stringify({
-    build: "fixture-build",
-    chunks: [{ bytes: 192, entry: true, file: "entry.js", gzip: 112, startup: true, modules: [
-      { id: "index.ts", bytes: 64, entry: true, imports: ["src/index.ts"], dynamicImports: [] },
-      { id: "src/index.ts", bytes: 128, entry: false, imports: [], dynamicImports: [] },
-    ] }],
-    environment: "client",
-    outDir: "dist",
-    schemaVersion: 1,
-    side: "client",
-  }))
+  const root = await tempDir("vitehub-bundle-cli-file-", {
+    "package.json": '{"private":true}',
+    ".vitehub/bundle/client.json": JSON.stringify({
+      build: "fixture-build",
+      chunks: [{ bytes: 192, entry: true, file: "entry.js", gzip: 112, startup: true, modules: [
+        { id: "index.ts", bytes: 64, entry: true, imports: ["src/index.ts"], dynamicImports: [] },
+        { id: "src/index.ts", bytes: 128, entry: false, imports: [], dynamicImports: [] },
+      ] }],
+      environment: "client",
+      outDir: "dist",
+      schemaVersion: 1,
+      side: "client",
+    }),
+  })
 
   const { stdout } = await execFileAsync(process.execPath, [bin, "bundle", "why", "./index.ts", "--json"], { cwd: root })
   expect(JSON.parse(stdout)).toMatchObject({
@@ -62,14 +56,12 @@ it("explains an explicit project-relative file when another file has the same na
 })
 
 it("reads the configured nested root after a build without loading the config", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-bundle-cli-root-"))
-  roots.push(root)
-  const app = join(root, "packages/web")
+  const root = await tempDir("vitehub-bundle-cli-root-", {
+    "package.json": '{"type":"module"}',
+    "packages/web/package.json": '{"type":"module"}',
+    "packages/web/entry.js": 'console.log("nested app")',
+  })
   const configFile = join(root, "vite.config.mjs")
-  await mkdir(app, { recursive: true })
-  await writeFile(join(root, "package.json"), '{"type":"module"}')
-  await writeFile(join(app, "package.json"), '{"type":"module"}')
-  await writeFile(join(app, "entry.js"), 'console.log("nested app")')
   const buildAt = async (viteRoot: string) => {
     await writeFile(configFile, `
       import { hubBundle } from ${JSON.stringify(import.meta.resolve("@vite-hub/bundle/vite"))}
