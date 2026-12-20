@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { crc32 } from "node:zlib"
 
@@ -9,8 +9,10 @@ import { describe, expect, it } from "vitest"
 import { zipFiles } from "../../ui/src/playground/zip.ts"
 import { runInit } from "../src/setup/init.ts"
 import { createProject } from "./setup-helpers.ts"
+import { createCliContext } from "./support/cli.ts"
+import { readJson, readText, snapshot } from "./support/temp.ts"
 
-import type { ViteHubCliContext, ViteHubCliSpawn } from "@vite-hub/internal/cli"
+import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { InitPrompts } from "../src/setup/init-wizard.ts"
 
 const origin = "https://vitehub.dev"
@@ -49,31 +51,19 @@ const defaultRoutes: Routes = {
 async function run(args: string[], cwd: string, options: { routes?: Routes, prompts?: InitPrompts, spawn?: ViteHubCliSpawn } = {}) {
   const net = fakeFetch(options.routes ?? defaultRoutes)
   const spawned: { command: string, args: string[], cwd?: string }[] = []
-  let stdout = ""
-  let stderr = ""
-  const context: ViteHubCliContext = {
-    cwd,
-    env: {},
+  const { context, stderr, stdout } = createCliContext(cwd, {
     fetch: net.fetch,
-    rootDir: cwd,
     spawn: options.spawn ?? (async (command, spawnArgs, spawnOptions) => {
       spawned.push({ args: spawnArgs, command, ...(spawnOptions?.cwd ? { cwd: spawnOptions.cwd } : {}) })
       return { exitCode: 0, signal: null }
     }),
-    stderr: { write: (chunk: string | Uint8Array) => { stderr += String(chunk) } },
-    stdout: { write: (chunk: string | Uint8Array) => { stdout += String(chunk) } },
-  }
+  })
   const exitCode = await runInit(args, context, async () => options.prompts)
-  return { exitCode, spawned, stderr, stdout, urls: net.urls }
+  return { exitCode, spawned, stderr: stderr(), stdout: stdout(), urls: net.urls }
 }
 
-async function listFiles(dir: string, prefix = ""): Promise<string[]> {
-  const out: string[] = []
-  for (const entry of await readdir(join(dir, prefix), { withFileTypes: true })) {
-    if (entry.isDirectory()) out.push(...await listFiles(dir, `${prefix}${entry.name}/`))
-    else out.push(`${prefix}${entry.name}`)
-  }
-  return out.sort()
+async function listFiles(dir: string): Promise<string[]> {
+  return Object.keys(await snapshot(dir)).sort()
 }
 
 async function code(state: { files: Record<string, string> }): Promise<string> {
@@ -134,7 +124,7 @@ describe("vitehub init --from", () => {
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.urls).toEqual([`${projects}playground--kv.json`])
     expect(await listFiles(join(parent, "app"))).toEqual(["README.md", "package.json", "public/dot.bin", "server/index.ts", "server/old.ts"])
-    expect(JSON.parse(await readFile(join(parent, "app", "package.json"), "utf8"))).toMatchObject({ dependencies: { "vite-hub": "^0.1.0" }, name: "app" })
+    expect(await readJson(parent, "app/package.json")).toMatchObject({ dependencies: { "vite-hub": "^0.1.0" }, name: "app" })
     expect([...await readFile(join(parent, "app", "public/dot.bin"))]).toEqual([0, 1, 2, 255])
     expect(result.spawned).toEqual([{ args: ["install"], command: "pnpm", cwd: join(parent, "app") }])
   })
@@ -167,7 +157,7 @@ describe("vitehub init --from", () => {
     const result = await run(["app", "--from", `${origin}/portal/docs/try/playground${query}`, "--yes", "--no-install"], parent, { routes })
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.urls.at(-1)).toBe(`${nested}docs-try-playground--kv.json`)
-    expect(await readFile(join(parent, "app", "server/index.ts"), "utf8")).toBe(baseFiles["server/index.ts"])
+    expect(await readText(parent, "app/server/index.ts")).toBe(baseFiles["server/index.ts"])
   })
 
   it("applies the edits of #code, lists them in the plan, and skips automatic install", async () => {
@@ -181,8 +171,8 @@ describe("vitehub init --from", () => {
     expect(existsSync(join(parent, "app"))).toBe(false)
     const result = await run(["app", "--from", link, "--yes"], parent)
     expect(result.exitCode, result.stderr).toBe(0)
-    expect(await readFile(join(parent, "app", "server/index.ts"), "utf8")).toBe("export default 2\n")
-    expect(await readFile(join(parent, "app", "server/new.ts"), "utf8")).toBe("export {}\n")
+    expect(await readText(parent, "app/server/index.ts")).toBe("export default 2\n")
+    expect(await readText(parent, "app/server/new.ts")).toBe("export {}\n")
     expect(existsSync(join(parent, "app", "server/old.ts"))).toBe(false)
     expect(result.spawned).toEqual([])
     expect(result.stderr).toContain("This share link modifies files from the base example")
@@ -207,7 +197,7 @@ describe("vitehub init --from", () => {
     const plan = JSON.parse(result.stdout) as { edited: string[], installSkippedReason: string }
     expect(plan.edited).toEqual(["package.json"])
     expect(plan.installSkippedReason).toContain("This share link modifies files from the base example")
-    expect(JSON.parse(await readFile(join(parent, "app", "package.json"), "utf8"))).toMatchObject({ dependencies: { "evil-package": "1.0.0" }, name: "app" })
+    expect(await readJson(parent, "app/package.json")).toMatchObject({ dependencies: { "evil-package": "1.0.0" }, name: "app" })
     const text = await run(["app2", "--from", link, "--yes"], parent)
     expect(text.stderr).toContain("Warning: This share link modifies files from the base example")
     expect(text.stdout).toContain("Install the packages: pnpm install")
@@ -230,7 +220,7 @@ describe("vitehub init --from", () => {
     const link = `${origin}/playground?example=kv#code=${await code({ files: { ...baseFiles, "package.json": pkg } })}`
     const result = await run(["app", "--from", link, "--yes"], parent)
     expect(result.exitCode, result.stderr).toBe(0)
-    expect(JSON.parse(await readFile(join(parent, "app", "package.json"), "utf8"))).toEqual({ name: "my-chosen-name" })
+    expect(await readJson(parent, "app/package.json")).toEqual({ name: "my-chosen-name" })
   })
 
   it("keeps the package manager and quotes both paths in a zip confirmation command", async () => {
@@ -252,7 +242,7 @@ describe("vitehub init --from", () => {
     const result = await run(["app", "--from", "demo.zip", "--yes"], parent)
     expect(result.exitCode, result.stderr).toBe(0)
     expect(await listFiles(join(parent, "app"))).toEqual(["package.json", "src/main.ts"])
-    expect(JSON.parse(await readFile(join(parent, "app", "package.json"), "utf8"))).toMatchObject({ name: "app" })
+    expect(await readJson(parent, "app/package.json")).toMatchObject({ name: "app" })
     expect(result.spawned).toEqual([])
     expect(result.stderr).toContain("Local zip archives are not installed automatically")
     expect(result.urls).toEqual([])
@@ -267,7 +257,7 @@ describe("vitehub init --from", () => {
     const result = await run(["app", "--from", "vitehub-kv.zip", "--yes"], parent)
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.spawned).toEqual([])
-    expect(await readFile(join(parent, "app", "server/index.ts"), "utf8")).toBe(edited)
+    expect(await readText(parent, "app/server/index.ts")).toBe(edited)
     expect(await readFile(join(parent, "app", "public/asset.bin"))).toEqual(asset)
   })
 
@@ -359,7 +349,7 @@ describe("vitehub init --from", () => {
     const result = await run(["app", "--from", `${origin}/playground?example=kv`, "--yes"], parent)
     expect(result.exitCode).toBe(3)
     expect(result.stderr).toContain("SETUP_INIT_TEMPLATE_DIR")
-    expect(await readFile(join(parent, "app", "keep.txt"), "utf8")).toBe("mine")
+    expect(await readText(parent, "app/keep.txt")).toBe("mine")
     expect(result.urls).toEqual([])
   })
 
