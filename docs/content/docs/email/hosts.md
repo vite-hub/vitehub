@@ -24,10 +24,6 @@ The Cloudflare driver sends with the structured builder of the `EMAIL` binding. 
 
 `email.sendBatch()` sends up to 100 messages in one request on Resend. On Resend, a message with an attachment, a `delay`, or an `idempotencyKey` sends on its own. PostHog, SMTP, Cloudflare, and Log send batch messages one by one. Resend and PostHog reject a message that has both `delay` and `idempotencyKey`, because each call sets a new send time.
 
-## Provider behavior for Resend
-
-Use the quick-start config, `vitehub({ email: { driver: 'resend', options } })`. A successful result has `driver: 'resend'`. ViteHub maps provider errors to `EMAIL_*` codes and keeps the original error in `cause`.
-
 ## Development outbox
 
 In `vite dev`, `vitehub({ email })` wraps the provider driver with a development outbox. Each `email.send()` records one message in server memory. `vite build` generates only the provider driver, never the outbox.
@@ -89,51 +85,7 @@ export default defineConfig({
 
 The development provider gets only its own options. The outbox records the result, including errors. If SMTP fails, the send fails without contacting Cloudflare. The build skips the development driver, its dependencies and its Env declarations. Combining `development` with `remote: true` or `outbox: false` fails with `EMAIL_DEVELOPMENT_CONFLICT`.
 
-Set `remote: true` to send real email from `vite dev` through the deployed provider. The outbox records each message, then sends it through the provider. The first send prints `` [vitehub] Email is remote: `vite dev` sends real email through resend. `` Builds ignore `remote`, so build output stays the same.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    email: {
-      driver: 'resend',
-      options: { apiKey: env({ secret: true, source: env.source('RESEND_API_KEY') }) },
-      remote: true,
-      outbox: { limit: 100 },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [vitehub({
-    email: {
-      driver: 'resend',
-      options: { apiKey: env({ secret: true, source: env.source('RESEND_API_KEY') }) },
-      remote: true,
-      outbox: { limit: 100 },
-    },
-  })],
-})
-```
-:::
-::
-
-| Option | Type | Default | Behavior |
-| --- | --- | --- | --- |
-| `remote` | `boolean` | `false` | `true` sends each dev message through the provider after the outbox records it. `false` keeps dev sends in the outbox. |
-| `outbox.limit` | `number` | `50` | Messages to keep, from 1 to 1000. The oldest goes first. |
+Set `remote: true` to send real email from `vite dev` through the deployed provider, as in [Configure Resend](/docs/email/get-started#configure-resend). The outbox records each message, then sends it through the provider. The first send prints `` [vitehub] Email is remote: `vite dev` sends real email through resend. `` Builds ignore `remote`, so build output stays the same. Set `outbox: { limit }` to keep between 1 and 1,000 messages (default `50`); the oldest goes first. See [Email configuration](/docs/email/configure#configure-vite) for every option.
 
 Set `outbox: false` to turn the outbox off. A dev send then goes straight to the provider, so `outbox: false` needs `remote: true`. Without it, `vite dev` fails with [`EMAIL_REMOTE_REQUIRED`](/docs/email/limits-and-errors#email_remote_required).
 
@@ -141,13 +93,7 @@ Set `outbox: false` to turn the outbox off. A dev send then goes straight to the
 - The outbox hides header and metadata values with secret names, and credentials in delivery errors.
 - It keeps message bodies as your app rendered them.
 
-Inspect the outbox with the [CLI](/docs/cli/primitives#inspect-the-email-development-outbox) or in the [Console](/docs/console) **Email** section:
-
-```bash [Terminal]
-pnpm vitehub email outbox list
-pnpm vitehub email outbox get outbox-1 --html > message.html
-pnpm vitehub email preview welcome --data '{"user":{"name":"Ada"}}'
-```
+Inspect the outbox with the [CLI](/docs/cli/primitives#inspect-the-email-development-outbox), preview a template with `pnpm vitehub email preview welcome --data '{"user":{"name":"Ada"}}'`, or open the [Console](/docs/console) **Email** section.
 
 `vitehub email outbox` runs the `email.outbox-*` [operations](/docs/console/operations) in the app, so it needs this project's dev server running. With `--url`, it reads the outbox of a deployed app with the Console on, but only `vite dev` captures messages. `vitehub email preview` needs no server. The Console never renders captured HTML. It shows the HTML source as text.
 
@@ -159,7 +105,4 @@ pnpm vitehub email preview welcome --data '{"user":{"name":"Ada"}}'
 
 Email owns the driver contract, the built-in Resend, PostHog, SMTP, and Cloudflare Email transports, delivery, errors, Markdown templates, and test capture. To run work later or in steps, use Queue, Workflow, and Schedule.
 
-## Related guides
-
-Read [Send email with Resend](/docs/email/resend) for deploy credentials and
-delivery checks.
+Read [Send email with Resend](/docs/email/resend) for deploy credentials and delivery checks.

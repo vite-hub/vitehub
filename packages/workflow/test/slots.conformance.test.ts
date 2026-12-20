@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite"
 
 import fc from "fast-check"
 import postgres from "postgres"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { createCloudflareConcurrencyCounter } from "../src/runtime/cloudflare-concurrency-counter.ts"
@@ -389,97 +389,81 @@ describe("OpenWorkflow slot lease", () => {
   for (const { name, create } of leaseStores) {
     it(`${name} keeps the slot of a canceled body that still runs after the lease window`, async () => {
       const store = await create()
-      try {
-        let finish = () => {}
-        const gate = new Promise<void>(resolve => finish = resolve)
-        let started = () => {}
-        const running = new Promise<void>(resolve => started = resolve)
-        const first = runInWorkflowPlace(durableContext(store.slots(workflow, "r1")), 1, async () => {
-          started()
-          await gate
-        })
-        await running
-        await store.cancel("r1")
+      onTestFinished(() => store.close())
+      let finish = () => {}
+      const gate = new Promise<void>(resolve => finish = resolve)
+      let started = () => {}
+      const running = new Promise<void>(resolve => started = resolve)
+      const first = runInWorkflowPlace(durableContext(store.slots(workflow, "r1")), 1, async () => {
+        started()
+        await gate
+      })
+      await running
+      await store.cancel("r1")
 
-        await store.passLease()
-        expect(await store.slots(workflow, "r2").acquire(1)).toBe(false)
+      await store.passLease()
+      expect(await store.slots(workflow, "r2").acquire(1)).toBe(false)
 
-        finish()
-        await first
-        expect(await store.slots(workflow, "r2").acquire(1)).toBe(true)
-      }
-      finally {
-        await store.close()
-      }
+      finish()
+      await first
+      expect(await store.slots(workflow, "r2").acquire(1)).toBe(true)
     }, 10_000)
 
     it(`${name} gives the slot of a canceled run whose server stopped to the next run after the lease window`, async () => {
       const store = await create()
-      try {
-        expect(await store.slots(workflow, "r1").acquire(1)).toBe(true)
-        expect(await store.slots(workflow, "r1").enter()).toBe(true)
-        await store.cancel("r1")
-        expect(await store.slots(workflow, "r2").acquire(1)).toBe(false)
+      onTestFinished(() => store.close())
+      expect(await store.slots(workflow, "r1").acquire(1)).toBe(true)
+      expect(await store.slots(workflow, "r1").enter()).toBe(true)
+      await store.cancel("r1")
+      expect(await store.slots(workflow, "r2").acquire(1)).toBe(false)
 
-        await store.passLease()
-        expect(await store.slots(workflow, "r2").acquire(1)).toBe(true)
-      }
-      finally {
-        await store.close()
-      }
+      await store.passLease()
+      expect(await store.slots(workflow, "r2").acquire(1)).toBe(true)
     }, 10_000)
 
     it(`${name} does not take a slot again when a run replays after its release step`, async () => {
       const store = await create()
-      try {
-        const cache = new Map<string, unknown>()
-        const steps: string[] = []
-        let stopAfterRelease = true
-        const context: WorkflowProviderContext = {
-          name: workflow,
-          payload: undefined,
-          driver: "openworkflow",
-          slots: store.slots(workflow, "r1"),
-          step: {
-            do: async <TResult>(stepName: string, _options: unknown, run: (attempt: number) => Promise<TResult>): Promise<TResult> => {
-              if (cache.has(stepName)) return cache.get(stepName) as TResult
-              steps.push(stepName)
-              const value = await run(1)
-              cache.set(stepName, value)
-              if (stepName === "vitehub-concurrency-release" && stopAfterRelease) throw new Error("The worker stopped.")
-              return value
-            },
-            sleep: async (stepName) => {
-              steps.push(stepName)
-            },
+      onTestFinished(() => store.close())
+      const cache = new Map<string, unknown>()
+      const steps: string[] = []
+      let stopAfterRelease = true
+      const context: WorkflowProviderContext = {
+        name: workflow,
+        payload: undefined,
+        driver: "openworkflow",
+        slots: store.slots(workflow, "r1"),
+        step: {
+          do: async <TResult>(stepName: string, _options: unknown, run: (attempt: number) => Promise<TResult>): Promise<TResult> => {
+            if (cache.has(stepName)) return cache.get(stepName) as TResult
+            steps.push(stepName)
+            const value = await run(1)
+            cache.set(stepName, value)
+            if (stepName === "vitehub-concurrency-release" && stopAfterRelease) throw new Error("The worker stopped.")
+            return value
           },
-        }
-        await expect(runInWorkflowPlace(context, 1, async () => "reviewed")).rejects.toThrow("The worker stopped.")
-        stopAfterRelease = false
-        steps.length = 0
+          sleep: async (stepName) => {
+            steps.push(stepName)
+          },
+        },
+      }
+      await expect(runInWorkflowPlace(context, 1, async () => "reviewed")).rejects.toThrow("The worker stopped.")
+      stopAfterRelease = false
+      steps.length = 0
 
-        expect(await runInWorkflowPlace(context, 1, async () => "reviewed")).toBe("reviewed")
-        expect(steps).toEqual([])
-        expect(await store.slots(workflow, "r2").acquire(1)).toBe(true)
-      }
-      finally {
-        await store.close()
-      }
+      expect(await runInWorkflowPlace(context, 1, async () => "reviewed")).toBe("reviewed")
+      expect(steps).toEqual([])
+      expect(await store.slots(workflow, "r2").acquire(1)).toBe(true)
     }, 10_000)
 
     it(`${name} gives the slot of a canceled run to the next run as soon as its body fails`, async () => {
       const store = await create()
-      try {
-        const first = runInWorkflowPlace(durableContext(store.slots(workflow, "r1")), 1, async () => {
-          await store.cancel("r1")
-          throw new Error("The review failed.")
-        })
-        await expect(first).rejects.toThrow("The review failed.")
-        expect(await store.slots(workflow, "r2").acquire(1)).toBe(true)
-      }
-      finally {
-        await store.close()
-      }
+      onTestFinished(() => store.close())
+      const first = runInWorkflowPlace(durableContext(store.slots(workflow, "r1")), 1, async () => {
+        await store.cancel("r1")
+        throw new Error("The review failed.")
+      })
+      await expect(first).rejects.toThrow("The review failed.")
+      expect(await store.slots(workflow, "r2").acquire(1)).toBe(true)
     }, 10_000)
   }
 })
@@ -502,39 +486,35 @@ describe("OpenWorkflow slots table", () => {
     const sql = postgres(postgresUrl!, { connection: { lock_timeout: 2_000 }, max: 2, onnotice: () => {} })
     const locker = postgres(postgresUrl!, { max: 1, onnotice: () => {} })
     const schema = `vitehub_slots_${randomUUID().replaceAll("-", "")}`
-    try {
-      await sql.unsafe(`CREATE SCHEMA "${schema}"`)
-      await sql.unsafe(`CREATE TABLE "${schema}"."workflow_runs" ("namespace_id" TEXT NOT NULL, "id" TEXT NOT NULL, "status" TEXT NOT NULL, "finished_at" TIMESTAMPTZ, PRIMARY KEY ("namespace_id", "id"))`)
-      await sql.unsafe(`CREATE TABLE "${schema}"."vitehub_workflow_slots" ("namespace_id" TEXT NOT NULL, "workflow_name" TEXT NOT NULL, "workflow_run_id" TEXT NOT NULL, "acquired_at" TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY ("namespace_id", "workflow_name", "workflow_run_id"))`)
-      await sql.unsafe(`INSERT INTO "${schema}"."workflow_runs" VALUES ('${namespaceId}', 'r1', 'running', NULL)`)
-      await sql.unsafe(`INSERT INTO "${schema}"."vitehub_workflow_slots" VALUES ('${namespaceId}', '${workflow}', 'r1', now())`)
-
-      const slots = createOpenWorkflowSlots({ pg: sql }, { backend: "postgres", namespaceId, schema })
-      expect(await slots(workflow, "r1").enter()).toBe(true)
-      expect(await slots(workflow, "r2").acquire(1)).toBe(false)
-
-      let unlock = () => {}
-      const unlocked = new Promise<void>(resolve => unlock = resolve)
-      let locked = () => {}
-      const lockTaken = new Promise<void>(resolve => locked = resolve)
-      const holding = locker.begin(async (tx) => {
-        await tx.unsafe(`LOCK TABLE "${schema}"."vitehub_workflow_slots" IN ROW EXCLUSIVE MODE`)
-        locked()
-        await unlocked
-      })
-      await lockTaken
-      try {
-        const restarted = createOpenWorkflowSlots({ pg: sql }, { backend: "postgres", namespaceId, schema })
-        expect(await restarted(workflow, "r1").enter()).toBe(true)
-      }
-      finally {
-        unlock()
-        await holding
-      }
-    }
-    finally {
+    onTestFinished(async () => {
       await sql.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)
       await Promise.all([sql.end(), locker.end()])
-    }
+    })
+    await sql.unsafe(`CREATE SCHEMA "${schema}"`)
+    await sql.unsafe(`CREATE TABLE "${schema}"."workflow_runs" ("namespace_id" TEXT NOT NULL, "id" TEXT NOT NULL, "status" TEXT NOT NULL, "finished_at" TIMESTAMPTZ, PRIMARY KEY ("namespace_id", "id"))`)
+    await sql.unsafe(`CREATE TABLE "${schema}"."vitehub_workflow_slots" ("namespace_id" TEXT NOT NULL, "workflow_name" TEXT NOT NULL, "workflow_run_id" TEXT NOT NULL, "acquired_at" TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY ("namespace_id", "workflow_name", "workflow_run_id"))`)
+    await sql.unsafe(`INSERT INTO "${schema}"."workflow_runs" VALUES ('${namespaceId}', 'r1', 'running', NULL)`)
+    await sql.unsafe(`INSERT INTO "${schema}"."vitehub_workflow_slots" VALUES ('${namespaceId}', '${workflow}', 'r1', now())`)
+
+    const slots = createOpenWorkflowSlots({ pg: sql }, { backend: "postgres", namespaceId, schema })
+    expect(await slots(workflow, "r1").enter()).toBe(true)
+    expect(await slots(workflow, "r2").acquire(1)).toBe(false)
+
+    let unlock = () => {}
+    const unlocked = new Promise<void>(resolve => unlock = resolve)
+    let locked = () => {}
+    const lockTaken = new Promise<void>(resolve => locked = resolve)
+    const holding = locker.begin(async (tx) => {
+      await tx.unsafe(`LOCK TABLE "${schema}"."vitehub_workflow_slots" IN ROW EXCLUSIVE MODE`)
+      locked()
+      await unlocked
+    })
+    await lockTaken
+    onTestFinished(async () => {
+      unlock()
+      await holding
+    })
+    const restarted = createOpenWorkflowSlots({ pg: sql }, { backend: "postgres", namespaceId, schema })
+    expect(await restarted(workflow, "r1").enter()).toBe(true)
   }, 20_000)
 })

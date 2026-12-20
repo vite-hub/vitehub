@@ -1,20 +1,15 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { features } from "@vite-hub/internal/features"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { defineWorkflow } from "../src/definition.ts"
 import { discoverWorkflowDefinitions } from "../src/discovery.ts"
 import { checkWorkflowSource } from "../src/internal/workflow-rules.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
 
 describe("workflow definitions", () => {
   it("takes one object with run() and no name", () => {
@@ -38,8 +33,7 @@ describe("workflow definitions", () => {
   })
 
   it("loads the starter that `vitehub add workflow` writes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-starter-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-workflow-starter-", tmpdir())
     const file = join(root, "welcome.ts")
     const starterSource = features.workflow.definition!.template("welcome")
     expect(checkWorkflowSource(starterSource, file).steps.map(step => step.name)).toEqual(["load"])
@@ -61,8 +55,7 @@ describe("workflow definitions", () => {
   })
 
   it("discovers Vite suffix and server workflow definitions", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-discovery-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-discovery-", tmpdir())
     await mkdir(join(rootDir, "src"), { recursive: true })
     await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
     await writeFile(join(rootDir, "src", "daily.workflow.ts"), "export default null\n", "utf8")
@@ -75,8 +68,7 @@ describe("workflow definitions", () => {
   })
 
   it("fails with WORKFLOW_STEP_FILES_REMOVED for a folder with numbered step files", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-folder-discovery-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-folder-discovery-", tmpdir())
     await mkdir(join(rootDir, "server", "workflows", "import-products"), { recursive: true })
     await writeFile(join(rootDir, "server", "workflows", "import-products", "02.load.ts"), "export default null\n", "utf8")
     await writeFile(join(rootDir, "server", "workflows", "import-products", "01.extract.ts"), "export default null\n", "utf8")
@@ -89,8 +81,7 @@ describe("workflow definitions", () => {
   })
 
   it("does not discover Workflow or Agent Workflow definitions from nested Git worktrees", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-nested-worktree-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-nested-worktree-", tmpdir())
     const workflowDir = join(rootDir, "server", "workflows", "daily")
     const workflowWorktree = join(rootDir, "server", "workflows", "unrelated-worktree")
     const agentDir = join(rootDir, "server", "agents", "support")
@@ -117,8 +108,7 @@ describe("workflow definitions", () => {
   })
 
   it("fails when flat and folder workflows use the same name", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-folder-duplicate-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-folder-duplicate-", tmpdir())
     await mkdir(join(rootDir, "server", "workflows", "welcome"), { recursive: true })
     await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default null\n", "utf8")
     await writeFile(join(rootDir, "server", "workflows", "welcome", "index.ts"), "export default null\n", "utf8")
@@ -127,8 +117,7 @@ describe("workflow definitions", () => {
   })
 
   it("does not discover defineWorkflow calls outside workflow definition locations", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-runtime-helper-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-runtime-helper-", tmpdir())
     await mkdir(join(rootDir, "server"), { recursive: true })
     await writeFile(join(rootDir, "server", "chat.ts"), [
       `import { defineWorkflow } from "@vite-hub/workflow"`,
@@ -141,8 +130,7 @@ describe("workflow definitions", () => {
   })
 
   it("discovers nested file Agent workflows inside folder Agents without discovering helpers", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-workflow-nested-file-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-agent-workflow-nested-file-", tmpdir())
     const agentDir = join(rootDir, "server", "agents", "team")
     await mkdir(agentDir, { recursive: true })
     await writeFile(join(agentDir, "agent.ts"), "export default defineAgent({ runtime: agentWorkflow() })\n", "utf8")
@@ -158,8 +146,7 @@ describe("workflow definitions", () => {
   })
 
   it("discovers Agent Definitions as workflows by default and honors runtime overrides", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-workflow-discovery-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-agent-workflow-discovery-", tmpdir())
     await mkdir(join(rootDir, "src"), { recursive: true })
     await mkdir(join(rootDir, "server", "agents", "inline"), { recursive: true })
     await mkdir(join(rootDir, "server", "agents", "inline", "workspace"), { recursive: true })
@@ -260,8 +247,7 @@ describe("workflow definitions", () => {
   })
 
   it("keeps an Agent with the external Driver out of Workflow discovery", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-workflow-external-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-agent-workflow-external-", tmpdir())
     await mkdir(join(rootDir, "server", "agents"), { recursive: true })
     await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
     await writeFile(join(rootDir, "server", "agents", "coding-agent.ts"), "export default defineAgent({\n  description: 'Codex or Claude Code.',\n  driver: 'external',\n  workspace: 'meetups',\n})\n", "utf8")
@@ -275,8 +261,7 @@ describe("workflow definitions", () => {
   })
 
   it("honors quoted Agent runtime properties", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-workflow-quoted-runtime-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-agent-workflow-quoted-runtime-", tmpdir())
     await mkdir(join(rootDir, "server", "agents"), { recursive: true })
     await writeFile(join(rootDir, "server", "agents", "inline.ts"), `export default defineAgent({ "runtime": false, driver: { run } })\n`, "utf8")
     await writeFile(join(rootDir, "server", "agents", "named.ts"), `export default defineAgent({ 'runtime': agentWorkflow('quoted-name'), driver: { run } })\n`, "utf8")
@@ -288,8 +273,7 @@ describe("workflow definitions", () => {
   })
 
   it("honors runtime opt-outs after regexp literals", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-workflow-regexp-runtime-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-agent-workflow-regexp-runtime-", tmpdir())
     await mkdir(join(rootDir, "server", "agents"), { recursive: true })
     await writeFile(join(rootDir, "server", "agents", "inline.ts"), "export default defineAgent({ pattern: /[{}]/, runtime: false, driver: { run } })\n", "utf8")
 
@@ -297,8 +281,7 @@ describe("workflow definitions", () => {
   })
 
   it("keeps root workflow files when the workflows directory has folder markers", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-root-flat-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-root-flat-", tmpdir())
     await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
     await writeFile(join(rootDir, "server", "workflows", "index.ts"), "export default null\n", "utf8")
     await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default null\n", "utf8")

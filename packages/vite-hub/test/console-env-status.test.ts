@@ -1,8 +1,9 @@
-import { createRenderer, nextTick, ssrContextKey } from "vue"
+import { nextTick } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { envStatusFix } from "../src/console/runtime/client/env-status.ts"
 import type { ConsoleEnvInspect } from "../src/console/runtime/client/env-status.ts"
+import { mountHeadless } from "./support/console-harness.ts"
 
 const mocks = vi.hoisted(() => ({ operation: vi.fn(), request: vi.fn() }))
 vi.mock("../src/console/runtime/client/request", async (original) => ({
@@ -15,12 +16,6 @@ vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default
 
 const { consoleNetworkError, ConsoleRequestError } = await import("../src/console/runtime/client/request.ts")
 const { default: Env } = await import("../src/console/runtime/components/console-env.vue")
-
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
 
 const declarations = [
   { path: "env.server.stripeKey", names: ["VITEHUB_STRIPE_KEY", "STRIPE_KEY"], source: "env", secret: true, required: true, hasDefault: false },
@@ -48,17 +43,14 @@ interface EnvState {
   statusUnavailable: boolean
 }
 
-async function mountEnv(): Promise<{ state: EnvState, unmount: () => void }> {
-  const app = renderer.createApp({ ...Env, render: () => null }, {
+async function mountEnv(): Promise<EnvState> {
+  const { state } = mountHeadless<EnvState>(Env, {
     agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", envBase: "/env", searchBase: "/search", sectionsBase: "/sections",
   })
-  app.provide(ssrContextKey, {})
-  const instance = app.mount({})
-  const state = (instance.$ as unknown as { setupState: EnvState }).setupState
   await vi.waitFor(() => expect(mocks.operation).toHaveBeenCalled())
   await nextTick()
   await new Promise(resolve => setTimeout(resolve))
-  return { state, unmount: () => app.unmount() }
+  return state
 }
 
 afterEach(() => {
@@ -70,58 +62,38 @@ describe("Env status view", () => {
   it("shows every value as resolved and names the host variable that supplied it", async () => {
     mocks.request.mockResolvedValue({ entries: declarations })
     mocks.operation.mockResolvedValue(available)
-    const { state, unmount } = await mountEnv()
-    try {
-      expect(mocks.operation).toHaveBeenCalledWith("env.inspect", {}, expect.anything())
-      expect(state.fix).toBeUndefined()
-      expect([...state.statuses!.values()].map(entry => [entry.status, entry.name])).toEqual([["available", "STRIPE_KEY"], ["defaulted", undefined], ["available", undefined]])
-    }
-    finally {
-      unmount()
-    }
+    const state = await mountEnv()
+    expect(mocks.operation).toHaveBeenCalledWith("env.inspect", {}, expect.anything())
+    expect(state.fix).toBeUndefined()
+    expect([...state.statuses!.values()].map(entry => [entry.status, entry.name])).toEqual([["available", "STRIPE_KEY"], ["defaulted", undefined], ["available", undefined]])
   })
 
   it("shows a missing required value with the push command for the app's host", async () => {
     mocks.request.mockResolvedValue({ entries: declarations })
     mocks.operation.mockResolvedValue(missing)
-    const { state, unmount } = await mountEnv()
-    try {
-      expect(state.fix).toEqual({
-        title: "1 value blocks the app",
-        steps: [{ command: "vitehub env push --host cloudflare --stage <stage> --only VITEHUB_STRIPE_KEY", text: "`VITEHUB_STRIPE_KEY` is not set on the host. Confirm the deployment stage and replace `<stage>` before running this command from the app folder." }],
-      })
-      state.attentionOnly = true
-      expect(state.rows).toEqual([declarations[0]])
-    }
-    finally {
-      unmount()
-    }
+    const state = await mountEnv()
+    expect(state.fix).toEqual({
+      title: "1 value blocks the app",
+      steps: [{ command: "vitehub env push --host cloudflare --stage <stage> --only VITEHUB_STRIPE_KEY", text: "`VITEHUB_STRIPE_KEY` is not set on the host. Confirm the deployment stage and replace `<stage>` before running this command from the app folder." }],
+    })
+    state.attentionOnly = true
+    expect(state.rows).toEqual([declarations[0]])
   })
 
   it("shows a provider error as blocking with a provider hint", async () => {
     mocks.request.mockResolvedValue({ entries: declarations })
     mocks.operation.mockResolvedValue(providerError)
-    const { state, unmount } = await mountEnv()
-    try {
-      expect(state.fix?.steps).toEqual([{ text: "`vault` did not answer. Check the provider and its credentials." }])
-      expect([...state.statuses!.values()][2]?.status).toBe("error")
-    }
-    finally {
-      unmount()
-    }
+    const state = await mountEnv()
+    expect(state.fix?.steps).toEqual([{ text: "`vault` did not answer. Check the provider and its credentials." }])
+    expect([...state.statuses!.values()][2]?.status).toBe("error")
   })
 
   it("shows an error state when the app is unreachable", async () => {
     mocks.request.mockRejectedValue(consoleNetworkError(new TypeError("fetch failed")))
     mocks.operation.mockRejectedValue(consoleNetworkError(new TypeError("fetch failed")))
-    const { state, unmount } = await mountEnv()
-    try {
-      expect(state.failed).toMatchObject({ code: "CONSOLE_UNAVAILABLE", message: "fetch failed" })
-      expect(state.statuses).toBeUndefined()
-    }
-    finally {
-      unmount()
-    }
+    const state = await mountEnv()
+    expect(state.failed).toMatchObject({ code: "CONSOLE_UNAVAILABLE", message: "fetch failed" })
+    expect(state.statuses).toBeUndefined()
   })
 
   it("keeps the declarations when the app has no env.inspect or the check fails", async () => {
@@ -129,22 +101,17 @@ describe("Env status view", () => {
     const entries = [describedKey, ...declarations.slice(1)]
     mocks.request.mockResolvedValue({ entries })
     mocks.operation.mockRejectedValueOnce(new ConsoleRequestError(404, "Console operation not found.")).mockResolvedValueOnce(missing).mockRejectedValueOnce(new ConsoleRequestError(503, "Unavailable."))
-    const { state, unmount } = await mountEnv()
-    try {
-      expect(state.statusUnavailable).toBe(true)
-      expect(state.rows).toEqual(entries)
-      await state.refresh()
-      state.attentionOnly = true
-      expect(state.rows).toEqual([describedKey])
-      await state.refresh()
-      expect(state.statusFailed).toBe(true)
-      expect(state.statuses).toBeUndefined()
-      expect(state.rows).toEqual(entries)
-      expect(state.attentionOnly).toBe(false)
-    }
-    finally {
-      unmount()
-    }
+    const state = await mountEnv()
+    expect(state.statusUnavailable).toBe(true)
+    expect(state.rows).toEqual(entries)
+    await state.refresh()
+    state.attentionOnly = true
+    expect(state.rows).toEqual([describedKey])
+    await state.refresh()
+    expect(state.statusFailed).toBe(true)
+    expect(state.statuses).toBeUndefined()
+    expect(state.rows).toEqual(entries)
+    expect(state.attentionOnly).toBe(false)
   })
 })
 
