@@ -2,8 +2,9 @@ import { readFile } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { stubBrowser, useFakeTimers } from "./support/browser.ts"
 import { connectRealtimeRoom } from "../src/client.ts"
 import { createRealtimeHandler } from "../src/internal/server.ts"
 import { useRealtime } from "../src/server.ts"
@@ -15,9 +16,6 @@ async function reseeded(definition: string, id: string): Promise<boolean | strin
   const [error, data] = await useRealtime(definition).room(id).refresh()
   return error ? error.code : data.reseeded
 }
-
-
-afterEach(() => vi.unstubAllGlobals())
 
 type Hooks = {
   close(peer: object): void
@@ -111,28 +109,24 @@ async function importsOf(entry: string): Promise<string[]> {
 }
 
 it("delivers queued and live Workspace bursts to another room client in order", async () => {
-  vi.useFakeTimers()
-  vi.stubGlobal("window", { location: { protocol: "http:", host: "example.com" } })
-  vi.stubGlobal("WebSocket", socketsTo({ access: "public", document: false }))
+  useFakeTimers()
+  stubBrowser({ protocol: "http:", host: "example.com" }, socketsTo({ access: "public", document: false }))
   const reader = connectRealtimeRoom("docs", "reader", { changes: true })
   const received: unknown[] = []
   reader.onChange(change => received.push(change))
   await vi.advanceTimersByTimeAsync(0)
   const writer = connectRealtimeRoom("docs", "writer", { changes: true })
-  try {
-    const changes = Array.from({ length: 202 }, (_, i) => ({ operation: "update" as const, path: `${i}.md` }))
-    for (const change of changes.slice(0, 101)) writer.notify(change)
-    await vi.advanceTimersByTimeAsync(1_200)
-    expect(received).toEqual(changes.slice(0, 101))
-    for (const change of changes.slice(101)) writer.notify(change)
-    await vi.advanceTimersByTimeAsync(1_200)
-    expect(received).toEqual(changes)
-  }
-  finally {
+  onTestFinished(() => {
     writer.destroy()
     reader.destroy()
-    vi.useRealTimers()
-  }
+  })
+  const changes = Array.from({ length: 202 }, (_, i) => ({ operation: "update" as const, path: `${i}.md` }))
+  for (const change of changes.slice(0, 101)) writer.notify(change)
+  await vi.advanceTimersByTimeAsync(1_200)
+  expect(received).toEqual(changes.slice(0, 101))
+  for (const change of changes.slice(101)) writer.notify(change)
+  await vi.advanceTimersByTimeAsync(1_200)
+  expect(received).toEqual(changes)
 })
 
 describe("connectRealtimeRoom() save status", () => {
@@ -144,25 +138,20 @@ describe("connectRealtimeRoom() save status", () => {
 
   it("reads the digest of the room document, and the new one after room.refresh()", async () => {
     const memory = createMemoryAdapter({ "drops/abc": { body: "Version 1" } })
-    vi.stubGlobal("window", { location: { protocol: "http:", host: "example.com" } })
-    vi.stubGlobal("WebSocket", socketsTo({ access: "public", document: memory.adapter, editor: createStubEditor().editor }))
+    stubBrowser({ protocol: "http:", host: "example.com" }, socketsTo({ access: "public", document: memory.adapter, editor: createStubEditor().editor }))
 
     const room = connectRealtimeRoom("docs", "drops/abc", { identity: { id: "reader" } })
     const update = vi.fn(() => room.status())
     room.onUpdate(update)
-    try {
-      expect(room.saveStatus()).toBeUndefined()
-      await vi.waitFor(() => expect(room.saveStatus()).toMatchObject({ digest: "v1", error: null, issues: [] }))
+    onTestFinished(() => room.destroy())
+    expect(room.saveStatus()).toBeUndefined()
+    await vi.waitFor(() => expect(room.saveStatus()).toMatchObject({ digest: "v1", error: null, issues: [] }))
 
-      memory.write("drops/abc", "Version 2")
-      update.mockClear()
-      await expect(reseeded("docs", "drops/abc")).resolves.toBe(true)
-      await vi.waitFor(() => expect(room.saveStatus()?.digest).toBe(memory.store.get("drops/abc")!.digest))
-      expect(update).toHaveReturnedWith("connecting")
-      expect(room.status()).toBe("connected")
-    }
-    finally {
-      room.destroy()
-    }
+    memory.write("drops/abc", "Version 2")
+    update.mockClear()
+    await expect(reseeded("docs", "drops/abc")).resolves.toBe(true)
+    await vi.waitFor(() => expect(room.saveStatus()?.digest).toBe(memory.store.get("drops/abc")!.digest))
+    expect(update).toHaveReturnedWith("connecting")
+    expect(room.status()).toBe("connected")
   })
 })

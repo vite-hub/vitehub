@@ -26,14 +26,7 @@ In Nuxt, the wrapper follows Nuxt's build directory, normally `.nuxt/vitehub/age
 
 ## Configure the host
 
-Each package writes only its own Netlify output. This example adds the
-Schedule integration with `providerOutput: 'standalone'`, so each static
-Schedule Definition becomes a Netlify scheduled function. Install the package
-first.
-
-```bash [Terminal]
-pnpm add @vite-hub/schedule
-```
+Each package writes only its own Netlify output. This example turns on Schedule with `providerOutput: 'standalone'` so each static Schedule Definition becomes a scheduled function; install `@vite-hub/schedule` first with `pnpm add @vite-hub/schedule`.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -75,17 +68,7 @@ The standalone Agent function does not install an app-wide Invocation journal. S
 
 ## Generated functions
 
-The build writes generated functions and wrappers to Netlify's directories.
-
-The server function comes from Nitro's `netlify` preset, which writes `.netlify/v1/functions/server`. Netlify finds it without `netlify.toml` function settings or redirects. `.netlify/deployment.json` records the server entry.
-
-```bash [Terminal]
-pnpm build
-find .netlify/v1/functions -maxdepth 2 -type f | sort
-find .vitehub/agent -maxdepth 2 -type f | sort
-```
-
-In Nuxt, inspect the wrapper with `find .nuxt/vitehub/agent -maxdepth 2 -type f | sort`, or the same path under a custom `buildDir`.
+`pnpm build` writes generated functions and wrappers to Netlify's directories. Nitro's `netlify` preset writes `.netlify/v1/functions/server` and records it in `.netlify/deployment.json`, so Netlify finds it without `netlify.toml` function settings or redirects. Inspect generated files with `pnpm vitehub inspect output` (or list `.netlify/v1/functions`, `.vitehub/agent`, and in Nuxt `.nuxt/vitehub/agent`).
 
 ## Features without a Netlify provider
 
@@ -98,8 +81,4 @@ In Nuxt, inspect the wrapper with `find .nuxt/vitehub/agent -maxdepth 2 -type f 
 
 Netlify is [Experimental](/docs/hosts/support-matrix#test-status). CI on `main` builds one Agent app and sends one chat request to it through Netlify CLI. No CI run calls a primitive on Netlify, and there is no live Netlify test. Check the generated functions on your Netlify site before you call your setup production-ready.
 
-## Next steps
-
-- [Runtime and host support](/docs/hosts/support-matrix)
-- [Provider output](/docs/reference/provider-output)
-- [Import paths](/docs/reference/import-paths)
+See [Runtime and host support](/docs/hosts/support-matrix), [Provider output](/docs/reference/provider-output), and [Import paths](/docs/reference/import-paths).

@@ -46,14 +46,7 @@ The component has an icon for the sources `pull_request`, `ticket`, `comment` an
 </ActivityTimeline>
 ```
 
-## Features
-
-- `order` puts the oldest or the newest event first. The oldest is first by default. Events with the same time keep the order that you gave.
-- Each day has a heading. Before the page mounts, a day is the UTC day, so the server and the browser agree. Then it is the day of the reader, or of `time-zone`.
-- An event with a `url` is a link, and a click emits `select`. Call `event.preventDefault()` to handle the click in your app.
-- An event with `selectable: true` and no `url` is a button that emits `select`, for example to open the thread of a comment. Other events are plain text.
-- With no events, the timeline shows `empty-label`, or the `empty` slot.
-- `loading` shows a skeleton.
+Events with equal times keep their input order. Before mount, day headings use UTC so server and client agree, then switch to the reader's time zone or `time-zone`. An event with a `url` renders as a link (call `event.preventDefault()` on `select` to handle it in your app), an event with `selectable: true` and no `url` renders as a button, and other events render as plain text.
 
 ## Helpers
 
@@ -92,5 +85,4 @@ Renders a `section` with `data-slot="activity-timeline"` and `data-order`. Slots
 
 ## Related
 
-- [Pull Request View](/docs/ui/pull-request-view) and [Ticket View](/docs/ui/ticket-view) show the two subjects of the events.
-- [Relative Time](/docs/ui/relative-time) writes the time of each event.
+See [Pull Request View](/docs/ui/pull-request-view), [Ticket View](/docs/ui/ticket-view), and [Relative Time](/docs/ui/relative-time).
