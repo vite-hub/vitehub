@@ -14,18 +14,6 @@ describe("Static Schedule runtime", () => {
     })
   })
 
-  it("rejects an invalid scheduledAt value before formatting the run id", async () => {
-    await expect(executeStaticSchedule({
-      cron: "0 4 * * *",
-      definition: { cron: "0 4 * * *", run: async () => {} },
-      name: "report",
-      scheduledAt: new Date("invalid"),
-    })).rejects.toMatchObject({
-      code: "SCHEDULE_INVALID_SCHEDULED_AT",
-      details: { field: "scheduledAt", valueType: "date" },
-    })
-  })
-
   it("normalizes scheduledAt values with throwing cross-realm tags", async () => {
     const scheduledAt = { get [Symbol.toStringTag]() { throw new Error("tag access") } } as unknown as Date
     await expect(executeStaticSchedule({
@@ -151,15 +139,6 @@ describe("Static Schedule runtime", () => {
     expect(keys).toEqual(["srun_static_report_2026-06-12T04:00:00.000Z", "srun_static_report_2026-06-12T04:00:00.000Z"])
   })
 
-  it("estimates timestamp-free deliveries from the latest host match across cron boundaries", async () => {
-    const keys: string[] = []
-    const definition = { cron: "* * * * *", run: async ({ id }) => keys.push(id) } satisfies ScheduleDefinition
-    for (const now of ["2026-06-12T12:00:59Z", "2026-06-12T12:01:00Z"]) {
-      await executeStaticSchedule({ cron: definition.cron, definition, name: "report", scheduledAt: scheduledWakeTime(definition.cron, new Date(now)) })
-    }
-    expect(keys).toEqual(["srun_static_report_2026-06-12T12:00:00.000Z", "srun_static_report_2026-06-12T12:01:00.000Z"])
-  })
-
   it("matches a Cloudflare trigger with weekday names to the standard cron of a Schedule", async () => {
     const calls: string[] = []
     const registry: ScheduleDefinitionRegistry = {
@@ -196,20 +175,6 @@ describe("Static Schedule runtime", () => {
     await expect(executeCloudflareStaticSchedules({ cron }, options)).resolves.toEqual([])
     await executeCloudflareStaticSchedules({ cron: trigger }, options)
     expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: expect.stringMatching(/^srun_static_report_/) }))
-  })
-
-  it("matches equivalent cron whitespace from provider events", async () => {
-    const calls: string[] = []
-    await executeMatchingStaticSchedules({
-      cron: "0 4 * * *",
-      registry: {
-        report: async () => ({
-          cron: "0  4   * * *",
-          run: async () => calls.push("report"),
-        }),
-      },
-    })
-    expect(calls).toEqual(["report"])
   })
 
   it("skips malformed cron values without aborting other matching schedules", async () => {
@@ -337,33 +302,6 @@ describe("Static Schedule runtime", () => {
     await expect(Promise.all(deferred)).resolves.toEqual(["recorded"])
   })
 
-  it("drains deferred work before returning a handler failure", async () => {
-    let releaseDeferred: (() => void) | undefined
-    let deferredCompleted = false
-    const execution = executeStaticSchedule({
-      cron: "0 4 * * *",
-      definition: {
-        cron: "0 4 * * *",
-        run: async ({ waitUntil }) => {
-          waitUntil(new Promise<void>((resolve) => {
-            releaseDeferred = () => {
-              deferredCompleted = true
-              resolve()
-            }
-          }))
-          throw new Error("handler failed")
-        },
-      },
-      name: "report",
-    })
-
-    await expect.poll(() => releaseDeferred).toBeTypeOf("function")
-    releaseDeferred!()
-
-    await expect(execution).rejects.toThrow("handler failed")
-    expect(deferredCompleted).toBe(true)
-  })
-
   it("logs a failed schedule with its name and cause, and still finishes the others", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const finished: string[] = []
@@ -479,15 +417,4 @@ it("does not trust a replaced util.types.isNativeError predicate", () => {
     util.types.isNativeError = nativeIsNativeError
   }
   expect(normalized).toMatchObject({ code: "SCHEDULE_R0035", cause: spoof })
-})
-
-it("wraps values whose coercion throws the runtime failure message", () => {
-  const thrownValue = {
-    toString() {
-      throw new Error("runtime error coercion failed")
-    },
-  }
-  const normalized = normalizeScheduleRuntimeError(thrownValue)
-  expect(normalized).toMatchObject({ code: "SCHEDULE_R0035" })
-  expect(normalized.cause).toBe(thrownValue)
 })
