@@ -1,21 +1,19 @@
-import { createClient } from "@libsql/client"
-import { drizzle } from "drizzle-orm/libsql"
 import { installViteHubPageTools, registerViteHubPageTool } from "@vite-hub/internal/runtime/page-tools"
 import { describe, expect, it } from "vitest"
 
 import { serveHostedComments } from "../src/assets.ts"
 import { readConsoleAssets } from "../src/assets-build.ts"
 import { commentsEmbedFrameScript, serveCommentsEmbed, serveCommentsProject } from "../src/comments-embed.ts"
+import { consoleExampleOrigin, openProjectsDatabase } from "./support/database.ts"
 
-const table = "CREATE TABLE `console_projects` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `url` text NOT NULL, `label` text, `key_sealed` text NOT NULL, `public_key` text NOT NULL, `created_by` text NOT NULL, `created_at` integer NOT NULL, `archived_at` integer, `archived_by` text, UNIQUE (`team_id`, `url`))"
-const get = (path: string, method = "GET") => new Request(`https://console.example.com${path}`, { method })
+const get = (path: string, method = "GET") => new Request(`${consoleExampleOrigin}${path}`, { method })
 
 async function database() {
-  const client = createClient({ url: ":memory:" })
-  await client.execute(table)
-  await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', 'key', 'user', 0, NULL, NULL)", args: ["p-1", "https://docs.example.com/guide/?a=1"] })
-  await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', 'key', 'user', 0, 1, 'user')", args: ["p-trash", "https://old.example.com"] })
-  return drizzle({ client })
+  const { db } = await openProjectsDatabase([
+    "INSERT INTO console_projects VALUES ('p-1', 'team', 'https://docs.example.com/guide/?a=1', NULL, 'sealed', 'key', 'user', 0, NULL, NULL)",
+    "INSERT INTO console_projects VALUES ('p-trash', 'team', 'https://old.example.com', NULL, 'sealed', 'key', 'user', 0, 1, 'user')",
+  ])
+  return db
 }
 
 describe("the hosted Comments embed", () => {
@@ -40,7 +38,7 @@ describe("the hosted Comments embed", () => {
     registerViteHubPageTool(app, { id: "comments", label: "Comments", icon: "i-lucide-message-circle", script: "/comments.js", allowed: async () => true })
     installViteHubPageTools(app)
     const direct = await (await serveCommentsEmbed(get("/comments/p-1/embed"), db)).text()
-    const page = await app.fetch(new Request(`https://console.example.com/comments/p-1/embed${search}`, { headers: { cookie: "vitehub-tools=1" } }))
+    const page = await app.fetch(new Request(`${consoleExampleOrigin}/comments/p-1/embed${search}`, { headers: { cookie: "vitehub-tools=1" } }))
     expect(await page.text()).toBe(direct)
   })
 
@@ -71,18 +69,18 @@ describe("the hosted Comments embed", () => {
 
 describe("the project of a Console key", () => {
   const publicKey = "k".repeat(43)
-  const ask = (keys: string[], origin?: string, method = "GET", base = "") => new Request(`https://console.example.com/comments/project?base=${encodeURIComponent(base)}&${keys.map(key => `key=${key}`).join("&")}`, { method, headers: origin ? { origin } : {} })
+  const ask = (keys: string[], origin?: string, method = "GET", base = "") => new Request(`${consoleExampleOrigin}/comments/project?base=${encodeURIComponent(base)}&${keys.map(key => `key=${key}`).join("&")}`, { method, headers: origin ? { origin } : {} })
 
   async function keyed() {
-    const client = createClient({ url: ":memory:" })
-    await client.execute(table)
-    await client.execute("CREATE TABLE organization (id text PRIMARY KEY, name text NOT NULL)")
-    await client.execute("INSERT INTO organization VALUES ('team', 'Cocina'), ('other', 'Recipe editors')")
-    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', ?, 'user', 0, NULL, NULL)", args: ["p-cocina", "https://cocina.example.com", publicKey] })
-    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', ?, 'user', 0, NULL, NULL)", args: ["p-shop", "https://cocina.example.com/shop", "s".repeat(43)] })
-    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'other', ?, NULL, 'sealed', ?, 'user', 0, NULL, NULL)", args: ["p-shop-other", "https://cocina.example.com/shop/", "t".repeat(43)] })
-    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, '', '', 'user', 0, NULL, NULL)", args: ["p-unlinked", "https://cocina.example.com/old"] })
-    return drizzle({ client })
+    const { db } = await openProjectsDatabase([
+      "CREATE TABLE organization (id text PRIMARY KEY, name text NOT NULL)",
+      "INSERT INTO organization VALUES ('team', 'Cocina'), ('other', 'Recipe editors')",
+      `INSERT INTO console_projects VALUES ('p-cocina', 'team', 'https://cocina.example.com', NULL, 'sealed', '${publicKey}', 'user', 0, NULL, NULL)`,
+      `INSERT INTO console_projects VALUES ('p-shop', 'team', 'https://cocina.example.com/shop', NULL, 'sealed', '${"s".repeat(43)}', 'user', 0, NULL, NULL)`,
+      `INSERT INTO console_projects VALUES ('p-shop-other', 'other', 'https://cocina.example.com/shop/', NULL, 'sealed', '${"t".repeat(43)}', 'user', 0, NULL, NULL)`,
+      "INSERT INTO console_projects VALUES ('p-unlinked', 'team', 'https://cocina.example.com/old', NULL, '', '', 'user', 0, NULL, NULL)",
+    ])
+    return db
   }
 
   it("answers the project id to the origin of the project URL", async () => {
