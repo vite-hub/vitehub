@@ -1839,7 +1839,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (parsed.malformed) throw contentInvalid(name, id, path, parsed.issues)
       const change = { text: merged.text, digest: await sha256(merged.text), data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: parsed.derivedFrom, base: current }
       // SAFETY: commitDocument() returns the merged document it put on the draft.
-      return { document: (await commitDocument(id, path, change, writeOptions, "rebase", locale))! }
+      return { document: (await commitDocument(id, path, change, { ...writeOptions, ifDigest: writeOptions.ifDigest === undefined ? own.files.get(path)! : writeOptions.ifDigest }, "rebase", locale))! }
     }
 
     /** Moves each locale of a document to `to`, and points the `derivedFrom` of its translations at the moved source. */
@@ -2234,10 +2234,13 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
       const published = publishedHead ? await openRevision(publishedHead) : undefined
       const draft = draftHead ? await openRevision(draftHead) : published
+      const baseFiles = (await options.base?.published())?.files
+      // Reviewers see the inherited document after a revert, even though publishing deletes the tenant file.
+      const visibleDigest = (opened: OpenedRevision | undefined, path: string) => opened?.hidden?.has(path) ? null : opened?.files.get(path) ?? baseFiles?.get(path) ?? null
       if (expectations) {
         const mismatches: ContentPublishMismatch[] = []
         for (const { collection, id, locale, path, digest } of expectations) {
-          const actual = draft?.files.get(path) ?? null
+          const actual = visibleDigest(draft, path)
           if (actual !== digest) mismatches.push({ collection: collection.name, id, ...(locale === undefined ? {} : { locale }), expected: digest ?? null, actual })
         }
         if (mismatches.length) throw mismatchError("publish", mismatches)
@@ -2274,14 +2277,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const invalid: ContentInvalidDocument[] = []
       const moved: ContentPublishMismatch[] = []
       const bases = (await retained.forksFrom?.("draft")) === undefined ? undefined : await trackedDraftBases(draftHead, published)
-      const baseFiles = (await options.base?.published())?.files
-      /** Whether readers see a document at `path` on a side: a tenant reads the base document where it has no file of its own. */
-      const shows = (opened: OpenedRevision | undefined, path: string) => opened?.files.has(path) || (!opened?.hidden?.has(path) && (baseFiles?.has(path) ?? false))
       for (const { collection, id, locale, path } of targets) {
         const localized = locale === undefined ? {} : { locale }
         const draftDigest = draftFiles.get(path)
         const publishedDigest = publishedFiles.get(path)
-        if (draftDigest === publishedDigest) continue
+        if (draftDigest === publishedDigest && draft.metadata?.get(path)?.base === published?.metadata?.get(path)?.base && Boolean(draft.hidden?.has(path)) === Boolean(published?.hidden?.has(path))) continue
         if (bases) {
           if (!Object.hasOwn(bases, path)) continue
           if ((publishedDigest ?? null) !== bases[path] && !await draftHeld(path, publishedDigest, draftHead)) {
@@ -2300,7 +2300,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           const metadata = draft.metadata?.get(path)
           put[path] = metadata ? { content: bytes, metadata } : bytes
         }
-        documents.push({ collection: collection.name, id, ...localized, change: !shows(published, path) ? "add" : shows(draft, path) ? "update" : "delete" })
+        documents.push({ collection: collection.name, id, ...localized, change: visibleDigest(published, path) === null ? "add" : visibleDigest(draft, path) === null ? "delete" : "update" })
       }
       if (moved.length) {
         const lines = moved.map(({ collection, id, actual }) => `- ${collection}/${id}: ${actual === null ? "deleted on" : "changed on"} the published branch`)
@@ -2388,11 +2388,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         let draftExpectation: { draft: string } | undefined = draftHead ? { draft: draftHead.id } : undefined
         if ((latestDraftHead?.id ?? null) !== (draftHead?.id ?? null)) {
           const latestDraft = latestDraftHead ? await openRevision(latestDraftHead) : undefined
-          const moved = expectations?.some(({ path, digest }) => (latestDraft?.files.get(path) ?? null) !== (digest ?? null)) ?? true
+          const moved = expectations?.some(({ path, digest }) => visibleDigest(latestDraft, path) !== (digest ?? null)) ?? true
           if (moved) throw contentConflict("[vitehub] The draft Content changed before publish().", {
             ref: "draft", expected: draftHead?.id ?? null, actual: latestDraftHead?.id ?? null,
             ...(expectations ? { documents: expectations.map(({ collection, id, path, digest }) => ({
-              collection: collection.name, id, expected: digest ?? null, actual: latestDraft?.files.get(path) ?? null,
+              collection: collection.name, id, expected: digest ?? null, actual: visibleDigest(latestDraft, path),
             })) } : {}),
           })
           draftExpectation = undefined
@@ -2404,14 +2404,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         if (expectations && isWorkspaceConflict(error) && conflictRef(error) === "draft") {
           const actualHead = await retained.head({ ref: "draft" })
           const actualDraft = actualHead ? await openRevision(actualHead) : undefined
-          const moved = expectations.some(({ path, digest }) => (actualDraft?.files.get(path) ?? null) !== (digest ?? null))
+          const moved = expectations.some(({ path, digest }) => visibleDigest(actualDraft, path) !== (digest ?? null))
           if (!moved) {
             if (beforeCommit && !await beforeCommit()) throw contentScheduleCancelled()
             result = await land(undefined)
           }
           else throw contentConflict("[vitehub] The draft Content changed before publish().", {
             ref: "draft", documents: expectations.map(({ collection, id, path, digest }) => ({
-              collection: collection.name, id, expected: digest ?? null, actual: actualDraft?.files.get(path) ?? null,
+              collection: collection.name, id, expected: digest ?? null, actual: visibleDigest(actualDraft, path),
             })),
           })
         }
