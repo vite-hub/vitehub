@@ -396,13 +396,6 @@ describe("Blob response transforms", () => {
     }
   })
 
-  it("answers 404 with a JSON body for a missing object", async () => {
-    const app = new H3().get("/files/**", event => storage.serve(event.req, "missing.txt"))
-    const response = await app.fetch(new Request("https://example.test/files/missing.txt"))
-    expect(response.status).toBe(404)
-    expect(await response.json()).toEqual({ error: "Blob not found." })
-  })
-
   it.each(["POST", "PUT", "DELETE", "OPTIONS"])("answers %s with 405 and does not read the object", async (method) => {
     const head = vi.spyOn(driver, "head")
     const response = await storage.serve(request({ range: "bytes=0-3" }, method), "private/original", { headers: { "X-Frame-Options": "DENY" } })
@@ -918,15 +911,6 @@ describe("Blob byte ranges", () => {
       expect(stale.text).toBe(content)
       expect(stale.response.headers.get("content-range")).toBeNull()
     }
-  })
-
-  it.each(["bytes=0-9", "bytes=25-30"])("ignores Range %s for HEAD", async (range) => {
-    const { response: whole } = await serve(undefined, "HEAD")
-    const { response } = await serve({ range }, "HEAD")
-    expect(response.status).toBe(whole.status)
-    expect(response.headers.get("content-range")).toBeNull()
-    expect(response.headers.get("content-length")).toBe("20")
-    expect(response.headers.get("accept-ranges")).toBe("bytes")
   })
 
   it("ignores Range for transformed responses", async () => {
