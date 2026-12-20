@@ -67,7 +67,7 @@ it("lazy-loads migrate-on-start in rendered runtime modules instead of a top-lev
   expect(code).toMatch(/export async function getMigrationStatus\(name\)\s*\{\s*const \{ readMigrationStatus \} = await import\([^)]*migrate-on-start/)
 })
 
-it("omits DDL statements, dataLoss, and SQL from hosted shipped migrations while keeping status metadata", async () => {
+it("keeps only the DDL needed to report hosted migration risks", async () => {
   const root = await tempDir("vitehub-db-hosted-migrations-strip-")
   await writeProjectFile(join(root, "server/databases/default.ts"), 'export default defineDatabase({ cloudflare: { binding: "DB", databaseId: "db-id", databaseName: "app" }, schema: {} })\n')
   await writeProjectFile(
@@ -85,17 +85,18 @@ it("omits DDL statements, dataLoss, and SQL from hosted shipped migrations while
       ],
     }),
   )
+  const config = resolveDBViteConfig(undefined, root)!
+  const safeSource = renderShippedMigrationsModule(config, undefined, "The build targets cloudflare.")
+  expect(safeSource).not.toContain("CREATE TABLE")
+  expect(safeSource).not.toContain("dataLoss")
   await writeProjectFile(
     join(root, "server/databases/default/migrations/20260102000000_drop_nickname/migration.sql"),
     "ALTER TABLE `users` DROP COLUMN `nickname`;\n",
   )
-  const config = resolveDBViteConfig(undefined, root)!
 
   const supportedSource = renderShippedMigrationsModule(config, undefined)
   const hostedSource = renderShippedMigrationsModule(config, undefined, "The build targets cloudflare.")
   expect(hostedSource.length).toBeLessThan(supportedSource.length)
-  expect(hostedSource).not.toContain("CREATE TABLE")
-  expect(hostedSource).not.toContain("DROP COLUMN")
 
   const hosted = JSON.parse(hostedSource.replace(/^export default /, "")) as ShippedMigrations
   expect(hosted.unsupported).toBe("The build targets cloudflare.")
@@ -107,7 +108,7 @@ it("omits DDL statements, dataLoss, and SQL from hosted shipped migrations while
     { hash: expect.stringMatching(/^[a-f0-9]{64}$/), name: "20260101000000_init", when: Date.UTC(2026, 0, 1, 0, 0, 0) },
     { hash: expect.stringMatching(/^[a-f0-9]{64}$/), name: "20260102000000_drop_nickname", when: Date.UTC(2026, 0, 2, 0, 0, 0) },
   ])
-  expect(database.d1?.files).toEqual([
+  expect(database.d1?.files).toMatchObject([
     { name: "0000_init.sql", tag: "20260101000000_init" },
     { name: "0001_drop_nickname.sql", tag: "20260102000000_drop_nickname" },
   ])
@@ -116,22 +117,26 @@ it("omits DDL statements, dataLoss, and SQL from hosted shipped migrations while
     expect("dataLoss" in migration).toBe(false)
   }
   for (const file of database.d1!.files) {
-    expect("statements" in file).toBe(false)
-    expect("dataLoss" in file).toBe(false)
     expect("sql" in file).toBe(false)
   }
 
   const client = createClient({ url: ":memory:" })
   onTestFinished(() => client.close())
-  await client.executeMultiple("CREATE TABLE d1_migrations (name text); INSERT INTO d1_migrations VALUES ('0000_init.sql');")
+  await client.execute("CREATE TABLE d1_migrations (name text)")
   const db = drizzle({ client })
-  await expect(readMigrationStatus({ databases: { default: { db: { all: db.all.bind(db) } } }, load: async () => hosted })).resolves.toEqual([{
+  const context = { databases: { default: { db: { all: db.all.bind(db) } } }, load: async () => hosted }
+  expect((await readMigrationStatus(context))[0]?.migrations).toEqual([
+    { name: "20260101000000_init", state: "pending" },
+    { name: "20260102000000_drop_nickname", state: "pending" },
+  ])
+  await client.execute("INSERT INTO d1_migrations VALUES ('0000_init.sql')")
+  await expect(readMigrationStatus(context)).resolves.toEqual([{
     allowDataLoss: false,
     database: "default",
     dialect: "sqlite",
     migrations: [
       { name: "20260101000000_init", state: "applied" },
-      { name: "20260102000000_drop_nickname", state: "pending" },
+      { dataLoss: [expect.objectContaining({ reason: expect.stringContaining("nickname") })], name: "20260102000000_drop_nickname", state: "pending" },
     ],
   }])
 })
