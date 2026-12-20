@@ -1,36 +1,25 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { runInNewContext } from "node:vm"
 
 import { flushPromises, mount } from "@vue/test-utils"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { expect, it, vi } from "vitest"
 import * as vue from "vue"
-import { compileScript, parse } from "vue/compiler-sfc"
 
 import { Button, Icon } from "@vite-hub/ui"
 import * as navigation from "../src/navigation.ts"
 
-const NuxtLink = vue.defineComponent({ props: { to: String }, setup: (props, { slots }) => () => vue.h("a", { href: props.to }, slots.default?.()) })
+import { loadRuntimeComponent, NuxtLinkStub } from "./support/vue-vm.ts"
+
 const imports: Record<string, unknown> = {
-  vue,
   "@vite-hub/ui": { Button, Icon },
   "@ui-sdk/vue/toast": {},
-  "#components": { NuxtLink },
+  "#components": { NuxtLink: NuxtLinkStub },
   "#docs/navigation": navigation,
   "#docs/shell": { ownsApp: false, articleLayout: "docs-article", embed: { header: false, rail: false, search: "host" } },
 }
 
-function loadSfc(filename: string, globals: Record<string, unknown> = {}) {
-  const script = compileScript(parse(readFileSync(filename, "utf8"), { filename }).descriptor, { id: filename, inlineTemplate: true }).content
-  const { outputText } = transpileModule(script, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
-  const exports: { default?: vue.Component } = {}
-  runInNewContext(outputText, { ...vue, window, ...globals, exports, require: (id: string) => imports[id] })
-  return exports.default!
-}
-
-const loadComponent = (name: string, globals: Record<string, unknown> = {}) => loadSfc(resolve(import.meta.dirname, "../runtime/app/components", `${name}.vue`), globals)
+const host = resolve(import.meta.dirname, "../playground/host/app")
+const loadComponent = (name: string, globals: Record<string, unknown> = {}) => loadRuntimeComponent(`components/${name}.vue`, imports, globals)
 
 const config = { site: { name: "Host" }, appBase: "/", socials: [{ label: "Discord", to: "https://chat.vitehub.dev" }], github: false }
 const hit = { title: "Install", path: "/docs#install", section: "Docs", snippet: "" }
@@ -44,12 +33,12 @@ async function mountHost() {
     ...docs, provideDocsToaster: () => undefined, useDocsKitCss() {}, useHead() {}, useSeoMeta() {},
   })
   const Outline = loadComponent("DocsOutline")
-  const view = mount(loadSfc(resolve(import.meta.dirname, "../playground/host/app/app.vue"), { useDocsSearchResults: () => search, navigateTo }), {
+  const view = mount(loadRuntimeComponent(resolve(host, "app.vue"), imports, { window, useDocsSearchResults: () => search, navigateTo }), {
     global: {
       components: {
         DocsAppShell: Shell,
         DocsFooterLinks: loadComponent("DocsFooterLinks", docs),
-        NuxtLink: { template: "<a><slot /></a>" },
+        NuxtLink: NuxtLinkStub,
         NuxtPage: { render: () => vue.h(Outline, { links: toc }) },
       },
       stubs: {
@@ -64,6 +53,13 @@ async function mountHost() {
   })
   return { view, search, navigateTo }
 }
+
+it("links the host home page to the embedded docs", () => {
+  const home = mount(loadRuntimeComponent(resolve(host, "pages/index.vue"), imports, { useHead() {} }), {
+    global: { components: { NuxtLink: NuxtLinkStub } },
+  })
+  expect(home.get("a").attributes("href")).toBe("/docs")
+})
 
 it("draws the host rail, the host footer links, and the docs outline", async () => {
   const { view } = await mountHost()

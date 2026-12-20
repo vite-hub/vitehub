@@ -276,6 +276,7 @@ const config: KnipConfiguration = {
       entry: [
         ...appEntries("packages/docs/playground"),
         "host/app/app.vue",
+        "host/app/pages/index.vue",
         "host/nuxt.config.ts",
         "app/components/**/*.vue",
         "app/utils/*.ts",
