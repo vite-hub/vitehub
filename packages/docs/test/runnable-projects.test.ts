@@ -1,42 +1,33 @@
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, resolve } from "node:path"
+import { resolve } from "node:path"
 
 import { decodePlaygroundDiff } from "@vite-hub/internal/playground"
 import { decodePlaygroundLink, encodePlaygroundLink } from "@vite-hub/ui/playground"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { docsPageSchema } from "../src/schema.ts"
 import { writeProjectManifests } from "../src/runnable/projects.ts"
 import { renderExamples, workspacePageModule, workspacePageSlug } from "../src/runnable/workspaces.ts"
+import { tempDir, writeFiles } from "./support/temp.ts"
 
 import type { ProjectIndex, ProjectManifest } from "../src/runnable/projects.ts"
 import type { DocsPlaygroundData } from "../src/runnable/steps.ts"
 import type { WorkspacePage } from "../src/runnable/workspaces.ts"
 
 let dir: string
-beforeEach(async () => {
-  dir = await mkdtemp(resolve(tmpdir(), "runnable-projects-"))
-})
-afterEach(async () => {
-  await rm(dir, { recursive: true, force: true })
-})
-
-async function write(path: string, contents: string | Uint8Array) {
-  await mkdir(dirname(resolve(dir, path)), { recursive: true })
-  await writeFile(resolve(dir, path), contents)
-}
+beforeEach(async () => { dir = await tempDir("runnable-projects-") })
 
 const pagePath = "/playground"
 const slug = workspacePageSlug(pagePath)
 const page: WorkspacePage = { path: pagePath, layout: "playground", workspace: { start: false, env: { VITEHUB_ADMIN_CLAIM: "sha256:demo" }, examples: [{ id: "kv", label: "KV", dir: "examples/kv" }, { id: "blob", label: "Blob", dir: "examples/blob" }] } }
 
 async function setup() {
-  await write("examples/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0" } }))
-  await write("examples/kv/server/kv.ts", "export default 1\n")
-  await write("examples/blob/package.json", JSON.stringify({ name: "blob", dependencies: { "vite-hub": "^1.0.0" } }))
-  await write("examples/blob/model.bin", new Uint8Array([0xFF, 0xFE, 0x00, 0x80]))
+  await writeFiles(dir, {
+    "examples/kv/package.json": JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0" } }),
+    "examples/kv/server/kv.ts": "export default 1\n",
+    "examples/blob/package.json": JSON.stringify({ name: "blob", dependencies: { "vite-hub": "^1.0.0" } }),
+    "examples/blob/model.bin": new Uint8Array([0xFF, 0xFE, 0x00, 0x80]),
+  })
   const examples = await renderExamples(page, dir)
   const projects = resolve(dir, "projects")
   await writeProjectManifests(projects, [{ page: pagePath, examples }], "/_tutorials/projects")
