@@ -145,7 +145,9 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
   it("hides a base document in one tenant, through a publish, and reverts the hide", async () => {
     const { content } = await setup()
     const a = content.tenant("a").collection("pages")
-    await a.remove("about")
+    const base = await a.get("about")
+    await expect(a.remove("about", { ifPublishedDigest: null })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
+    await a.remove("about", { ifPublishedDigest: base!.digest })
 
     expect(await a.get("about", { ref: "draft" })).toBeNull()
     expect(await a.status("about")).toMatchObject({ state: "deleted", hidden: true, origin: "base" })
@@ -160,7 +162,7 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     expect((await content.tenant("b").collection("pages").get("about"))?.data.title).toBe("Base about")
     expect((await content.base.collection("pages").get("about"))?.data.title).toBe("Base about")
 
-    expect(await a.revert("about")).toMatchObject({ id: "about", data: { title: "Base about" } })
+    expect(await a.revert("about", { ifPublishedDigest: null })).toMatchObject({ id: "about", data: { title: "Base about" } })
     expect(await a.get("about", { ref: "draft" })).toMatchObject({ data: { title: "Base about" } })
     await content.tenant("a").publish()
     expect((await a.get("about"))?.data.title).toBe("Base about")

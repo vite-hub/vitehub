@@ -1625,15 +1625,18 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
       const retained = await history()
       const baseRef = await retained.forksFrom?.("draft")
-      if (writeOptions.ifPublishedDigest !== undefined) {
-        const publishedHead = await retained.head({ ref: baseRef ?? "published" })
-        const published = publishedHead ? await openRevision(publishedHead) : undefined
-        const actual = published?.files.get(path) ?? null
+      async function checkPublished(published: OpenedRevision | undefined) {
+        if (writeOptions.ifPublishedDigest === undefined) return
+        const actual = published?.hidden?.has(path) ? null : published?.files.get(path) ?? (overridable ? (await options.base?.published())?.files.get(path) : undefined) ?? null
         if (writeOptions.ifPublishedDigest !== actual) {
           throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the published branch.`, {
             actual, collection: name, expected: writeOptions.ifPublishedDigest, id, path, ref: "published",
           })
         }
+      }
+      if (writeOptions.ifPublishedDigest !== undefined) {
+        const publishedHead = await retained.head({ ref: baseRef ?? "published" })
+        await checkPublished(publishedHead ? await openRevision(publishedHead) : undefined)
       }
       let trashed: ContentTrashEntry | undefined
       for (let attempt = 1; ; attempt++) {
@@ -1663,11 +1666,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             const publishedHead = baseRef !== undefined || writeOptions.ifPublishedDigest !== undefined
               ? await retained.head({ ref: baseRef ?? "published" }) : null
             const published = publishedHead ? await openRevision(publishedHead) : undefined
-            if (writeOptions.ifPublishedDigest !== undefined && writeOptions.ifPublishedDigest !== (published?.files.get(path) ?? null)) {
-              throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the published branch.`, {
-                actual: published?.files.get(path) ?? null, collection: name, expected: writeOptions.ifPublishedDigest, id, path, ref: "published",
-              })
-            }
+            await checkPublished(published)
             if (!("text" in change) && current === null && !hide && !(action === "revert" && hidden)) throw contentNotFound(name, id)
             if ("text" in change && current === change.digest && change.base === undefined && opened && writeOptions.ifPublishedDigest === undefined) {
               const parsed = await parseEntry(opened, { path, digest: current })
@@ -1675,7 +1674,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             }
             const moved = "to" in change && opened ? await renameChanges(opened, id, change.to) : undefined
             const touched = moved?.touched ?? { [path]: current }
-            const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, touched, writeOptions.ifPublishedDigest)
+            const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, touched, writeOptions.ifPublishedDigest === undefined ? undefined : published?.hidden?.get(path) ?? published?.files.get(path) ?? null)
             const changed = moved?.documents ?? documents
             const metadata = writeMetadata(writeOptions.metadata, { action, documents: changed, ...recorded })
             if (action === "remove" && !hide && opened && await supportsScheduling()) {
