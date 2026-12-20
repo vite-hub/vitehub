@@ -1,28 +1,24 @@
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import postgres from "postgres"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createDbCliContributor } from "../src/cli.ts"
+import { createCliOutput } from "./support/cli.ts"
+import { tempDir, testDir } from "./support/temp.ts"
 
 import type { DbCliIo } from "../src/cli.ts"
 import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
 const postgresUrl = process.env.VITEHUB_TEST_POSTGRES_URL
-const cleanups: Array<() => Promise<unknown>> = []
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
-})
 
 async function createProject(databases: Record<string, Partial<ResolvedDrizzleDatabaseConfig>>, io: DbCliIo = {}) {
-  const rootDir = await mkdtemp(join(import.meta.dirname, ".db-sql-"))
-  cleanups.push(() => rm(rootDir, { force: true, recursive: true }))
+  const rootDir = await tempDir(".db-sql-", testDir)
   const resolved = Object.fromEntries(Object.entries(databases).map(([name, database]) => [name, {
     dialect: "sqlite",
     migrationsDir: join(rootDir, "migrations"),
@@ -36,15 +32,19 @@ async function createProject(databases: Record<string, Partial<ResolvedDrizzleDa
   }) as unknown as ResolvedDBViteConfig, undefined, { readStdin: async () => undefined, ...io })!
 
   async function run(name: "drop" | "sql", args: string[], options: { env?: NodeJS.ProcessEnv, fetch?: typeof fetch } = {}) {
-    const stdout = { write: vi.fn() }
-    const stderr = { write: vi.fn() }
+    const output = createCliOutput()
     const command = contributor.namespaces[0]!.features.find(candidate => candidate.name === name)!
-    const exitCode = await command.run(args, { cwd: rootDir, env: options.env ?? {}, fetch: options.fetch, rootDir, spawn: vi.fn(), stderr, stdout } as never)
-    const text = (write: ReturnType<typeof vi.fn>) => write.mock.calls.map(([chunk]) => String(chunk)).join("")
-    return { exitCode, stderr: text(stderr.write), stdout: text(stdout.write) }
+    const exitCode = await command.run(args, { cwd: rootDir, env: options.env ?? {}, fetch: options.fetch, rootDir, spawn: vi.fn(), stderr: output.stderr, stdout: output.stdout } as never)
+    return output.result(exitCode)
   }
 
   return { rootDir, run }
+}
+
+function openPglite(dir: string) {
+  const client = new PGlite(dir)
+  onTestFinished(() => client.close())
+  return client
 }
 
 async function seedSqlite(file: string, sql: string) {
@@ -312,14 +312,9 @@ describe("vitehub database sql and drop on PGlite", () => {
 
     expect(await project.run("drop", ["--yes"])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining("it has no tables to drop") })
 
-    const check = new PGlite(dir)
-    try {
-      expect((await check.query<{ name: string }>(postgresObjects)).rows.map(row => row.name)).toEqual(["schema public"])
-      await check.exec(postgresSeed)
-    }
-    finally {
-      await check.close()
-    }
+    const check = openPglite(dir)
+    expect((await check.query<{ name: string }>(postgresObjects)).rows.map(row => row.name)).toEqual(["schema public"])
+    await check.exec(postgresSeed)
   })
 
   it.each(["view", "enum"])("rolls back when an owned object has another role's dependent %s", async (dependency) => {
@@ -343,14 +338,9 @@ describe("vitehub database sql and drop on PGlite", () => {
     const result = await project.run("drop", ["--yes"])
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("DATABASE_DROP_FAILED")
-    const check = new PGlite(dir)
-    try {
-      expect((await check.query("SELECT * FROM kept_view")).rows).toEqual([{ id: 1 }])
-      expect((await check.query("SELECT * FROM kept_table")).rows).toEqual([{ id: 1, mood: "ok" }])
-    }
-    finally {
-      await check.close()
-    }
+    const check = openPglite(dir)
+    expect((await check.query("SELECT * FROM kept_view")).rows).toEqual([{ id: 1 }])
+    expect((await check.query("SELECT * FROM kept_table")).rows).toEqual([{ id: 1, mood: "ok" }])
   })
 
   it("requires --remote for a Postgres server", async () => {
@@ -367,7 +357,7 @@ describe.skipIf(!postgresUrl)("vitehub database sql and drop on Postgres", () =>
     const admin = postgres(postgresUrl!, { max: 1, onnotice: () => {} })
     const name = `vitehub_sql_${randomUUID().replaceAll("-", "").slice(0, 12)}`
     await admin.unsafe(`create database ${name}`)
-    cleanups.push(async () => {
+    onTestFinished(async () => {
       await admin.unsafe(`drop database if exists ${name} with (force)`)
       await admin.end()
     })
@@ -402,12 +392,8 @@ describe.skipIf(!postgresUrl)("vitehub database sql and drop on Postgres", () =>
     expect(dropped.stdout).not.toContain("kept")
 
     const check = postgres(url, { max: 1, onnotice: () => {} })
-    try {
-      expect((await check.unsafe<Array<{ name: string }>>(postgresObjects)).map(row => row.name)).toEqual(["public.kept", "schema public"])
-      await check.unsafe(postgresSeed).simple()
-    }
-    finally {
-      await check.end()
-    }
+    onTestFinished(() => check.end())
+    expect((await check.unsafe<Array<{ name: string }>>(postgresObjects)).map(row => row.name)).toEqual(["public.kept", "schema public"])
+    await check.unsafe(postgresSeed).simple()
   })
 })
