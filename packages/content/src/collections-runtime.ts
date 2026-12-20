@@ -735,7 +735,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const events = createContentEvents(options.tenant ?? null)
   const history = createCollectionHistory(options, isDocumentPath, {
     match: path => [...collections.values()].some(collection => collection.overridable && collection.compiled.match(path)),
-    updated: async paths => await dropTags(options.invalidate, publishedTags(paths.flatMap((path) => {
+    updated: async paths => await dropTags(options.invalidate, publishedTags(options.tenant ?? null, paths.flatMap((path) => {
       const collection = [...collections.values()].find(candidate => candidate.compiled.match(path))
       return collection ? [{ collection: collection.name, id: collection.idFor(path) }] : []
     }))),
