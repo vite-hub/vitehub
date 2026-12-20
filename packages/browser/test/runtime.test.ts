@@ -1,6 +1,7 @@
 import { toResponse } from "@vite-hub/runtime/internal/response"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ok, settledClient } from "./result.ts"
+import { useFakeTimersForTest } from "./support/fake-timers.ts"
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
 import {
@@ -21,6 +22,41 @@ vi.mock("#vitehub/browser/availability", () => ({ default: availability }))
 vi.mock("#vitehub/browser/registry", () => ({ default: browserRegistry }))
 
 const runtime = globalThis as typeof globalThis & { __env__?: Record<string, unknown> }
+
+interface FakeClientOptions {
+  attach?: () => Promise<unknown>
+  close?: () => Promise<unknown>
+  inspect?: () => unknown
+  release?: () => Promise<unknown>
+  send?: (method: string) => Promise<unknown>
+}
+
+const openPage = defineBrowser({ run: async (_input, { browser }) => {
+  await ok(browser.open())
+} })
+
+const releasedInspect = () => vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" }))
+
+async function pageTargets(method: string) {
+  return method === "Target.getTargets"
+    ? { targetInfos: [{ targetId: "page", type: "page" }] }
+    : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}
+}
+
+function controller({ release = vi.fn(async () => {}), send = pageTargets }: Pick<FakeClientOptions, "release" | "send"> = {}) {
+  return { client: { on: vi.fn(() => () => {}), send: vi.fn(send) }, release }
+}
+
+function fakeClient({ attach, close = vi.fn(async () => {}), inspect = vi.fn(), release, send }: FakeClientOptions = {}) {
+  return {
+    open: vi.fn(async () => ({
+      id: "browser-1",
+      attach: attach ?? vi.fn(async () => controller({ release, send })),
+      close,
+      inspect,
+    })),
+  } as unknown as BrowserClient
+}
 
 afterEach(() => {
   delete runtime.__env__
@@ -171,49 +207,29 @@ describe("Browser Definitions", () => {
   })
 
   it("bounds stalled Browser Definition quick actions", async () => {
-    vi.useFakeTimers()
-    try {
-      runtime.__env__ = { BROWSER: { quickAction: async () => await new Promise(() => {}) } }
-      const definition = defineBrowser({ run: async (input: { url: string }, { browser }) => {
-        return await ok(browser.content(input.url))
-      } })
+    useFakeTimersForTest()
+    runtime.__env__ = { BROWSER: { quickAction: async () => await new Promise(() => {}) } }
+    const definition = defineBrowser({ run: async (input: { url: string }, { browser }) => {
+      return await ok(browser.content(input.url))
+    } })
 
-      const invocation = executeBrowserDefinition(definition, { url: "https://example.com" })
-      const result = expect(invocation).rejects.toMatchObject({
-        code: "BROWSER_CONTENT_FAILED",
-        cause: {
-          code: "BROWSER_PROVIDER_ERROR",
-          message: expect.stringContaining("cloudflare could not run content quick action"),
-        },
-      })
-      await vi.advanceTimersByTimeAsync(30_000)
+    const invocation = executeBrowserDefinition(definition, { url: "https://example.com" })
+    const result = expect(invocation).rejects.toMatchObject({
+      code: "BROWSER_CONTENT_FAILED",
+      cause: {
+        code: "BROWSER_PROVIDER_ERROR",
+        message: expect.stringContaining("cloudflare could not run content quick action"),
+      },
+    })
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      await result
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await result
   })
 
   it("closes definition-owned page sessions", async () => {
     const release = vi.fn(async () => {})
     const close = vi.fn(async () => {})
-    const client = {
-      open: vi.fn(async () => ({
-        id: "browser-1",
-        attach: vi.fn(async () => ({
-          client: {
-            on: vi.fn(() => () => {}),
-            send: vi.fn(async (method: string) => method === "Target.getTargets"
-              ? { targetInfos: [{ targetId: "page", type: "page" }] }
-              : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
-          },
-          release,
-        })),
-        close,
-        inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
-      })),
-    } as unknown as BrowserClient
+    const client = fakeClient({ close, inspect: releasedInspect(), release })
     const definition = defineBrowser({ run: async (_input, { browser }) => {
       await ok(browser.open())
       return "ok"
@@ -225,22 +241,7 @@ describe("Browser Definitions", () => {
   })
 
   it("asks the driver for a browser that fits the Definition viewport", async () => {
-    const client = {
-      open: vi.fn(async () => ({
-        id: "browser-1",
-        attach: vi.fn(async () => ({
-          client: {
-            on: vi.fn(() => () => {}),
-            send: vi.fn(async (method: string) => method === "Target.getTargets"
-              ? { targetInfos: [{ targetId: "page", type: "page" }] }
-              : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
-          },
-          release: vi.fn(async () => {}),
-        })),
-        close: vi.fn(async () => {}),
-        inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
-      })),
-    } as unknown as BrowserClient
+    const client = fakeClient({ inspect: releasedInspect() })
     const definition = defineBrowser({ viewport: { width: 3000, height: 1000 }, run: async (_input, { browser }) => {
       await ok(browser.open({ require: ["scale"] }))
       await ok(browser.open({ viewport: { width: 800, height: 600 } }))
@@ -258,22 +259,7 @@ describe("Browser Definitions", () => {
       finishRelease = resolve
     }))
     const close = vi.fn(async () => {})
-    const client = {
-      open: vi.fn(async () => ({
-        id: "browser-1",
-        attach: vi.fn(async () => ({
-          client: {
-            on: vi.fn(() => () => {}),
-            send: vi.fn(async (method: string) => method === "Target.getTargets"
-              ? { targetInfos: [{ targetId: "page", type: "page" }] }
-              : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
-          },
-          release,
-        })),
-        close,
-        inspect: vi.fn(),
-      })),
-    } as unknown as BrowserClient
+    const client = fakeClient({ close, release })
     const definition = defineBrowser({ run: async (_input, { browser }) => {
       const pageSession = await ok(browser.open())
       const first = pageSession.close()
@@ -290,225 +276,104 @@ describe("Browser Definitions", () => {
   })
 
   it("bounds stalled controller release during definition cleanup", async () => {
-    vi.useFakeTimers()
-    try {
-      const close = vi.fn(async () => {})
-      const client = {
-        open: vi.fn(async () => ({
-          id: "browser-1",
-          attach: vi.fn(async () => ({
-            client: {
-              on: vi.fn(() => () => {}),
-              send: vi.fn(async (method: string) => method === "Target.getTargets"
-                ? { targetInfos: [{ targetId: "page", type: "page" }] }
-                : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
-            },
-            release: vi.fn(async () => await new Promise(() => {})),
-          })),
-          close,
-          inspect: vi.fn(),
-        })),
-      } as unknown as BrowserClient
-      const definition = defineBrowser({ run: async (_input, { browser }) => {
-        await ok(browser.open())
-      } })
+    useFakeTimersForTest()
+    const close = vi.fn(async () => {})
+    const client = fakeClient({ close, release: async () => await new Promise(() => {}) })
 
-      const invocation = executeBrowserDefinition(definition, undefined, { client: settledClient(client) })
-      const result = expect(invocation).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_000)
+    const invocation = executeBrowserDefinition(openPage, undefined, { client: settledClient(client) })
+    const result = expect(invocation).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      await result
-      expect(close).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await result
+    expect(close).toHaveBeenCalledOnce()
   })
 
   it("names the handler failure when definition cleanup also fails", async () => {
-    vi.useFakeTimers()
-    try {
-      const client = {
-        open: vi.fn(async () => ({
-          id: "browser-1",
-          attach: vi.fn(async () => ({
-            client: {
-              on: vi.fn(() => () => {}),
-              send: vi.fn(async (method: string) => method === "Target.getTargets"
-                ? { targetInfos: [{ targetId: "page", type: "page" }] }
-                : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
-            },
-            release: vi.fn(async () => await new Promise(() => {})),
-          })),
-          close: vi.fn(async () => {}),
-          inspect: vi.fn(),
-        })),
-      } as unknown as BrowserClient
-      const definition = defineBrowser({ run: async (_input, { browser }) => {
-        await ok(browser.open())
-        throw new Error("Kitesurf stopped the page")
-      } })
+    useFakeTimersForTest()
+    const client = fakeClient({ release: async () => await new Promise(() => {}) })
+    const definition = defineBrowser({ run: async (_input, { browser }) => {
+      await ok(browser.open())
+      throw new Error("Kitesurf stopped the page")
+    } })
 
-      const invocation = executeBrowserDefinition(definition, undefined, { client: settledClient(client) })
-      const result = expect(invocation).rejects.toMatchObject({
-        message: "[vitehub:browser] Browser Definition failed and session cleanup also failed. The Definition failed with: Kitesurf stopped the page",
-      })
-      await vi.advanceTimersByTimeAsync(30_000)
+    const invocation = executeBrowserDefinition(definition, undefined, { client: settledClient(client) })
+    const result = expect(invocation).rejects.toMatchObject({
+      message: "[vitehub:browser] Browser Definition failed and session cleanup also failed. The Definition failed with: Kitesurf stopped the page",
+    })
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      await result
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await result
   })
 
   it("bounds stalled provider closure during definition cleanup", async () => {
-    vi.useFakeTimers()
-    try {
-      const close = vi.fn(async () => await new Promise<void>(() => {}))
-      const client = {
-        open: vi.fn(async () => ({
-          id: "browser-1",
-          attach: vi.fn(async () => ({
-            client: {
-              on: vi.fn(() => () => {}),
-              send: vi.fn(async (method: string) => method === "Target.getTargets"
-                ? { targetInfos: [{ targetId: "page", type: "page" }] }
-                : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
-            },
-            release: vi.fn(async () => {}),
-          })),
-          close,
-          inspect: vi.fn(),
-        })),
-      } as unknown as BrowserClient
-      const definition = defineBrowser({ run: async (_input, { browser }) => {
-        await ok(browser.open())
-      } })
+    useFakeTimersForTest()
+    const close = vi.fn(async () => await new Promise<void>(() => {}))
+    const client = fakeClient({ close })
 
-      const invocation = executeBrowserDefinition(definition, undefined, { client: settledClient(client) })
-      const result = expect(invocation).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_000)
+    const invocation = executeBrowserDefinition(openPage, undefined, { client: settledClient(client) })
+    const result = expect(invocation).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      await result
-      expect(close).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await result
+    expect(close).toHaveBeenCalledOnce()
   })
 
   it("bounds stalled controller attachment and closes the provider session", async () => {
-    vi.useFakeTimers()
-    try {
-      const close = vi.fn(async () => {})
-      const client = {
-        open: vi.fn(async () => ({
-          id: "browser-1",
-          attach: vi.fn(async () => await new Promise(() => {})),
-          close,
-          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
-        })),
-      } as unknown as BrowserClient
-      const definition = defineBrowser({ run: async (_input, { browser }) => {
-        await ok(browser.open())
-      } })
+    useFakeTimersForTest()
+    const close = vi.fn(async () => {})
+    const client = fakeClient({ attach: async () => await new Promise(() => {}), close, inspect: releasedInspect() })
 
-      const invocation = executeBrowserDefinition(definition, undefined, { client: settledClient(client) })
-      const result = expect(invocation).rejects.toMatchObject({
-        code: "BROWSER_ATTACH_TIMEOUT",
-        message: expect.stringContaining("within 30 seconds"),
-        fix: expect.stringContaining("Downloading browser..."),
-      })
-      await vi.advanceTimersByTimeAsync(30_000)
+    const invocation = executeBrowserDefinition(openPage, undefined, { client: settledClient(client) })
+    const result = expect(invocation).rejects.toMatchObject({
+      code: "BROWSER_ATTACH_TIMEOUT",
+      message: expect.stringContaining("within 30 seconds"),
+      fix: expect.stringContaining("Downloading browser..."),
+    })
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      await result
-      expect(close).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await result
+    expect(close).toHaveBeenCalledOnce()
   })
 
   it("bounds stalled cleanup after controller attachment times out", async () => {
-    vi.useFakeTimers()
-    try {
-      const client = {
-        open: vi.fn(async () => ({
-          id: "browser-1",
-          attach: vi.fn(async () => await new Promise(() => {})),
-          close: vi.fn(async () => await new Promise(() => {})),
-          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
-        })),
-      } as unknown as BrowserClient
-      const definition = defineBrowser({ run: async (_input, { browser }) => {
-        await ok(browser.open())
-      } })
+    useFakeTimersForTest()
+    const client = fakeClient({
+      attach: async () => await new Promise(() => {}),
+      close: async () => await new Promise(() => {}),
+      inspect: releasedInspect(),
+    })
 
-      const invocation = executeBrowserDefinition(definition, undefined, { client: settledClient(client) })
-      const result = expect(invocation).rejects.toBeInstanceOf(AggregateError)
-      await vi.advanceTimersByTimeAsync(60_000)
+    const invocation = executeBrowserDefinition(openPage, undefined, { client: settledClient(client) })
+    const result = expect(invocation).rejects.toBeInstanceOf(AggregateError)
+    await vi.advanceTimersByTimeAsync(60_000)
 
-      await result
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await result
   })
 
   it("continues to provider cleanup when controller release stalls", async () => {
-    vi.useFakeTimers()
-    try {
-      const close = vi.fn(async () => {})
-      const client = {
-        open: vi.fn(async () => ({
-          id: "browser-1",
-          attach: vi.fn(async () => ({
-            client: { on: vi.fn(() => () => {}), send: vi.fn(async () => ({ targetInfos: [] })) },
-            release: vi.fn(async () => await new Promise(() => {})),
-          })),
-          close,
-          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
-        })),
-      } as unknown as BrowserClient
-      const definition = defineBrowser({ run: async (_input, { browser }) => {
-        await ok(browser.open())
-      } })
+    useFakeTimersForTest()
+    const close = vi.fn(async () => {})
+    const client = fakeClient({
+      close,
+      inspect: releasedInspect(),
+      release: async () => await new Promise(() => {}),
+      send: async () => ({ targetInfos: [] }),
+    })
 
-      const invocation = executeBrowserDefinition(definition, undefined, { client: settledClient(client) })
-      const result = expect(invocation).rejects.toBeInstanceOf(AggregateError)
-      await vi.advanceTimersByTimeAsync(30_000)
+    const invocation = executeBrowserDefinition(openPage, undefined, { client: settledClient(client) })
+    const result = expect(invocation).rejects.toBeInstanceOf(AggregateError)
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      await result
-      expect(close).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await result
+    expect(close).toHaveBeenCalledOnce()
   })
 
   it("releases the controller before closing a session when page setup fails", async () => {
     const release = vi.fn(async () => {})
     const close = vi.fn(async () => {})
-    const client = {
-      open: vi.fn(async () => ({
-        id: "browser-1",
-        attach: vi.fn(async () => ({
-          client: {
-            on: vi.fn(() => () => {}),
-            send: vi.fn(async () => ({ targetInfos: [] })),
-          },
-          release,
-        })),
-        close,
-        inspect: vi.fn(),
-      })),
-    } as unknown as BrowserClient
-    const definition = defineBrowser({ run: async (_input, { browser }) => {
-      await ok(browser.open())
-    } })
+    const client = fakeClient({ close, release, send: async () => ({ targetInfos: [] }) })
 
-    await expect(executeBrowserDefinition(definition, undefined, { client: settledClient(client) })).rejects.toMatchObject({
+    await expect(executeBrowserDefinition(openPage, undefined, { client: settledClient(client) })).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
     })
     expect(release).toHaveBeenCalledOnce()
@@ -529,15 +394,7 @@ describe("Browser Definitions", () => {
           id: "browser-1",
           attach: vi.fn(async () => {
             await attached
-            return {
-              client: {
-                on: vi.fn(() => () => {}),
-                send: vi.fn(async (method: string) => method === "Target.getTargets"
-                  ? { targetInfos: [{ targetId: "page", type: "page" }] }
-                  : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
-              },
-              release,
-            }
+            return controller({ release })
           }),
           close,
           inspect: vi.fn(),
@@ -636,22 +493,7 @@ describe("Browser Definitions", () => {
       throw new Error("release failed")
     })
     const close = vi.fn(async () => {})
-    const client = {
-      open: vi.fn(async () => ({
-        id: "browser-1",
-        attach: vi.fn(async () => ({
-          client: {
-            on: vi.fn(() => () => {}),
-            send: vi.fn(async (method: string) => method === "Target.getTargets"
-              ? { targetInfos: [{ targetId: "page", type: "page" }] }
-              : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
-          },
-          release,
-        })),
-        close,
-        inspect: vi.fn(),
-      })),
-    } as unknown as BrowserClient
+    const client = fakeClient({ close, release })
     const definition = defineBrowser({ run: async (_input, { browser }) => {
       await ok(browser.open())
       return "ok"
