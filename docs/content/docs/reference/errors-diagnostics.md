@@ -54,9 +54,8 @@ export async function listOrders(limit: number): Promise<Result<string[], 'ORDER
 }
 ```
 
-- `docs` is the base URL. The `docs` link of an error is `<docs>/<code in lowercase>`, such as `https://example.com/docs/errors/orders_invalid_limit`.
-- `Result<Data, Code>` is the tuple type. When `error` is `undefined`, `data` has the value.
-- Give each code a real `why` and `fix`. Do not pass a free message as the `why`.
+- `docs` is the base URL, so each error links to `<docs>/<code in lowercase>` (for example `https://example.com/docs/errors/orders_invalid_limit`).
+- Give each code a real `why` and `fix`; do not pass a free message as `why`.
 
 Check `error` first, then use `data`:
 
@@ -174,8 +173,6 @@ catch (error) {
 
 A wrapped lower-level failure stays in `cause` for protected in-process diagnostics. ViteHub does not wrap `DOMException`, `AggregateError`, cancellation errors, or app and third-party errors when the contract depends on their type.
 
-`isRuntimeDiagnostic(error)` from `vite-hub/runtime` detects a live Nostics error, even across bundled copies. Then compare its `code` with the codes you handle. It rejects serialized records. It does not make diagnostic text safe for a public response.
-
 Browser page evaluation, uploaded Sandbox scripts, standalone Deno deploy runners, and test helpers cannot load Nostics, so they throw native errors. The owning package translates or sanitizes them when they return to the ViteHub process.
 
 ## Operational errors
@@ -235,11 +232,7 @@ AI SDK tool results, Codex and Claude Code MCP tool responses, tool-step reports
 The model sees the diagnostic message, fix, sources, and docs. Put only text there that the model may read.
 ::
 
-The AI SDK reads only `error.message`, so its adapter wraps a Nostics tool failure in an `Error` with the formatted message. The original diagnostic is its `cause`.
-
-`normalizeRuntimeDiagnosticError(error)` keeps Nostics metadata, also from serialized errors, in bounded records. `formatRuntimeDiagnosticError(error)` from `vite-hub/runtime` formats them as text. Sources share the node limit, and all strings share the size limit, so large records can lose metadata.
-
-Nostics does not change public HTTP error mapping, approval decisions, or cancellation. A diagnostic does not become a public `ViteHubError`. Unknown public failures map to `INTERNAL`. Public HTTP responses never include causes or stacks.
+The AI SDK reads only `error.message`, so its adapter wraps a Nostics tool failure in an `Error` with the formatted message and keeps the original diagnostic in `cause`. Use the [developer diagnostic helpers](#developer-diagnostics) to normalize or format Nostics records. Nostics does not change public HTTP error mapping, approval decisions, or cancellation; unknown public failures map to `INTERNAL` without causes or stacks.
 
 ### Migrate existing error checks
 
@@ -382,13 +375,7 @@ pnpm --filter @vite-hub/sandbox test
 | Cloudflare binding was not found | The running Worker or request context has no generated `ratelimits` output. | Inspect `wrangler.json`, then test the deployed Worker, not a separate Node process. |
 | A decision with `cause` set | A `failure: 'allow'` policy let work through after a driver error. | Record the decision and check provider health before you change the budget. |
 
-## Verify a diagnostic
-
-The `docs` link of a ViteHub diagnostic opens the page of its code, such as [`QUEUE_DISABLED`](/docs/queue/diagnostics/queue_disabled). Use these steps to repair the defect:
-
-1. Read the full `code` and `fix` fields.
-2. Inspect the Provider Output, source locations, or trace events that the diagnostic names.
-3. After the fix, run the nearest package or consumer test again.
+Follow the `docs` link on a diagnostic (such as [`QUEUE_DISABLED`](/docs/queue/diagnostics/queue_disabled)), inspect the Provider Output, source locations, or trace events named in `fix`, and re-run the nearest package or consumer test after repairing it.
 
 ## Production response
 
@@ -400,10 +387,4 @@ Nitro answers an unhandled request error with a sanitized body. H3 logs only tha
 
 The log follows the `cause` chain and keeps `status`, `code`, `fix`, and `requestId`. It skips errors that a route throws on purpose with a status below 500, such as a 401. The plugin suppresses the `[request error]` log from Nitro's development fallback. H3 still logs errors, and app error handlers can log on their own. With `vitehub({ observability })` on, evlog records request errors instead of this plugin. The handler for a [thrown ViteHub error](#throw-an-error-from-a-route) runs in both cases.
 
-Keep secrets out of production diagnostics. Put runtime secrets in Server Env and Secret Env. Package diagnostics hide known secret values where they support it.
-
-## Related
-
-- [Troubleshooting](/docs/development/troubleshooting)
-- [Runtime events](/docs/reference/events)
-- [Verification](/docs/development/verification)
+Keep secrets out of production diagnostics; put runtime secrets in Server Env and Secret Env. See [Troubleshooting](/docs/development/troubleshooting), [Runtime events](/docs/reference/events), and [Verification](/docs/development/verification).

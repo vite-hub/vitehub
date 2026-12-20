@@ -21,10 +21,11 @@ import { SyncStatus, SyncStatusIndicator, SyncStatusLabel } from "vite-hub/ui";
 
 ## Usage
 
-Derive the status from the Realtime room:
+Derive `status` from a Realtime room (see [Collaborative Editor](/docs/ui/blocks/collaborative-editor#connect-realtime) for the full `history.checkpoint()` save handler):
 
-```ts
-import { computed, ref } from "vue"
+```vue
+<script setup lang="ts">
+import { computed, ref } from "vue";
 import type { SyncStatusValue } from "vite-hub/ui";
 import { useRealtimeTiptap } from "vite-hub/realtime/vue";
 
@@ -35,40 +36,14 @@ const sync = computed<SyncStatusValue>(() => {
   if (realtime.history.pending.value) return "synchronizing";
   return failed.value ? "error" : "synchronized";
 });
+</script>
 
-// `history.checkpoint()` saves the room to the Workspace and rejects when the save fails.
-async function save() {
-  try {
-    await realtime.history.checkpoint();
-    failed.value = false;
-  } catch {
-    failed.value = true;
-  }
-}
-```
-
-```vue
 <template>
   <SyncStatus :status="sync" />
 </template>
 ```
 
-## Composition
-
-```text
-SyncStatus
-├── SyncStatusIndicator
-└── SyncStatusLabel
-```
-
-Without children, `SyncStatus` renders both parts.
-
-## Features
-
-- Four states with default labels: "Loading", "Saving", "Saved", and "Not saved".
-- Pending states pulse, except with reduced motion.
-- Every part has `data-status` for styling each state.
-- Pair it with [Connection Status](/docs/ui/connection-status). An offline editor can still have unsaved edits.
+Without children, `SyncStatus` renders `SyncStatusIndicator` and `SyncStatusLabel` with default labels `"Loading"`, `"Saving"`, `"Saved"`, and `"Not saved"`. Pending states pulse except under reduced motion, and every part sets `data-status`. Pair it with [Connection Status](/docs/ui/connection-status), since an offline editor can still have unsaved edits.
 
 ## Custom Label
 
@@ -103,6 +78,4 @@ The status as text. The default slot receives `{ status }`. No props. Renders a 
 
 ## Related
 
-- [Connection Status](/docs/ui/connection-status) shows the connection of the same editor.
-- [Avatar Stack](/docs/ui/avatar-stack) shows who is editing.
-- [Collaborative Editor](/docs/ui/blocks/collaborative-editor) combines all collaboration parts with Realtime.
+See [Connection Status](/docs/ui/connection-status), [Avatar Stack](/docs/ui/avatar-stack), and [Collaborative Editor](/docs/ui/blocks/collaborative-editor).

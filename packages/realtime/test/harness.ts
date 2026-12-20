@@ -226,15 +226,20 @@ export function createTestServer(definition: RealtimeDefinition, options: { dura
   return { connect, handler, post }
 }
 
+export function awarenessFrame(awareness: awarenessProtocol.Awareness, clientId: number): Uint8Array {
+  const encoder = encoding.createEncoder()
+  encoding.writeVarUint(encoder, messageAwareness)
+  encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, [clientId]))
+  return encoding.toUint8Array(encoder)
+}
+
 export function sendAwareness(client: TestClient, state: Record<string, unknown>): void {
   const awareness = new awarenessProtocol.Awareness(client.doc)
   awareness.setLocalState(state)
-  const encoder = encoding.createEncoder()
-  encoding.writeVarUint(encoder, messageAwareness)
-  encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, [client.doc.clientID]))
+  const frame = awarenessFrame(awareness, client.doc.clientID)
   awareness.destroy()
   const hooks = (client.response as Response & { crossws: Hooks }).crossws
-  hooks.message(client.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+  hooks.message(client.peer, { uint8Array: () => frame })
 }
 
 export function appendParagraph(doc: Y.Doc, text: string): void {
@@ -401,10 +406,8 @@ export function createClientAwareness(client: TestClient) {
     awareness,
     set(state: Record<string, unknown> | null) {
       awareness.setLocalState(state)
-      const encoder = encoding.createEncoder()
-      encoding.writeVarUint(encoder, messageAwareness)
-      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, [client.doc.clientID]))
-      hooks.message(client.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+      const frame = awarenessFrame(awareness, client.doc.clientID)
+      hooks.message(client.peer, { uint8Array: () => frame })
     },
   }
 }
