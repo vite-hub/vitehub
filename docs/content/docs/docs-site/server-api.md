@@ -36,6 +36,7 @@ Set these under `docs` in `nuxt.config.ts`. All are optional.
 | `railExclude` | `string[]` | `[]` | Categories that the catalog lists but the rail leaves out. |
 | `groups` | `DocsGroup[]` | `[]` | Rail items that hold several sections. A `DocsGroup` is `{ title, icon?, sections? }`. `sections` lists section ids; a section can also join with `group` in its `.navigation.yml`. See [Groups](/docs/docs-site/configure#groups). |
 | `start` | `{ section, links? }` | None | The section new readers open first, plus site pages listed at its top. The header and error page link to them. |
+| `embed` | `{ header?, rail?, search? }` | `{ header: false, rail: false, search: 'host' }` | What the docs draw in an app with its own `app.vue`: the header, the section rail, and the search dialog (`'own'` or `'host'`). Ignored when the docs own the app. See [Put the docs in your own shell](/docs/docs-site/nuxt-app#put-the-docs-in-your-own-shell). |
 | `socials` | `DocsLink[]` | `[]` | Community links at the foot of the docs sidebar, in the header of other pages, or in its menu on narrow screens. A `DocsLink` is `{ label, to, icon? }`. |
 | `footer` | `DocsLink[]` | `[]` | Site pages linked at the end of every docs page, such as About and Privacy, so each one has a link to it. |
 | `builtWith` | `boolean` | `true` | A "Built with ViteHub Docs" line at the end of every docs page. `false` removes it. |
