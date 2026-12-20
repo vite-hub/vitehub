@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 
 import { definePlugin, pluginArchive, servePlugin } from "../../vite-hub/src/agent-plugins.ts"
 import { defineSkills } from "../../vite-hub/src/skills.ts"
+import { emitPlugin } from "../src/setup/plugin.ts"
 import { createProject, runSetup } from "./setup-helpers.ts"
 
 import type { PluginValidation } from "../src/setup/plugin.ts"
@@ -58,6 +59,16 @@ describe("vitehub plugin emit", () => {
 
     expect(emit.exitCode).toBe(1)
     expect(emit.json.error.code).toBe("CLI_PLUGIN_SOURCE_UNAVAILABLE")
+  })
+
+  it("rejects unsafe paths before writing any file", async () => {
+    const cwd = await createProject()
+    const manifest = new TextEncoder().encode(JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }))
+    const result = await emitPlugin({ "plugin.json": manifest, "../outside": manifest }, join(cwd, "plugin"))
+
+    expect(result.reports).toContainEqual(expect.objectContaining({ code: "package.path-escapes-root" }))
+    await expect(stat(join(cwd, "plugin"))).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(stat(join(cwd, "outside"))).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("does not write into a directory that has files", async () => {

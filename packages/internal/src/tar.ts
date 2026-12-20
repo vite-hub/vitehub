@@ -76,7 +76,9 @@ export async function readTarGzip(archive: Uint8Array<ArrayBuffer>): Promise<Tar
   const text = (offset: number, length: number) => decoder.decode(bytes.subarray(offset, offset + length)).replace(/\0.*$/s, "")
   const files: TarFile[] = []
   for (let offset = 0; offset + blockSize <= bytes.length && bytes[offset] !== 0;) {
-    const size = Number.parseInt(text(offset + 124, 12).trim() || "0", 8)
+    const field = text(offset + 124, 12).trim()
+    const size = Number.parseInt(field, 8)
+    if (!/^[0-7]+$/.test(field) || size > bytes.length - offset - blockSize) throw new RangeError("Invalid tar entry size.")
     const type = text(offset + 156, 1)
     if (type === "" || type === "0") {
       files.push({
