@@ -66,7 +66,10 @@ export function createDatabaseScheduleStorage(db: IdempotencyDatabase): Schedule
       return (await run(sql`SELECT 1 AS found FROM ${table} WHERE id = ${key} AND ${live()}`)).length > 0
     },
     async keys(base = "") {
-      const rows = await run(sql`SELECT id FROM ${table} WHERE substr(id, 1, ${[...base].length}) = ${base} AND ${live()} ORDER BY id`)
+      const prefix = !db.execute && base.endsWith("/")
+        ? sql`id >= ${base} AND id < ${base.slice(0, -1) + "0"}`
+        : sql`substr(id, 1, ${[...base].length}) = ${base}`
+      const rows = await run(sql`SELECT id FROM ${table} WHERE ${prefix} AND ${live()} ORDER BY id`)
       return rows.map(row => String(row.id))
     },
     set: (key, value, options) => setMany([[key, value, options]]),
