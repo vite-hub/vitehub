@@ -85,7 +85,7 @@ it("searches the docs from the host search box and opens a result", async () => 
   await view.get("input").setValue("install")
   await flushPromises()
   expect(search).toHaveBeenCalledWith("install", 5)
-  await view.get("li a").trigger("click")
+  await view.get('aside[aria-label="Host sidebar"] li a').trigger("click")
   expect(navigateTo).toHaveBeenCalledWith("/docs#install")
 })
 
@@ -99,5 +99,5 @@ it("keeps results hidden when the search clears before the index loads", async (
   await flushPromises()
   pending.resolve([hit])
   await flushPromises()
-  expect(view.find("li a").exists()).toBe(false)
+  expect(view.find('aside[aria-label="Host sidebar"] li a').exists()).toBe(false)
 })
