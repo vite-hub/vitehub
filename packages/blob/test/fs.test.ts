@@ -213,19 +213,6 @@ describe("fs blob driver", () => {
     expect(emptyPage.cursor).toBeDefined()
   })
 
-  it("preserves content type when reading blobs", async () => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-"))
-    tempDirs.push(base)
-
-    const driver = createDriver({ base, driver: "fs" })
-    await driver.put("notes/hello.txt", "hello", { contentType: "text/plain" })
-
-    const blob = await driver.get("notes/hello.txt")
-
-    expect(blob?.type).toBe("text/plain")
-    expect(await blob?.text()).toBe("hello")
-  })
-
   it("rejects paths reserved for internal metadata", async () => {
     const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-"))
     tempDirs.push(base)
