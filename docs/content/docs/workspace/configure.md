@@ -18,11 +18,7 @@ A file in `server/workspaces/` turns on Workspace, so you do not add a `workspac
 | `root` | `string` | `.vitehub/workspaces` | Runtime Workspace root directory. |
 | `projectRoot` | `string` | ViteHub project root | Project root that server-side discovery starts from. |
 | `assets` | `WorkspaceOptions['assets']` | package default | Which Workspace assets the build writes. `false`, `true`, or a list of asset paths. |
-| `store` | `WorkspaceStoreOptions` | inferred from dev mode, host, and environment | Store for definitions that do not choose one. |
-
-## Stores
-
-A Store keeps the files of a Workspace. [Workspace Stores](/docs/workspace/stores) lists the drivers, their options, and the default on each host.
+| `store` | `WorkspaceStoreOptions` | inferred from dev mode, host, and environment | Store for definitions that do not choose one. See [Workspace Stores](/docs/workspace/stores) for drivers, options, and host defaults. |
 
 ## Workspace Definition options
 

@@ -22,6 +22,27 @@ import {
 import { createRuntimeWaitUntilController, resolveRuntimeValue } from "../src/internal/context.ts"
 import { emitTraceEvent, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "../src/internal/trace.ts"
 
+const privatePayload = {
+  attributes: { "vitehub.payload.visibility": "private" },
+  payload: { visibility: "private" },
+}
+
+async function appendRunEvents(
+  log: ReturnType<typeof createTraceEventLog>,
+  trace: { id: string, parentId?: string },
+  events: { attributes?: Record<string, unknown>, name: string, timestamp: string }[],
+) {
+  for (const event of events) await log.append({ ...event, trace, type: "run" })
+}
+
+function appendPublic(log: ReturnType<typeof createTraceEventLog>, value: unknown) {
+  return log.append({
+    name: "custom.event",
+    payload: { value, visibility: "public" },
+    type: "lifecycle",
+  })
+}
+
 describe("@vite-hub/runtime", () => {
   it("shares an active waitUntil flush and its failure with concurrent callers", async () => {
     const controller = createRuntimeWaitUntilController()
@@ -777,21 +798,14 @@ describe("@vite-hub/runtime", () => {
       type: "lifecycle",
     })
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
     expect(JSON.stringify(log.entries())).not.toContain("must not leak")
   })
 
   it("snapshots public payload values when appending trace events", async () => {
     const log = createTraceEventLog()
     const value = { files: ["before.txt"] }
-    await log.append({
-      name: "custom.event",
-      payload: { value, visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, value)
 
     value.files.push("after.txt")
 
@@ -815,22 +829,14 @@ describe("@vite-hub/runtime", () => {
 
   it("rejects cross-realm shared buffer payloads", async () => {
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value: runInNewContext("new SharedArrayBuffer(1)"), visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, runInNewContext("new SharedArrayBuffer(1)"))
     expect(log.entries()[0]?.payload).toEqual({ visibility: "private" })
   })
 
   it("keeps a cross-realm typed array public payload", async () => {
     const log = createTraceEventLog()
     const value = runInNewContext("new Uint8Array([1, 2, 3])")
-    await log.append({
-      name: "custom.event",
-      payload: { value, visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, value)
 
     const entry = log.entries()[0]
     expect(entry?.payload?.visibility).toBe("public")
@@ -842,11 +848,7 @@ describe("@vite-hub/runtime", () => {
   it("keeps a cross-realm typed-array subclass named Buffer public", async () => {
     const log = createTraceEventLog()
     const value = runInNewContext("class Buffer extends Uint8Array {}; new Buffer([1, 2, 3])")
-    await log.append({
-      name: "custom.event",
-      payload: { value, visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, value)
 
     const entry = log.entries()[0]
     expect(entry?.payload?.visibility).toBe("public")
@@ -857,11 +859,7 @@ describe("@vite-hub/runtime", () => {
 
   it("preserves public Blob payload snapshots", async () => {
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value: new Blob(["public bytes"], { type: "text/plain" }), visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, new Blob(["public bytes"], { type: "text/plain" }))
 
     const entry = log.entries()[0]
     expect(entry?.payload?.visibility).toBe("public")
@@ -874,14 +872,7 @@ describe("@vite-hub/runtime", () => {
 
   it("preserves public File payload snapshots", async () => {
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: {
-        value: new File(["public bytes"], "report.txt", { lastModified: 1_768_435_200_000, type: "text/plain" }),
-        visibility: "public",
-      },
-      type: "lifecycle",
-    })
+    await appendPublic(log, new File(["public bytes"], "report.txt", { lastModified: 1_768_435_200_000, type: "text/plain" }))
 
     const entry = log.entries()[0]
     expect(entry?.payload?.visibility).toBe("public")
@@ -904,14 +895,7 @@ describe("@vite-hub/runtime", () => {
       Object.defineProperty(value, key, { configurable: true, get: getter })
     }
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: {
-        value,
-        visibility: "public",
-      },
-      type: "lifecycle",
-    })
+    await appendPublic(log, value)
 
     expect(getter).not.toHaveBeenCalled()
     expect(log.entries()[0]).toMatchObject({
@@ -924,33 +908,19 @@ describe("@vite-hub/runtime", () => {
     const value = new Blob(["public bytes"])
     Object.defineProperty(value, hidden, { enumerable: true, value: "must not disappear" })
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value, visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, value)
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
   })
 
   it("falls back to private without invoking nested public payload accessors", async () => {
     const getter = vi.fn(() => "must not be read")
     const value = { nested: Object.defineProperty({}, "secret", { enumerable: true, get: getter }) }
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value, visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, value)
 
     expect(getter).not.toHaveBeenCalled()
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
   })
 
   it("falls back to private without invoking structured clone accessors", async () => {
@@ -963,11 +933,7 @@ describe("@vite-hub/runtime", () => {
     const log = createTraceEventLog()
 
     for (const value of [crossRealmMap, error]) {
-      await log.append({
-        name: "custom.event",
-        payload: { value, visibility: "public" },
-        type: "lifecycle",
-      })
+      await appendPublic(log, value)
     }
 
     expect(getter).not.toHaveBeenCalled()
@@ -979,31 +945,17 @@ describe("@vite-hub/runtime", () => {
 
   it("falls back to private when structured cloning erases a Buffer identity", async () => {
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value: Buffer.from([1, 2]), visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, Buffer.from([1, 2]))
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
   })
 
   it("falls back to private for CryptoKey payloads unsupported by telemetry", async () => {
     const key = await crypto.subtle.generateKey({ length: 128, name: "AES-GCM" }, true, ["encrypt"])
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value: { key }, visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, { key })
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
   })
 
   it("falls back to private for WebAssembly.Module payloads unsupported by telemetry", async () => {
@@ -1011,19 +963,9 @@ describe("@vite-hub/runtime", () => {
       WebAssembly: { Module: new (bytes: Uint8Array) => object }
     }).WebAssembly.Module
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: {
-        value: { module: new WebAssemblyModule(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)) },
-        visibility: "public",
-      },
-      type: "lifecycle",
-    })
+    await appendPublic(log, { module: new WebAssemblyModule(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)) })
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
   })
 
   it("falls back to private for WebAssembly.Module payloads from another realm", async () => {
@@ -1046,10 +988,7 @@ describe("@vite-hub/runtime", () => {
       type: "lifecycle",
     })
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
   })
 
   it("isolates stored entries from returned and observed payloads", async () => {
@@ -1060,11 +999,7 @@ describe("@vite-hub/runtime", () => {
         observed = entry
       },
     })
-    const returned = await log.append({
-      name: "custom.event",
-      payload: { value: { files: ["before.txt"] }, visibility: "public" },
-      type: "lifecycle",
-    })
+    const returned = await appendPublic(log, { files: ["before.txt"] })
 
     returned.payload = { value: { files: ["returned-secret.txt"] }, visibility: "public" }
     const returnedValue = returned.attributes!["vitehub.payload.value"] as { files: string[] }
@@ -1085,48 +1020,27 @@ describe("@vite-hub/runtime", () => {
 
   it("falls back to private when a public payload value cannot be snapshotted", async () => {
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value: () => "must not leak", visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, () => "must not leak")
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
     expect(log.entries()[0]?.attributes).not.toHaveProperty("vitehub.payload.value")
   })
 
   it("falls back to private when a public payload has symbol-keyed fields", async () => {
     const hidden = Symbol("hidden")
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value: { nested: { [hidden]: "must not disappear", visible: "kept" } }, visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, { nested: { [hidden]: "must not disappear", visible: "kept" } })
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
     expect(log.entries()[0]?.attributes).not.toHaveProperty("vitehub.payload.value")
   })
 
   it("falls back to private when cloning drops enumerable built-in fields", async () => {
     const error = Object.assign(new Error("failed"), { code: "must-not-disappear" })
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value: { error }, visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, { error })
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
     expect(log.entries()[0]?.attributes).not.toHaveProperty("vitehub.payload.value")
   })
 
@@ -1134,30 +1048,16 @@ describe("@vite-hub/runtime", () => {
     const pattern = /trace/gu
     pattern.lastIndex = 3
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value: pattern, visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, pattern)
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
   })
 
   it("falls back to private when cloning drops AggregateError children", async () => {
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value: new AggregateError([new Error("nested")], "failed"), visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, new AggregateError([new Error("nested")], "failed"))
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
   })
 
   it.each([
@@ -1165,16 +1065,9 @@ describe("@vite-hub/runtime", () => {
     ["AggregateError children", runInNewContext('new AggregateError([new Error("nested")], "failed")')],
   ])("falls back to private when cloning loses cross-realm %s", async (_label, value) => {
     const log = createTraceEventLog()
-    await log.append({
-      name: "custom.event",
-      payload: { value, visibility: "public" },
-      type: "lifecycle",
-    })
+    await appendPublic(log, value)
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
   })
 
   it("accepts unsupported values in ordinary trace attributes", async () => {
@@ -1238,10 +1131,7 @@ describe("@vite-hub/runtime", () => {
 
     bytes[0] = 2
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
     expect(traceEventsToOpenTelemetryLogRecords(log.entries())[0]?.attributes).toMatchObject({
       "vitehub.payload.visibility": "private",
     })
@@ -1271,10 +1161,7 @@ describe("@vite-hub/runtime", () => {
 
     bytes[0] = 2
 
-    expect(log.entries()[0]).toMatchObject({
-      attributes: { "vitehub.payload.visibility": "private" },
-      payload: { visibility: "private" },
-    })
+    expect(log.entries()[0]).toMatchObject(privatePayload)
     expect(traceEventsToOpenTelemetryLogRecords(log.entries())[0]?.attributes).toMatchObject({
       "vitehub.payload.visibility": "private",
     })
@@ -1737,34 +1624,12 @@ describe("@vite-hub/runtime", () => {
 
   it("prefers Agent Invocation run ids over shared trace ids", async () => {
     const log = createTraceEventLog()
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-1" },
-      name: "agent.invocation.start",
-      timestamp: "2026-01-01T00:00:00.000Z",
-      trace: { id: "request-trace" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-1" },
-      name: "agent.invocation.finish",
-      timestamp: "2026-01-01T00:00:00.010Z",
-      trace: { id: "request-trace" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-2" },
-      name: "agent.invocation.start",
-      timestamp: "2026-01-01T00:00:00.020Z",
-      trace: { id: "request-trace" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-2" },
-      name: "agent.invocation.finish",
-      timestamp: "2026-01-01T00:00:00.030Z",
-      trace: { id: "request-trace" },
-      type: "run",
-    })
+    await appendRunEvents(log, { id: "request-trace" }, [
+      { attributes: { "agent.run.id": "agent-run-1" }, name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z" },
+      { attributes: { "agent.run.id": "agent-run-1" }, name: "agent.invocation.finish", timestamp: "2026-01-01T00:00:00.010Z" },
+      { attributes: { "agent.run.id": "agent-run-2" }, name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.020Z" },
+      { attributes: { "agent.run.id": "agent-run-2" }, name: "agent.invocation.finish", timestamp: "2026-01-01T00:00:00.030Z" },
+    ])
 
     const runs = deriveTraceRuns(log.entries()).map(run => ({ durationMs: run.durationMs, id: run.id, status: run.status }))
     expect(runs).toEqual([
@@ -1775,62 +1640,16 @@ describe("@vite-hub/runtime", () => {
 
   it("exports valid OpenTelemetry ids while preserving ViteHub trace attributes", async () => {
     const log = createTraceEventLog({ content: "content" })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-1" },
-      name: "agent.invocation.start",
-      timestamp: "2026-01-01T00:00:00.000Z",
-      trace: { id: "request-trace", parentId: "request-parent" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-1", "model.call.id": "model-1" },
-      name: "agent.model.call.start",
-      timestamp: "2026-01-01T00:00:00.010Z",
-      trace: { id: "request-trace", parentId: "request-parent" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-1", "model.call.id": "model-1" },
-      name: "agent.model.call.finish",
-      timestamp: "2026-01-01T00:00:00.020Z",
-      trace: { id: "request-trace", parentId: "request-parent" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-1" },
-      name: "agent.invocation.finish",
-      timestamp: "2026-01-01T00:00:00.030Z",
-      trace: { id: "request-trace", parentId: "request-parent" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-2" },
-      name: "agent.invocation.start",
-      timestamp: "2026-01-01T00:00:00.040Z",
-      trace: { id: "request-trace", parentId: "request-parent" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-2", "model.call.id": "model-1" },
-      name: "agent.model.call.start",
-      timestamp: "2026-01-01T00:00:00.050Z",
-      trace: { id: "request-trace", parentId: "request-parent" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-2", "model.call.id": "model-1" },
-      name: "agent.model.call.finish",
-      timestamp: "2026-01-01T00:00:00.060Z",
-      trace: { id: "request-trace", parentId: "request-parent" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "agent.run.id": "agent-run-2" },
-      name: "agent.invocation.finish",
-      timestamp: "2026-01-01T00:00:00.070Z",
-      trace: { id: "request-trace", parentId: "request-parent" },
-      type: "run",
-    })
+    await appendRunEvents(log, { id: "request-trace", parentId: "request-parent" }, [
+      { attributes: { "agent.run.id": "agent-run-1" }, name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z" },
+      { attributes: { "agent.run.id": "agent-run-1", "model.call.id": "model-1" }, name: "agent.model.call.start", timestamp: "2026-01-01T00:00:00.010Z" },
+      { attributes: { "agent.run.id": "agent-run-1", "model.call.id": "model-1" }, name: "agent.model.call.finish", timestamp: "2026-01-01T00:00:00.020Z" },
+      { attributes: { "agent.run.id": "agent-run-1" }, name: "agent.invocation.finish", timestamp: "2026-01-01T00:00:00.030Z" },
+      { attributes: { "agent.run.id": "agent-run-2" }, name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.040Z" },
+      { attributes: { "agent.run.id": "agent-run-2", "model.call.id": "model-1" }, name: "agent.model.call.start", timestamp: "2026-01-01T00:00:00.050Z" },
+      { attributes: { "agent.run.id": "agent-run-2", "model.call.id": "model-1" }, name: "agent.model.call.finish", timestamp: "2026-01-01T00:00:00.060Z" },
+      { attributes: { "agent.run.id": "agent-run-2" }, name: "agent.invocation.finish", timestamp: "2026-01-01T00:00:00.070Z" },
+    ])
 
     const spans = traceEventsToOpenTelemetrySpans(log.entries())
     for (const span of spans) {
@@ -1865,26 +1684,11 @@ describe("@vite-hub/runtime", () => {
 
   it("maps derived trace runs to span-shaped OpenTelemetry exports", async () => {
     const log = createTraceEventLog({ content: "content" })
-    await log.append({
-      attributes: { "step.id": "model-1" },
-      name: "agent.model.call.start",
-      timestamp: "2026-01-01T00:00:00.000Z",
-      trace: { id: "run-1" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "step.id": "model-1" },
-      name: "agent.model.call.finish",
-      timestamp: "2026-01-01T00:00:00.010Z",
-      trace: { id: "run-1" },
-      type: "run",
-    })
-    await log.append({
-      name: "agent.invocation.finish",
-      timestamp: "2026-01-01T00:00:00.020Z",
-      trace: { id: "run-1" },
-      type: "run",
-    })
+    await appendRunEvents(log, { id: "run-1" }, [
+      { attributes: { "step.id": "model-1" }, name: "agent.model.call.start", timestamp: "2026-01-01T00:00:00.000Z" },
+      { attributes: { "step.id": "model-1" }, name: "agent.model.call.finish", timestamp: "2026-01-01T00:00:00.010Z" },
+      { name: "agent.invocation.finish", timestamp: "2026-01-01T00:00:00.020Z" },
+    ])
 
     const spans = traceEventsToOpenTelemetrySpans(log.entries())
     expect(spans).toEqual([

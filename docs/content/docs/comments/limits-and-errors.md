@@ -8,12 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Handle errors
 
-The [runtime methods](/docs/comments/server-api#runtime-methods) return `[error, data]`. When `error` is set, it has:
-
-- `code`: the failure.
-- `why`: what went wrong.
-- `fix`: what to do.
-- `docs`: a link to the code in [Comments diagnostics](/docs/comments/diagnostics).
+The [runtime methods](/docs/comments/server-api#runtime-methods) return `[error, data]`. When `error` is set, it has `code`, `why`, `fix`, and a `docs` link to [Comments diagnostics](/docs/comments/diagnostics).
 
 ```ts [server/api/threads/[id].get.ts] fragment
 import { defineEventHandler, getRouterParam, HTTPError } from 'vite-hub/server'
@@ -97,9 +92,7 @@ The API also returns it for a `POST` or `DELETE` from another origin. Behind a p
 
 ### COMMENTS_POLICY_MISSING
 
-In production without `authorize`, a signed-in, non-guest user gets `403 COMMENTS_POLICY_MISSING` if they have no GitHub identity, no `comments-` role, and no default Console grant. Comments logs `COMMENTS_R0006` once. Pass `authorize` to `defineComments()` to grant access to such users.
-
-Without a policy, GitHub users who can push to the build's repository and users whose Site access roles allow the action can still use Comments. For example, `comments-read` lets an invitee read the overlay. Admission to the Console's Comments section grants default access to comment operations only if the app has no `identify`; it never grants overlay access. See [Decide who can comment](/docs/comments/configure#decide-who-can-comment).
+In production without `authorize`, a signed-in, non-guest user gets `403 COMMENTS_POLICY_MISSING` if they have no GitHub identity, no `comments-` role, and no default Console grant. Comments logs `COMMENTS_R0006` once. Pass `authorize` to `defineComments()` to grant access to such users. See [Decide who can comment](/docs/comments/configure#decide-who-can-comment) for the full default policy table.
 
 ### COMMENTS_SIGN_IN_OFF
 
