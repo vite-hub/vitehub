@@ -3,11 +3,12 @@ import { relative, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
 import { withStdoutOnStderr } from "@vite-hub/internal/cli"
+import { table } from "@vite-hub/internal/operations"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 
 import { choicesDiagnostics } from "./diagnostics.ts"
 import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliStreams } from "@vite-hub/internal/cli"
-import type { ChoicesError, ChoicesPlan, ChoicesResult } from "./types.ts"
+import type { ChoicesPlan, ChoicesResult } from "./types.ts"
 
 const listUsage = "vitehub choices list [--json]"
 const runUsage = "vitehub choices run <file> <text> [--export <name>] [--context <json>] [--inspect]"
@@ -87,30 +88,26 @@ export async function listChoices(rootDir: string): Promise<ListedFile[]> {
   return listed
 }
 
-function printTable(rows: string[][], stdout: ViteHubCliStreams["stdout"]): void {
-  const widths = rows[0]!.map((_, column) => Math.max(...rows.map(row => row[column]!.length)))
-  for (const row of rows) stdout.write(`${row.map((cell, column) => cell.padEnd(widths[column]!)).join("  ").trimEnd()}\n`)
-}
-
 async function runList(args: string[], context: CliContext): Promise<number> {
   const { values } = parseArgs({ args, allowPositionals: false, options: { json: { type: "boolean" } }, strict: true })
   const files = await withStdoutOnStderr(() => listChoices(context.rootDir), context.stderr)
+  const failed = files.some(file => file.error)
   if (values.json) {
     context.stdout.write(`${JSON.stringify({ files }, null, 2)}\n`)
-    return files.some(file => file.error) ? 1 : 0
+    return failed ? 1 : 0
   }
   if (!files.length) {
     context.stdout.write("No file exports the result of defineChoices().\n")
     return 0
   }
-  const rows = [["FILE", "EXPORT", "NAME"]]
-  for (const file of files) {
-    if (file.error) rows.push([file.file, "!", `failed to load: ${file.error.split("\n", 1)[0]}`])
-    else for (const choices of file.choices) rows.push([file.file, choices.export, choices.name ?? "-"])
-  }
-  printTable(rows, context.stdout)
-  context.stdout.write(`\nRun one with: vitehub choices run ${files.find(file => file.choices.length)?.file ?? "<file>"} "<text>"\n`)
-  return files.some(file => file.error) ? 1 : 0
+  const rows = [
+    ["FILE", "EXPORT", "NAME"],
+    ...files.flatMap(file => file.error
+      ? [[file.file, "!", `failed to load: ${file.error.split("\n", 1)[0]}`]]
+      : file.choices.map(choices => [file.file, choices.export, choices.name ?? "-"])),
+  ]
+  context.stdout.write(`${table(rows)}\n\nRun one with: vitehub choices run ${files.find(file => file.choices.length)?.file ?? "<file>"} "<text>"\n`)
+  return failed ? 1 : 0
 }
 
 function parseContext(value: string | undefined): { context?: unknown } {
@@ -121,10 +118,6 @@ function parseContext(value: string | undefined): { context?: unknown } {
   catch {
     throw choicesDiagnostics.DECISIONS_CLI_ARGUMENTS_INVALID({ problem: `--context must be JSON, such as '{"tenantId":"t1"}'.` })
   }
-}
-
-function errorJson(error: ChoicesError): string {
-  return `${JSON.stringify({ error: { code: error.code, message: error.message } }, null, 2)}\n`
 }
 
 async function runOne(args: string[], context: CliContext): Promise<number> {
@@ -153,16 +146,8 @@ async function runOne(args: string[], context: CliContext): Promise<number> {
 
   const choices = chosen[0]!.choices
   const [error, data] = await withStdoutOnStderr(() => values.inspect ? choices.inspect(text, request) : choices.resolve(text, request), context.stderr)
-  if (error) {
-    context.stdout.write(errorJson(error))
-    return 1
-  }
-  context.stdout.write(`${JSON.stringify(data, null, 2)}\n`)
-  return 0
-}
-
-function cliFix(error: unknown): string | undefined {
-  return choicesDiagnostics.is(error) && error.code.startsWith("DECISIONS_CLI_") ? error.fix : undefined
+  context.stdout.write(`${JSON.stringify(error ? { error: { code: error.code, message: error.message } } : data, null, 2)}\n`)
+  return error ? 1 : 0
 }
 
 function guard(usage: string, run: (args: string[], context: CliContext) => Promise<number>) {
@@ -175,7 +160,7 @@ function guard(usage: string, run: (args: string[], context: CliContext) => Prom
       return await run(args, context)
     }
     catch (error) {
-      const fix = cliFix(error)
+      const fix = choicesDiagnostics.is(error) && error.code.startsWith("DECISIONS_CLI_") ? error.fix : undefined
       if (fix === undefined && !(error instanceof TypeError && "code" in error)) throw error
       context.stderr.write(`${error instanceof Error ? error.message : String(error)}\n${fix ? `Fix: ${fix}\n` : `Usage: ${usage}\n`}`)
       return 1

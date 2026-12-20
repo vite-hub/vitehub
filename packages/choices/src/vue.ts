@@ -47,10 +47,6 @@ export interface UseChoicesResult<TSelection> {
   text: Ref<string>
 }
 
-function toError(value: unknown): Error {
-  return value instanceof Error ? value : new Error(String(value))
-}
-
 /**
  * Turns the text of an input into a selection through a function that you write. It owns the status, the debounce, and
  * the cancelation of older requests. It does not know your server, your store, or your UI.
@@ -77,12 +73,9 @@ export function useChoices<TSelection>(options: UseChoicesOptions<TSelection>): 
   }
 
   async function submit(): Promise<void> {
-    clearTimeout(timer)
-    timer = undefined
+    cancel()
     const value = text.value.trim()
-    controller?.abort()
     if (!value) {
-      controller = undefined
       status.value = "idle"
       return
     }
@@ -99,7 +92,7 @@ export function useChoices<TSelection>(options: UseChoicesOptions<TSelection>): 
     }
     catch (cause) {
       if (current.signal.aborted) return
-      error.value = toError(cause)
+      error.value = cause instanceof Error ? cause : new Error(String(cause))
       status.value = "error"
     }
   }
