@@ -49,9 +49,11 @@ describe("Console session trace tree", () => {
   });
 
   it("keeps every span when parent ids form a cycle", () => {
-    const left = span("left", { operation: "execute_tool", parentSpanId: "right", spanId: "left" });
+    const left = span("left", { operation: "invoke_agent", parentSpanId: "right", spanId: "left" });
     const right = span("right", { operation: "execute_tool", parentSpanId: "left", spanId: "right" });
-    expect(traceTree([root, left, right]).rows).toHaveLength(3);
+    const { rows, subtree } = traceTree([root, left, right]);
+    expect(rows).toHaveLength(3);
+    expect(traceTotals(subtree(left)).toolCalls).toBe(1);
   });
 
   it("rolls totals up the subtree of a subagent", () => {

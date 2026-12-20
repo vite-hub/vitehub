@@ -427,7 +427,7 @@ export type TraceTree<Span extends TraceTreeSpan> = {
   subtree: (span: Span) => Span[];
 };
 
-function isRunRoot(span: TraceTreeSpan): boolean {
+export function isRunRoot(span: Pick<TraceTreeSpan, "operation" | "parentSpanId">): boolean {
   return span.operation === "invoke_agent" && !span.parentSpanId;
 }
 
@@ -460,10 +460,16 @@ export function traceTree<Span extends TraceTreeSpan>(spans: readonly Span[]): T
   if (root) visit(root, 0);
   for (const span of spans) visit(span, 1);
 
-  const subtree = (span: Span): Span[] => [
-    span,
-    ...(children.get(span) ?? []).flatMap((child) => (child === span ? [] : subtree(child))),
-  ];
+  const subtree = (span: Span): Span[] => {
+    const included = new Set<Span>();
+    const collect = (current: Span) => {
+      if (included.has(current)) return;
+      included.add(current);
+      for (const child of children.get(current) ?? []) collect(child);
+    };
+    collect(span);
+    return [...included];
+  };
   return { rows, subtree };
 }
 

@@ -1,3 +1,6 @@
+import { ingestOtlpTraces } from "@vite-hub/agent";
+import { createMemoryAgentInvocationStore } from "@vite-hub/agent/server";
+import subagents from "../../../playground/console/otlp-subagents.json" with { type: "json" };
 import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { describe, expect, it, vi } from "vitest";
@@ -49,6 +52,39 @@ describe("Console session trace layout", () => {
     expect(layouts.getItem("")).toBe("{}");
     layouts.setItem("", JSON.stringify({ waterfall: ["wide"] }));
     expect(layouts.getItem("")).toBe("{}");
+  });
+
+  it("keeps nested agent lifecycles independent of the completed run", async () => {
+    const store = createMemoryAgentInvocationStore();
+    const result = await ingestOtlpTraces(store, subagents);
+    if (!result.ok) throw new Error("Invalid subagent fixture");
+    const run = await store.get(result.runIds[0]!);
+    if (!run) throw new Error("Missing subagent run");
+    const render = (invocation: AgentInvocationView) =>
+      renderToString(createSSRApp({ render: () => h(Trace, { invocation }) }));
+    const html = await render(run);
+    const rows = html.split("</button>");
+    expect(rows.find(row => row.includes("invoke_agent source-checker"))).toContain("7.6s");
+    expect(rows.find(row => row.includes("invoke_agent citation-checker"))).toContain("5s");
+
+    const failed = await render({
+      ...run,
+      observations: run.observations.map(event =>
+        event.name === "agent.subagent.finish" && event.attributes?.["gen_ai.agent.name"] === "citation-checker"
+          ? { ...event, name: "agent.subagent.error" }
+          : event,
+      ),
+    });
+    expect(failed.split("</button>").find(row => row.includes("invoke_agent citation-checker"))).toContain('data-status="failed"');
+    expect(failed.split("</button>").find(row => row.includes("invoke_agent research-lead"))).toContain(
+      'data-status="completed"',
+    );
+
+    const partial = await render({
+      ...run,
+      observations: run.observations.filter(event => event.name.startsWith("agent.subagent.")),
+    });
+    expect(partial.split("</button>").find(row => row.includes("invoke_agent research-lead"))).toContain("14.2s");
   });
 
   it("renders the waterfall and detail panels with a vertical handle", async () => {
