@@ -70,6 +70,7 @@ interface MaterializedStartupSource {
 const startupSourcesMetaKey = (workspace: string) => `workspace:${workspace}:startup-sources`
 const startupWorkspacesMetaKey = "workspace:startup-source-workspaces"
 const volatileSnapshots = new WeakMap<object, Map<string, SourceSnapshotMetadata | undefined>>()
+const snapshotWrites = new WeakMap<object, Map<string, Promise<void>>>()
 const volatileStartupIndexes = new WeakMap<object, Map<string, string[] | MaterializedStartupSource[]>>()
 const startupReconciliationByStore = new WeakMap<WorkspaceStore, Promise<void>>()
 const activeStartupSourcesByStore = new WeakMap<WorkspaceStore, Map<string, Set<ResolvedWorkspaceSource>>>()
@@ -210,17 +211,33 @@ export async function sourceSnapshotOwnsAnyPath(store: WorkspaceStore, workspace
 }
 
 async function writeSourceSnapshotMetadata(store: WorkspaceStore, workspace: string, metadata: SourceSnapshotMetadata) {
-  let snapshots = volatileSnapshots.get(workspaceStoreIdentity(store))
-  if (!snapshots) {
-    snapshots = new Map()
-    volatileSnapshots.set(workspaceStoreIdentity(store), snapshots)
-  }
+  const identity = workspaceStoreIdentity(store)
   const key = sourceSnapshotMetaKey(workspace, metadata.source)
-  snapshots.set(key, metadata)
-  if (store.getMeta && store.setMeta) {
-    if (!key.endsWith(":recovery")) await store.setMeta(`${key}:recovery`, undefined)
-    await store.setMeta(key, metadata)
-    snapshots.delete(key)
+  let writes = snapshotWrites.get(identity)
+  if (!writes) {
+    writes = new Map()
+    snapshotWrites.set(identity, writes)
+  }
+  const pending = (writes.get(key) ?? Promise.resolve()).then(async () => {
+    let snapshots = volatileSnapshots.get(identity)
+    if (!snapshots) {
+      snapshots = new Map()
+      volatileSnapshots.set(identity, snapshots)
+    }
+    snapshots.set(key, metadata)
+    if (store.getMeta && store.setMeta) {
+      if (!key.endsWith(":recovery")) await store.setMeta(`${key}:recovery`, undefined)
+      await store.setMeta(key, metadata)
+      snapshots.delete(key)
+    }
+  })
+  const settled = pending.then(() => {}, () => {})
+  writes.set(key, settled)
+  try {
+    await pending
+  }
+  finally {
+    if (writes.get(key) === settled) writes.delete(key)
   }
 }
 

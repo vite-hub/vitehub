@@ -1,21 +1,15 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { discoverWorkflowDefinitions } from "../src/discovery.ts"
 import { discoverWorkflowDevDefinitions } from "../src/internal/dev-registry.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
 async function createRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-dev-discovery-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-workflow-dev-discovery-", tmpdir())
   return root
 }
 

@@ -21,43 +21,22 @@ Use this section to run a ViteHub app on your machine and check its behavior bef
 
 ## Run the local app
 
-Start the app with its normal dev command. ViteHub integrations run during Vite startup, so discovery and generated files use the app root:
+Start the app with its normal dev command, then run its tests and a production build. ViteHub integrations run during Vite startup, so discovery and generated files use the app root:
 
 ```bash [Terminal]
 pnpm dev
-```
-
-When discovery works, run the app's tests and a production build:
-
-```bash [Terminal]
 pnpm test
 pnpm build
 ```
 
 ## Inspect what ViteHub discovered
 
-Run `vitehub inspect` while the app is configured. It lists the Definitions that each enabled package discovered, and the host output files that a build writes. It does not start a server or call a provider:
-
-```bash [Terminal]
-pnpm vitehub inspect definitions
-pnpm vitehub inspect output
-```
+Run `vitehub inspect definitions` and `vitehub inspect output` while the app is configured; see [Inspect Definitions and Provider Output](/docs/cli/inspect#inspect-definitions-and-provider-output). They list discovered Definitions and generated host files without starting a server or calling a provider.
 
 Use [`vitehub agent dev`](/docs/cli/agents#talk-to-an-agent-during-development) to talk to an Agent through the running dev server. Open the app in the [Console](/docs/console) when you need session search and invocation events in a browser.
 
 ## Verify before deploy
 
-Run the narrowest check that covers the behavior you changed:
+Run the narrowest check that covers the behavior you changed: `vitehub agent eval` for Agent behavior, `vitehub provision run --dry-run` for provider resources, and `pnpm build` when generated host output changed. [Verification](/docs/development/verification) explains each check and what it does not cover.
 
-- `vitehub agent eval` for Agent behavior.
-- `vitehub provision run --dry-run` for provider resources.
-- `pnpm build` when generated host output changed.
-
-[Verification](/docs/development/verification) explains each check and what it does not cover.
-
-## Next steps
-
-- [CLI](/docs/cli): every command and flag.
-- [Generated files](/docs/development/generated-files): when a registry or host output looks wrong.
-- [Troubleshooting](/docs/development/troubleshooting): when a check fails.
-- [Errors and diagnostics](/docs/reference/errors-diagnostics): failure families.
+See [Troubleshooting](/docs/development/troubleshooting) when a check fails and [Errors and diagnostics](/docs/reference/errors-diagnostics) for failure families.

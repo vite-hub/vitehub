@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { defineSchedule } from "../src/definition.ts"
 import { inspectScheduleConsoleRecords, scheduleConsoleSection } from "../src/inspect.ts"
 import { readScheduleConsoleRecords } from "../src/runtime/console.ts"
@@ -11,17 +12,13 @@ import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { resetScheduleRuntime, setScheduleRuntimeRegistry } from "../src/runtime/state.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   resetScheduleRuntime()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 describe("Schedule Console runtime records", () => {
   it("does not advertise manual execution for a Definition without cron", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-startable-console-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-schedule-startable-console-", tmpdir())
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {}, manual: true })\n")
     const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
@@ -31,8 +28,7 @@ describe("Schedule Console runtime records", () => {
   })
 
   it("shows the time zone and cron that the process runtime uses, from any expression", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-console-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-schedule-console-", tmpdir())
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "brief.ts"), "const zone = 'Europe/Madrid'\nexport default defineSchedule({ cron: '15 6 * * 1-5', timeZone: zone, run: () => {} })\n", "utf8")
     const [built] = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
