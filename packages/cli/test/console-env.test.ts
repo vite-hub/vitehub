@@ -1,16 +1,16 @@
 import { execFileSync } from "node:child_process"
-import { chmod, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { loadEnv } from "vite"
 import { describe, expect, it, vi } from "vitest"
 
-import { runViteHubCli } from "../src/index.ts"
 import { dotenvLine } from "../src/setup/console-env.ts"
+import { consoleToken as token, consoleUrl } from "./fake-console.ts"
 import { createProject } from "./setup-helpers.ts"
+import { runCli } from "./support/cli.ts"
+import { readText } from "./support/temp.ts"
 
-const consoleUrl = "https://console.example.com"
-const token = `vhk_${"S".repeat(43)}`
 const canary = "canary-value-7f3a9c"
 
 function fakeConsole(options: { keyMissing?: boolean, off?: boolean, projects?: { id: string, url: string }[] } = {}) {
@@ -37,10 +37,8 @@ async function gitProject(ignore = ".env.*\n") {
   return root
 }
 
-async function pull(args: string[], cwd: string, fetch: typeof globalThis.fetch) {
-  let stdout = ""
-  let stderr = ""
-  const exitCode = await runViteHubCli({
+function pull(args: string[], cwd: string, fetch: typeof globalThis.fetch) {
+  return runCli({
     args: ["env", "pull", ...args],
     cwd,
     env: { VITEHUB_CONSOLE_TOKEN: token, VITEHUB_CONSOLE_URL: consoleUrl, XDG_CONFIG_HOME: join(cwd, ".config") },
@@ -48,10 +46,7 @@ async function pull(args: string[], cwd: string, fetch: typeof globalThis.fetch)
     loadConfig: vi.fn(async () => {
       throw new Error("env pull must not load the config")
     }),
-    stderr: { write: (chunk: string | Uint8Array) => { stderr += String(chunk) } },
-    stdout: { write: (chunk: string | Uint8Array) => { stdout += String(chunk) } },
   })
-  return { exitCode, stderr, stdout }
 }
 
 describe("vitehub env pull --from console", () => {
@@ -65,7 +60,7 @@ describe("vitehub env pull --from console", () => {
     expect(run.stdout).not.toContain(canary)
     const file = join(root, ".env.production")
     expect((await stat(file)).mode & 0o777).toBe(0o600)
-    const text = await readFile(file, "utf8")
+    const text = await readText(root, ".env.production")
     expect(text).toContain(`API_TOKEN=${canary}\n`)
     expect(text).toContain("GREETING='hello world'\n")
     expect(text).toContain("MULTI='a\nb'\n")
@@ -81,11 +76,11 @@ describe("vitehub env pull --from console", () => {
     expect(refused.exitCode).not.toBe(0)
     expect(refused.stderr).toContain("CLI_ENV_FILE_EXISTS")
     expect(refused.stderr).toContain("Pass --yes")
-    expect(await readFile(file, "utf8")).toBe("OLD=1\n")
+    expect(await readText(root, ".env.production")).toBe("OLD=1\n")
 
     const replaced = await pull(["--from", "console", "--project", "p1", "--yes"], root, fakeConsole().fetch)
     expect(replaced.exitCode).toBe(0)
-    expect(await readFile(file, "utf8")).toContain(`API_TOKEN=${canary}`)
+    expect(await readText(root, ".env.production")).toContain(`API_TOKEN=${canary}`)
     expect((await stat(file)).mode & 0o777).toBe(0o600)
   })
 
@@ -105,7 +100,7 @@ describe("vitehub env pull --from console", () => {
     const trackedRun = await pull(["--from", "console", "--yes"], tracked, console.fetch)
     expect(trackedRun.exitCode).not.toBe(0)
     expect(trackedRun.stderr).toContain("git rm --cached .env.production")
-    expect(await readFile(join(tracked, ".env.production"), "utf8")).toBe("PUBLIC=1\n")
+    expect(await readText(tracked, ".env.production")).toBe("PUBLIC=1\n")
     expect(console.requests).toEqual([])
   })
 
@@ -145,7 +140,7 @@ describe("vitehub env pull --from console", () => {
     await symlink("config.txt", join(root, ".env.production"))
     const run = await pull(["--from", "console", "--project", "p1", "--yes"], root, fakeConsole().fetch)
     expect(run.exitCode).toBe(0)
-    expect(await readFile(join(root, "config.txt"), "utf8")).toBe("PUBLIC=1\n")
+    expect(await readText(root, "config.txt")).toBe("PUBLIC=1\n")
     expect((await stat(join(root, ".env.production"))).mode & 0o777).toBe(0o600)
   })
 
