@@ -21,7 +21,7 @@ export interface AgentTraceSpan {
   outputTokens?: number
   parentId?: string
   startedAt: string
-  status: "error" | "ok" | "running"
+  status: "cancelled" | "error" | "ok" | "running"
   tool?: string
 }
 
@@ -45,7 +45,7 @@ const kindByPrefix: Record<string, AgentTraceSpanKind> = {
 }
 
 const startSuffixes = new Set(["request", "start"])
-const endSuffixes = new Set(["decision", "error", "finish"])
+const endSuffixes = new Set(["cancelled", "decision", "error", "finish"])
 
 /** The observation names that make up spans. Pass them to `get()` to read an Invocation without its other observations. */
 export const agentTraceObservationNames: readonly string[] = Object.keys(kindByPrefix).flatMap(prefix => [...startSuffixes, ...endSuffixes].map(suffix => `${prefix}.${suffix}`))
@@ -62,7 +62,7 @@ function contentOf(attributes: Record<string, unknown> | undefined): Record<stri
   return Object.fromEntries(Object.entries(attributes ?? {}).filter(([key]) => isTraceContentAttributeKey(key)))
 }
 
-/** The spans of an Invocation in start order. A span is one start observation with its finish, error or decision. */
+/** The spans of an Invocation in start order. A span is one start observation with its finish, cancellation, error or decision. */
 export function agentTraceSpans(observations: readonly TraceEventLogEntry[], options: { content?: boolean } = {}): AgentTraceSpan[] {
   const spans = new Map<string, AgentTraceSpan>()
   for (const observation of observations) {
@@ -88,7 +88,7 @@ export function agentTraceSpans(observations: readonly TraceEventLogEntry[], opt
       span.startedAt = observation.timestamp
       continue
     }
-    span.status = suffix === "error" ? "error" : "ok"
+    span.status = suffix === "error" || suffix === "cancelled" ? suffix : "ok"
     const duration = Date.parse(observation.timestamp) - Date.parse(span.startedAt)
     if (Number.isFinite(duration) && duration >= 0) span.durationMs = duration
     const inputTokens = count(attributes["gen_ai.usage.input_tokens"])

@@ -1,11 +1,21 @@
 import { describe, expect, it } from "vitest"
 
-import { agentTraceSpans, agentTraceSummary } from "../src/traces.ts"
+import { agentTraceObservationNames, agentTraceSpans, agentTraceSummary } from "../src/traces.ts"
 
 const record = { agentName: "support", completedAt: "2026-12-19T10:02:05.000Z", createdAt: "2026-12-19T10:00:00.000Z", status: "completed", updatedAt: "2026-12-19T10:02:05.000Z" } as const
 const entry = (name: string, sequence: number, timestamp: string, attributes: Record<string, unknown>) => ({ attributes, name, sequence, timestamp, type: "run" as const })
 
 describe("agent trace spans", () => {
+  it("ends a cancelled Invocation without counting an error", () => {
+    const observations = [
+      entry("agent.invocation.start", 1, "2026-12-19T10:00:00.000Z", {}),
+      entry("agent.invocation.cancelled", 2, "2026-12-19T10:00:01.000Z", {}),
+    ]
+    const spans = agentTraceSpans(observations.filter(event => agentTraceObservationNames.includes(event.name)))
+    expect(spans[0]).toMatchObject({ durationMs: 1_000, status: "cancelled" })
+    expect(agentTraceSummary({ ...record, status: "cancelled" }, spans).errors).toBe(0)
+  })
+
   it("pairs start and finish by span identity and nests by the parent id", () => {
     const spans = agentTraceSpans([
       entry("agent.subagent.start", 1, "2026-12-19T10:00:00.000Z", { "otlp.span.id": "a", "gen_ai.agent.name": "researcher" }),
