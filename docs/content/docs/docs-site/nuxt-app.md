@@ -19,13 +19,14 @@ You need a Nuxt 4.7 app with the `nitro` package and ViteHub 0.5.1 or newer, or 
 pnpm add vite-hub @vite-hub/docs
 ```
 
-Register the module and give the docs a name.
+Register the module and give the docs a name. Turn on the docs header, section rail, and search for this tutorial.
 
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/docs/nuxt'],
   docs: {
     site: { name: 'Acme', url: 'https://acme.dev' },
+    embed: { header: true, rail: true, search: 'own' },
   },
 })
 ```
@@ -124,9 +125,9 @@ To serve the docs at another prefix, rename the folder and set `base`: `content/
 
 ## Put the docs in your own shell
 
-A host app that has its own header, section links, and `⌘K` search can keep them. In an app with its own `app.vue`, the docs draw only the sidebar and the page. The `embed` option brings the rest back:
+A host app that has its own header, section links, and `⌘K` search can keep them. In an app with its own `app.vue`, the docs draw only the sidebar and the page. Remove `embed` from the tutorial configuration or set it to these defaults in `nuxt.config.ts`:
 
-```ts [nuxt.config.ts] fragment
+```ts [host/nuxt.config.ts] fragment
 export default defineNuxtConfig({
   modules: ['vite-hub/docs/nuxt'],
   docs: {
@@ -144,9 +145,9 @@ export default defineNuxtConfig({
 
 The mobile menu is part of the docs header. Without the header, narrow screens have no docs menu, so the app adds its own button for the sidebar.
 
-With `search: 'host'`, the docs search button sets the `docs:search` state. Open the app's search from it, and fill that search with `useDocsSearchResults()`. It queries the index of the docs dialog. Each hit has a `title`, a `section`, a `snippet`, and a `path` for `navigateTo()`. An empty query gives an empty list:
+With `search: 'host'`, the docs search button sets the `docs:search` state. Set the same state to `true` in your app’s `⌘K` handler. Mount `<HostSearch />` in `app.vue` and fill it with `useDocsSearchResults()`. It queries the index of the docs dialog. Each hit has a `title`, a `section`, a `snippet`, and a `path` for `navigateTo()`. An empty query gives an empty list:
 
-```vue [app/components/AppSearch.vue] fragment
+```vue [app/components/HostSearch.vue] fragment
 <script setup lang="ts">
 const open = useState('docs:search', () => false)
 const query = ref('')
@@ -157,6 +158,7 @@ watch(query, async value => { results.value = await search(value) })
 
 <template>
   <dialog :open="open">
+    <button type="button" @click="open = false">Close</button>
     <input v-model="query" placeholder="Search" />
     <ul>
       <li v-for="hit in results" :key="hit.path">
