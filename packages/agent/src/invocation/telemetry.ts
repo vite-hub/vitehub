@@ -185,6 +185,8 @@ export function agentCapabilityTelemetry(
 
 interface AgentTelemetryContentPolicy {
   content: boolean
+  inputs: boolean
+  outputs: boolean
   errors: boolean
   messageInputs: boolean
   messageOutputs: boolean
@@ -199,7 +201,9 @@ function agentTelemetryContentPolicy(content: AgentTelemetryContentOptions | boo
     ? { content, errors: content, messages: content, systemInstructions: content, toolCalls: content, tools: content }
     : content || {}
   return {
-    content: options.content ?? (options.inputs === true || options.outputs === true),
+    content: options.content ?? (options.inputs === true && options.outputs === true),
+    inputs: (options.content ?? options.inputs) === true,
+    outputs: (options.content ?? options.outputs) === true,
     errors: options.errors === true,
     messageInputs: (options.messages ?? options.inputs) === true,
     messageOutputs: (options.messages ?? options.outputs) === true,
@@ -277,7 +281,7 @@ function agentTelemetryAttributeForContent(
   return allowedAgentTelemetryContent(key, policy) ? { selected: true, value } : undefined
 }
 
-type AgentTelemetryContentClass = "content" | "systemInstructions"
+type AgentTelemetryContentClass = "inputs" | "outputs" | "content" | "systemInstructions"
 
 function agentTelemetryContentClass(path: string): AgentTelemetryContentClass | undefined {
   const parts = path
@@ -286,6 +290,8 @@ function agentTelemetryContentClass(path: string): AgentTelemetryContentClass | 
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
   if (parts.some(part => part === "instruction" || part === "instructions")) return "systemInstructions"
+  if (parts.some(part => part === "input" || part === "inputs" || part === "prompt" || part === "prompts" || part === "request" || part === "args")) return "inputs"
+  if (parts.some(part => part === "output" || part === "outputs" || part === "response" || part === "result" || part === "text" || part === "title")) return "outputs"
   return isTraceContentAttributeKey(path) ? "content" : undefined
 }
 

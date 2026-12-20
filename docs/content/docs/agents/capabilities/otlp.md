@@ -127,7 +127,7 @@ otlp({
 | `content` | Capability inspection state and other free-form content. |
 | `errors` | Full error messages and stacks. Without it, messages are cut at 500 characters and stacks are dropped. |
 
-The older `inputs`, `instructions` and `outputs` options still work. `inputs` and `outputs` map to `messages`, `toolCalls` and `content`, and `instructions` maps to `systemInstructions` and `tools`.
+The older `inputs` and `outputs` options still enable their respective directions for messages, tool calls and capability metadata. Shared content requires both options. The older `instructions` option enables `systemInstructions` and `tools`. Explicit category settings take precedence over the older options.
 
 Secret-shaped metadata keys become `[redacted]`. Keep receiver credentials in `headers`; the endpoint and headers never appear in Agent metadata.
 

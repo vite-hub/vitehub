@@ -10,6 +10,7 @@ import { otlpHttpJson } from "../src/telemetry.ts"
 import { agentTelemetryConfigurationFingerprint, getAgentTelemetryConfiguration, setAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import { agentTelemetryConfigurationForContent } from "../src/invocation/telemetry.ts"
 import type { AgentRuntimeContextInput } from "../src/types.ts"
 
 function otlpText(stringValue: string) {
@@ -698,6 +699,23 @@ describe("Agent telemetry", () => {
         { arrayValue: { values: [{ stringValue: "tool-calls" }] } },
         { arrayValue: { values: [{ stringValue: "stop" }] } },
       ])
+  })
+
+  it("keeps legacy capability metadata permissions directional", () => {
+    const metadata = { userPrompt: "private input", result: "private output", body: "shared" }
+    const configuration = {
+      capabilities: [{ id: "search", metadata }],
+      driver: { kind: "model" as const },
+      runtime: { name: "node" },
+    }
+    const project = (options: { inputs?: boolean, outputs?: boolean, content?: boolean }) =>
+      agentTelemetryConfigurationForContent(configuration, options).capabilities?.[0]?.metadata
+    expect(project({})).toEqual({})
+    expect(project({ inputs: true })).toEqual({ userPrompt: metadata.userPrompt })
+    expect(project({ outputs: true })).toEqual({ result: metadata.result })
+    expect(project({ inputs: true, outputs: true })).toEqual(metadata)
+    expect(project({ content: true })).toEqual(metadata)
+    expect(project({ content: false, inputs: true, outputs: true })).toEqual({})
   })
 
   it("exports each trace content category on its own", async () => {
