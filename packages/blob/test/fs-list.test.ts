@@ -10,14 +10,16 @@ import { clearFolderWitnessCache } from "../src/internal/fs-folder-index.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
-  return { ...fs, readdir: vi.fn(fs.readdir), readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) }
+  return { ...fs, open: vi.fn(fs.open), readdir: vi.fn(fs.readdir), readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) }
 })
 
+const { open } = await vi.importMock<typeof import("node:fs/promises")>("node:fs/promises")
 const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
 const directories: string[] = []
 
 afterEach(async () => {
   vi.mocked(readdir).mockClear()
+  open.mockClear()
   vi.mocked(readFile).mockClear()
   vi.mocked(stat).mockReset().mockImplementation(fs.stat)
   await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
@@ -34,6 +36,7 @@ it("hashes only the files in each requested page", async () => {
   let cursor: string | null | undefined
 
   for (let offset = 0; offset < names.length; offset += 2) {
+    open.mockClear()
     vi.mocked(readFile).mockClear()
     const page = await driver.list({ cursor, limit: 2 })
     expect(page.items.map(blob => blob.pathname)).toEqual(names.slice(offset, offset + 2))
@@ -42,7 +45,8 @@ it("hashes only the files in each requested page", async () => {
       pathname,
       size: bytes.length,
     })))
-    const payloadReads = vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))
+    const payloadReads = open.mock.calls.filter(([path]) => paths.has(String(path)))
+    expect(vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))).toHaveLength(0)
     expect(payloadReads).toHaveLength(2)
     expect(page.cursor !== null).toBe(offset + 2 < names.length)
     cursor = page.cursor
@@ -57,6 +61,7 @@ it.each([false, true])("does not read file contents for a zero limit (folded: %s
   const page = await createDriver({ base, driver: "fs" }).list({ folded, limit: 0 })
 
   expect(page).toMatchObject({ items: [], cursor: expect.any(String) })
+  expect(open).not.toHaveBeenCalled()
   expect(readFile).not.toHaveBeenCalled()
 })
 
@@ -92,6 +97,7 @@ it("reads only the direct blobs selected for each folded page", async () => {
   let cursor: string | null | undefined
 
   for (let index = 0; index < direct.length; index++) {
+    open.mockClear()
     vi.mocked(readFile).mockClear()
     const page = await driver.list({ cursor, folded: true, limit: 1 })
     expect(page.items).toEqual([expect.objectContaining({
@@ -101,7 +107,8 @@ it("reads only the direct blobs selected for each folded page", async () => {
     })])
     expect(page.folders).toEqual(index === 0 ? ["a-folder/"] : [])
     expect(page.cursor !== null).toBe(index === 0)
-    const payloadReads = vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))
+    const payloadReads = open.mock.calls.filter(([path]) => paths.has(String(path)))
+    expect(vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))).toHaveLength(0)
     expect(payloadReads).toHaveLength(1)
     cursor = page.cursor
   }

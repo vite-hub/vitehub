@@ -1,6 +1,6 @@
 import type { BigIntStats, Dirent } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
-import { constants, createReadStream } from "node:fs"
+import { constants } from "node:fs"
 import { copyFile, lstat, mkdir, open, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, relative, resolve, sep } from "node:path"
 import { number, object, optional, parse, record, safeParse, string } from "valibot"
@@ -13,6 +13,7 @@ import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { bareETag } from "../internal/etag.ts"
 import { collectFoldedFolderBatch, createFolderPresenceCheck, invalidateFolderWitnesses, recordFolderWitnesses } from "../internal/fs-folder-index.ts"
+import { sha256, sha256File } from "../internal/fs-hash.ts"
 import isBlob from "../internal/is-blob.ts"
 import { orderedMultipartParts } from "../internal/multipart-parts.ts"
 import { signFsRequest } from "../internal/fs-sign.ts"
@@ -311,16 +312,6 @@ async function generationSidecars(sidecars: Sidecars): Promise<string[]> {
   return [...files, ...await generationFiles(resolve(sidecars.root, ".vitehub", "blob-meta"), `generation-${sidecars.hash}-`)]
 }
 
-function sha256(bytes: Uint8Array) {
-  return createHash("sha256").update(bytes).digest("hex")
-}
-
-async function sha256File(path: string) {
-  const hash = createHash("sha256")
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest("hex")
-}
-
 function metadataKey(metadata: FsBlobMetadata) {
   const custom = Object.entries(metadata.customMetadata || {}).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
   return JSON.stringify([metadata.cacheControl ?? null, metadata.contentType ?? null, custom])
@@ -539,9 +530,8 @@ async function readEntry(root: string, pathname: string): Promise<FsBlobEntry | 
       const cached = await readHash(sidecars)
       let contentHash = cached?.fileVersion === version ? cached.contentHash : undefined
       if (!contentHash) {
-        const bytes = await readFile(path).catch(ignoreNotFound)
-        if (!bytes || version !== await currentVersion(path)) continue
-        contentHash = sha256(bytes)
+        contentHash = await sha256File(path, Number(stats.size)).catch(ignoreNotFound)
+        if (!contentHash || version !== await currentVersion(path)) continue
         await writeHash(root, pathname, { contentHash, fileVersion: version }).catch((error) => {
           logFsFailure("fs-hash-cache-write", "Blob filesystem hash cache write failed", error, () => console.error("[vitehub/blob] Filesystem hash cache write failed", error))
         })
