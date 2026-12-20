@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { installStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -14,6 +13,7 @@ import { mergeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { d1BookmarkCookieName, runWithDatabaseRequest } from "../src/runtime/d1-sessions.ts"
 import { createDatabaseBindingLookup } from "../src/runtime/agent.ts"
+import { tempDir, writeProjectFile } from "./support/temp.ts"
 
 const schema = {
   notes: sqliteTable("notes", {
@@ -270,25 +270,18 @@ describe("D1 read replication", () => {
   })
 
   it("says in inspect output when a Database reads from replicas", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-replication-"))
-    try {
-      await mkdir(join(rootDir, "server", "databases"), { recursive: true })
-      await writeFile(join(rootDir, "server", "databases", "default.ts"), [
-        "import { defineDatabase } from '@vite-hub/database'",
-        "export default defineDatabase({ cloudflare: { readReplication: true }, schema: {} })",
-        "",
-      ].join("\n"), "utf8")
-      const [definition] = await inspectDatabaseDefinitions({ projectRoot: rootDir, rootDir })
-      expect(definition?.fields).toContainEqual(expect.objectContaining({ label: "Read replication" }))
+    const rootDir = await tempDir("vitehub-db-replication-")
+    const definitionFile = await writeProjectFile(join(rootDir, "server", "databases", "default.ts"), [
+      "import { defineDatabase } from '@vite-hub/database'",
+      "export default defineDatabase({ cloudflare: { readReplication: true }, schema: {} })",
+    ])
+    const [definition] = await inspectDatabaseDefinitions({ projectRoot: rootDir, rootDir })
+    expect(definition?.fields).toContainEqual(expect.objectContaining({ label: "Read replication" }))
 
-      await writeFile(join(rootDir, "server", "databases", "default.ts"), "import { defineDatabase } from '@vite-hub/database'\nexport default defineDatabase({ schema: {} })\n", "utf8")
-      const [inherited] = await inspectDatabaseDefinitions({ projectRoot: rootDir, readReplication: true, rootDir })
-      expect(inherited?.fields).toContainEqual(expect.objectContaining({ label: "Read replication" }))
-      const [plain] = await inspectDatabaseDefinitions({ projectRoot: rootDir, rootDir })
-      expect(plain?.fields.map(field => field.label)).not.toContain("Read replication")
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    await writeFile(definitionFile, "import { defineDatabase } from '@vite-hub/database'\nexport default defineDatabase({ schema: {} })\n", "utf8")
+    const [inherited] = await inspectDatabaseDefinitions({ projectRoot: rootDir, readReplication: true, rootDir })
+    expect(inherited?.fields).toContainEqual(expect.objectContaining({ label: "Read replication" }))
+    const [plain] = await inspectDatabaseDefinitions({ projectRoot: rootDir, rootDir })
+    expect(plain?.fields.map(field => field.label)).not.toContain("Read replication")
   })
 })

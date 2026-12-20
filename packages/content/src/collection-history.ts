@@ -5,10 +5,21 @@ import { isWorkspaceConflict, openWorkspaceFiles, registerWorkspaceKV } from "@v
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentKV } from "./kv.ts"
 
-import type { WorkspaceRetainedHistory } from "@vite-hub/workspace/internal/files"
+import type { WorkspaceRetainedHistory, WorkspaceRevisionView } from "@vite-hub/workspace/internal/files"
 import type { ContentCollectionsOptions } from "./collections-types.ts"
 
-export function createCollectionHistory(options: ContentCollectionsOptions, isDocumentPath: (path: string) => boolean): () => Promise<WorkspaceRetainedHistory> {
+/**
+ * The seed files that later deploys update: those of collections with `tenants: "override"`. A changed file reaches
+ * `published` while the newest published revision that touched its path is a seed, so an editor's change or deletion
+ * stays. The draft takes it where it still matches published. The draft commits first, so a start that stops between
+ * the two commits finishes on the next one.
+ */
+export interface SeedUpdates {
+  match(path: string): boolean
+  updated(paths: string[]): Promise<unknown>
+}
+
+export function createCollectionHistory(options: ContentCollectionsOptions, isDocumentPath: (path: string) => boolean, updates: SeedUpdates): () => Promise<WorkspaceRetainedHistory> {
   const workspaceName = options.workspace
   const seeding = options.seed && new AsyncLocalStorage<WorkspaceRetainedHistory>()
   let historyPromise: Promise<WorkspaceRetainedHistory> | undefined
@@ -32,7 +43,7 @@ export function createCollectionHistory(options: ContentCollectionsOptions, isDo
           message: `[vitehub] Content collections need retained history, but Workspace ${JSON.stringify(workspaceName)} has none. Use the Blob + Database Store for this Workspace.`,
         })
       }
-      if (seeding) await seeding.run(workspace.history, () => seedPublished(workspace.history, options, isDocumentPath))
+      if (seeding) await seeding.run(workspace.history, () => seedPublished(workspace.history, options, isDocumentPath, updates))
       return workspace.history
     })()
     historyPromise.catch(() => {
@@ -42,10 +53,11 @@ export function createCollectionHistory(options: ContentCollectionsOptions, isDo
   }
 }
 
-async function seedPublished(retained: WorkspaceRetainedHistory, options: ContentCollectionsOptions, isDocumentPath: (path: string) => boolean): Promise<void> {
+async function seedPublished(retained: WorkspaceRetainedHistory, options: ContentCollectionsOptions, isDocumentPath: (path: string) => boolean, updates: SeedUpdates): Promise<void> {
   const files = options.seed
   const started = async () => await retained.head({ ref: "published" }) || await retained.head({ ref: "draft" })
-  if (!files || !Object.keys(files).length || await started()) return
+  if (!files || !Object.keys(files).length) return
+  if (await started()) return await updateSeed(retained, files, updates)
   if (options.publish === "pr" || await retained.forksFrom?.("draft")) {
     throw contentErrorDiagnostics.CONTENT_SEED_INVALID({ problem: "Commit the initial files to the published branch of the repository." })
   }
@@ -67,4 +79,42 @@ async function seedPublished(retained: WorkspaceRetainedHistory, options: Conten
   catch (error) {
     if (!isWorkspaceConflict(error) || !await started()) throw error
   }
+}
+
+async function updateSeed(retained: WorkspaceRetainedHistory, files: Readonly<Record<string, string>>, updates: SeedUpdates): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    const [published, draft] = await Promise.all([retained.head({ ref: "published" }), retained.head({ ref: "draft" })])
+    if (!published) return
+    const [view, draftView] = await Promise.all([retained.open(published.id), draft && retained.open(draft.id)])
+    const put: Record<string, string> = {}
+    const drafted: Record<string, string> = {}
+    for (const [path, text] of Object.entries(files)) {
+      if (!updates.match(path)) continue
+      const current = await textAt(view, path)
+      if (current === text) continue
+      const [last] = (await retained.list({ ref: "published", path, limit: 1 })).revisions
+      if (last && Reflect.get(Object(last.metadata?.content), "action") !== "seed") continue
+      put[path] = text
+      if (draftView && await textAt(draftView, path) === current) drafted[path] = text
+    }
+    if (!Object.keys(put).length) return
+    const message = "Update Content documents from seed"
+    try {
+      if (draft && Object.keys(drafted).length) await retained.commit({ ref: "draft", ifHead: draft.id, changes: { put: drafted }, message, metadata: { content: { action: "seed" }, lease: "override" } })
+      await retained.commit({ ref: "published", ifHead: published.id, changes: { put }, message, metadata: { content: { action: "seed" } } })
+    }
+    catch (error) {
+      if (!isWorkspaceConflict(error) || attempt >= 8) throw error
+      continue
+    }
+    await updates.updated(Object.keys(put))
+    return
+  }
+}
+
+async function textAt(view: WorkspaceRevisionView, path: string): Promise<string | null> {
+  return await view.readFile(path).catch((error: unknown) => {
+    if (error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND") return null
+    throw error
+  })
 }
