@@ -27,17 +27,7 @@ host output.
 ## Discovery failures
 
 ViteHub names each definition from its file path. Do not add inline ids to
-force a name. Move the file instead.
-
-```txt [File tree]
-server/
-  agents/
-    support.ts
-  queues/
-    welcome-email.ts
-  workspaces/
-    docs.ts
-```
+force a name; move the file instead. See [Definition discovery](/docs/development/definition-discovery) and [File conventions](/docs/reference/file-conventions).
 
 Some packages need the file to default-export the `define*()` call directly.
 Then avoid named aggregate exports and local indirection. A direct export lets
@@ -47,13 +37,9 @@ the build read the definition options.
 
 A provider failure is usually missing credentials, missing Provision State
 (the record of created cloud resources), or bad Provider Output (the files built
-for the host). Dry-run provisioning, then build and inspect the output.
-
-```bash [Terminal]
-pnpm vitehub provision run --host cloudflare --dry-run
-pnpm build
-pnpm vitehub inspect output
-```
+for the host). Dry-run [Provisioning](/docs/development/provisioning), then
+build and run `pnpm vitehub inspect output` (see
+[Inspect Definitions and Provider Output](/docs/cli/inspect#inspect-definitions-and-provider-output)).
 
 A build also fails when the host cannot give a feature you turned on. For
 example, `queue: true` fails on `netlify` and `deno`, and
@@ -64,13 +50,9 @@ or set a provider in its package. The
 ## Agent failures
 
 Tell runtime failures apart from model behavior. Use `vitehub agent dev` to
-inspect one run. Use Agent Evals when the bad behavior repeats. If the check
+inspect one run. Use [Agent Evals](/docs/agents/evals) (`pnpm vitehub agent eval server/agents/support.eval.ts --output .vitehub/evals/support.json`) when the bad behavior repeats. If the check
 times out before it reaches the failure, raise the dev-loop inactivity
 `--timeout` or `agent.eval.testTimeout` in `nuxt.config.ts` or `vite.config.ts`.
-
-```bash [Terminal]
-pnpm vitehub agent eval server/agents/support.eval.ts --output .vitehub/evals/support.json
-```
 
 If `agent dev` reports `Agent Invocation Stream timed out after <ms> of inactivity`, ask if the run should stay silent longer than the default. If yes, rerun with `vitehub agent dev --timeout <ms>`. If not, inspect the Driver and any Workspace or provider session setup before you change prompts. For Capability CLI and `!` Workspace commands, the option is a wall-clock deadline, because they send no stream events.
 
@@ -78,8 +60,4 @@ If `agent dev` reports `Agent Invocation Stream timed out after <ms> of inactivi
 
 If the failure also happens outside your app code, report it to the ViteHub package that owns it. Include the smallest reproduction, the generated file that failed, and one command that shows the problem.
 
-## Next steps
-
-- [Verification](/docs/development/verification): choose the right check.
-- [Errors and diagnostics](/docs/reference/errors-diagnostics): classify the failure.
-- [Local development](/docs/development): start again from the full check map.
+See [Verification](/docs/development/verification), [Errors and diagnostics](/docs/reference/errors-diagnostics), and [Local development](/docs/development).

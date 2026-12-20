@@ -182,14 +182,11 @@ PostHog requires a template key on every send. For `email.send({ template })`, t
 
 A successful send returns `driver: 'posthog'` and the PostHog message ID as `id`. PostHog queues the message, so the returned ID does not prove delivery. The driver uploads each attachment to PostHog before it sends the message. If an upload fails, the driver sends nothing.
 
-- Send each message to one `to` recipient. More recipients, and any `cc` or `bcc`, return `EMAIL_OPERATION_UNSUPPORTED`.
-- `tags` works. Passing `metadata` returns `EMAIL_OPERATION_UNSUPPORTED`.
-- `delay` works up to 7 days on PostHog Cloud.
-- `idempotencyKey` accepts 1 to 255 visible ASCII characters without spaces. PostHog keeps a key for 7 days.
-- Do not pass `delay` and `idempotencyKey` on the same message. The driver rejects that combination with `EMAIL_INVALID_MESSAGE`, because each call sets a new send time.
+See [Email hosts](/docs/email/hosts#what-each-driver-can-do) for supported options and batch behavior, and [Limits and errors](/docs/email/limits-and-errors#runtime-errors) for authentication and rate-limit codes.
+
+- `idempotencyKey` accepts 1 to 255 visible ASCII characters without spaces.
+- Passing both `delay` and `idempotencyKey` returns `EMAIL_INVALID_MESSAGE`, because each call sets a new send time.
 - The driver sends no distinct ID, so PostHog links email events to the person by email address.
-- `email.sendBatch()` sends messages one by one.
-- A rejected API key returns `EMAIL_AUTHENTICATION`. A rate limit returns `EMAIL_RATE_LIMITED` with `retryable: true`. A project spend limit or attachment upload quota returns `EMAIL_RATE_LIMITED` with `retryable: false`.
 
 ## Send over SMTP
 
