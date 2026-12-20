@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
 import { mount } from "@vue/test-utils";
-import { renderToString } from "@vue/server-renderer";
-import { createSSRApp, h, nextTick, ref } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { h, nextTick, ref } from "vue";
+import { describe, expect, it, vi } from "vitest";
 import { AvatarStack, ConnectionStatus, ConnectionStatusLabel, type ConnectionStatusValue, SyncStatus, SyncStatusLabel } from "../src/index.ts";
+import { fakeTimers, renderSSR } from "./support/dom.ts";
 
 const people = [
   { color: "#E11D48", id: "ana", name: "Ana Ruiz" },
@@ -12,8 +12,6 @@ const people = [
   { color: "#059669", id: "cleo", name: "Cleo" },
   { color: "#7C3AED", id: "dev", name: "Dev" },
 ];
-
-afterEach(() => vi.useRealTimers());
 
 describe("AvatarStack", () => {
   it("shows each person once and counts the +N item toward max", () => {
@@ -47,7 +45,7 @@ describe("AvatarStack", () => {
   });
 
   it("renders on the server", async () => {
-    const html = await renderToString(createSSRApp({ render: () => h(AvatarStack, { people }) }));
+    const html = await renderSSR(() => h(AvatarStack, { people }));
     expect(html).toContain('data-slot="avatar-stack-count"');
     expect(html).toContain('data-size="md" data-variant="solid"');
   });
@@ -55,7 +53,7 @@ describe("AvatarStack", () => {
 
 describe("ConnectionStatus", () => {
   it("connects, stays connected through a short drop, and shows reconnecting after the delay", async () => {
-    vi.useFakeTimers();
+    fakeTimers();
     const status = ref<ConnectionStatusValue>("connecting");
     const wrapper = mount({ render: () => h(ConnectionStatus, { status: status.value }) });
     const state = () => wrapper.get('[data-slot="connection-status"]').attributes("data-status");
