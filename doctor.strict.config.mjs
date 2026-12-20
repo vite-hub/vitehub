@@ -19,7 +19,6 @@ export default {
   overrides: [
     ...changedLines.overrides,
     {
-      // Discovery is relative to each app's root. doctor-strict scans both apps separately.
       files: ["packages/agent/examples/vite/server/**", "playground/content/server/**"],
       rules: { "vitehub/definition-location": "off" },
     },
