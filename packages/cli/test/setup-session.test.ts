@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
 import { createSetupSession, setupRequestArgs } from "../src/setup/index.ts"
 import { createProject, fakePackageManager, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
+import { readText, viteProject } from "./support/temp.ts"
 
 import type { SetupCommandRunner } from "../src/setup/index.ts"
 
@@ -21,10 +22,6 @@ function fakeRunner(): { calls: { command: string, args: readonly string[], cwd:
   }
 }
 
-async function project(): Promise<string> {
-  return await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{ host: \"node\" }") })
-}
-
 describe("createSetupSession", () => {
   it.each(["vite", "nuxt"])("finishes removal before writing the %s config that restarts the server", async (framework) => {
     const configFile = `${framework}.config.ts`
@@ -34,10 +31,10 @@ describe("createSetupSession", () => {
     })
     const added = await runSetup(["add", "schedule", "--name", "nightly", "--option", "schedule.runtime.driver=process", "--yes", "--json"], root, {}, { spawn: fakePackageManager(root).spawn })
     expect(added.exitCode, added.stdout).toBe(0)
-    const before = await readFile(join(root, configFile), "utf8")
+    const before = await readText(root, configFile)
     let uninstalled = false
     const session = createSetupSession({ env: {}, root, run: async () => {
-      expect(await readFile(join(root, configFile), "utf8")).toBe(before)
+      expect(await readText(root, configFile)).toBe(before)
       expect(existsSync(join(root, "server/schedules/nightly.ts"))).toBe(false)
       uninstalled = true
       return { exitCode: 0 }
@@ -47,7 +44,7 @@ describe("createSetupSession", () => {
     const applied = await session.apply(planned.body.planId)
     expect(applied.exitCode, JSON.stringify(applied.body)).toBe(0)
     expect(uninstalled).toBe(true)
-    expect(await readFile(join(root, configFile), "utf8")).not.toBe(before)
+    expect(await readText(root, configFile)).not.toBe(before)
   })
 
   it.each(["vite", "nuxt"])("preserves a %s config saved during uninstall", async (framework) => {
@@ -71,7 +68,7 @@ describe("createSetupSession", () => {
 
     expect(applied.exitCode).toBe(4)
     expect(applied.body.error).toMatchObject({ code: "SETUP_STALE_PLAN" })
-    expect(await readFile(join(root, configFile), "utf8")).toBe(edited)
+    expect(await readText(root, configFile)).toBe(edited)
     expect((await session.apply(planned.body.planId)).body.error).toMatchObject({ code: "SETUP_PLAN_UNKNOWN" })
   })
 
@@ -87,11 +84,11 @@ describe("createSetupSession", () => {
     const applied = await session.apply(planned.body.planId)
     expect(applied.exitCode).toBe(1)
     expect(applied.body.error).toMatchObject({ code: "SETUP_UNINSTALL_FAILED" })
-    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(before)
+    expect(await readText(root, "vite.config.ts")).toBe(before)
   })
 
   it("plans the same document as `vitehub add --dry-run --json`, with a plan id and the CLI command", async () => {
-    const root = await project()
+    const root = await viteProject()
     const session = createSetupSession({ env: {}, root, run: fakeRunner().run })
     const planned = await session.plan({ action: "add", features: ["kv"] })
     const cli = await runSetup<Record<string, unknown>>(["add", "kv", "--dry-run", "--json"], root)
@@ -105,7 +102,7 @@ describe("createSetupSession", () => {
   })
 
   it("applies a plan once and writes the config", async () => {
-    const root = await project()
+    const root = await viteProject()
     const runner = fakeRunner()
     const session = createSetupSession({ env: {}, root, run: runner.run })
     const planned = await session.plan({ action: "add", features: ["kv"] })
@@ -114,7 +111,7 @@ describe("createSetupSession", () => {
     expect(applied.exitCode).toBe(0)
     expect(applied.body).toMatchObject({ command: "vitehub add kv --yes", restart: true, status: "applied" })
     expect(applied.body.planId).toBeUndefined()
-    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toContain("kv: true")
+    expect(await readText(root, "vite.config.ts")).toContain("kv: true")
 
     const replayed = await session.apply(planned.body.planId)
     expect(replayed.exitCode).toBe(1)
@@ -122,7 +119,7 @@ describe("createSetupSession", () => {
   })
 
   it("rejects a plan whose config changed, and does not keep it", async () => {
-    const root = await project()
+    const root = await viteProject()
     const session = createSetupSession({ env: {}, root, run: fakeRunner().run })
     const planned = await session.plan({ action: "add", features: ["kv"] })
     const edited = viteConfig("{ host: \"node\", queue: true }")
@@ -131,12 +128,12 @@ describe("createSetupSession", () => {
     const stale = await session.apply(planned.body.planId)
     expect(stale.exitCode).toBe(4)
     expect(stale.body.error).toMatchObject({ code: "SETUP_STALE_PLAN", why: "vite.config.ts changed after ViteHub planned the change." })
-    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(edited)
+    expect(await readText(root, "vite.config.ts")).toBe(edited)
     expect((await session.apply(planned.body.planId)).body.error).toMatchObject({ code: "SETUP_PLAN_UNKNOWN" })
   })
 
   it("rejects a plan when a file that was absent appears", async () => {
-    const root = await project()
+    const root = await viteProject()
     const session = createSetupSession({ env: {}, root, run: fakeRunner().run })
     const planned = await session.plan({ action: "add", features: ["queue"], name: "emails" })
     const starter = (planned.body.changes as { kind: string, path: string }[]).find(change => change.kind === "create")!
@@ -149,7 +146,7 @@ describe("createSetupSession", () => {
   })
 
   it("runs the package manager with an argument array in the project root and streams its output", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{ host: \"node\" }") })
+    const root = await viteProject()
     const runner = fakeRunner()
     const output: string[] = []
     const session = createSetupSession({ env: {}, root, run: runner.run })
@@ -163,7 +160,7 @@ describe("createSetupSession", () => {
   })
 
   it("keeps a bounded tail of both install streams in the structured error", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{ host: \"node\" }") })
+    const root = await viteProject()
     const progress = "early progress\n" + "more progress\n".repeat(50)
     const session = createSetupSession({ env: {}, root, run: async (_command, _args, { onOutput }) => {
       onOutput(progress, "stdout")
@@ -185,7 +182,7 @@ describe("createSetupSession", () => {
   })
 
   it("plans and applies remove", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{ host: \"node\", kv: true }") })
+    const root = await viteProject('{ host: "node", kv: true }')
     const session = createSetupSession({ env: {}, root, run: fakeRunner().run })
     const planned = await session.plan({ action: "remove", features: ["kv"] })
     const cli = await runSetup<Record<string, unknown>>(["remove", "kv", "--dry-run", "--json"], root)
@@ -194,11 +191,11 @@ describe("createSetupSession", () => {
     expect(command).toBe("vitehub remove kv --yes")
 
     expect((await session.apply(planned.body.planId)).body).toMatchObject({ status: "applied" })
-    expect(await readFile(join(root, "vite.config.ts"), "utf8")).not.toContain("kv")
+    expect(await readText(root, "vite.config.ts")).not.toContain("kv")
   })
 
   it("answers the input that a feature needs, as the CLI does", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{ host: \"vercel\" }") })
+    const root = await viteProject('{ host: "vercel" }')
     const session = createSetupSession({ env: {}, root, run: fakeRunner().run })
     const result = await session.plan({ action: "add", features: ["email"] })
     expect(result.exitCode).toBe(2)
@@ -209,7 +206,7 @@ describe("createSetupSession", () => {
   })
 
   it("reads the catalog and the status documents", async () => {
-    const root = await project()
+    const root = await viteProject()
     const session = createSetupSession({ env: {}, root, run: fakeRunner().run })
     const catalog = session.catalog()
     expect(catalog.body.features).toEqual(expect.arrayContaining([expect.objectContaining({ id: "kv", title: "KV" })]))
@@ -241,7 +238,7 @@ describe("setupRequestArgs", () => {
   })
 
   it("never takes a path from the name of a starter Definition", async () => {
-    const root = await project()
+    const root = await viteProject()
     const session = createSetupSession({ env: {}, root, run: fakeRunner().run })
     const result = await session.plan({ action: "add", features: ["queue"], name: "../../etc/passwd" })
     expect(result.exitCode).toBe(1)
