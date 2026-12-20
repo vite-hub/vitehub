@@ -129,6 +129,19 @@ test('three explicit no-progress completions stop regardless of result text, ret
   assert.equal(await inbox.resetProgressBudget(repository, 7, 'a', 'Cannot reset an active claim'), false)
 })
 
+test('an exhausted head keeps its retry delay for host-only claims', async t => {
+  let now = Date.now()
+  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], budgets: { noProgress: 1 }, clock: () => now })
+  t.onTestFinished(() => inbox.close())
+  await inbox.seed(repository, pr())
+  const claim = (await inbox.claim(1))[0]!
+  await inbox.finish(claim, { text: 'Read failed', progress: { kind: 'no-progress' }, retry: true })
+  assert.equal((await inbox.claim(1, { onlyBlocked: true })).length, 0)
+  now += 120_000
+  assert.equal((await inbox.claim(1)).length, 0)
+  assert.equal((await inbox.claim(1, { onlyBlocked: true })).length, 1)
+})
+
 test('exhausted same-head deliveries persist feedback and closure without queueing stale work', async t => {
   const inbox = memory(t); await inbox.seed(repository, pr())
   for (let index = 0; index < 3; index++) {

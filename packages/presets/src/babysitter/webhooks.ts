@@ -43,7 +43,7 @@ export function createWebhookMonitor(sample?: (signal: AbortSignal) => Promise<n
         sampling = false;
         ioPressure = value;
         if (value === undefined) sampleFailures++;
-        pausedUntil = value !== undefined && value >= 0.25 ? started + holdMs : 0;
+        else pausedUntil = value >= 0.25 ? started + holdMs : 0;
       });
     },
     health() {

@@ -1,11 +1,12 @@
-import { chmod, readFile } from "node:fs/promises"
+import { chmod } from "node:fs/promises"
 import { delimiter, join } from "node:path"
 import process from "node:process"
 
 import { describe, expect, it, vi } from "vitest"
 
-import { runViteHubCli } from "../src/index.ts"
 import { createProject, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
+import { runCli } from "./support/cli.ts"
+import { readText } from "./support/temp.ts"
 
 import type { SetupAddPlan } from "../src/setup/index.ts"
 
@@ -54,15 +55,13 @@ describe("preview setup installs", () => {
     })
     await chmod(join(root, "npm"), 0o755)
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "path"))
-    const exitCode = await runViteHubCli({
+    const { exitCode } = await runCli({
       args: ["add", "database", "--yes", "--json"],
       cwd: root,
       env: { ...env, PATH: [root, process.env.PATH].join(delimiter) },
-      stdout: { write: () => {} },
-      stderr: { write: () => {} },
     })
     expect(exitCode).toBe(0)
-    const args = (await readFile(join(root, "args.log"), "utf8")).trim().split("\n").map(line => JSON.parse(line))
+    const args = (await readText(root, "args.log")).trim().split("\n").map(line => JSON.parse(line))
     expect(args).toEqual([["install", preview, orm], ["install", "-D", kit]])
   })
 })

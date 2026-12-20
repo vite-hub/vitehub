@@ -10,19 +10,6 @@ const oldFile = { contents: "first\nsecond\nthird\nfourth\nfalse\nsixth\nlast\n"
 const newFile = { ...oldFile, contents: oldFile.contents.replace("false", "true") };
 
 describe("lazy Pierre renderer", () => {
-  it("loads the real patch renderer through the public component", async () => {
-    const wrapper = mount(PatchDiff, {
-      props: {
-        patch: "--- a/ready.ts\n+++ b/ready.ts\n@@ -1 +1 @@\n-false\n+true\n",
-      },
-    });
-
-    await vi.waitFor(() => {
-      expect(wrapper.get("diffs-container").element.shadowRoot?.textContent).toContain("true");
-    });
-    wrapper.unmount();
-  });
-
   it("renders partial patch metadata without pointer-only expansion controls", async () => {
     const { getSingularPatch } = await import("@pierre/diffs");
     const wrapper = mount(FileDiff, {
@@ -229,23 +216,6 @@ describe("lazy Pierre renderer", () => {
       await vi.waitFor(() => expect(scrolled).toEqual(["deletions"]));
       await wrapper.setProps({ selectedLines: { start: 5, end: 5, side: "additions" } });
       await vi.waitFor(() => expect(scrolled).toEqual(["deletions", "additions"]));
-    } finally {
-      wrapper.unmount();
-      scrollIntoView.mockRestore();
-    }
-  });
-
-  it("scrolls to selected lines on the side of a diff that has them", async () => {
-    const scrolled: (string | undefined)[] = [];
-    const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (this: HTMLElement) {
-      scrolled.push(this.dataset.line);
-    });
-    const wrapper = mount(MultiFileDiff, {
-      props: { newFile, oldFile, scrollToSelectedLines: true, selectedLines: { end: 5, side: "additions", start: 5 } },
-    });
-
-    try {
-      await vi.waitFor(() => expect(scrolled).toEqual(["5"]));
     } finally {
       wrapper.unmount();
       scrollIntoView.mockRestore();

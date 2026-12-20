@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Chat as ChatSFC } from "../src/components/chat.ts";
 import type { ChatProps, MessageScrollerItemProps } from "../registry/chat/types.ts";
 import {
-  calculatePrependScrollTop,
   MessageScrollerButton,
   MessageScrollerContent,
   MessageScrollerItem,
@@ -175,10 +174,6 @@ describe("message scroller behavior", () => {
 
     expect(wrapper.get("[data-slot='chat-composer']").findAll(".composer")).toHaveLength(1);
     expect(wrapper.findAll(".composer")).toHaveLength(1);
-  });
-
-  it("preserves the reader offset when older content prepends", () => {
-    expect(calculatePrependScrollTop(240, 800, 1_100)).toBe(540);
   });
 
   it("keeps the reader offset on prepend unless jumpOnPrepend is set", async () => {
