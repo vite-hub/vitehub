@@ -1,31 +1,16 @@
-import { spawn as spawnProcess } from "node:child_process"
-import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createDbCliContributor } from "../src/cli.ts"
+import { createCliOutput, spawnCli } from "./support/cli.ts"
+import { tempDir, testDir, writeProjectFile } from "./support/temp.ts"
 
 import type { DbCliIo } from "../src/cli.ts"
 import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-function realSpawn(command: string, args: string[], options: { cwd?: string, env?: NodeJS.ProcessEnv } = {}) {
-  return new Promise<{ exitCode: number | null }>((resolve, reject) => {
-    const child = spawnProcess(command, args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"] })
-    child.stdout.resume()
-    child.stderr.resume()
-    child.on("error", reject)
-    child.on("close", exitCode => resolve({ exitCode }))
-  })
-}
 
 const schemas = {
   postgresql: "import { integer, pgTable, text } from 'drizzle-orm/pg-core'\nexport const notes = pgTable('notes', { id: integer('id').primaryKey(), title: text('title') })\n",
@@ -36,8 +21,7 @@ const sqliteFile = ".vitehub/data/database/sqlite.db"
 const pgliteDir = ".vitehub/data/database/pglite"
 
 async function createProject(dialect: "postgresql" | "sqlite", io: DbCliIo = {}) {
-  const rootDir = await mkdtemp(join(import.meta.dirname, ".db-reset-"))
-  tempDirs.push(rootDir)
+  const rootDir = await tempDir(".db-reset-", testDir)
   const credentials = dialect === "sqlite" ? `dbCredentials: { url: 'file:${sqliteFile}' }` : `driver: 'pglite', dbCredentials: { url: '${pgliteDir}' }`
   await writeFile(join(rootDir, "drizzle.config.ts"), `export default { dialect: '${dialect}', out: './migrations', schema: './schema.ts', ${credentials} }\n`)
   await writeFile(join(rootDir, "schema.ts"), schemas[dialect])
@@ -60,12 +44,10 @@ async function createProject(dialect: "postgresql" | "sqlite", io: DbCliIo = {})
   }) as unknown as ResolvedDBViteConfig, undefined, io)!
 
   async function run(feature: "generate" | "migrate" | "reset", args: string[] = []) {
-    const stdout = { write: vi.fn() }
-    const stderr = { write: vi.fn() }
+    const output = createCliOutput()
     const command = contributor.namespaces[0]!.features.find(candidate => candidate.name === feature)!
-    const exitCode = await command.run(args, { env: process.env, rootDir, spawn: realSpawn, stderr, stdout } as never)
-    const text = (write: ReturnType<typeof vi.fn>) => write.mock.calls.map(([chunk]) => String(chunk)).join("")
-    return { exitCode, stderr: text(stderr.write), stdout: text(stdout.write) }
+    const exitCode = await command.run(args, { env: process.env, rootDir, spawn: spawnCli, stderr: output.stderr, stdout: output.stdout } as never)
+    return output.result(exitCode)
   }
 
   async function query(sql: string): Promise<Record<string, unknown>[]> {
@@ -130,11 +112,7 @@ describe.each(["sqlite", "postgresql"] as const)("vitehub database reset on %s",
     await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
     await project.query("INSERT INTO notes (id, title) VALUES (1, 'Groceries')")
     await rm(project.database.migrationsDir, { recursive: true })
-    if (unrelatedFolder) {
-      const fixtures = join(project.database.migrationsDir, "fixtures")
-      await mkdir(fixtures, { recursive: true })
-      await writeFile(join(fixtures, ".gitkeep"), "")
-    }
+    if (unrelatedFolder) await writeProjectFile(join(project.database.migrationsDir, "fixtures", ".gitkeep"), "")
 
     const reset = await project.run("reset", ["--yes"])
     expect(reset).toMatchObject({ exitCode: 1, stdout: "" })
@@ -220,8 +198,7 @@ describe("vitehub database reset refusals", () => {
     await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
     await project.query("INSERT INTO notes (id, title) VALUES (1, 'Groceries')")
     const legacyDir = join(project.rootDir, "legacy-migrations")
-    await mkdir(join(legacyDir, "meta"), { recursive: true })
-    await writeFile(join(legacyDir, "meta", "_journal.json"), JSON.stringify({ dialect: "sqlite", entries: [], version: "7" }))
+    await writeProjectFile(join(legacyDir, "meta", "_journal.json"), JSON.stringify({ dialect: "sqlite", entries: [], version: "7" }))
     project.addDatabase({ connection: { url: "file:.vitehub/data/database/legacy.sqlite.db" }, dialect: "sqlite", migrationsDir: legacyDir, name: "legacy" } as ResolvedDrizzleDatabaseConfig)
 
     const reset = await project.run("reset", ["--database", "default", "--yes"])
@@ -236,8 +213,7 @@ describe("vitehub database reset refusals", () => {
 
   it("refuses a remote database without --remote, and the deployed D1 database of a binding", async () => {
     const project = await createProject("sqlite")
-    await mkdir(join(project.database.migrationsDir, "20260101000000_init"), { recursive: true })
-    await writeFile(join(project.database.migrationsDir, "20260101000000_init/migration.sql"), "CREATE TABLE notes (id integer PRIMARY KEY, title text);\n")
+    await writeProjectFile(join(project.database.migrationsDir, "20260101000000_init/migration.sql"), "CREATE TABLE notes (id integer PRIMARY KEY, title text);\n")
     Object.assign(project.database, { connection: { url: "libsql://db.example.turso.io" } })
     const remote = await project.run("reset", ["--yes"])
     expect(remote.exitCode).toBe(1)
