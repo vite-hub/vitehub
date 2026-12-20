@@ -302,13 +302,17 @@ interface ParsedPreviewArgs {
   template?: string
 }
 
-const bodyFormats: Record<string, OutboxBodyFormat> = { "--html": "html", "--json": "json", "--text": "text" }
+const bodyFormats = new Map<string, OutboxBodyFormat>([
+  ["--html", "html"],
+  ["--json", "json"],
+  ["--text", "text"],
+])
 
 function parsePreviewArgs(args: readonly string[]): ParsedPreviewArgs {
   const parsed: ParsedPreviewArgs = { help: false }
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!
-    const format = bodyFormats[arg]
+    const format = bodyFormats.get(arg)
     if (arg === "-h" || arg === "--help") parsed.help = true
     else if (format) setFormat(parsed, format)
     else if (arg === "--data") {
