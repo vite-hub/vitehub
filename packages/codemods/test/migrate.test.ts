@@ -1,43 +1,16 @@
-import { cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
 
-import { afterAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
-import { codemods, formatMigrationReport, runCli, runCodemod, runMigration } from "../src/index.ts"
+import { codemods, formatMigrationReport, runCodemod, runMigration } from "../src/index.ts"
 import { scratchFolder } from "../src/migrate.ts"
 import { nuxtSafeRuntimeConfig } from "../src/nuxt-safe-runtime-config/index.ts"
+import { cli } from "./support/codemod.ts"
+import { copyFixture as copy, createApp, readText, scratchDir, writeFiles } from "./support/temp.ts"
 
-const packageRoot = fileURLToPath(new URL("..", import.meta.url))
-const fixtures = join(packageRoot, "test/fixtures")
-const scratch = join(packageRoot, ".tmp/migrate-test")
-
-async function copyFixture(name: string, target: string): Promise<string> {
-  const directory = join(scratch, target)
-  await rm(directory, { recursive: true, force: true })
-  await cp(join(fixtures, name, "input"), directory, { recursive: true })
-  return directory
-}
-
-async function app(name: string, files: Record<string, string>): Promise<string> {
-  const directory = join(scratch, name)
-  await rm(directory, { recursive: true, force: true })
-  await mkdir(directory, { recursive: true })
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(directory, path, ".."), { recursive: true })
-    await writeFile(join(directory, path), content)
-  }
-  return directory
-}
-
-async function cli(args: string[]) {
-  let stdout = ""
-  let stderr = ""
-  const code = await runCli(args, { stdout: text => stdout += text, stderr: text => stderr += text })
-  return { code, stdout, stderr }
-}
-
-afterAll(() => rm(scratch, { recursive: true, force: true }))
+const copyFixture = (name: string, _target?: string) => copy(name)
+const app = (_name: string, files: Record<string, string>) => createApp(files)
 
 describe("migrate", () => {
   it.each([
@@ -88,7 +61,7 @@ describe("migrate", () => {
       ["nuxt-safe-runtime-config", "nuxt.config.ts lists nuxt-safe-runtime-config in modules", undefined],
     ])
     expect(migration.edits.map(edit => edit.path).sort()).toEqual(run.result.edits.map(edit => edit.path).sort())
-    for (const edit of run.result.edits) expect(await readFile(join(wizard, edit.path), "utf8")).toBe(edit.after)
+    for (const edit of run.result.edits) expect(await readText(wizard, edit.path)).toBe(edit.after)
     expect(migration.steps[0]?.result?.followUps).toEqual(run.result.followUps)
     expect((await readdir(wizard)).filter(entry => entry.startsWith(scratchFolder))).toEqual([])
   })
@@ -106,10 +79,10 @@ describe("migrate", () => {
     const manifest = JSON.stringify({ dependencies: { "nuxt-safe-runtime-config": "^1.0.0", "vite-hub": range } })
     await writeFile(join(cwd, "package.json"), manifest)
     if (workspace) await writeFile(join(cwd, "pnpm-workspace.yaml"), workspace)
-    const config = await readFile(join(cwd, "nuxt.config.ts"), "utf8")
+    const config = await readText(cwd, "nuxt.config.ts")
     await expect(runCodemod("nuxt-safe-runtime-config", { cwd })).rejects.toThrow("vite-hub/env/vite")
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
-    expect(await readFile(join(cwd, "package.json"), "utf8")).toBe(manifest)
+    expect(await readText(cwd, "nuxt.config.ts")).toBe(config)
+    expect(await readText(cwd, "package.json")).toBe(manifest)
   })
 
   it.each([
@@ -129,8 +102,8 @@ describe("migrate", () => {
     await writeFile(join(cwd, "package.json"), JSON.stringify({ dependencies: { "nuxt-safe-runtime-config": "^1.0.0", "vite-hub": range } }))
     await writeFile(join(cwd, "pnpm-workspace.yaml"), catalogWorkspace)
     const { result } = await runCodemod("nuxt-safe-runtime-config", { cwd })
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toContain("vite-hub/env/vite")
-    expect(JSON.parse(await readFile(join(cwd, "package.json"), "utf8"))).toEqual({ dependencies: { "vite-hub": range } })
+    expect(await readText(cwd, "nuxt.config.ts")).toContain("vite-hub/env/vite")
+    expect(JSON.parse(await readText(cwd, "package.json"))).toEqual({ dependencies: { "vite-hub": range } })
     const versionFollowUps = result.followUps.filter(entry => entry.file === "package.json" && entry.message.includes("vite-hub/env/vite needs vite-hub >=0.5.1 <1"))
     expect(versionFollowUps).toHaveLength(followUp ? 1 : 0)
   })
@@ -142,8 +115,8 @@ describe("migrate", () => {
       devDependencies: { "vite-hub": "0.5.1" },
     }))
     await runCodemod("nuxt-safe-runtime-config", { cwd })
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toContain("vite-hub/env/vite")
-    expect(JSON.parse(await readFile(join(cwd, "package.json"), "utf8"))).toEqual({
+    expect(await readText(cwd, "nuxt.config.ts")).toContain("vite-hub/env/vite")
+    expect(JSON.parse(await readText(cwd, "package.json"))).toEqual({
       dependencies: {},
       devDependencies: { "vite-hub": "0.5.1" },
     })
@@ -151,14 +124,14 @@ describe("migrate", () => {
 
   it("writes nothing in a dry run and prints the combined diff", async () => {
     const directory = await copyFixture("valibot-schema", "dry-run")
-    const before = await readFile(join(directory, "nuxt.config.ts"), "utf8")
+    const before = await readText(directory, "nuxt.config.ts")
     const result = await cli([directory, "--dry-run"])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain("--- a/nuxt.config.ts\n+++ b/nuxt.config.ts")
     expect(result.stdout).toContain("1 codemod applies to")
     expect(result.stdout).toContain("Dry run: no files were written.")
     expect(result.stdout).toMatch(/Manual follow-ups \(\d+\):\n {2}1\. \[nuxt-safe-runtime-config\] /)
-    expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).toBe(before)
+    expect(await readText(directory, "nuxt.config.ts")).toBe(before)
     expect((await readdir(directory)).filter(entry => entry.startsWith(scratchFolder))).toEqual([])
   })
 
@@ -168,7 +141,7 @@ describe("migrate", () => {
       [`${scratchFolder}/keep.txt`]: "user data\n",
     })
     const migration = await runMigration({ cwd: directory })
-    expect(await readFile(join(directory, scratchFolder, "keep.txt"), "utf8")).toBe("user data\n")
+    expect(await readText(directory, join(scratchFolder, "keep.txt"))).toBe("user data\n")
     expect(migration.steps).toHaveLength(supported ? 1 : 0)
     expect((await readdir(directory)).filter(entry => entry.startsWith(scratchFolder))).toEqual([scratchFolder])
   })
@@ -179,7 +152,7 @@ describe("migrate", () => {
     const directory = await app("linked-config", { "package.json": "{}\n" })
     await symlink(join(target, "config.ts"), join(directory, "nuxt.config.ts"))
     const migration = await runMigration({ cwd: directory, dryRun: true })
-    expect(await readFile(join(target, "config.ts"), "utf8")).toBe(code)
+    expect(await readText(target, "config.ts")).toBe(code)
     expect(migration.steps[0]?.error).toContain("symbolic link")
     expect(migration.edits).toEqual([])
   })
@@ -192,19 +165,19 @@ describe("migrate", () => {
     const name = nuxtSafeRuntimeConfig.name
     await expect(runCodemod(name, { cwd: directory, dryRun: true })).rejects.toThrow("symbolic link")
     await expect(runCodemod(name, { cwd: directory })).rejects.toThrow("symbolic link")
-    expect(await readFile(join(target, "config.ts"), "utf8")).toBe(code)
+    expect(await readText(target, "config.ts")).toBe(code)
   })
 
   it("does not write through a symlinked parent directory during a dry run", async () => {
     const directory = await copyFixture("env-schema", "linked-directory")
     const code = "export const secret = useSafeRuntimeConfig().apiSecret\n"
     const target = await app("linked-directory-target", { "api/secret.get.ts": code })
-    const config = await readFile(join(directory, "nuxt.config.ts"), "utf8")
+    const config = await readText(directory, "nuxt.config.ts")
     await rm(join(directory, "server"), { recursive: true })
     await symlink(target, join(directory, "server"), "dir")
     const migration = await runMigration({ cwd: directory, dryRun: true })
-    expect(await readFile(join(target, "api/secret.get.ts"), "utf8")).toBe(code)
-    expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).toBe(config)
+    expect(await readText(target, "api/secret.get.ts")).toBe(code)
+    expect(await readText(directory, "nuxt.config.ts")).toBe(config)
     expect(migration.steps[0]?.error).toContain("symbolic link")
     expect(migration.edits).toEqual([])
   })
@@ -261,7 +234,7 @@ describe("migrate", () => {
 
   it.each([
     ["external", "extends: ['../layers/shared'],"],
-    ["absolute", `extends: [${JSON.stringify(join(scratch, "schema-free-layer-absolute/layers/shared"))}],`],
+    ["absolute", ""],
     ["tuple", "extends: [['../layers/shared', {}]],"],
     ["dynamic", "extends: activeLayers,"],
     ["package", "extends: ['@example/nuxt-layer'],"],
@@ -270,20 +243,22 @@ describe("migrate", () => {
     ["automatic", ""],
     ["spread", "...{ extends: ['../layers/shared'] },"],
   ])("keeps a schema-free module with %s layers", async (name, extendsOption) => {
+    const root = await scratchDir("schema-free-layer-")
+    const effectiveExtends = name === "absolute" ? `extends: [${JSON.stringify(join(root, "layers/shared"))}],` : extendsOption
     const files = {
-      "app/nuxt.config.ts": `const activeLayers = ['../layers/shared']\nexport default defineNuxtConfig({ ${extendsOption} modules: ['nuxt-safe-runtime-config'] })\n`,
+      "app/nuxt.config.ts": `const activeLayers = ['../layers/shared']\nexport default defineNuxtConfig({ ${effectiveExtends} modules: ['nuxt-safe-runtime-config'] })\n`,
       "app/package.json": '{"dependencies":{"nuxt-safe-runtime-config":"^0.3.2"}}\n',
       ...(name === "automatic" || name === "local" ? { "app/layers/base/nuxt.config.ts": "export default defineNuxtConfig({ extends: ['../../../layers/shared'] })\n" } : {}),
       "layers/shared/nuxt.config.ts": "export default defineNuxtConfig({})\n",
       "layers/shared/composables/config.ts": "export const config = () => useSafeRuntimeConfig()\n",
     }
-    const root = await app(`schema-free-layer-${name}`, files)
+    await writeFiles(root, files)
     const directory = join(root, "app")
     for (const args of [[directory], ["nuxt-safe-runtime-config", directory]]) {
       const result = await cli(args)
       expect(result.code).toBe(1)
       expect(result.stdout + result.stderr).toContain("cannot verify inherited schemas or useSafeRuntimeConfig() calls")
-      for (const [file, content] of Object.entries(files)) expect(await readFile(join(root, file), "utf8")).toBe(content)
+      for (const [file, content] of Object.entries(files)) expect(await readText(root, file)).toBe(content)
     }
   })
 
@@ -295,7 +270,7 @@ describe("migrate", () => {
     const result = await cli([directory])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain("removed nuxt-safe-runtime-config")
-    expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).not.toContain("nuxt-safe-runtime-config")
-    expect(JSON.parse(await readFile(join(directory, "package.json"), "utf8"))).toEqual({ dependencies: {} })
+    expect(await readText(directory, "nuxt.config.ts")).not.toContain("nuxt-safe-runtime-config")
+    expect(JSON.parse(await readText(directory, "package.json"))).toEqual({ dependencies: {} })
   })
 })
