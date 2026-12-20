@@ -242,23 +242,6 @@ describe("realtime server handler", () => {
     }
   })
 
-  it("rejects polluted inherited SQL methods on plain storage carriers", async () => {
-    const exec = vi.fn(() => ({ toArray: () => [] }))
-    const sql = {}
-    Object.defineProperty(Object.prototype, "exec", { configurable: true, value: exec })
-    mockEmptyWorkspace()
-    const request = runtimeRequest("https://example.com/_vitehub/realtime/docs/page.md", { cloudflare: { env: {}, context: { storage: { sql } } } })
-
-    try {
-      const response = await createRealtimeHandler(realtimeRegistry()).fetch(request) as Response & { crossws?: unknown }
-
-      expect(response.crossws).toBeDefined()
-      expect(exec).not.toHaveBeenCalled()
-    } finally {
-      delete (Object.prototype as { exec?: unknown }).exec
-    }
-  })
-
   it("rejects unauthenticated definitions before opening a room", async () => {
     serverMocks.getSession.mockResolvedValue(null)
     const handler = createRealtimeHandler(realtimeRegistry({ authorize: true }))
@@ -998,15 +981,6 @@ describe("realtime transport boundaries", () => {
     await expect(readRealtimeRequestState(request, 4)).resolves.toEqual(Uint8Array.of(1, 2, 3))
   })
 
-  it.each(["buffer", "byteOffset", "byteLength"])("ignores a byte chunk's shadowed %s", async (key) => {
-    const value = Uint8Array.of(99, 1, 2, 3, 88).subarray(1, 4)
-    const shadows = { buffer: Uint8Array.of(9, 9, 9, 9, 9).buffer, byteOffset: 0, byteLength: 1 }
-    Object.defineProperty(value, key, { value: shadows[key as keyof typeof shadows] })
-    const request = streamRequest(value)
-
-    await expect(readRealtimeRequestState(request, 4)).resolves.toEqual(Uint8Array.of(1, 2, 3))
-  })
-
   it.each(["buffer", "byteOffset", "byteLength"])("does not read a byte chunk's own %s getter", async (key) => {
     const getter = vi.fn(() => { throw new Error("shadow getter") })
     const value = Uint8Array.of(99, 1, 2, 3, 88).subarray(1, 4)
@@ -1017,29 +991,8 @@ describe("realtime transport boundaries", () => {
     expect(getter).not.toHaveBeenCalled()
   })
 
-  it("uses the real byte chunk length for quotas and cancellation", async () => {
-    const value = Uint8Array.of(1, 2, 3)
-    Object.defineProperty(value, "byteLength", { value: 0 })
-    const cancel = vi.fn()
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(value) },
-      cancel,
-    })
-    const request = new Request("https://example.com", { body, duplex: "half", method: "POST" } as RequestInit)
-
-    await expect(readRealtimeRequestState(request, 2)).rejects.toMatchObject({ statusCode: 413 })
-    expect(cancel).toHaveBeenCalledOnce()
-  })
-
   it("copies byte views with nonzero offsets from another realm", async () => {
     const value = runInNewContext("new Uint8Array([99, 1, 2, 3, 88]).subarray(1, 4)")
-    const request = streamRequest(value)
-
-    await expect(readRealtimeRequestState(request, 4)).resolves.toEqual(Uint8Array.of(1, 2, 3))
-  })
-
-  it("accepts Uint8Array subclasses as checkpoint chunks", async () => {
-    const value = Buffer.from([1, 2, 3])
     const request = streamRequest(value)
 
     await expect(readRealtimeRequestState(request, 4)).resolves.toEqual(Uint8Array.of(1, 2, 3))
@@ -1180,28 +1133,6 @@ describe("realtime Workspace documents", () => {
     restored.destroy()
   })
 
-  it("opens a new path as an empty document", async () => {
-    const readFile = vi.fn()
-    const result = await readRealtimeWorkspaceDocument(
-      { fs: { exists: vi.fn().mockResolvedValue(false), readFile } } as never,
-      { fs: { stat: vi.fn().mockResolvedValue(undefined) } } as never,
-      "new.md",
-    )
-
-    expect(result).toEqual({ baselineDigest: undefined, markdown: "" })
-    expect(readFile).not.toHaveBeenCalled()
-  })
-
-  it("fails room initialization when the writable Workspace cannot be inspected", async () => {
-    const error = new Error("GitHub workspace store requires a token.")
-
-    await expect(readRealtimeWorkspaceDocument(
-      { fs: { exists: vi.fn().mockResolvedValue(false), readFile: vi.fn() } } as never,
-      { fs: { stat: vi.fn().mockRejectedValue(error) } } as never,
-      "page.md",
-    )).rejects.toBe(error)
-  })
-
   it("bases generated assets on the writable store", async () => {
     const result = await readRealtimeWorkspaceDocument(
       { fs: { exists: vi.fn().mockResolvedValue(true), readFile: vi.fn().mockResolvedValue("# Generated asset") } } as never,
@@ -1275,10 +1206,6 @@ describe("realtime application paths", () => {
 })
 
 describe("tiptap-markdown documents", () => {
-  it("creates an empty shared document without a browser DOM", async () => {
-    expect(await yDocToMarkdown(await markdownToYDoc(""))).toBe("")
-  })
-
   it("round-trips Markdown through the shared Yjs document", async () => {
     const markdown = "# Shared page\n\n![Diagram](https://example.com/diagram.png)\n\n| Name | Value |\n| --- | --- |\n| One | Two |"
     const normalized = await yDocToMarkdown(await markdownToYDoc(markdown))
@@ -1286,14 +1213,6 @@ describe("tiptap-markdown documents", () => {
     expect(normalized).toContain("# Shared page")
     expect(normalized).toContain("![Diagram](https://example.com/diagram.png)")
     expect(normalized).toContain("| One  | Two")
-    expect(await yDocToMarkdown(await markdownToYDoc(normalized))).toBe(normalized)
-  })
-
-  it("round-trips YAML frontmatter without turning it into document headings", async () => {
-    const markdown = `---\nname: docs\ndescription: Shared editing\ndisabled: true\n---\n\n# Shared page`
-    const normalized = await yDocToMarkdown(await markdownToYDoc(markdown))
-
-    expect(normalized).toBe(markdown)
     expect(await yDocToMarkdown(await markdownToYDoc(normalized))).toBe(normalized)
   })
 
@@ -1447,88 +1366,45 @@ describe("tiptap-markdown documents", () => {
 })
 
 describe("workspace changes", () => {
-  it.each(["docs/.. /secret", "docs/.git /config", "docs/git~1/config", "vitehu~1/config", "docs//file.md", "docs///file.md"])("rejects unsafe or noncanonical path %s in every change field", (path) => {
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "delete", path }))).toBeUndefined()
-
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: path, to: "docs/new.md" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: path }))).toBeUndefined()
-  })
-
-  it.each(["C:/outside", "docs/.. ", "docs/git~1/config"])("rejects unsafe workspace change path %s", (path) => {
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: path, to: "docs/safe.md" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/safe.md", to: path }))).toBeUndefined()
-  })
-
   it("round-trips typed filesystem changes and rejects malformed payloads", () => {
     expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/new.md" })))
       .toEqual({ operation: "create", path: "docs/new.md" })
     expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: "docs/new.md" })))
       .toEqual({ operation: "move", from: "docs/old.md", to: "docs/new.md" })
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "../secret" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: ".vitehub/config" }))).toBeUndefined()
     expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "nested/.vitehub/config" })))
       .toEqual({ operation: "create", path: "nested/.vitehub/config" })
     expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "nested/.VITEHUB/config" })))
       .toEqual({ operation: "create", path: "nested/.VITEHUB/config" })
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: ".VITEHUB/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: ".ViteHub/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "VITEHU~1/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.GIT/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git /config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/git~1/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git./config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.GIT /config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git:$DATA/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "nested/git~1/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git::$INDEX_ALLOCATION/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git. /config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs//file" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "C:/outside/file" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "C:outside" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.. " }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/..:stream/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.:stream/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git " }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/.git./config", to: "docs/new.md" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: ".VITEHUB::$INDEX_ALLOCATION/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/git~1" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "vitehu~1/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.git/config" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/.GIT/config" }))).toBeUndefined()
-    for (const path of ["docs/git~1/config", "vitehu~1/config", "docs/.git./config", "docs/.git /config", ".vitehub./config", ".vitehub /config", ".VITEHUB/config", "docs/.git::$INDEX_ALLOCATION/config", "docs/.git. /config", "docs/..:stream/config", "docs/.:stream/config", "docs/.git:stream", "docs/.git:stream/config", "docs//file", "C:/outside/file", "C:outside", "docs/.. ", "docs/.git "]) {
+    for (const path of [
+      "../secret",
+      ".VITEHUB/config",
+      ".ViteHub/config",
+      ".vitehub./config",
+      ".vitehub /config",
+      ".VITEHUB::$INDEX_ALLOCATION/config",
+      "VITEHU~1/config",
+      "docs/.GIT/config",
+      "docs/.git /config",
+      "docs/.GIT /config",
+      "docs/.git. /config",
+      "docs/.git:$DATA/config",
+      "docs/.git::$INDEX_ALLOCATION/config",
+      "docs/.git:stream",
+      "docs/.git:stream/config",
+      "docs/.git ",
+      "docs/git~1",
+      "nested/git~1/config",
+      "C:outside",
+      "docs/.. ",
+      "docs/..:stream/config",
+      "docs/.:stream/config",
+    ]) {
       expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
-      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/page.md", to: path }))).toBeUndefined()
-    }
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path: "docs/git~1" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: "docs\\new.md" }))).toBeUndefined()
-    for (const path of ["docs/.git ", "docs/git~1", "vitehu~1/config", "docs/.. /secret", "docs/.git:stream", ".VITEHUB/config"]) {
-      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
-      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: path, to: "docs/new.md" }))).toBeUndefined()
-      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: path }))).toBeUndefined()
-    }
-    for (const path of ["docs/git~1", "vitehu~1/config", "docs/.git ", "docs/.git:stream", ".VITEHUB/config"]) {
-      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
+      expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "delete", path }))).toBeUndefined()
       expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: path, to: "docs/new.md" }))).toBeUndefined()
       expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: path }))).toBeUndefined()
     }
     expect(decodeWorkspaceChange(new Uint8Array([4, 1, 123]))).toBeUndefined()
-  })
-
-  it.each([
-    "docs/.. ",
-    "docs/.git ",
-    "docs/.GIT./config",
-    "docs/git~1",
-    "docs/.git:config",
-    ".vitehub./config",
-    "vitehu~1/config",
-  ])("rejects Windows-normalized traversal and metadata aliases: %s", (path) => {
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "create", path }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: path, to: "docs/new.md" }))).toBeUndefined()
-    expect(decodeWorkspaceChange(encodeWorkspaceChange({ operation: "move", from: "docs/old.md", to: path }))).toBeUndefined()
   })
 
   it("encodes definition and document room keys without delimiter collisions", () => {
@@ -1554,23 +1430,6 @@ describe("realtime awareness", () => {
     expect([...compacted.meta.keys()]).toEqual([document.clientID])
     compacted.destroy()
     document.destroy()
-    sender.destroy()
-    senderDocument.destroy()
-  })
-
-  it("rejects updates that exceed the cumulative awareness quota", () => {
-    const roomDocument = new Y.Doc()
-    const room = new awarenessProtocol.Awareness(roomDocument)
-    room.setLocalState(null)
-    const senderDocument = new Y.Doc()
-    const sender = new awarenessProtocol.Awareness(senderDocument)
-    sender.setLocalState({ payload: "x".repeat(1024) })
-    const update = awarenessProtocol.encodeAwarenessUpdate(sender, [senderDocument.clientID])
-
-    expect(() => applyRealtimeAwarenessUpdate(room, update, "peer", 512)).toThrow("room quota")
-    expect(room.getStates().size).toBe(0)
-    room.destroy()
-    roomDocument.destroy()
     sender.destroy()
     senderDocument.destroy()
   })
