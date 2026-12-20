@@ -23,7 +23,7 @@ Install the Schedule and KV packages:
 pnpm add @vite-hub/schedule @vite-hub/kv
 ```
 
-Add `kv: true` to your ViteHub options, keeping your other app options. On Node, runs stay across restarts in KV, or in the Default Database when KV is off. Without either, the server keeps runs in memory and loses them on restart. See [Run history](/docs/schedule/limits-and-errors#run-history).
+Add `kv: true` to your ViteHub options, keeping your other app options. On Node, ViteHub stores runs in KV, then in the Default Database when KV is off, and in memory when neither is configured. History survives a restart only when the chosen store is persistent. See [Run history](/docs/schedule/limits-and-errors#run-history).
 
 :::tabs{sync="framework"}
 ::::tabs-item{label="Nuxt"}

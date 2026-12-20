@@ -30,7 +30,7 @@ The build writes the cron output of the build's host. You add nothing to a Sched
 :::tabs-item{label="Cloudflare"}
 The build adds one Cron Trigger for each cron to the Wrangler config, and a `scheduled()` entry in the Nitro Worker. `scheduledAt` is the time that Cloudflare gives the event, so a retry of the same occurrence keeps its `id`.
 
-With Nitro and a Default Database, runs are recorded in the `vitehub_schedule_kv` table. Without that Database, or with `providerOutput: 'standalone'`, the build prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory), and records stay in the isolate that wrote them.
+With Nitro and a Default Database, runs are recorded in the `vitehub_schedule_kv` table. Without that Database, or with `providerOutput: 'standalone'`, static cron wakes record no runs, the build prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory), and manual and started Schedule run records stay only in the isolate that wrote them. See [Run history](/docs/schedule/limits-and-errors#run-history).
 :::
 
 :::tabs-item{label="Vercel"}
