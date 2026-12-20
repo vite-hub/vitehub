@@ -6,7 +6,7 @@ import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { frameAnswer, frameError, frameHop, framePageUrl } from "./preview-frame.ts"
 import { allowFrameAncestor, frameSource, isResponseLike, privateHeaders, privateResponse } from "./preview-response.ts"
 import { contentDraftTag, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter } from "./preview-parameters.ts"
-import { isPlainRecord } from "@vite-hub/internal/object"
+import { isPlainRecord, isRecordOrFunction as isObjectOrFunction } from "@vite-hub/internal/object"
 
 /** Name of the cookie that carries the Content preview token. */
 export const contentPreviewCookieName = "vitehub-content-preview"
@@ -127,10 +127,6 @@ export interface ContentPreview {
 }
 
 type HeaderBag = { get?: unknown, append?: unknown, set?: unknown, [name: string]: unknown }
-
-function isObjectOrFunction(value: unknown): value is Record<string, unknown> {
-  return value !== null && Object(value) === value
-}
 
 function readHeader(headers: unknown, name: string): string | undefined {
   if (!isObjectOrFunction(headers)) return
@@ -266,8 +262,8 @@ function sameTenant(grant: string | null, request: string | null | undefined): v
   if (grant !== (request ?? null)) throw contentErrorDiagnostics.CONTENT_TENANT_MISMATCH({ grant, request: request ?? null })
 }
 
-function frameTokenMessage(expires: number, scope: string): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(`${frameTokenPurpose}.${frameTokenVersion}.${expires}.${scope}`)
+function scopedTokenMessage(purpose: string, version: string, expires: number, scope: string): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(`${purpose}.${version}.${expires}.${scope}`)
 }
 
 function encodeScope(collection: string, id: string, tenant: string | null): string {
@@ -292,6 +288,21 @@ function unexpired(expires: number): boolean {
   return expires * 1000 > now && expires * 1000 <= now + (maximumMaxAge + 60) * 1000
 }
 
+async function signExpires(maxAge: number, option: string): Promise<{ key: HmacKey, expires: number }> {
+  if (!Number.isSafeInteger(maxAge) || maxAge < minimumMaxAge || maxAge > maximumMaxAge) {
+    throw contentErrorDiagnostics.CONTENT_PREVIEW_MAX_AGE_INVALID({ option, min: minimumMaxAge, max: maximumMaxAge })
+  }
+  const key = await signingKey()
+  if (!key) throw contentErrorDiagnostics.CONTENT_R0010({ message: missingKeyMessage })
+  return { key, expires: Math.floor(Date.now() / 1000) + maxAge }
+}
+
+async function signScopedToken(purpose: string, version: string, scope: string, maxAge: number, option: string): Promise<{ expires: number, token: string }> {
+  const { key, expires } = await signExpires(maxAge, option)
+  const signature = await globalThis.crypto.subtle.sign("HMAC", key, scopedTokenMessage(purpose, version, expires, scope))
+  return { expires, token: `${version}.${expires}.${scope}.${base64url(signature)}` }
+}
+
 async function verifyToken(key: HmacKey, token: string): Promise<{ expires: number, tenant: string | null } | undefined> {
   const match = tokenPattern.exec(token)
   if (!match) return
@@ -303,19 +314,15 @@ async function verifyToken(key: HmacKey, token: string): Promise<{ expires: numb
   return unexpired(expires) ? { expires, tenant } : undefined
 }
 
-async function verifyFrameToken(key: HmacKey, token: string): Promise<{ expires: number, collection: string, id: string, tenant: string | null } | undefined> {
-  const match = frameTokenPattern.exec(token)
+async function verifyScopedToken(key: HmacKey, token: string, pattern: RegExp, purpose: string, version: string): Promise<{ expires: number, collection: string, id: string, tenant: string | null } | undefined> {
+  const match = pattern.exec(token)
   if (!match) return
   const expires = Number(match[1])
   const signature = fromBase64url(match[3]!)
   if (signature.byteLength !== 32) return
-  if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, frameTokenMessage(expires, match[2]!))) return
+  if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, scopedTokenMessage(purpose, version, expires, match[2]!))) return
   const scope = decodeScope(match[2]!)
   return scope && unexpired(expires) ? { expires, ...scope } : undefined
-}
-
-function refTokenMessage(expires: number, scope: string): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(`${refTokenPurpose}.${refTokenVersion}.${expires}.${scope}`)
 }
 
 /**
@@ -323,15 +330,8 @@ function refTokenMessage(expires: number, scope: string): Uint8Array<ArrayBuffer
  * `content.preview`, `VITEHUB_CONTENT_KEY`.
  */
 export async function signContentRefToken(source: string, ref: string, maxAge: number = defaultMaxAge, tenant: string | null = null): Promise<ContentPreviewToken> {
-  if (!Number.isSafeInteger(maxAge) || maxAge < minimumMaxAge || maxAge > maximumMaxAge) {
-    throw contentErrorDiagnostics.CONTENT_PREVIEW_MAX_AGE_INVALID({ option: "content.sources.sign() maxAge", min: minimumMaxAge, max: maximumMaxAge })
-  }
-  const key = await signingKey()
-  if (!key) throw contentErrorDiagnostics.CONTENT_R0010({ message: missingKeyMessage })
-  const scope = encodeScope(source, ref, tenant)
-  const expires = Math.floor(Date.now() / 1000) + maxAge
-  const signature = await globalThis.crypto.subtle.sign("HMAC", key, refTokenMessage(expires, scope))
-  return { token: `${refTokenVersion}.${expires}.${scope}.${base64url(signature)}`, expiresAt: new Date(expires * 1000) }
+  const { expires, token } = await signScopedToken(refTokenPurpose, refTokenVersion, encodeScope(source, ref, tenant), maxAge, "content.sources.sign() maxAge")
+  return { token, expiresAt: new Date(expires * 1000) }
 }
 
 /**
@@ -378,16 +378,10 @@ export async function contentRefGrant(request: Request, source: string, ref: str
     if ((await verifyToken(key, value))?.tenant === tenant) return "console"
   }
   for (const token of tokens) {
-    const match = refTokenPattern.exec(token)
-    if (!match) continue
-    const expires = Number(match[1])
-    const signature = fromBase64url(match[3]!)
-    if (signature.byteLength !== 32) continue
-    if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, refTokenMessage(expires, match[2]!))) continue
-    const scope = decodeScope(match[2]!)
-    if (scope?.collection !== source || scope.id !== ref || !unexpired(expires)) continue
-    if (scope.tenant === tenant) return "token"
-    if (token === link) sameTenant(scope.tenant, tenant)
+    const verified = await verifyScopedToken(key, token, refTokenPattern, refTokenPurpose, refTokenVersion)
+    if (verified?.collection !== source || verified.id !== ref) continue
+    if (verified.tenant === tenant) return "token"
+    if (token === link) sameTenant(verified.tenant, tenant)
   }
 }
 
@@ -440,19 +434,12 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
   async function sign(signOptions: ContentPreviewOptions, method: string, scope?: string): Promise<{ maxAge: number, expires: number, token: string }> {
     requireEnabled(method)
     const maxAge = signOptions.maxAge ?? defaultMaxAge
-    if (!Number.isSafeInteger(maxAge) || maxAge < minimumMaxAge || maxAge > maximumMaxAge) {
-      throw contentErrorDiagnostics.CONTENT_PREVIEW_MAX_AGE_INVALID({ option: `content.preview.${method}({ maxAge })`, min: minimumMaxAge, max: maximumMaxAge })
-    }
-    const key = await signingKey()
-    if (!key) throw contentErrorDiagnostics.CONTENT_R0010({ message: missingKeyMessage })
-    const expires = Math.floor(Date.now() / 1000) + maxAge
-    if (scope === undefined) {
-      const tenant = tenantOf()
-      const signature = await globalThis.crypto.subtle.sign("HMAC", key, tokenMessage(expires, tenant))
-      return { maxAge, expires, token: `${tokenVersion}.${expires}.${base64url(signature)}${tenant === null ? "" : `.${tenant}`}` }
-    }
-    const signature = await globalThis.crypto.subtle.sign("HMAC", key, frameTokenMessage(expires, scope))
-    return { maxAge, expires, token: `${frameTokenVersion}.${expires}.${scope}.${base64url(signature)}` }
+    const option = `content.preview.${method}({ maxAge })`
+    if (scope !== undefined) return { maxAge, ...await signScopedToken(frameTokenPurpose, frameTokenVersion, scope, maxAge, option) }
+    const { key, expires } = await signExpires(maxAge, option)
+    const tenant = tenantOf()
+    const signature = await globalThis.crypto.subtle.sign("HMAC", key, tokenMessage(expires, tenant))
+    return { maxAge, expires, token: `${tokenVersion}.${expires}.${base64url(signature)}${tenant === null ? "" : `.${tenant}`}` }
   }
 
   async function frameForToken(token: string): Promise<{ grant: Grant, collection: string, id: string, tenant: string | null } | undefined> {
@@ -464,7 +451,7 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       return
     }
     if (!key) return
-    const verified = await verifyFrameToken(key, token)
+    const verified = await verifyScopedToken(key, token, frameTokenPattern, frameTokenPurpose, frameTokenVersion)
     return verified && { grant: previewGrant.issue(verified.expires), collection: verified.collection, id: verified.id, tenant: verified.tenant }
   }
 
@@ -496,15 +483,19 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
     }
   }
 
+  function setPreviewCookie(event: ContentPreviewEvent, value: string, maxAge: number): string {
+    const setCookie = cookie(value, maxAge, secureRequest(event))
+    appendResponseHeader(event, "set-cookie", setCookie, "append")
+    appendResponseHeader(event, "cache-control", "private, no-store", "set")
+    return setCookie
+  }
+
   const preview: ContentPreview = {
     async enable(event, enableOptions = {}) {
       requireEnabled("enable")
       assertEvent(event, "enable")
       const { maxAge, expires, token } = await sign(enableOptions, "enable")
-      const setCookie = cookie(token, maxAge, secureRequest(event))
-      appendResponseHeader(event, "set-cookie", setCookie, "append")
-      appendResponseHeader(event, "cache-control", "private, no-store", "set")
-      return { setCookie, expiresAt: new Date(expires * 1000) }
+      return { setCookie: setPreviewCookie(event, token, maxAge), expiresAt: new Date(expires * 1000) }
     },
     async sign(signOptions) {
       const { collection, id } = isObjectOrFunction(signOptions) ? signOptions : {}
@@ -520,10 +511,7 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
     },
     disable(event) {
       assertEvent(event, "disable")
-      const setCookie = cookie("", 0, secureRequest(event))
-      appendResponseHeader(event, "set-cookie", setCookie, "append")
-      appendResponseHeader(event, "cache-control", "private, no-store", "set")
-      return { setCookie, expiresAt: null }
+      return { setCookie: setPreviewCookie(event, "", 0), expiresAt: null }
     },
     async run(event, callback) {
       if (!options.enabled || !isObjectOrFunction(event)) return await callback()

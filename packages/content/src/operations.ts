@@ -100,6 +100,31 @@ function pendingChange(state: Exclude<ContentDocumentState, "published">) {
   return state === "draft" ? "add" : state === "changed" ? "update" : "delete"
 }
 
+async function openDocument(
+  ctx: Parameters<typeof guard>[1],
+  input: { collection: string, id?: string },
+  action: string,
+  permission: "read-draft" | "write",
+) {
+  const content = await contentRuntime()
+  const access = guard(content, ctx)
+  const collection = content.collection(input.collection)
+  const id = documentId(collection, input.id, action)
+  await access.allow(permission, collection.name, id)
+  return { content, access, collection, id }
+}
+
+function writeOptions(
+  ctx: Parameters<typeof metadata>[0],
+  input: { ifDigest?: string | null, ifPublishedDigest?: string | null, lease?: "override", message?: string },
+): ContentWriteOptions {
+  const options: ContentWriteOptions = { metadata: metadata(ctx), ...leaseOption(input.lease, ctx) }
+  if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
+  if (input.ifPublishedDigest !== undefined) options.ifPublishedDigest = input.ifPublishedDigest
+  if (input.message !== undefined) options.message = input.message
+  return options
+}
+
 const collections = defineOperation({
   description: "List collections and singletons with their fields and document counts.",
   input: v.strictObject({}),
@@ -309,12 +334,8 @@ const show = defineOperation({
   mcp: { catalog: true },
   name: "content.show",
   run: async (input, ctx): Promise<ContentDevShowResult> => attempt(async () => {
-    const content = await contentRuntime()
-    const access = guard(content, ctx)
-    const collection = content.collection(input.collection)
-    const id = documentId(collection, input.id, "show")
+    const { content, access, collection, id } = await openDocument(ctx, input, "show", "read-draft")
     const canRead: ReferenceReadPolicy = (name, id) => access.can("read-draft", name, id)
-    await access.allow("read-draft", collection.name, id)
     const selectedRef = input.ref ?? "draft"
     const [raw, state] = await Promise.all([collection.raw(id, { ref: selectedRef }), collection.status(id)])
     const status = state && await readableRename(state, canRead)
@@ -384,11 +405,7 @@ const diff = defineOperation({
   mcp: { catalog: true },
   name: "content.diff",
   run: async (input, ctx): Promise<ContentDevDiffResult> => attempt(async () => {
-    const content = await contentRuntime()
-    const access = guard(content, ctx)
-    const collection = content.collection(input.collection)
-    const id = documentId(collection, input.id, "diff")
-    await access.allow("read-draft", collection.name, id)
+    const { collection, id } = await openDocument(ctx, input, "diff", "read-draft")
     const [state, published, draft] = await Promise.all([
       collection.status(id),
       collection.raw(id, { ref: "published" }),
@@ -415,11 +432,7 @@ const share = defineOperation({
   mcp: { catalog: true },
   name: "content.share",
   run: async (input, ctx): Promise<ContentDevShareResult> => attempt(async () => {
-    const content = await contentRuntime()
-    const access = guard(content, ctx)
-    const collection = content.collection(input.collection)
-    const id = documentId(collection, input.id, "share")
-    await access.allow("read-draft", collection.name, id)
+    const { content, collection, id } = await openDocument(ctx, input, "share", "read-draft")
     const state = await collection.status(id)
     if (!state) throw notFound(collection.name, id)
     if (state.state === "deleted") throw withStatus(new ViteHubError("CONTENT_NOT_FOUND", `Content document ${JSON.stringify(`${collection.name}/${id}`)} has no draft, because it is deleted on the draft.`), 404, "Restore the document with `vitehub content restore`, or share a document that has a draft.")
@@ -504,11 +517,7 @@ const revisions = defineOperation({
   mcp: { catalog: true },
   name: "content.revisions",
   run: async (input, ctx): Promise<ContentDevRevisionsResult> => attempt(async () => {
-    const content = await contentRuntime()
-    const access = guard(content, ctx)
-    const collection = content.collection(input.collection)
-    const id = documentId(collection, input.id, "revisions")
-    await access.allow("read-draft", collection.name, id)
+    const { content, access, collection, id } = await openDocument(ctx, input, "revisions", "read-draft")
     const selectedRef = input.ref ?? "draft"
     const options: ContentRevisionsOptions = { ref: selectedRef, canReadDocument: (name, id) => access.can("read-draft", name, id) }
     if (input.limit !== undefined) options.limit = input.limit
@@ -539,23 +548,15 @@ const save = defineOperation({
   name: "content.save",
   scope: () => "edit",
   run: async (input, ctx): Promise<ContentDevSaveResult> => write(ctx, async () => {
-    const content = await contentRuntime()
-    const access = guard(content, ctx)
-    const collection = content.collection(input.collection)
-    const id = documentId(collection, input.id, "save")
-    await access.allow("write", collection.name, id)
+    const { collection, id } = await openDocument(ctx, input, "save", "write")
     if (ctx.caller === "mcp" && input.ifDigest === undefined) {
       throw withStatus(contentErrorDiagnostics.CONTENT_R0009({ message: "content.save requires ifDigest on MCP calls." }), 400, "Read the draft with content_show and pass its digest, or pass null to create a new document.")
     }
-    const lease = leaseOption(input.lease, ctx)
+    const options = writeOptions(ctx, input)
     const parsed = parseDocumentFile(input.text, collection.format)
     if (!("frontmatter" in parsed)) {
       throw withStatus(new ViteHubError("CONTENT_INVALID", `Content document ${JSON.stringify(`${collection.name}/${id}`)} cannot be read as ${collection.format}.`, { details: { collection: collection.name, id, issues: parsed.issues } }), 422)
     }
-    const options: ContentWriteOptions = { metadata: metadata(ctx), ...lease }
-    if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
-    if (input.ifPublishedDigest !== undefined) options.ifPublishedDigest = input.ifPublishedDigest
-    if (input.message !== undefined) options.message = input.message
     return saveResult(await collection.save(id, { body: parsed.body, data: parsed.frontmatter }, options))
   }),
   section: "content",
@@ -583,14 +584,8 @@ const remove = defineOperation({
   name: "content.remove",
   scope: () => "edit",
   run: async (input, ctx): Promise<ContentDevRemoveResult> => write(ctx, async () => {
-    const content = await contentRuntime()
-    const access = guard(content, ctx)
-    const collection = content.collection(input.collection)
-    const id = documentId(collection, input.id, "remove")
-    await access.allow("write", collection.name, id)
-    const options: ContentWriteOptions = { ifDigest: input.ifDigest, metadata: metadata(ctx), ...leaseOption(input.lease, ctx) }
-    if (input.message !== undefined) options.message = input.message
-    await collection.remove(id, options)
+    const { collection, id } = await openDocument(ctx, input, "remove", "write")
+    await collection.remove(id, writeOptions(ctx, input))
     return { collection: collection.name, id }
   }),
   section: "content",
@@ -613,14 +608,8 @@ const restore = defineOperation({
   name: "content.restore",
   scope: () => "edit",
   run: async (input, ctx): Promise<ContentDevSaveResult> => write(ctx, async () => {
-    const content = await contentRuntime()
-    const access = guard(content, ctx)
-    const collection = content.collection(input.collection)
-    const id = documentId(collection, input.id, "restore")
-    await access.allow("write", collection.name, id)
-    const options: ContentWriteOptions = { metadata: metadata(ctx), ...leaseOption(input.lease, ctx) }
-    if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
-    if (input.message !== undefined) options.message = input.message
+    const { access, collection, id } = await openDocument(ctx, input, "restore", "write")
+    const options = writeOptions(ctx, input)
     options.canReadDocument = (name, id) => access.can("read-draft", name, id)
     return saveResult(await collection.restore(id, input.revision, options))
   }),
