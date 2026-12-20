@@ -8,7 +8,7 @@ icon: i-lucide-message-circle
 
 `Bubble` frames the text of a turn. Five variants and a tone cover the current user, the assistant, quiet notes, and errors. The parts match the names and `data-slot` attributes of the [shadcn/ui Bubble](https://ui.shadcn.com/docs/components/bubble). Colors come from your app's Nuxt UI tokens.
 
-`Bubble` is only the frame. Put avatars, names, timestamps, and message actions in [Message](/docs/ui/message).
+`Bubble` is only the frame (fitting its content up to 80% of the container width, with default styles in the `components` layer of `vite-hub/ui/styles.css` so utility classes such as `class="max-w-lg"` override them). Put avatars, names, timestamps, and message actions in [Message](/docs/ui/message).
 
 ::example{name="BubbleExample" height=26}
 ::
@@ -22,10 +22,6 @@ import { Bubble, BubbleContent, BubbleGroup, BubbleReactions } from "vite-hub/ui
 ```
 
 ## Usage
-
-```ts
-import { Bubble, BubbleContent, BubbleReactions } from "vite-hub/ui";
-```
 
 ```vue
 <template>
@@ -41,29 +37,11 @@ import { Bubble, BubbleContent, BubbleReactions } from "vite-hub/ui";
 ## Composition
 
 ```text
-Bubble
-├── BubbleContent
-└── BubbleReactions
-```
-
-`BubbleGroup` groups consecutive bubbles from one sender:
-
-```text
 BubbleGroup
-├── Bubble
-│   └── BubbleContent
 └── Bubble
-    └── BubbleContent
+    ├── BubbleContent
+    └── BubbleReactions
 ```
-
-## Features
-
-- Five variants, from a strong solid bubble to unframed ghost content, and a `tone` for a soft bubble.
-- Start and end alignment for sender and receiver.
-- Reactions on the top or bottom edge, at the start or end.
-- A bubble fits its content, up to 80% of the container width.
-- The `render` slot of `BubbleContent` renders a link or button with hover and focus styles.
-- Default styles sit in the `components` layer of `vite-hub/ui/styles.css`, so a utility class such as `class="max-w-lg"` overrides them.
 
 ## Variants
 
@@ -84,17 +62,10 @@ Use `variant` to change the look.
 
 ## Alignment
 
-Set `align` on `Bubble` to place it at the start or end of the conversation.
+Set `align` on `Bubble` to `"start"` or `"end"`. In a chat, set `align` on [Message](/docs/ui/message) instead; a bubble in a `Message` with `align="end"` aligns to the end.
 
 ::example{name="BubbleAlignmentExample" height=10}
 ::
-
-| Align   | Description                                        |
-| ------- | -------------------------------------------------- |
-| `start` | The start of the conversation. |
-| `end`   | The end of the conversation. |
-
-In a chat, set `align` on [Message](/docs/ui/message) instead. A bubble in a `Message` with `align="end"` aligns to the end.
 
 ## Bubble Group
 
@@ -157,17 +128,9 @@ Put a `UPopover` in `BubbleReactions` to show more on demand, such as the full e
 
 ### Labeling Reactions
 
-A screen reader reads each emoji with no context, and `+8` as "plus eight". Give the row `role="img"` and an `aria-label`, so it is read once. `role="img"` also hides each emoji from assistive technology.
+A screen reader reads each emoji with no context, and `+8` as "plus eight". Give a read-only row `role="img"` and an `aria-label` (as in [Usage](#usage)) so it is read once and hides each emoji from assistive technology.
 
-```vue
-<BubbleReactions role="img" aria-label="Reactions: thumbs up, fire, and 8 more">
-  <span>👍</span>
-  <span>🔥</span>
-  <span>+8</span>
-</BubbleReactions>
-```
-
-For interactive reactions, use buttons. Give icon-only buttons an `aria-label`.
+For interactive reactions, use buttons. Give icon-only buttons an `aria-label`:
 
 ```vue
 <BubbleReactions>
@@ -177,15 +140,7 @@ For interactive reactions, use buttons. Give icon-only buttons an `aria-label`.
 
 ### Interactive Bubbles
 
-For a clickable bubble, render a `button` or an `a` in the `render` slot of `BubbleContent`. It is then focusable, has the correct role, and shows a focus ring. Its text is the accessible name.
-
-```vue
-<BubbleContent>
-  <template #render="{ props }">
-    <button v-bind="props" type="button" @click="reply">I forgot my password</button>
-  </template>
-</BubbleContent>
-```
+For a clickable bubble, render a `button` or an `a` in the `render` slot of `BubbleContent` (see [Links and Buttons](#links-and-buttons)). It is then focusable, has the correct role, shows a focus ring, and uses its text as the accessible name.
 
 ### Meaning Beyond Color
 
@@ -233,5 +188,4 @@ Groups consecutive bubbles from one sender. No props. Renders a `div` with `data
 
 ## Related
 
-- [Message](/docs/ui/message) aligns the bubble in a turn.
-- [Marker](/docs/ui/marker) shows status and separators between turns.
+See [Message](/docs/ui/message) (aligning bubbles in a turn) and [Marker](/docs/ui/marker).

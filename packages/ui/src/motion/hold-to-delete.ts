@@ -130,6 +130,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
   let pressStart: HoldToDeleteState | undefined;
   let holdKey: string | undefined;
   let destroyed = false;
+  let exit = 0;
   const still = () => prefersReducedMotion() || isMotionOff(button);
   const width = createSpring(0, (value) => {
     button.style.width = width.active ? `${value.toFixed(2)}px` : "";
@@ -275,6 +276,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
   }
 
   async function complete(): Promise<void> {
+    const mine = ++exit;
     setState("leaving");
     const leaving = itemLeaves();
     options.onDelete?.();
@@ -285,14 +287,14 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     }, lidOpenEasing);
     stopTweens.push(open.stop);
     await Promise.all([lettersLeave(), leaving]);
-    if (state !== "leaving") return;
+    if (state !== "leaving" || mine !== exit) return;
     const shut = playTween(0.3, (p) => {
       const angle = p <= 0.65 ? lidOpen + (5 - lidOpen) * (p / 0.65) : 5 - 5 * ((p - 0.65) / 0.35);
       setLid(p < 1 ? angle : undefined);
     }, easeIn);
     stopTweens.push(shut.stop);
     await new Promise(resolve => setTimeout(resolve, 340 * getMotionSlowFactor()));
-    if (state === "leaving") toUndo();
+    if (state === "leaving" && mine === exit) toUndo();
   }
 
   function toUndo(): void {

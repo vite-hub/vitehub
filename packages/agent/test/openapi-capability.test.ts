@@ -2,7 +2,9 @@ import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import type { AgentToolSet } from "../src/types.ts"
+import type { AgentCapabilityDefinition, AgentRunInput, AgentToolSet, ResolvedAgentRuntimeContext } from "../src/types.ts"
+import { openapi } from "../src/capabilities.ts"
+import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
 
 const runtime = () => ({
   agentIdentity: createAgentEnvIdentity({ name: "agent" }),
@@ -12,6 +14,14 @@ const runtime = () => ({
   runtimeConfig: {},
   waitUntil: vi.fn(),
 })
+
+function resolveCapability(
+  capability: AgentCapabilityDefinition,
+  input: AgentRunInput = { prompt: "list" },
+  runtimeOverrides: Partial<ResolvedAgentRuntimeContext> = {},
+) {
+  return resolveAgentCapabilities({ capabilities: [capability] }, { ...runtime(), ...runtimeOverrides }, input)
+}
 
 function jsonResponse(value: unknown) {
   return new Response(JSON.stringify(value), {
@@ -135,54 +145,34 @@ afterEach(() => {
 
 describe("openapi capability", () => {
   it("ignores unsupported methods outside the operation allowlist", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          operations: ["listCustomers"],
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "list" })
+    const resolved = await resolveCapability(openapi({
+      operations: ["listCustomers"],
+      spec: portalSpec(),
+    }))
 
     expect(Object.keys(resolved.tools || {})).toEqual(["listCustomers"])
   })
 
   it("fails only when an allowed operation uses an unsupported method", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-
-    await expect(resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          operations: ["deleteCustomer"],
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "delete" })).rejects.toThrow("v1 supports GET, HEAD, and POST")
+    await expect(resolveCapability(openapi({
+      operations: ["deleteCustomer"],
+      spec: portalSpec(),
+    }), { prompt: "delete" })).rejects.toThrow("v1 supports GET, HEAD, and POST")
   })
 
   it("names tools after the keys of an operations record", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const operationIds: string[] = []
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          hooks: {
-            request({ operation }) {
-              operationIds.push(operation.id)
-            },
-          },
-          operations: { "customer-list": "listCustomers", "order": "getOrder" },
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "list" })
+    const resolved = await resolveCapability(openapi({
+      hooks: {
+        request({ operation }) {
+          operationIds.push(operation.id)
+        },
+      },
+      operations: { "customer-list": "listCustomers", "order": "getOrder" },
+      spec: portalSpec(),
+    }))
     const tools = resolved.tools as AgentToolSet
 
     expect(Object.keys(tools)).toEqual(["customer-list", "order"])
@@ -195,18 +185,12 @@ describe("openapi capability", () => {
 
   it("uses operations record keys as generated CLI command names", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ customers: ["acme"] }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          cli: { name: "portal" },
-          operations: { customers: "listCustomers", portal_order: "getOrder" },
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "list" })
+    const resolved = await resolveCapability(openapi({
+      cli: { name: "portal" },
+      operations: { customers: "listCustomers", portal_order: "getOrder" },
+      spec: portalSpec(),
+    }))
 
     expect(Object.keys(resolved.tools || {})).toEqual(["portal"])
     expect(resolved.tools?.portal?.description).toContain("`customers --json`")
@@ -224,16 +208,10 @@ describe("openapi capability", () => {
 
   it("accepts operations record keys that are Object.prototype names", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ customers: ["acme"] }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const operations = { constructor: "getOrder", toString: "listCustomers" }
 
-    const tools = await resolveAgentCapabilities({
-      capabilities: [openapi({ operations, spec: portalSpec() })],
-    }, runtime(), { prompt: "list" })
-    const cli = await resolveAgentCapabilities({
-      capabilities: [openapi({ cli: { name: "portal" }, operations, spec: portalSpec() })],
-    }, runtime(), { prompt: "list" })
+    const tools = await resolveCapability(openapi({ operations, spec: portalSpec() }))
+    const cli = await resolveCapability(openapi({ cli: { name: "portal" }, operations, spec: portalSpec() }))
 
     expect(Object.keys(tools.tools || {})).toEqual(["constructor", "toString"])
     await expect(cli.tools?.portal?.execute?.({ argv: ["toString", "--json"] })).resolves.toMatchObject({
@@ -243,8 +221,6 @@ describe("openapi capability", () => {
   })
 
   it("does not validate operations outside the selection", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const spec = {
       ...portalSpec(),
       paths: {
@@ -262,23 +238,14 @@ describe("openapi capability", () => {
     }
 
     for (const operations of [{ flow: "read_flow_flows__id__get" }, ["listCustomers"]]) {
-      const resolved = await resolveAgentCapabilities({
-        capabilities: [openapi({ operations, spec })],
-      }, runtime(), { prompt: "read" })
+      const resolved = await resolveCapability(openapi({ operations, spec }), { prompt: "read" })
       expect(Object.keys(resolved.tools || {})).toHaveLength(1)
     }
   })
 
   it("keeps the operationId list form", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-
-    const tools = await resolveAgentCapabilities({
-      capabilities: [openapi({ operations: ["listCustomers", "getOrder"], spec: portalSpec() })],
-    }, runtime(), { prompt: "list" })
-    const cli = await resolveAgentCapabilities({
-      capabilities: [openapi({ cli: { name: "portal" }, operations: ["listCustomers"], spec: portalSpec() })],
-    }, runtime(), { prompt: "list" })
+    const tools = await resolveCapability(openapi({ operations: ["listCustomers", "getOrder"], spec: portalSpec() }))
+    const cli = await resolveCapability(openapi({ cli: { name: "portal" }, operations: ["listCustomers"], spec: portalSpec() }))
 
     expect(Object.keys(tools.tools || {})).toEqual(["listCustomers", "getOrder"])
     expect(cli.tools?.portal?.description).toContain("`list-customers --json`")
@@ -286,8 +253,6 @@ describe("openapi capability", () => {
   })
 
   it("rejects empty selections and unusable operation names", async () => {
-    const { openapi } = await import("../src/capabilities.ts")
-
     expect(() => openapi({ operations: [], spec: portalSpec() })).toThrow("requires at least one allowed operationId")
     expect(() => openapi({ operations: {}, spec: portalSpec() })).toThrow("requires at least one allowed operationId")
     expect(() => openapi({ operations: { customers: "" }, spec: portalSpec() })).toThrow("requires at least one allowed operationId")
@@ -298,17 +263,11 @@ describe("openapi capability", () => {
 
   it("derives request server from OpenAPI servers", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          operations: ["listCustomers"],
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "list" })
+    const resolved = await resolveCapability(openapi({
+      operations: ["listCustomers"],
+      spec: portalSpec(),
+    }))
 
     await (resolved.tools as AgentToolSet).listCustomers.execute?.({ query: { region: "eu" } })
 
@@ -321,11 +280,7 @@ describe("openapi capability", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => new Promise((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
     }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [openapi({ operations: ["listCustomers"], spec: portalSpec() })],
-    }, runtime(), { prompt: "list" })
+    const resolved = await resolveCapability(openapi({ operations: ["listCustomers"], spec: portalSpec() }))
 
     const request = (resolved.tools as AgentToolSet).listCustomers.execute?.(
       {},
@@ -348,28 +303,20 @@ describe("openapi capability", () => {
         return pending
       })
       .mockResolvedValueOnce(jsonResponse(portalSpec()))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const capability = openapi({
       operations: ["listCustomers"],
       spec: "https://portal.example.com/openapi.json",
     })
 
-    const first = resolveAgentCapabilities({
-      capabilities: [capability],
-    }, runtime(), { abortSignal: controller.signal, prompt: "list" })
+    const first = resolveCapability(capability, { abortSignal: controller.signal, prompt: "list" })
 
     await expect(first).rejects.toBe(reason)
-    await expect(resolveAgentCapabilities({
-      capabilities: [capability],
-    }, runtime(), { prompt: "list" })).resolves.toHaveProperty("tools.listCustomers")
+    await expect(resolveCapability(capability)).resolves.toHaveProperty("tools.listCustomers")
     expect(request).toHaveBeenCalledTimes(2)
   })
 
   it("resolves dynamic specs per invocation", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const capability = openapi({
       operations: ["listCustomers"],
       spec: ({ context }) => ({
@@ -378,17 +325,13 @@ describe("openapi capability", () => {
       }),
     })
 
-    const first = await resolveAgentCapabilities({
-      capabilities: [capability],
-    }, runtime(), {
+    const first = await resolveCapability(capability, {
       context: { portal: { baseUrl: "https://first.example.com/api" } },
       prompt: "list",
     })
     await (first.tools as AgentToolSet).listCustomers.execute?.({})
 
-    const second = await resolveAgentCapabilities({
-      capabilities: [capability],
-    }, runtime(), {
+    const second = await resolveCapability(capability, {
       context: { portal: { baseUrl: "https://second.example.com/api" } },
       prompt: "list",
     })
@@ -402,8 +345,6 @@ describe("openapi capability", () => {
 
   it("resolves contextual server overrides per invocation", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const capability = openapi({
       operations: ["listCustomers"],
       server({ context }) {
@@ -414,17 +355,13 @@ describe("openapi capability", () => {
       spec: { ...portalSpec(), servers: [] },
     })
 
-    const first = await resolveAgentCapabilities({
-      capabilities: [capability],
-    }, runtime(), {
+    const first = await resolveCapability(capability, {
       context: { portal: { baseUrl: "https://first-override.example.com/runtime" } },
       prompt: "list",
     })
     await (first.tools as AgentToolSet).listCustomers.execute?.({})
 
-    const second = await resolveAgentCapabilities({
-      capabilities: [capability],
-    }, runtime(), {
+    const second = await resolveCapability(capability, {
       context: { portal: { baseUrl: "https://second-override.example.com/runtime" } },
       prompt: "list",
     })
@@ -438,26 +375,17 @@ describe("openapi capability", () => {
 
   it("generates a Capability CLI from allowed operations and OpenAPI descriptions", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ customers: ["acme"] }))
-    const {
-      resolveAgentCapabilities,
-    } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          cli: {
-            description: "Inspect live Portal data.",
-            name: "portal",
-          },
-          operations: ["listCustomers", "createOrder"],
-          spec: ({ context }) => ({
-            ...portalSpec(),
-            servers: [{ url: context.get("portal")?.baseUrl }],
-          }),
-        }),
-      ],
-    }, runtime(), {
+    const resolved = await resolveCapability(openapi({
+      cli: {
+        description: "Inspect live Portal data.",
+        name: "portal",
+      },
+      operations: ["listCustomers", "createOrder"],
+      spec: ({ context }) => ({
+        ...portalSpec(),
+        servers: [{ url: context.get("portal")?.baseUrl }],
+      }),
+    }), {
       context: { portal: { baseUrl: "https://cli.example.com/runtime" } },
       prompt: "list",
     })
@@ -480,8 +408,6 @@ describe("openapi capability", () => {
   })
 
   it("resolves generated Capability CLI options per invocation", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const spec = vi.fn(() => portalSpec())
     const capability = openapi({
       cli: context => context.run?.channelId === "portal" ? { name: "portal" } : false,
@@ -489,50 +415,40 @@ describe("openapi capability", () => {
       spec,
     })
 
-    const teams = await resolveAgentCapabilities({
-      capabilities: [capability],
-    }, { ...runtime(), run: { channelId: "teams", runId: "teams-run" } }, {})
+    const teams = await resolveCapability(capability, {}, { run: { channelId: "teams", runId: "teams-run" } })
     expect(teams.tools).toBeUndefined()
     expect(spec).not.toHaveBeenCalled()
 
-    const portal = await resolveAgentCapabilities({
-      capabilities: [capability],
-    }, { ...runtime(), run: { channelId: "portal", runId: "portal-run" } }, {})
+    const portal = await resolveCapability(capability, {}, { run: { channelId: "portal", runId: "portal-run" } })
     expect(Object.keys(portal.tools || {})).toEqual(["portal"])
     expect(spec).toHaveBeenCalledOnce()
   })
 
   it("prepares requests with runtime hook values before HTTP execution", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          operations: ["createOrder"],
-          hooks: {
-            request: {
-              provides: {
-                body: ["cubeToken"],
-                path: ["tenantId"],
-                query: ["currency"],
-              },
-              handler({ context, request }) {
-                const cubeToken = context.get("portal")?.cubeToken
-                const previewCookie = context.get("portal")?.previewCookie
-                request.body = { ...(request.body as Record<string, unknown> | undefined), cubeToken }
-                request.path.tenantId = "acme"
-                request.query.currency = "EUR"
-                if (cubeToken) request.headers.set("x-cube-token", cubeToken)
-                if (previewCookie) request.cookies.preview = previewCookie
-              },
-            },
+    const resolved = await resolveCapability(openapi({
+      operations: ["createOrder"],
+      hooks: {
+        request: {
+          provides: {
+            body: ["cubeToken"],
+            path: ["tenantId"],
+            query: ["currency"],
           },
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), {
+          handler({ context, request }) {
+            const cubeToken = context.get("portal")?.cubeToken
+            const previewCookie = context.get("portal")?.previewCookie
+            request.body = { ...(request.body as Record<string, unknown> | undefined), cubeToken }
+            request.path.tenantId = "acme"
+            request.query.currency = "EUR"
+            if (cubeToken) request.headers.set("x-cube-token", cubeToken)
+            if (previewCookie) request.cookies.preview = previewCookie
+          },
+        },
+      },
+      spec: portalSpec(),
+    }), {
       context: {
         actor: { id: "portal", kind: "portal" },
         portal: { cubeToken: "cube-token", previewCookie: "preview-cookie" },
@@ -567,8 +483,6 @@ describe("openapi capability", () => {
     const client = { call: vi.fn(), fetch: vi.fn(async (_url: string | URL, _init?: RequestInit) => jsonResponse({ customers: [] })) }
     const connections = { client: vi.fn((_name: string, _options: unknown) => client) }
     const hookHeaders: Array<string | null> = []
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const capability = openapi({
       connection: "portal",
       hooks: { request: { handler({ request }) {
@@ -599,8 +513,6 @@ describe("openapi capability", () => {
     ["JSON", { name: "value" }, '{"name":"value"}'],
   ])("preserves a %s hook body through Connection dispatch", async (_name, body, expected) => {
     const client = { call: vi.fn(), fetch: vi.fn(async (_url: string | URL, _init?: RequestInit) => jsonResponse({ ok: true })) }
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const resolved = await resolveAgentCapabilities({ capabilities: [openapi({
       connection: "portal",
       hooks: { request: ({ request }) => { request.body = body } },
@@ -619,8 +531,6 @@ describe("openapi capability", () => {
     ["Uint8Array", () => new Uint8Array([0, 255])],
   ] as const)("rejects a %s hook body before Connection dispatch", async (_name, body) => {
     const client = { call: vi.fn(), fetch: vi.fn(async () => jsonResponse({ ok: true })) }
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const resolved = await resolveAgentCapabilities({ capabilities: [openapi({
       connection: "portal",
       hooks: { request: ({ request }) => { request.body = body() } },
@@ -636,8 +546,6 @@ describe("openapi capability", () => {
   it.each(["CONNECTION_DENIED", "CONNECTION_APPROVAL_REQUIRED", "CONNECTION_INVALID", "CONNECTION_REAUTH_REQUIRED"])("calls the Connection guard once for CLI rejection %s", async (code) => {
     const failure = new ViteHubError(code, "Connection rejected the request")
     const client = { call: vi.fn(), fetch: vi.fn(async () => { throw failure }) }
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const resolved = await resolveAgentCapabilities({ capabilities: [openapi({
       cli: { name: "portal" }, connection: "portal", operations: ["listCustomers"], spec: portalSpec(),
     })] }, { ...runtime(), capabilities: { connections: { runtime: () => ({ client: () => client }) } } }, {})
@@ -649,8 +557,6 @@ describe("openapi capability", () => {
   it("uses the trimmed Connection name", async () => {
     const client = { call: vi.fn(), fetch: vi.fn(async () => jsonResponse({ customers: [] })) }
     const connections = { client: vi.fn((_name: string, _options: unknown) => client) }
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
     const capability = openapi({ connection: " portal ", operations: ["listCustomers"], spec: portalSpec() })
     expect(capability.metadata).toMatchObject({ connection: "portal" })
     const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, { ...runtime(), capabilities: { connections: { runtime: () => connections } } }, { prompt: "list" })
@@ -660,27 +566,22 @@ describe("openapi capability", () => {
   })
 
   it("rejects an empty Connection name", async () => {
-    const { openapi } = await import("../src/capabilities.ts")
     expect(() => openapi({ connection: " ", operations: ["listCustomers"], spec: portalSpec() })).toThrow("openapi({ connection })")
   })
 
   it("lets request hooks lower the bounded OpenAPI response limit", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [openapi({
-        hooks: {
-          request: ({ request }) => {
-            expect(request.maxResponseBytes).toBe(100)
-            return { maxResponseBytes: 4 }
-          },
+    const resolved = await resolveCapability(openapi({
+      hooks: {
+        request: ({ request }) => {
+          expect(request.maxResponseBytes).toBe(100)
+          return { maxResponseBytes: 4 }
         },
-        maxResponseBytes: 100,
-        operations: ["listCustomers"],
-        spec: portalSpec(),
-      })],
-    }, runtime(), { prompt: "list" })
+      },
+      maxResponseBytes: 100,
+      operations: ["listCustomers"],
+      spec: portalSpec(),
+    }))
 
     await expect((resolved.tools as AgentToolSet).listCustomers.execute?.({}))
       .rejects.toThrow("configured 4-byte limit")
@@ -688,25 +589,19 @@ describe("openapi capability", () => {
 
   it("allows hooks to fill path params without requiring them in tool input", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          operations: ["getOrder"],
-          hooks: {
-            request: {
-              provides: { path: ["tenantId"] },
-              handler({ request }) {
-                request.path.tenantId = "acme"
-              },
-            },
+    const resolved = await resolveCapability(openapi({
+      operations: ["getOrder"],
+      hooks: {
+        request: {
+          provides: { path: ["tenantId"] },
+          handler({ request }) {
+            request.path.tenantId = "acme"
           },
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "get" })
+        },
+      },
+      spec: portalSpec(),
+    }), { prompt: "get" })
     const tools = resolved.tools as AgentToolSet
     const schema = tools.getOrder.inputSchema as { properties: { path?: { required?: string[] } }, required?: string[] }
     expect(schema.properties.path?.required).toEqual(["orderId"])
@@ -721,25 +616,19 @@ describe("openapi capability", () => {
 
   it("keeps caller-owned required query fields when hooks provide other query fields", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          operations: ["getReport"],
-          hooks: {
-            request: {
-              provides: { query: ["tenantId"] },
-              handler({ request }) {
-                request.query.tenantId = "acme"
-              },
-            },
+    const resolved = await resolveCapability(openapi({
+      operations: ["getReport"],
+      hooks: {
+        request: {
+          provides: { query: ["tenantId"] },
+          handler({ request }) {
+            request.query.tenantId = "acme"
           },
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "report" })
+        },
+      },
+      spec: portalSpec(),
+    }), { prompt: "report" })
     const tools = resolved.tools as AgentToolSet
     const schema = tools.getReport.inputSchema as {
       properties: { query?: { properties?: Record<string, unknown>, required?: string[] } }
@@ -757,17 +646,10 @@ describe("openapi capability", () => {
   })
 
   it("keeps caller-owned required path query and body fields in tool schemas", async () => {
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          operations: ["createOrder", "getReport"],
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "inspect" })
+    const resolved = await resolveCapability(openapi({
+      operations: ["createOrder", "getReport"],
+      spec: portalSpec(),
+    }), { prompt: "inspect" })
     const tools = resolved.tools as AgentToolSet
     const createOrder = tools.createOrder.inputSchema as {
       properties: { body?: { required?: string[] }, path?: { required?: string[] } }
@@ -787,35 +669,29 @@ describe("openapi capability", () => {
 
   it("prepares generated OpenAPI CLI requests with runtime hook values", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          cli: { name: "portal" },
-          operations: ["createOrder"],
-          hooks: {
-            request: {
-              provides: {
-                body: ["cubeToken"],
-                path: ["tenantId"],
-                query: ["currency"],
-              },
-              handler({ context, request }) {
-                request.body = {
-                  ...(request.body as Record<string, unknown> | undefined),
-                  cubeToken: context.get("portal")?.cubeToken,
-                }
-                request.path.tenantId = "acme"
-                request.query.currency = "EUR"
-              },
-            },
+    const resolved = await resolveCapability(openapi({
+      cli: { name: "portal" },
+      operations: ["createOrder"],
+      hooks: {
+        request: {
+          provides: {
+            body: ["cubeToken"],
+            path: ["tenantId"],
+            query: ["currency"],
           },
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), {
+          handler({ context, request }) {
+            request.body = {
+              ...(request.body as Record<string, unknown> | undefined),
+              cubeToken: context.get("portal")?.cubeToken,
+            }
+            request.path.tenantId = "acme"
+            request.query.currency = "EUR"
+          },
+        },
+      },
+      spec: portalSpec(),
+    }), {
       context: { portal: { cubeToken: "cube-token" } },
       prompt: "create",
     })
@@ -844,26 +720,20 @@ describe("openapi capability", () => {
 
   it("allows generated OpenAPI CLI requests to pass partial path input before hooks", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          cli: { name: "portal" },
-          operations: ["getOrder"],
-          hooks: {
-            request: {
-              provides: { path: ["tenantId"] },
-              handler({ request }) {
-                request.path.tenantId = "acme"
-              },
-            },
+    const resolved = await resolveCapability(openapi({
+      cli: { name: "portal" },
+      operations: ["getOrder"],
+      hooks: {
+        request: {
+          provides: { path: ["tenantId"] },
+          handler({ request }) {
+            request.path.tenantId = "acme"
           },
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "get" })
+        },
+      },
+      spec: portalSpec(),
+    }), { prompt: "get" })
 
     await expect(resolved.tools?.portal?.execute?.({
       argv: ["get-order", "--json"],
@@ -884,26 +754,20 @@ describe("openapi capability", () => {
 
   it("keeps generated OpenAPI CLI caller-owned query fields required when hooks provide other query fields", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          cli: { name: "portal" },
-          operations: ["getReport"],
-          hooks: {
-            request: {
-              provides: { query: ["tenantId"] },
-              handler({ request }) {
-                request.query.tenantId = "acme"
-              },
-            },
+    const resolved = await resolveCapability(openapi({
+      cli: { name: "portal" },
+      operations: ["getReport"],
+      hooks: {
+        request: {
+          provides: { query: ["tenantId"] },
+          handler({ request }) {
+            request.query.tenantId = "acme"
           },
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "report" })
+        },
+      },
+      spec: portalSpec(),
+    }), { prompt: "report" })
 
     await expect(resolved.tools?.portal?.execute?.({
       argv: ["get-report", "--json"],
@@ -928,18 +792,12 @@ describe("openapi capability", () => {
 
   it("validates generated OpenAPI CLI inputs before requests", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          cli: { name: "portal" },
-          operations: ["createOrder"],
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "create" })
+    const resolved = await resolveCapability(openapi({
+      cli: { name: "portal" },
+      operations: ["createOrder"],
+      spec: portalSpec(),
+    }), { prompt: "create" })
 
     await expect(resolved.tools?.portal?.execute?.({
       argv: ["create-order", "--json"],
@@ -961,18 +819,12 @@ describe("openapi capability", () => {
 
   it("accepts nullable generated OpenAPI CLI input values", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          cli: { name: "portal" },
-          operations: ["createOrder"],
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "create" })
+    const resolved = await resolveCapability(openapi({
+      cli: { name: "portal" },
+      operations: ["createOrder"],
+      spec: portalSpec(),
+    }), { prompt: "create" })
 
     await expect(resolved.tools?.portal?.execute?.({
       argv: ["create-order", "--json"],
@@ -994,18 +846,12 @@ describe("openapi capability", () => {
 
   it("preserves non-object request bodies in generated OpenAPI CLI validation", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          cli: { name: "portal" },
-          operations: ["replaceTags", "setNote"],
-          spec: nonObjectBodySpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "update" })
+    const resolved = await resolveCapability(openapi({
+      cli: { name: "portal" },
+      operations: ["replaceTags", "setNote"],
+      spec: nonObjectBodySpec(),
+    }), { prompt: "update" })
 
     await expect(resolved.tools?.portal?.execute?.({
       argv: ["replace-tags", "--json"],
@@ -1044,19 +890,13 @@ describe("openapi capability", () => {
       headers: { "content-type": "text/plain" },
       status: 200,
     }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          cli: { name: "portal" },
-          operations: ["listCustomers"],
-          responseType: "text",
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "list" })
+    const resolved = await resolveCapability(openapi({
+      cli: { name: "portal" },
+      operations: ["listCustomers"],
+      responseType: "text",
+      spec: portalSpec(),
+    }))
     expect(resolved.tools?.portal?.description).toContain("`list-customers`")
     expect(resolved.tools?.portal?.description).not.toContain("`list-customers --json`")
 
@@ -1071,29 +911,23 @@ describe("openapi capability", () => {
 
   it("accepts visible request body fields at the top level", async () => {
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          operations: ["createOrder"],
-          hooks: {
-            request: {
-              provides: {
-                body: ["cubeToken"],
-                path: ["tenantId"],
-              },
-              handler({ request }) {
-                request.body = { ...(request.body as Record<string, unknown> | undefined), cubeToken: "cube-token" }
-                request.path.tenantId = "acme"
-              },
-            },
+    const resolved = await resolveCapability(openapi({
+      operations: ["createOrder"],
+      hooks: {
+        request: {
+          provides: {
+            body: ["cubeToken"],
+            path: ["tenantId"],
           },
-          spec: portalSpec(),
-        }),
-      ],
-    }, runtime(), { prompt: "create" })
+          handler({ request }) {
+            request.body = { ...(request.body as Record<string, unknown> | undefined), cubeToken: "cube-token" }
+            request.path.tenantId = "acme"
+          },
+        },
+      },
+      spec: portalSpec(),
+    }), { prompt: "create" })
 
     const tools = resolved.tools as AgentToolSet
     await expect(tools.createOrder.execute?.({
@@ -1109,39 +943,33 @@ describe("openapi capability", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({
       data: [{ "Product.sku": "sku-1", "PurchaseOrder.quantity": 12 }],
     }))
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const { openapi } = await import("../src/capabilities.ts")
 
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [
-        openapi({
-          operations: ["createOrder"],
-          hooks: {
-            request: {
-              provides: {
-                body: ["cubeToken"],
-                path: ["tenantId"],
-              },
-              handler({ request }) {
-                request.body = { ...(request.body as Record<string, unknown> | undefined), cubeToken: "cube-token" }
-                request.path.tenantId = "acme"
-              },
-            },
+    const resolved = await resolveCapability(openapi({
+      operations: ["createOrder"],
+      hooks: {
+        request: {
+          provides: {
+            body: ["cubeToken"],
+            path: ["tenantId"],
           },
-          spec: portalSpec(),
-          transformResponse(response, context) {
-            return {
-              operationId: context.operation.id,
-              status: context.response.status,
-              rows: (response as { data: Array<Record<string, unknown>> }).data.map(row => ({
-                quantity: row["PurchaseOrder.quantity"],
-                sku: row["Product.sku"],
-              })),
-            }
+          handler({ request }) {
+            request.body = { ...(request.body as Record<string, unknown> | undefined), cubeToken: "cube-token" }
+            request.path.tenantId = "acme"
           },
-        }),
-      ],
-    }, runtime(), { prompt: "create" })
+        },
+      },
+      spec: portalSpec(),
+      transformResponse(response, context) {
+        return {
+          operationId: context.operation.id,
+          status: context.response.status,
+          rows: (response as { data: Array<Record<string, unknown>> }).data.map(row => ({
+            quantity: row["PurchaseOrder.quantity"],
+            sku: row["Product.sku"],
+          })),
+        }
+      },
+    }), { prompt: "create" })
     const tools = resolved.tools as AgentToolSet
 
     await expect(tools.createOrder.execute?.({

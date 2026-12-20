@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { refreshWorkspaceDevToken, workspaceDevTokenHeader } from "@vite-hub/workspace/server"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createAgentCliContributor, runAgentDevCli, runAgentEvalCli, runAgentInfoCli, runAgentInvocationsCli } from "../src/cli.ts"
 import { runAgentChannelHistoryCli } from "../src/internal/channel-history-cli.ts"
@@ -30,6 +30,64 @@ function stream() {
   }
 }
 
+async function tempDir(prefix: string, parent = tmpdir()) {
+  const dir = await mkdtemp(join(parent, prefix))
+  onTestFinished(() => rm(dir, { force: true, recursive: true }))
+  return dir
+}
+
+function telegramTarget({ agent = "support", botToken = "bot-token", channel = "telegram", mode = "webhook", registration, secretToken }: {
+  agent?: string
+  botToken?: string
+  channel?: string
+  mode?: "disabled" | "webhook"
+  registration?: { id: string, path?: string }
+  secretToken?: string
+} = {}) {
+  return {
+    agent,
+    channel,
+    mode,
+    provider: "telegram",
+    ...mode === "webhook" && { registration: registration ?? { id: channel } },
+    sync: createTelegramChannelSyncProvider({ botToken, mode, ...secretToken && { secretToken } }),
+  }
+}
+
+function providerHead(provider: string) {
+  return new Response(null, { headers: { "x-vitehub-channel-provider": provider }, status: 204 })
+}
+
+function routedFetch(post: () => Response | Promise<Response>, discovery: unknown) {
+  return vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === "POST") return post()
+    return Response.json(discovery)
+  })
+}
+
+function cliContext<TExtra extends object = object>(
+  rootDir: string,
+  io: Partial<Record<"stderr" | "stdout", ReturnType<typeof stream>>> = {},
+  extra?: TExtra,
+) {
+  return { cwd: rootDir, env: { ...devServerEnv }, rootDir, stderr: stream(), stdout: stream(), ...io, ...extra }
+}
+
+function contributedNamespaces(extraFeatures: string[] = []) {
+  const feature = (name: string) => expect.objectContaining({ name })
+  return {
+    namespaces: [{
+      description: "Agent development workflows.",
+      features: [...extraFeatures, "get", "dev", "conversations", "emulator", "invocations"].map(feature),
+      name: "agent",
+    }, {
+      description: "External Channel registration workflows.",
+      features: ["history", "replay", "sync"].map(feature),
+      name: "channels",
+    }],
+  }
+}
+
 function ndjson(events: unknown[]): Response {
   return new Response(`${events.map(event => JSON.stringify(event)).join("\n")}\n`, {
     headers: { "content-type": "application/x-ndjson" },
@@ -47,46 +105,12 @@ const unknownExecutionAuthorityFixture = {
 
 describe("agent CLI", () => {
   it("contributes the agent eval feature", () => {
-    expect(createAgentCliContributor({ rootDir: join(import.meta.dirname, "fixtures") })).toEqual({
-      namespaces: [{
-        description: "Agent development workflows.",
-        features: [
-          expect.objectContaining({ name: "eval" }),
-          expect.objectContaining({ name: "get" }),
-          expect.objectContaining({ name: "dev" }),
-          expect.objectContaining({ name: "conversations" }),
-          expect.objectContaining({ name: "emulator" }),
-          expect.objectContaining({ name: "invocations" }),
-        ],
-        name: "agent",
-      }, {
-        description: "External Channel registration workflows.",
-        features: [expect.objectContaining({ name: "history" }), expect.objectContaining({ name: "replay" }), expect.objectContaining({ name: "sync" })],
-        name: "channels",
-      }],
-    })
+    expect(createAgentCliContributor({ rootDir: join(import.meta.dirname, "fixtures") })).toEqual(contributedNamespaces(["eval"]))
   })
 
   it("keeps the agent dev feature without executable eval files", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-cli-no-evals-"))
-    expect(createAgentCliContributor({ rootDir })).toEqual({
-      namespaces: [{
-        description: "Agent development workflows.",
-        features: [
-          expect.objectContaining({ name: "get" }),
-          expect.objectContaining({ name: "dev" }),
-          expect.objectContaining({ name: "conversations" }),
-          expect.objectContaining({ name: "emulator" }),
-          expect.objectContaining({ name: "invocations" }),
-        ],
-        name: "agent",
-      }, {
-        description: "External Channel registration workflows.",
-        features: [expect.objectContaining({ name: "history" }), expect.objectContaining({ name: "replay" }), expect.objectContaining({ name: "sync" })],
-        name: "channels",
-      }],
-    })
-    await rm(rootDir, { force: true, recursive: true })
+    const rootDir = await tempDir("vitehub-agent-cli-no-evals-")
+    expect(createAgentCliContributor({ rootDir })).toEqual(contributedNamespaces())
   })
 
   it("leaves custom Telegram adapter registration application-owned", () => {
@@ -140,7 +164,7 @@ describe("agent CLI", () => {
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === "HEAD") {
-        return new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
+        return providerHead("telegram")
       }
       expect(url).toContain("/botsecret-bot-token/getWebhookInfo")
       return Response.json({ ok: true, result: { pending_update_count: 2, url: "" } })
@@ -150,26 +174,9 @@ describe("agent CLI", () => {
       "--stage", "staging",
       "--url", "https://staging.example.com",
       "--json",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout,
-    }, {
+    ], cliContext("/repo", { stderr, stdout }), {
       fetch: fetcher as never,
-      loadTargets: async () => [{
-        agent: "calories",
-        channel: "telegram",
-        mode: "webhook",
-        provider: "telegram",
-        registration: { id: "telegram" },
-        sync: createTelegramChannelSyncProvider({
-          botToken: "secret-bot-token",
-          mode: "webhook",
-          secretToken: "secret-webhook-token",
-        }),
-      }],
+      loadTargets: async () => [telegramTarget({ agent: "calories", botToken: "secret-bot-token", secretToken: "secret-webhook-token" })],
     })
 
     expect(exitCode).toBe(0)
@@ -198,14 +205,14 @@ describe("agent CLI", () => {
   })
 
   it("downloads Channel history and materializes attachments", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-"))
+    const rootDir = await tempDir("vitehub-channel-history-")
     const stdout = stream()
     const stderr = stream()
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       expect(String(input)).toBe("https://example.com/_vitehub/agents/calories/webhooks/telegram")
       if (init?.method === "HEAD") {
         expect(new Headers(init.headers).has("x-test-secret")).toBe(false)
-        return new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
+        return providerHead("telegram")
       }
       const headers = new Headers(init?.headers)
       expect(headers.get("x-vitehub-channel-history")).toBe("1")
@@ -223,158 +230,116 @@ describe("agent CLI", () => {
         threadId: "telegram:123",
       })
     })
-    try {
-      const exitCode = await runAgentChannelHistoryCli([
-        "--stage", "production",
-        "--url", "https://example.com",
-        "--output", "archives/export",
-      ], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        stderr,
-        stdout,
-      }, {
-        fetch: fetcher as never,
-        loadTargets: async () => [{
-          agent: "calories",
-          channel: "telegram",
-          defaultThreadId: "telegram:123",
-          mode: "webhook",
-          provider: "telegram",
-          registration: { id: "telegram", secretHeader: "x-test-secret", secretToken: "webhook-secret" },
-        }],
-      })
+    const exitCode = await runAgentChannelHistoryCli([
+      "--stage", "production",
+      "--url", "https://example.com",
+      "--output", "archives/export",
+    ], cliContext(rootDir, { stderr, stdout }), {
+      fetch: fetcher as never,
+      loadTargets: async () => [{
+        agent: "calories",
+        channel: "telegram",
+        defaultThreadId: "telegram:123",
+        mode: "webhook",
+        provider: "telegram",
+        registration: { id: "telegram", secretHeader: "x-test-secret", secretToken: "webhook-secret" },
+      }],
+    })
 
-      expect(exitCode).toBe(0)
-      expect(stderr.output()).toBe("")
-      expect(stdout.output()).toContain("Downloaded 1 messages")
-      await expect(readFile(join(rootDir, "archives/export/media/0001-meal.jpg"))).resolves.toEqual(Buffer.from([1, 2, 3]))
-      await expect(readFile(join(rootDir, "archives/export/history.json"), "utf8")).resolves.toContain('"file": "media/0001-meal.jpg"')
-      await expect(readFile(join(rootDir, "archives/export/history.json"), "utf8")).resolves.toContain('"data": "preserve me"')
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(stderr.output()).toBe("")
+    expect(stdout.output()).toContain("Downloaded 1 messages")
+    await expect(readFile(join(rootDir, "archives/export/media/0001-meal.jpg"))).resolves.toEqual(Buffer.from([1, 2, 3]))
+    await expect(readFile(join(rootDir, "archives/export/history.json"), "utf8")).resolves.toContain('"file": "media/0001-meal.jpg"')
+    await expect(readFile(join(rootDir, "archives/export/history.json"), "utf8")).resolves.toContain('"data": "preserve me"')
   })
 
   it.each([false, true])("exports custom Channel history with query, thread, and paged items, override=%s", async override => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-custom-channel-history-"))
+    const rootDir = await tempDir("vitehub-custom-channel-history-")
     const bodies: Record<string, unknown>[] = []
-    try {
-      const exitCode = await runAgentChannelHistoryCli([
-        "--stage", "production", "--url", "https://example.com", "--output", "export",
-        "--query", "status=open", "--query", "status=urgent", "--thread", "thread-1", "--invocations",
-        ...(override ? ["--webhook-path", "/_vitehub/agents/support/webhooks/productlane"] : []),
-      ], {
-        cwd: rootDir, env: { ...devServerEnv }, rootDir, stderr: stream(), stdout: stream(),
-      }, {
-        fetch: async (_input, init) => {
-          expect(String(_input)).toBe(override ? "https://example.com/_vitehub/agents/support/webhooks/productlane" : "https://example.com/api/productlane/webhook")
-          if (init?.method === "HEAD") return new Response(null, { headers: { "x-vitehub-channel-provider": "productlane" }, status: 204 })
-          const body = JSON.parse(String(init?.body)) as Record<string, unknown>
-          bodies.push(body)
-          return Response.json(body.cursor
-            ? { agent: "support", channel: "productlane", exportedAt: "2026-10-07T00:00:00.000Z", query: body.query, items: [{ key: "m2", thread: "thread-1", item: { id: "m2" }, invocations: [] }], nextCursor: null }
-            : { agent: "support", channel: "productlane", exportedAt: "2026-10-07T00:00:00.000Z", query: body.query, items: [{ key: "m1", thread: "thread-1", item: { id: "m1" }, invocations: [] }], nextCursor: "next" })
-        },
-        loadTargets: async () => [{ agent: "support", channel: "productlane", history: true, mode: "webhook", provider: "productlane", registration: { id: "productlane", path: "/api/productlane/webhook", secretHeader: "x-test-secret", secretToken: "secret" } }],
-      })
-      expect(exitCode).toBe(0)
-      expect(bodies).toHaveLength(2)
-      expect(bodies[0]).toMatchObject({ query: { status: ["open", "urgent"] }, threadId: "thread-1", invocations: true })
-      expect(JSON.parse(await readFile(join(rootDir, "export/history.json"), "utf8"))).toMatchObject({ items: [{ key: "m1" }, { key: "m2" }] })
-      expect(JSON.parse(await readFile(join(rootDir, "export/history.json"), "utf8"))).not.toHaveProperty("nextCursor")
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const exitCode = await runAgentChannelHistoryCli([
+      "--stage", "production", "--url", "https://example.com", "--output", "export",
+      "--query", "status=open", "--query", "status=urgent", "--thread", "thread-1", "--invocations",
+      ...(override ? ["--webhook-path", "/_vitehub/agents/support/webhooks/productlane"] : []),
+    ], cliContext(rootDir), {
+      fetch: async (_input, init) => {
+        expect(String(_input)).toBe(override ? "https://example.com/_vitehub/agents/support/webhooks/productlane" : "https://example.com/api/productlane/webhook")
+        if (init?.method === "HEAD") return providerHead("productlane")
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        bodies.push(body)
+        return Response.json(body.cursor
+          ? { agent: "support", channel: "productlane", exportedAt: "2026-10-07T00:00:00.000Z", query: body.query, items: [{ key: "m2", thread: "thread-1", item: { id: "m2" }, invocations: [] }], nextCursor: null }
+          : { agent: "support", channel: "productlane", exportedAt: "2026-10-07T00:00:00.000Z", query: body.query, items: [{ key: "m1", thread: "thread-1", item: { id: "m1" }, invocations: [] }], nextCursor: "next" })
+      },
+      loadTargets: async () => [{ agent: "support", channel: "productlane", history: true, mode: "webhook", provider: "productlane", registration: { id: "productlane", path: "/api/productlane/webhook", secretHeader: "x-test-secret", secretToken: "secret" } }],
+    })
+    expect(exitCode).toBe(0)
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0]).toMatchObject({ query: { status: ["open", "urgent"] }, threadId: "thread-1", invocations: true })
+    expect(JSON.parse(await readFile(join(rootDir, "export/history.json"), "utf8"))).toMatchObject({ items: [{ key: "m1" }, { key: "m2" }] })
+    expect(JSON.parse(await readFile(join(rootDir, "export/history.json"), "utf8"))).not.toHaveProperty("nextCursor")
   })
 
   it.each(["https://other.example.com/webhook", "//other.example.com/webhook", "relative/webhook"])("rejects a non-deployment webhook path %s", async path => {
     const stderr = stream()
     const loadTargets = vi.fn(async () => [])
-    expect(await runAgentChannelHistoryCli(["--webhook-path", path], {
-      cwd: process.cwd(), env: { ...devServerEnv }, rootDir: process.cwd(), stderr, stdout: stream(),
-    }, { loadTargets })).toBe(1)
+    expect(await runAgentChannelHistoryCli(["--webhook-path", path], cliContext(process.cwd(), { stderr }), { loadTargets })).toBe(1)
     expect(stderr.output()).toContain("--webhook-path expects an absolute deployment path")
     expect(loadTargets).not.toHaveBeenCalled()
   })
 
   it("signs stripe Channel history requests", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-stripe-"))
+    const rootDir = await tempDir("vitehub-channel-history-stripe-")
     const registration = { id: "productlane", provider: "productlane", secretHeader: "x-test-signature", secretToken: "webhook-secret", signature: "stripe" }
     let verified: unknown
-    try {
-      const exitCode = await runAgentChannelHistoryCli([
-        "--stage", "production",
-        "--url", "https://example.com",
-        "--output", "export",
-        "--thread", "productlane:123",
-      ], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir: "/repo",
-        stderr: stream(),
-        stdout: stream(),
-      }, {
-        fetch: async (input, init) => {
-          if (init?.method === "HEAD") return new Response(null, { headers: { "x-vitehub-channel-provider": "productlane" }, status: 204 })
-          verified = await verifyAgentWebhookRequest([{ ...registration, secret: () => registration.secretToken }], new Request(String(input), init))
-          return Response.json({ messages: [], schemaVersion: 1, threadId: "productlane:123" })
-        },
-        loadTargets: async () => [{ agent: "support", channel: "productlane", mode: "webhook" as const, provider: "productlane", registration }],
-      })
+    const exitCode = await runAgentChannelHistoryCli([
+      "--stage", "production",
+      "--url", "https://example.com",
+      "--output", "export",
+      "--thread", "productlane:123",
+    ], cliContext("/repo", {}, { cwd: rootDir }), {
+      fetch: async (input, init) => {
+        if (init?.method === "HEAD") return providerHead("productlane")
+        verified = await verifyAgentWebhookRequest([{ ...registration, secret: () => registration.secretToken }], new Request(String(input), init))
+        return Response.json({ messages: [], schemaVersion: 1, threadId: "productlane:123" })
+      },
+      loadTargets: async () => [{ agent: "support", channel: "productlane", mode: "webhook" as const, provider: "productlane", registration }],
+    })
 
-      expect(exitCode).toBe(0)
-      expect(verified).toMatchObject({ verified: true })
-      await expect(channelRegistration("support", { kind: "http", webhooks: { id: "productlane", secretHeader: "x-test-signature", secret: () => "webhook-secret", signature: { type: "stripe", tolerance: "10m" } } } as never, {}, "productlane"))
-        .resolves.toMatchObject({ secretToken: "webhook-secret", signature: "stripe" })
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(verified).toMatchObject({ verified: true })
+    await expect(channelRegistration("support", { kind: "http", webhooks: { id: "productlane", secretHeader: "x-test-signature", secret: () => "webhook-secret", signature: { type: "stripe", tolerance: "10m" } } } as never, {}, "productlane"))
+      .resolves.toMatchObject({ secretToken: "webhook-secret", signature: "stripe" })
   })
 
   it("signs hmac-sha256 Channel history requests with the preset options", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-hmac-"))
+    const rootDir = await tempDir("vitehub-channel-history-hmac-")
     const secretToken = Buffer.from("airtable-mac-secret").toString("base64")
     const signature = { encoding: "base64", type: "hmac-sha256", prefix: "hmac-sha256=", secretEncoding: "base64" } as const
     const registration = { id: "airtable", provider: "airtable", secretHeader: "x-airtable-content-mac", secretToken, signature }
     let verified: unknown
-    try {
-      const exitCode = await runAgentChannelHistoryCli([
-        "--stage", "production",
-        "--url", "https://example.com",
-        "--output", "export",
-        "--thread", "airtable:123",
-      ], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir: "/repo",
-        stderr: stream(),
-        stdout: stream(),
-      }, {
-        fetch: async (input, init) => {
-          if (init?.method === "HEAD") return new Response(null, { headers: { "x-vitehub-channel-provider": "airtable" }, status: 204 })
-          verified = await verifyAgentWebhookRequest([{ ...registration, secret: () => registration.secretToken }], new Request(String(input), init))
-          return Response.json({ messages: [], schemaVersion: 1, threadId: "airtable:123" })
-        },
-        loadTargets: async () => [{ agent: "support", channel: "airtable", mode: "webhook" as const, provider: "airtable", registration }],
-      })
+    const exitCode = await runAgentChannelHistoryCli([
+      "--stage", "production",
+      "--url", "https://example.com",
+      "--output", "export",
+      "--thread", "airtable:123",
+    ], cliContext("/repo", {}, { cwd: rootDir }), {
+      fetch: async (input, init) => {
+        if (init?.method === "HEAD") return providerHead("airtable")
+        verified = await verifyAgentWebhookRequest([{ ...registration, secret: () => registration.secretToken }], new Request(String(input), init))
+        return Response.json({ messages: [], schemaVersion: 1, threadId: "airtable:123" })
+      },
+      loadTargets: async () => [{ agent: "support", channel: "airtable", mode: "webhook" as const, provider: "airtable", registration }],
+    })
 
-      expect(exitCode).toBe(0)
-      expect(verified).toMatchObject({ verified: true })
-      await expect(channelRegistration("support", { kind: "http", webhooks: { id: "airtable", secretHeader: "x-airtable-content-mac", secret: () => secretToken, signature } } as never, {}, "airtable"))
-        .resolves.toMatchObject({ signature })
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(verified).toMatchObject({ verified: true })
+    await expect(channelRegistration("support", { kind: "http", webhooks: { id: "airtable", secretHeader: "x-airtable-content-mac", secret: () => secretToken, signature } } as never, {}, "airtable"))
+      .resolves.toMatchObject({ signature })
   })
 
   it("selects a webhook registration for Channel history", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-webhook-"))
+    const rootDir = await tempDir("vitehub-channel-history-webhook-")
     const loadTargets = vi.fn(async () => [{
       agent: "calories",
       channel: "telegram",
@@ -382,66 +347,44 @@ describe("agent CLI", () => {
       provider: "telegram",
       registration: { id: "secondary", secretHeader: "x-test-secret", secretToken: "webhook-secret" },
     }])
-    try {
-      const exitCode = await runAgentChannelHistoryCli([
-        "--stage", "production",
-        "--url", "https://example.com",
-        "--output", "export",
-        "--thread", "telegram:123",
-        "--webhook", "secondary",
-      ], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir: "/repo",
-        stderr: stream(),
-        stdout: stream(),
-      }, {
-        fetch: async (_input, init) => init?.method === "HEAD"
-          ? new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
-          : Response.json({ messages: [], schemaVersion: 1, threadId: "telegram:123" }),
-        loadTargets,
-      })
+    const exitCode = await runAgentChannelHistoryCli([
+      "--stage", "production",
+      "--url", "https://example.com",
+      "--output", "export",
+      "--thread", "telegram:123",
+      "--webhook", "secondary",
+    ], cliContext("/repo", {}, { cwd: rootDir }), {
+      fetch: async (_input, init) => init?.method === "HEAD"
+        ? providerHead("telegram")
+        : Response.json({ messages: [], schemaVersion: 1, threadId: "telegram:123" }),
+      loadTargets,
+    })
 
-      expect(exitCode).toBe(0)
-      expect(loadTargets).toHaveBeenCalledWith(expect.objectContaining({ registration: "secondary" }))
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(loadTargets).toHaveBeenCalledWith(expect.objectContaining({ registration: "secondary" }))
   })
 
   it("uses the default Authorization bearer header for Channel history", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-bearer-"))
+    const rootDir = await tempDir("vitehub-channel-history-bearer-")
     const registration = { id: "prefect", provider: "prefect", secretToken: "history-secret", signature: "bearer" as const }
     let verified: unknown
-    try {
-      const exitCode = await runAgentChannelHistoryCli([
-        "--stage", "production",
-        "--url", "https://example.com",
-        "--output", "export",
-        "--thread", "prefect:123",
-      ], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir: "/repo",
-        stderr: stream(),
-        stdout: stream(),
-      }, {
-        fetch: async (input, init) => {
-          if (init?.method === "HEAD") return new Response(null, { headers: { "x-vitehub-channel-provider": "prefect" }, status: 204 })
-          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer history-secret")
-          verified = await verifyAgentWebhookRequest([{ ...registration, secret: () => registration.secretToken }], new Request(String(input), init))
-          return Response.json({ messages: [], schemaVersion: 1, threadId: "prefect:123" })
-        },
-        loadTargets: async () => [{ agent: "support", channel: "prefect", mode: "webhook" as const, provider: "prefect", registration }],
-      })
+    const exitCode = await runAgentChannelHistoryCli([
+      "--stage", "production",
+      "--url", "https://example.com",
+      "--output", "export",
+      "--thread", "prefect:123",
+    ], cliContext("/repo", {}, { cwd: rootDir }), {
+      fetch: async (input, init) => {
+        if (init?.method === "HEAD") return providerHead("prefect")
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer history-secret")
+        verified = await verifyAgentWebhookRequest([{ ...registration, secret: () => registration.secretToken }], new Request(String(input), init))
+        return Response.json({ messages: [], schemaVersion: 1, threadId: "prefect:123" })
+      },
+      loadTargets: async () => [{ agent: "support", channel: "prefect", mode: "webhook" as const, provider: "prefect", registration }],
+    })
 
-      expect(exitCode).toBe(0)
-      expect(verified).toMatchObject({ verified: true })
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(verified).toMatchObject({ verified: true })
   })
 
   it.each([
@@ -449,37 +392,26 @@ describe("agent CLI", () => {
     { name: "Stripe", header: "stripe-signature", signature: "stripe" as const },
     { name: "bearer", header: "authorization", signature: "bearer" as const },
   ])("signs $name Channel history with the current secret of a rotation list and the default header", async ({ header, signature }) => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-rotation-"))
+    const rootDir = await tempDir("vitehub-channel-history-rotation-")
     const registration = { id: "events", provider: "events", secretToken: "old-secret, new-secret", signature }
     let verified: unknown
-    try {
-      const exitCode = await runAgentChannelHistoryCli([
-        "--stage", "production",
-        "--url", "https://example.com",
-        "--output", "export",
-        "--thread", "events:123",
-      ], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir: "/repo",
-        stderr: stream(),
-        stdout: stream(),
-      }, {
-        fetch: async (input, init) => {
-          if (init?.method === "HEAD") return new Response(null, { headers: { "x-vitehub-channel-provider": "events" }, status: 204 })
-          expect(new Headers(init?.headers).has(header)).toBe(true)
-          verified = await verifyAgentWebhookRequest([{ ...registration, secret: () => "new-secret" }], new Request(String(input), init), undefined, { requireSecretHeader: true })
-          return Response.json({ messages: [], schemaVersion: 1, threadId: "events:123" })
-        },
-        loadTargets: async () => [{ agent: "support", channel: "events", mode: "webhook" as const, provider: "events", registration }],
-      })
+    const exitCode = await runAgentChannelHistoryCli([
+      "--stage", "production",
+      "--url", "https://example.com",
+      "--output", "export",
+      "--thread", "events:123",
+    ], cliContext("/repo", {}, { cwd: rootDir }), {
+      fetch: async (input, init) => {
+        if (init?.method === "HEAD") return providerHead("events")
+        expect(new Headers(init?.headers).has(header)).toBe(true)
+        verified = await verifyAgentWebhookRequest([{ ...registration, secret: () => "new-secret" }], new Request(String(input), init), undefined, { requireSecretHeader: true })
+        return Response.json({ messages: [], schemaVersion: 1, threadId: "events:123" })
+      },
+      loadTargets: async () => [{ agent: "support", channel: "events", mode: "webhook" as const, provider: "events", registration }],
+    })
 
-      expect(exitCode).toBe(0)
-      expect(verified).toMatchObject({ verified: true })
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(verified).toMatchObject({ verified: true })
   })
 
   it("uses deployed webhook IDs when selecting Channel history registrations", async () => {
@@ -505,7 +437,7 @@ describe("agent CLI", () => {
   })
 
   it("publishes Channel history atomically and preserves existing output", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-lifecycle-"))
+    const rootDir = await tempDir("vitehub-channel-history-lifecycle-")
     const stdout = stream()
     const stderr = stream()
     const fetcher = vi.fn(async () => new Response("unavailable", { status: 503 }))
@@ -523,35 +455,24 @@ describe("agent CLI", () => {
       "--thread", "telegram:123",
       "--url", "https://example.com",
       "--output", "archives/export",
-    ], {
-      cwd: rootDir,
-      env: { ...devServerEnv },
-      rootDir,
-      stderr,
-      stdout,
-    }, {
+    ], cliContext(rootDir, { stderr, stdout }), {
       fetch: fetcher as never,
       loadTargets,
     })
 
-    try {
-      await expect(run()).resolves.toBe(1)
-      expect(loadTargets).toHaveBeenCalledWith(expect.objectContaining({ resolveDefaultThread: false }))
-      await expect(readdir(join(rootDir, "archives"))).resolves.toEqual([])
+    await expect(run()).resolves.toBe(1)
+    expect(loadTargets).toHaveBeenCalledWith(expect.objectContaining({ resolveDefaultThread: false }))
+    await expect(readdir(join(rootDir, "archives"))).resolves.toEqual([])
 
-      await mkdir(join(rootDir, "archives/export"))
-      await writeFile(join(rootDir, "archives/export/existing.txt"), "keep")
-      await expect(run()).resolves.toBe(1)
-      expect(fetcher).toHaveBeenCalledTimes(1)
-      await expect(readFile(join(rootDir, "archives/export/existing.txt"), "utf8")).resolves.toBe("keep")
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    await mkdir(join(rootDir, "archives/export"))
+    await writeFile(join(rootDir, "archives/export/existing.txt"), "keep")
+    await expect(run()).resolves.toBe(1)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    await expect(readFile(join(rootDir, "archives/export/existing.txt"), "utf8")).resolves.toBe("keep")
   })
 
   it("cleans aborted exports and preserves one concurrent winner", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-concurrent-"))
+    const rootDir = await tempDir("vitehub-channel-history-concurrent-")
     const target = {
       agent: "calories",
       channel: "telegram",
@@ -564,46 +485,35 @@ describe("agent CLI", () => {
       "--stage", "production",
       "--url", "https://example.com",
       "--output", "export",
-    ], {
-      cwd: rootDir,
-      env: { ...devServerEnv },
-      rootDir,
-      stderr: stream(),
-      stdout: stream(),
-    }, {
+    ], cliContext(rootDir), {
       fetch: fetcher,
       loadTargets: async () => [target],
     })
 
-    try {
-      await expect(run(async () => {
-        throw new DOMException("timed out", "TimeoutError")
-      })).resolves.toBe(1)
-      await expect(readdir(rootDir)).resolves.toEqual([])
+    await expect(run(async () => {
+      throw new DOMException("timed out", "TimeoutError")
+    })).resolves.toBe(1)
+    await expect(readdir(rootDir)).resolves.toEqual([])
 
-      let started = 0
-      let release!: () => void
-      const bothStarted = new Promise<void>((resolve) => { release = resolve })
-      const concurrentFetch = (marker: string) => async (_input: string | URL | Request, init?: RequestInit) => {
-        if (init?.method === "HEAD") return new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
-        started += 1
-        if (started === 2) release()
-        await bothStarted
-        return Response.json({ marker, messages: [], schemaVersion: 1, threadId: "telegram:123" })
-      }
-      const results = await Promise.all([
-        run(concurrentFetch("first")),
-        run(concurrentFetch("second")),
-      ])
-      expect(results.sort()).toEqual([0, 1])
-      await expect(readdir(rootDir)).resolves.toEqual(["export"])
-      const published: unknown = JSON.parse(await readFile(join(rootDir, "export/history.json"), "utf8"))
-      if (!isRuntimeRecord(published) || typeof published.marker !== "string") throw new TypeError("Expected exported history metadata.")
-      expect(["first", "second"]).toContain(published.marker)
+    let started = 0
+    let release!: () => void
+    const bothStarted = new Promise<void>((resolve) => { release = resolve })
+    const concurrentFetch = (marker: string) => async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "HEAD") return providerHead("telegram")
+      started += 1
+      if (started === 2) release()
+      await bothStarted
+      return Response.json({ marker, messages: [], schemaVersion: 1, threadId: "telegram:123" })
     }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const results = await Promise.all([
+      run(concurrentFetch("first")),
+      run(concurrentFetch("second")),
+    ])
+    expect(results.sort()).toEqual([0, 1])
+    await expect(readdir(rootDir)).resolves.toEqual(["export"])
+    const published: unknown = JSON.parse(await readFile(join(rootDir, "export/history.json"), "utf8"))
+    if (!isRuntimeRecord(published) || typeof published.marker !== "string") throw new TypeError("Expected exported history metadata.")
+    expect(["first", "second"]).toContain(published.marker)
   })
 
   it("redacts Telegram credentials from provider errors", async () => {
@@ -611,28 +521,11 @@ describe("agent CLI", () => {
     const exitCode = await runAgentChannelSyncCli([
       "--stage", "staging",
       "--url", "https://staging.example.com",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, {
+    ], cliContext("/repo", { stderr }), {
       fetch: (async (_input: string | URL | Request, init?: RequestInit) => init?.method === "HEAD"
-        ? new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
+        ? providerHead("telegram")
         : Response.json({ description: "bot-secret and webhook-secret are invalid", ok: false }, { status: 401 })) as never,
-      loadTargets: async () => [{
-        agent: "support",
-        channel: "telegram",
-        mode: "webhook",
-        provider: "telegram",
-        registration: { id: "telegram" },
-        sync: createTelegramChannelSyncProvider({
-          botToken: "bot-secret",
-          mode: "webhook",
-          secretToken: "webhook-secret",
-        }),
-      }],
+      loadTargets: async () => [telegramTarget({ botToken: "bot-secret", secretToken: "webhook-secret" })],
     })
 
     expect(exitCode).toBe(1)
@@ -647,24 +540,11 @@ describe("agent CLI", () => {
       "--stage", "production",
       "--url", "https://example.com",
       "--json",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr: stream(),
-      stdout,
-    }, {
+    ], cliContext("/repo", { stdout }), {
       fetch: (async (_input: string | URL | Request, init?: RequestInit) => init?.method === "HEAD"
-        ? new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
+        ? providerHead("telegram")
         : Response.json({ ok: true, result: { pending_update_count: 0, url: "https://example.com/legacy/secret-token?key=query-secret" } })) as never,
-      loadTargets: async () => [{
-        agent: "support",
-        channel: "telegram",
-        mode: "webhook",
-        provider: "telegram",
-        registration: { id: "telegram" },
-        sync: createTelegramChannelSyncProvider({ botToken: "bot-token", mode: "webhook" }),
-      }],
+      loadTargets: async () => [telegramTarget()],
     })
 
     expect(exitCode).toBe(0)
@@ -679,24 +559,11 @@ describe("agent CLI", () => {
       "--stage", "production",
       "--url", "https://example.com",
       "--json",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr: stream(),
-      stdout,
-    }, {
+    ], cliContext("/repo", { stdout }), {
       fetch: (async (_input: string | URL | Request, init?: RequestInit) => init?.method === "HEAD"
-        ? new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
+        ? providerHead("telegram")
         : Response.json({ ok: true, result: { pending_update_count: 0, url: "" } })) as never,
-      loadTargets: async () => [{
-        agent: "support",
-        channel: "telegram",
-        mode: "webhook",
-        provider: "telegram",
-        registration: { id: "telegram", path: "/webhooks/admission-secret?key=query-secret" },
-        sync: createTelegramChannelSyncProvider({ botToken: "bot-token", mode: "webhook" }),
-      }],
+      loadTargets: async () => [telegramTarget({ registration: { id: "telegram", path: "/webhooks/admission-secret?key=query-secret" } })],
     })
 
     expect(exitCode).toBe(0)
@@ -710,22 +577,9 @@ describe("agent CLI", () => {
     const exitCode = await runAgentChannelSyncCli([
       "--stage", "production",
       "--url", "https://example.com",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, {
+    ], cliContext("/repo", { stderr }), {
       fetch: (async () => new Response(null, { status: 404 })) as never,
-      loadTargets: async () => [{
-        agent: "support",
-        channel: "telegram",
-        mode: "webhook",
-        provider: "telegram",
-        registration: { id: "telegram", path: "/webhooks/admission-secret?key=query-secret" },
-        sync: createTelegramChannelSyncProvider({ botToken: "bot-token", mode: "webhook" }),
-      }],
+      loadTargets: async () => [telegramTarget({ registration: { id: "telegram", path: "/webhooks/admission-secret?key=query-secret" } })],
     })
 
     expect(exitCode).toBe(1)
@@ -741,17 +595,8 @@ describe("agent CLI", () => {
       "--url", "https://example.com",
       "--apply",
       "--confirm-origin", "https://example.com",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, {
-      fetch: (async () => new Response(null, {
-        headers: { "x-vitehub-channel-provider": "telegram" },
-        status: 204,
-      })) as never,
+    ], cliContext("/repo", { stderr }), {
+      fetch: (async () => providerHead("telegram")) as never,
       loadTargets: async () => [{
         agent: "support",
         channel: "telegram",
@@ -784,13 +629,7 @@ describe("agent CLI", () => {
       "--url", "https://app.example.com",
       "--apply",
       "--confirm-origin", "https://preview.example.com",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, { loadTargets })
+    ], cliContext("/repo", { stderr }), { loadTargets })
 
     expect(exitCode).toBe(1)
     expect(loadTargets).not.toHaveBeenCalled()
@@ -801,10 +640,8 @@ describe("agent CLI", () => {
     const applied: string[] = []
     const run = async (args: string[], publicUrl?: string) => {
       const stderr = stream()
-      const exitCode = await runAgentChannelSyncCli(["--stage", "production", "--json", ...args], {
-        cwd: "/repo", env: { ...devServerEnv }, publicUrl, rootDir: "/repo", stderr, stdout: stream(),
-      }, {
-        fetch: (async () => new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })) as never,
+      const exitCode = await runAgentChannelSyncCli(["--stage", "production", "--json", ...args], cliContext("/repo", { stderr }, { publicUrl }), {
+        fetch: (async () => providerHead("telegram")) as never,
         envDir: "/repo/config",
         loadTargets: async (input) => {
           expect(input.envDir).toBe("/repo/config")
@@ -844,9 +681,7 @@ describe("agent CLI", () => {
     const plan = vi.fn(async () => ({ action: "create" as const, current: {}, desired: { topic: "mail" } }))
     const applyPlan = vi.fn(async () => ({ topic: "mail" }))
     const fetch = vi.fn()
-    const exitCode = await runAgentChannelSyncCli(["--stage", "production", ...apply ? ["--apply"] : []], {
-      cwd: "/repo", env: { ...devServerEnv }, publicUrl: "http://localhost:3000", rootDir: "/repo", stderr, stdout: stream(),
-    }, {
+    const exitCode = await runAgentChannelSyncCli(["--stage", "production", ...apply ? ["--apply"] : []], cliContext("/repo", { stderr }, { publicUrl: "http://localhost:3000" }), {
       fetch,
       loadTargets: async () => [{
         agent: "support", channel: "gmail", mode: "account", provider: "gmail",
@@ -861,31 +696,24 @@ describe("agent CLI", () => {
   })
 
   it("downloads Channel history from vitehub({ publicUrl }) without --url", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-channel-history-public-url-"))
+    const rootDir = await tempDir("vitehub-channel-history-public-url-")
     const urls: string[] = []
     const stderr = stream()
-    try {
-      const exitCode = await runAgentChannelHistoryCli(["--stage", "production", "--output", "export"], {
-        cwd: rootDir, env: { ...devServerEnv }, publicUrl: "https://app.example.com", rootDir, stderr: stderr, stdout: stream(),
-      }, {
-        envDir: false,
-        fetch: async (input, init) => {
-          urls.push(String(input))
-          if (init?.method === "HEAD") return new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
-          return Response.json({ messages: [], schemaVersion: 1, threadId: "telegram:123" })
-        },
-        loadTargets: async (input) => {
-          expect(input.envDir).toBe(false)
-          return [{ agent: "calories", channel: "telegram", defaultThreadId: "telegram:123", mode: "webhook", provider: "telegram", registration: { id: "telegram", secretHeader: "x-test-secret", secretToken: "secret" } }]
-        },
-      })
-      expect(stderr.output()).toBe("")
-      expect(exitCode).toBe(0)
-      expect(new Set(urls)).toEqual(new Set(["https://app.example.com/_vitehub/agents/calories/webhooks/telegram"]))
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const exitCode = await runAgentChannelHistoryCli(["--stage", "production", "--output", "export"], cliContext(rootDir, { stderr }, { publicUrl: "https://app.example.com" }), {
+      envDir: false,
+      fetch: async (input, init) => {
+        urls.push(String(input))
+        if (init?.method === "HEAD") return providerHead("telegram")
+        return Response.json({ messages: [], schemaVersion: 1, threadId: "telegram:123" })
+      },
+      loadTargets: async (input) => {
+        expect(input.envDir).toBe(false)
+        return [{ agent: "calories", channel: "telegram", defaultThreadId: "telegram:123", mode: "webhook", provider: "telegram", registration: { id: "telegram", secretHeader: "x-test-secret", secretToken: "secret" } }]
+      },
+    })
+    expect(stderr.output()).toBe("")
+    expect(exitCode).toBe(0)
+    expect(new Set(urls)).toEqual(new Set(["https://app.example.com/_vitehub/agents/calories/webhooks/telegram"]))
   })
 
   it("applies a validated Telegram webhook plan without exposing secrets", async () => {
@@ -896,7 +724,7 @@ describe("agent CLI", () => {
       const url = String(input)
       requests.push({ body: typeof init?.body === "string" ? init.body : undefined, method: init?.method, url })
       if (init?.method === "HEAD") {
-        return new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
+        return providerHead("telegram")
       }
       if (url.endsWith("/getWebhookInfo")) {
         return Response.json({ ok: true, result: { pending_update_count: 0, url: registeredUrl } })
@@ -914,22 +742,9 @@ describe("agent CLI", () => {
       "--apply",
       "--confirm-origin", "https://app.example.com",
       "--json",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr: stream(),
-      stdout,
-    }, {
+    ], cliContext("/repo", { stdout }), {
       fetch: fetcher as never,
-      loadTargets: async () => [{
-        agent: "support",
-        channel: "telegram",
-        mode: "webhook",
-        provider: "telegram",
-        registration: { id: "telegram" },
-        sync: createTelegramChannelSyncProvider({ botToken: "bot-token", mode: "webhook", secretToken: "webhook-token" }),
-      }],
+      loadTargets: async () => [telegramTarget({ secretToken: "webhook-token" })],
     })
 
     expect(exitCode).toBe(0)
@@ -960,21 +775,9 @@ describe("agent CLI", () => {
       "--url", "https://app.example.com",
       "--apply",
       "--confirm-origin", "https://app.example.com",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, {
+    ], cliContext("/repo", { stderr }), {
       fetch: fetcher as never,
-      loadTargets: async () => [{
-        agent: "support",
-        channel: "telegram",
-        mode: "disabled",
-        provider: "telegram",
-        sync: createTelegramChannelSyncProvider({ botToken: "bot-token", mode: "disabled" }),
-      }],
+      loadTargets: async () => [telegramTarget({ mode: "disabled" })],
     })
 
     expect(exitCode).toBe(1)
@@ -998,21 +801,9 @@ describe("agent CLI", () => {
       "--apply",
       "--allow-delete",
       "--confirm-origin", "https://staging.example.com",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, {
+    ], cliContext("/repo", { stderr }), {
       fetch: fetcher as never,
-      loadTargets: async () => [{
-        agent: "support",
-        channel: "telegram",
-        mode: "disabled",
-        provider: "telegram",
-        sync: createTelegramChannelSyncProvider({ botToken: "bot-token", mode: "disabled" }),
-      }],
+      loadTargets: async () => [telegramTarget({ mode: "disabled" })],
     })
 
     expect(exitCode).toBe(1)
@@ -1039,29 +830,11 @@ describe("agent CLI", () => {
       "--apply",
       "--allow-delete",
       "--confirm-origin", "https://staging.example.com",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, {
+    ], cliContext("/repo", { stderr }), {
       fetch: fetcher as never,
       loadTargets: async () => [
-        {
-          agent: "support",
-          channel: "staging",
-          mode: "disabled",
-          provider: "telegram",
-          sync: createTelegramChannelSyncProvider({ botToken: "staging-bot", mode: "disabled" }),
-        },
-        {
-          agent: "support",
-          channel: "production",
-          mode: "disabled",
-          provider: "telegram",
-          sync: createTelegramChannelSyncProvider({ botToken: "production-bot", mode: "disabled" }),
-        },
+        telegramTarget({ botToken: "staging-bot", channel: "staging", mode: "disabled" }),
+        telegramTarget({ botToken: "production-bot", channel: "production", mode: "disabled" }),
       ],
     })
 
@@ -1075,7 +848,7 @@ describe("agent CLI", () => {
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === "HEAD") {
-        return new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
+        return providerHead("telegram")
       }
       if (url.endsWith("/getWebhookInfo")) {
         return Response.json({ ok: true, result: { url: "https://production.example.com/hook" } })
@@ -1088,22 +861,9 @@ describe("agent CLI", () => {
       "--url", "https://staging.example.com",
       "--apply",
       "--confirm-origin", "https://staging.example.com",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, {
+    ], cliContext("/repo", { stderr }), {
       fetch: fetcher as never,
-      loadTargets: async () => [{
-        agent: "support",
-        channel: "telegram",
-        mode: "webhook",
-        provider: "telegram",
-        registration: { id: "telegram" },
-        sync: createTelegramChannelSyncProvider({ botToken: "bot-token", mode: "webhook" }),
-      }],
+      loadTargets: async () => [telegramTarget()],
     })
 
     expect(exitCode).toBe(1)
@@ -1119,31 +879,11 @@ describe("agent CLI", () => {
       "--url", "https://app.example.com",
       "--apply",
       "--confirm-origin", "https://app.example.com",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, {
+    ], cliContext("/repo", { stderr }), {
       fetch: fetcher as never,
       loadTargets: async () => [
-        {
-          agent: "support",
-          channel: "alerts",
-          mode: "webhook",
-          provider: "telegram",
-          registration: { id: "alerts" },
-          sync: createTelegramChannelSyncProvider({ botToken: "shared-bot", mode: "webhook" }),
-        },
-        {
-          agent: "support",
-          channel: "chat",
-          mode: "webhook",
-          provider: "telegram",
-          registration: { id: "chat" },
-          sync: createTelegramChannelSyncProvider({ botToken: "shared-bot", mode: "webhook" }),
-        },
+        telegramTarget({ botToken: "shared-bot", channel: "alerts" }),
+        telegramTarget({ botToken: "shared-bot", channel: "chat" }),
       ],
     })
 
@@ -1177,21 +917,9 @@ describe("agent CLI", () => {
       "--allow-delete",
       "--confirm-origin", "https://app.example.com",
       "--json",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr: stream(),
-      stdout,
-    }, {
+    ], cliContext("/repo", { stdout }), {
       fetch: fetcher as never,
-      loadTargets: async () => [{
-        agent: "support",
-        channel: "telegram",
-        mode: "disabled",
-        provider: "telegram",
-        sync: createTelegramChannelSyncProvider({ botToken: "bot-token", mode: "disabled" }),
-      }],
+      loadTargets: async () => [telegramTarget({ mode: "disabled" })],
     })
 
     expect(exitCode).toBe(0)
@@ -1204,209 +932,179 @@ describe("agent CLI", () => {
   })
 
   it("discovers Telegram Channels with the selected stage environment", async () => {
-    const rootDir = await mkdtemp(join(import.meta.dirname, "channel-sync-app-"))
+    const rootDir = await tempDir("channel-sync-app-", import.meta.dirname)
     const stdout = stream()
     const requests: string[] = []
-    const previousBotToken = process.env.TELEGRAM_BOT_TOKEN
-    const previousWebhookToken = process.env.TELEGRAM_WEBHOOK_SECRET_TOKEN
-    process.env.TELEGRAM_BOT_TOKEN = "context-bot-token"
-    delete process.env.TELEGRAM_WEBHOOK_SECRET_TOKEN
-    try {
-      await mkdir(join(rootDir, "config-env"), { recursive: true })
-      await mkdir(join(rootDir, "server", "agents"), { recursive: true })
-      await writeFile(join(rootDir, "vite.config.ts"), [
-        'import { defineConfig } from "vite"',
-        'export default defineConfig({ envDir: "config-env" })',
-        "",
-      ].join("\n"), "utf8")
-      await writeFile(join(rootDir, "config-env", ".env.staging"), [
-        "TELEGRAM_BOT_TOKEN=env-dir-bot-token",
-        "TELEGRAM_WEBHOOK_SECRET_TOKEN=stage-webhook-token",
-        "",
-      ].join("\n"), "utf8")
-      await writeFile(join(rootDir, "server", "agents", "support.ts"), [
-        'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/channels/adapters"',
-        "export default defineAgent({",
-        "  channels: {",
-        "    telegram: telegram({",
-        "      botToken: process.env.TELEGRAM_BOT_TOKEN,",
-        "      webhooks: {",
-        "        secretHeader: 'x-telegram-bot-api-secret-token',",
-        "        secret: 'TELEGRAM_WEBHOOK_SECRET_TOKEN',",
-        "      },",
-        "    }),",
-        "  },",
-        "  driver: { run: () => 'ok' },",
-        "})",
-        "",
-      ].join("\n"), "utf8")
-      const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input)
-        requests.push(url)
-        if (init?.method === "HEAD") {
-          return new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
-        }
-        return Response.json({ ok: true, result: { pending_update_count: 0, url: "" } })
-      })
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "context-bot-token")
+    vi.stubEnv("TELEGRAM_WEBHOOK_SECRET_TOKEN", undefined)
+    await mkdir(join(rootDir, "config-env"), { recursive: true })
+    await mkdir(join(rootDir, "server", "agents"), { recursive: true })
+    await writeFile(join(rootDir, "vite.config.ts"), [
+      'import { defineConfig } from "vite"',
+      'export default defineConfig({ envDir: "config-env" })',
+      "",
+    ].join("\n"), "utf8")
+    await writeFile(join(rootDir, "config-env", ".env.staging"), [
+      "TELEGRAM_BOT_TOKEN=env-dir-bot-token",
+      "TELEGRAM_WEBHOOK_SECRET_TOKEN=stage-webhook-token",
+      "",
+    ].join("\n"), "utf8")
+    await writeFile(join(rootDir, "server", "agents", "support.ts"), [
+      'import { defineAgent } from "@vite-hub/agent"',
+      'import { telegram } from "@vite-hub/channels/adapters"',
+      "export default defineAgent({",
+      "  channels: {",
+      "    telegram: telegram({",
+      "      botToken: process.env.TELEGRAM_BOT_TOKEN,",
+      "      webhooks: {",
+      "        secretHeader: 'x-telegram-bot-api-secret-token',",
+      "        secret: 'TELEGRAM_WEBHOOK_SECRET_TOKEN',",
+      "      },",
+      "    }),",
+      "  },",
+      "  driver: { run: () => 'ok' },",
+      "})",
+      "",
+    ].join("\n"), "utf8")
+    const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      requests.push(url)
+      if (init?.method === "HEAD") {
+        return providerHead("telegram")
+      }
+      return Response.json({ ok: true, result: { pending_update_count: 0, url: "" } })
+    })
 
-      const exitCode = await runAgentChannelSyncCli([
-        "--stage", "staging",
-        "--url", "https://staging.example.com",
-        "--json",
-      ], {
-        cwd: rootDir,
-        env: process.env,
-        rootDir,
-        stderr: stream(),
-        stdout,
-      }, { fetch: fetcher as never })
+    const exitCode = await runAgentChannelSyncCli([
+      "--stage", "staging",
+      "--url", "https://staging.example.com",
+      "--json",
+    ], {
+      cwd: rootDir,
+      env: process.env,
+      rootDir,
+      stderr: stream(),
+      stdout,
+    }, { fetch: fetcher as never })
 
-      expect(exitCode).toBe(0)
-      expect(requests).toContain("https://api.telegram.org/botcontext-bot-token/getWebhookInfo")
-      expect(stdout.output()).not.toContain("context-bot-token")
-      expect(stdout.output()).not.toContain("env-dir-bot-token")
-      expect(stdout.output()).not.toContain("stage-webhook-token")
-      expect(JSON.parse(stdout.output()).registrations).toMatchObject([{
-        agent: "support",
-        channel: "telegram",
-        desired: { secretToken: "configured" },
-      }])
+    expect(exitCode).toBe(0)
+    expect(requests).toContain("https://api.telegram.org/botcontext-bot-token/getWebhookInfo")
+    expect(stdout.output()).not.toContain("context-bot-token")
+    expect(stdout.output()).not.toContain("env-dir-bot-token")
+    expect(stdout.output()).not.toContain("stage-webhook-token")
+    expect(JSON.parse(stdout.output()).registrations).toMatchObject([{
+      agent: "support",
+      channel: "telegram",
+      desired: { secretToken: "configured" },
+    }])
 
-      await writeFile(join(rootDir, "server", "agents", "webhook-free.ts"), [
-        'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/channels/adapters"',
-        "export default defineAgent({",
-        "  channels: {",
-        "    telegram: telegram({ botToken: process.env.TELEGRAM_BOT_TOKEN, webhooks: [] }),",
-        "  },",
-        "  driver: { run: () => 'ok' },",
-        "})",
-        "",
-      ].join("\n"), "utf8")
-      await writeFile(join(rootDir, "server", "agents", "undeployed.ts"), [
-        'import { defineAgent } from "@vite-hub/agent"',
-        'import { discord } from "@vite-hub/channels/adapters"',
-        "export default defineAgent({",
-        "  channels: { discord: discord() },",
-        "  driver: { run: () => 'ok' },",
-        "})",
-        "",
-      ].join("\n"), "utf8")
+    await writeFile(join(rootDir, "server", "agents", "webhook-free.ts"), [
+      'import { defineAgent } from "@vite-hub/agent"',
+      'import { telegram } from "@vite-hub/channels/adapters"',
+      "export default defineAgent({",
+      "  channels: {",
+      "    telegram: telegram({ botToken: process.env.TELEGRAM_BOT_TOKEN, webhooks: [] }),",
+      "  },",
+      "  driver: { run: () => 'ok' },",
+      "})",
+      "",
+    ].join("\n"), "utf8")
+    await writeFile(join(rootDir, "server", "agents", "undeployed.ts"), [
+      'import { defineAgent } from "@vite-hub/agent"',
+      'import { discord } from "@vite-hub/channels/adapters"',
+      "export default defineAgent({",
+      "  channels: { discord: discord() },",
+      "  driver: { run: () => 'ok' },",
+      "})",
+      "",
+    ].join("\n"), "utf8")
 
-      const historyFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-        if (init?.method === "HEAD") {
-          expect(new Headers(init.headers).has("x-telegram-bot-api-secret-token")).toBe(false)
-          return new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
-        }
-        expect(new Headers(init?.headers).get("x-telegram-bot-api-secret-token")).toBe("stage-webhook-token")
-        return Response.json({ messages: [], schemaVersion: 1, threadId: "telegram:123" })
-      })
-      const historyStderr = stream()
-      const historyExitCode = await runAgentChannelHistoryCli([
-        "--stage", "staging",
-        "--url", "https://staging.example.com",
-        "--output", "history-export",
-        "--thread", "telegram:123",
-      ], {
-        cwd: rootDir,
-        env: process.env,
-        rootDir,
-        stderr: historyStderr,
-        stdout: stream(),
-      }, { fetch: historyFetch as never })
-      expect(historyStderr.output()).toBe("")
-      expect(historyExitCode).toBe(0)
-      expect(historyFetch).toHaveBeenCalledTimes(2)
-      expect(process.env.TELEGRAM_BOT_TOKEN).toBe("context-bot-token")
-      expect(process.env.TELEGRAM_WEBHOOK_SECRET_TOKEN).toBeUndefined()
-    }
-    finally {
-      if (previousBotToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN
-      else process.env.TELEGRAM_BOT_TOKEN = previousBotToken
-      if (previousWebhookToken === undefined) delete process.env.TELEGRAM_WEBHOOK_SECRET_TOKEN
-      else process.env.TELEGRAM_WEBHOOK_SECRET_TOKEN = previousWebhookToken
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const historyFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "HEAD") {
+        expect(new Headers(init.headers).has("x-telegram-bot-api-secret-token")).toBe(false)
+        return providerHead("telegram")
+      }
+      expect(new Headers(init?.headers).get("x-telegram-bot-api-secret-token")).toBe("stage-webhook-token")
+      return Response.json({ messages: [], schemaVersion: 1, threadId: "telegram:123" })
+    })
+    const historyStderr = stream()
+    const historyExitCode = await runAgentChannelHistoryCli([
+      "--stage", "staging",
+      "--url", "https://staging.example.com",
+      "--output", "history-export",
+      "--thread", "telegram:123",
+    ], {
+      cwd: rootDir,
+      env: process.env,
+      rootDir,
+      stderr: historyStderr,
+      stdout: stream(),
+    }, { fetch: historyFetch as never })
+    expect(historyStderr.output()).toBe("")
+    expect(historyExitCode).toBe(0)
+    expect(historyFetch).toHaveBeenCalledTimes(2)
+    expect(process.env.TELEGRAM_BOT_TOKEN).toBe("context-bot-token")
+    expect(process.env.TELEGRAM_WEBHOOK_SECRET_TOKEN).toBeUndefined()
   })
 
   it("discovers Channels from the selected stage server directories", async () => {
-    const rootDir = await mkdtemp(join(import.meta.dirname, "channel-sync-stage-dirs-"))
+    const rootDir = await tempDir("channel-sync-stage-dirs-", import.meta.dirname)
     const productionServerDir = join(rootDir, "production-server")
-    try {
-      await mkdir(join(productionServerDir, "agents"), { recursive: true })
-      await writeFile(join(rootDir, "vite.config.ts"), [
-        'import { defineConfig } from "vite"',
-        'import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"',
-        "export default defineConfig(({ mode }) => ({",
-        `  [VITEHUB_SERVER_DIRS]: mode === "production" ? [${JSON.stringify(productionServerDir)}] : [],`,
-        "}))",
-        "",
-      ].join("\n"), "utf8")
-      await writeFile(join(productionServerDir, "agents", "support.ts"), [
-        'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/channels/adapters"',
-        'export default defineAgent({ channels: { telegram: telegram({ botToken: "bot-token" }) }, driver: { run: () => "ok" } })',
-        "",
-      ].join("\n"), "utf8")
-      const requests: string[] = []
-      const exitCode = await runAgentChannelSyncCli([
-        "--stage", "production",
-        "--url", "https://example.com",
-      ], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        stderr: stream(),
-        stdout: stream(),
-      }, {
-        fetch: (async (input: string | URL | Request, init?: RequestInit) => {
-          requests.push(String(input))
-          return init?.method === "HEAD"
-            ? new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
-            : Response.json({ ok: true, result: { pending_update_count: 0, url: "" } })
-        }) as never,
-      })
+    await mkdir(join(productionServerDir, "agents"), { recursive: true })
+    await writeFile(join(rootDir, "vite.config.ts"), [
+      'import { defineConfig } from "vite"',
+      'import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"',
+      "export default defineConfig(({ mode }) => ({",
+      `  [VITEHUB_SERVER_DIRS]: mode === "production" ? [${JSON.stringify(productionServerDir)}] : [],`,
+      "}))",
+      "",
+    ].join("\n"), "utf8")
+    await writeFile(join(productionServerDir, "agents", "support.ts"), [
+      'import { defineAgent } from "@vite-hub/agent"',
+      'import { telegram } from "@vite-hub/channels/adapters"',
+      'export default defineAgent({ channels: { telegram: telegram({ botToken: "bot-token" }) }, driver: { run: () => "ok" } })',
+      "",
+    ].join("\n"), "utf8")
+    const requests: string[] = []
+    const exitCode = await runAgentChannelSyncCli([
+      "--stage", "production",
+      "--url", "https://example.com",
+    ], cliContext(rootDir), {
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        requests.push(String(input))
+        return init?.method === "HEAD"
+          ? providerHead("telegram")
+          : Response.json({ ok: true, result: { pending_update_count: 0, url: "" } })
+      }) as never,
+    })
 
-      expect(exitCode).toBe(0)
-      expect(requests).toContain("https://api.telegram.org/botbot-token/getWebhookInfo")
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(requests).toContain("https://api.telegram.org/botbot-token/getWebhookInfo")
   })
 
   it("preserves the ambient environment when Vite server creation fails", async () => {
-    const rootDir = await mkdtemp(join(import.meta.dirname, "channel-sync-invalid-app-"))
+    const rootDir = await tempDir("channel-sync-invalid-app-", import.meta.dirname)
     const key = "VITEHUB_CHANNEL_SYNC_AMBIENT_TEST"
-    const previous = process.env[key]
-    process.env[key] = "preserved"
-    try {
-      await writeFile(join(rootDir, "vite.config.ts"), 'throw new Error("invalid stage config")\n', "utf8")
-      const exitCode = await runAgentChannelSyncCli([
-        "--stage", "production",
-        "--url", "https://example.com",
-      ], {
-        cwd: rootDir,
-        env: process.env,
-        rootDir,
-        stderr: stream(),
-        stdout: stream(),
-      })
+    vi.stubEnv(key, "preserved")
+    await writeFile(join(rootDir, "vite.config.ts"), 'throw new Error("invalid stage config")\n', "utf8")
+    const exitCode = await runAgentChannelSyncCli([
+      "--stage", "production",
+      "--url", "https://example.com",
+    ], {
+      cwd: rootDir,
+      env: process.env,
+      rootDir,
+      stderr: stream(),
+      stdout: stream(),
+    })
 
-      expect(exitCode).toBe(1)
-      expect(process.env[key]).toBe("preserved")
-    }
-    finally {
-      if (previous === undefined) delete process.env[key]
-      else process.env[key] = previous
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(1)
+    expect(process.env[key]).toBe("preserved")
   })
 
   it("serializes concurrent stage environment loading", async () => {
-    const firstRoot = await mkdtemp(join(import.meta.dirname, "channel-sync-concurrent-first-"))
-    const secondRoot = await mkdtemp(join(import.meta.dirname, "channel-sync-concurrent-second-"))
+    const firstRoot = await tempDir("channel-sync-concurrent-first-", import.meta.dirname)
+    const secondRoot = await tempDir("channel-sync-concurrent-second-", import.meta.dirname)
     const key = "VITEHUB_CHANNEL_SYNC_CONCURRENT_TEST"
     const config = (expected: string, delay: number) => [
       "export default async function () {",
@@ -1416,89 +1114,75 @@ describe("agent CLI", () => {
       "}",
       "",
     ].join("\n")
-    try {
-      await writeFile(join(firstRoot, "vite.config.ts"), config("first", 30), "utf8")
-      await writeFile(join(secondRoot, "vite.config.ts"), config("second", 80), "utf8")
-      const run = (rootDir: string, selected: string) => {
-        const stderr = stream()
-        return {
-          result: runAgentChannelSyncCli([
-            "--stage", "production",
-            "--url", "https://example.com",
-          ], {
-            cwd: rootDir,
-            env: { [key]: selected },
-            rootDir,
-            stderr,
-            stdout: stream(),
-          }),
+    await writeFile(join(firstRoot, "vite.config.ts"), config("first", 30), "utf8")
+    await writeFile(join(secondRoot, "vite.config.ts"), config("second", 80), "utf8")
+    const run = (rootDir: string, selected: string) => {
+      const stderr = stream()
+      return {
+        result: runAgentChannelSyncCli([
+          "--stage", "production",
+          "--url", "https://example.com",
+        ], {
+          cwd: rootDir,
+          env: { [key]: selected },
+          rootDir,
           stderr,
-        }
+          stdout: stream(),
+        }),
+        stderr,
       }
+    }
 
-      const first = run(firstRoot, "first")
-      await new Promise(resolve => setTimeout(resolve, 5))
-      const second = run(secondRoot, "second")
-      expect(await Promise.all([first.result, second.result])).toEqual([1, 1])
-      expect(first.stderr.output()).toContain("expected first failure")
-      expect(second.stderr.output()).toContain("expected second failure")
-      expect(first.stderr.output()).not.toContain("wrong concurrent environment")
-      expect(second.stderr.output()).not.toContain("wrong concurrent environment")
-    }
-    finally {
-      await rm(firstRoot, { force: true, recursive: true })
-      await rm(secondRoot, { force: true, recursive: true })
-    }
+    const first = run(firstRoot, "first")
+    await new Promise(resolve => setTimeout(resolve, 5))
+    const second = run(secondRoot, "second")
+    expect(await Promise.all([first.result, second.result])).toEqual([1, 1])
+    expect(first.stderr.output()).toContain("expected first failure")
+    expect(second.stderr.output()).toContain("expected second failure")
+    expect(first.stderr.output()).not.toContain("wrong concurrent environment")
+    expect(second.stderr.output()).not.toContain("wrong concurrent environment")
   })
 
   it("exposes the selected environment while Vite resolves its config", async () => {
-    const rootDir = await mkdtemp(join(import.meta.dirname, "channel-sync-config-env-app-"))
+    const rootDir = await tempDir("channel-sync-config-env-app-", import.meta.dirname)
     const key = "VITEHUB_CHANNEL_SYNC_CONFIG_ENV_DIR"
-    const previous = process.env[key]
-    process.env[key] = "wrong-env"
-    try {
-      await mkdir(join(rootDir, "selected-env"), { recursive: true })
-      await mkdir(join(rootDir, "server", "agents"), { recursive: true })
-      await writeFile(join(rootDir, "vite.config.ts"), [
-        'import { defineConfig } from "vite"',
-        `export default defineConfig({ envDir: process.env.${key} })`,
-        "",
-      ].join("\n"), "utf8")
-      await writeFile(join(rootDir, "selected-env", ".env.production"), "TELEGRAM_BOT_TOKEN=selected-bot-token\n", "utf8")
-      await writeFile(join(rootDir, "server", "agents", "support.ts"), [
-        'import { defineAgent } from "@vite-hub/agent"',
-        'import { telegram } from "@vite-hub/channels/adapters"',
-        "export default defineAgent({ channels: { telegram: telegram() }, driver: { run: () => 'ok' } })",
-        "",
-      ].join("\n"), "utf8")
-      const requests: string[] = []
-      const exitCode = await runAgentChannelSyncCli([
-        "--stage", "production",
-        "--url", "https://example.com",
-      ], {
-        cwd: rootDir,
-        env: { [key]: "selected-env" },
-        rootDir,
-        stderr: stream(),
-        stdout: stream(),
-      }, {
-        fetch: (async (input: string | URL | Request, init?: RequestInit) => {
-          requests.push(String(input))
-          return init?.method === "HEAD"
-            ? new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
-            : Response.json({ ok: true, result: { pending_update_count: 0, url: "" } })
-        }) as never,
-      })
+    vi.stubEnv(key, "wrong-env")
+    await mkdir(join(rootDir, "selected-env"), { recursive: true })
+    await mkdir(join(rootDir, "server", "agents"), { recursive: true })
+    await writeFile(join(rootDir, "vite.config.ts"), [
+      'import { defineConfig } from "vite"',
+      `export default defineConfig({ envDir: process.env.${key} })`,
+      "",
+    ].join("\n"), "utf8")
+    await writeFile(join(rootDir, "selected-env", ".env.production"), "TELEGRAM_BOT_TOKEN=selected-bot-token\n", "utf8")
+    await writeFile(join(rootDir, "server", "agents", "support.ts"), [
+      'import { defineAgent } from "@vite-hub/agent"',
+      'import { telegram } from "@vite-hub/channels/adapters"',
+      "export default defineAgent({ channels: { telegram: telegram() }, driver: { run: () => 'ok' } })",
+      "",
+    ].join("\n"), "utf8")
+    const requests: string[] = []
+    const exitCode = await runAgentChannelSyncCli([
+      "--stage", "production",
+      "--url", "https://example.com",
+    ], {
+      cwd: rootDir,
+      env: { [key]: "selected-env" },
+      rootDir,
+      stderr: stream(),
+      stdout: stream(),
+    }, {
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        requests.push(String(input))
+        return init?.method === "HEAD"
+          ? providerHead("telegram")
+          : Response.json({ ok: true, result: { pending_update_count: 0, url: "" } })
+      }) as never,
+    })
 
-      expect(exitCode).toBe(0)
-      expect(requests).toContain("https://api.telegram.org/botselected-bot-token/getWebhookInfo")
-      expect(process.env[key]).toBe("wrong-env")
-    }
-    finally {
-      if (previous === undefined) delete process.env[key]
-      else process.env[key] = previous
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(requests).toContain("https://api.telegram.org/botselected-bot-token/getWebhookInfo")
+    expect(process.env[key]).toBe("wrong-env")
   })
 
   it("prints Agent information when the Vite server root is nested under the project root", async () => {
@@ -1544,13 +1228,7 @@ describe("agent CLI", () => {
       root: "/repo/app",
     }))
 
-    const exitCode = await runAgentInfoCli([], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr: stream(),
-      stdout,
-    }, { fetch: fetchAgentInfo as never })
+    const exitCode = await runAgentInfoCli([], cliContext("/repo", { stdout }), { fetch: fetchAgentInfo as never })
 
     expect(exitCode).toBe(0)
     expect(stdout.output()).toBe([
@@ -1582,13 +1260,7 @@ describe("agent CLI", () => {
 
   it("preserves static capacity wording when no adaptive limit is reported", async () => {
     const stdout = stream()
-    const exitCode = await runAgentInfoCli(["support"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr: stream(),
-      stdout,
-    }, {
+    const exitCode = await runAgentInfoCli(["support"], cliContext("/repo", { stdout }), {
       fetch: (async () => Response.json({
         inspection: {
           config: {
@@ -1622,13 +1294,7 @@ describe("agent CLI", () => {
       },
     }))
 
-    const exitCode = await runAgentInfoCli(["support", "--json"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr: stream(),
-      stdout,
-    }, { fetch: fetchAgentInfo as never })
+    const exitCode = await runAgentInfoCli(["support", "--json"], cliContext("/repo", { stdout }), { fetch: fetchAgentInfo as never })
 
     expect(exitCode).toBe(0)
     expect(JSON.parse(stdout.output())).toEqual({
@@ -1646,34 +1312,29 @@ describe("agent CLI", () => {
   })
 
   it.each([undefined, "http://localhost:5173"])("cancels through the registered dev route with app URL %s", async (url) => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-cancel-cli-"))
+    const rootDir = await tempDir("vitehub-agent-cancel-cli-")
     const serverId = `${process.pid + 1}:5173`
     const token = await refreshWorkspaceDevToken(rootDir, { serverId })
-    try {
-      const fetchInvocations = vi.fn(async (target: string | URL | Request, init?: RequestInit) => String(target).includes("/_vitehub/rpc/")
-        ? new Response(null, { status: 403 })
-        : Response.json(init?.method === "POST"
-          ? { id: "invocation-1", outcome: "requested" }
-          : { root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }))
-      const stderr = stream()
-      const exitCode = await runAgentInvocationsCli([
-        "cancel", "invocation-1", ...(url ? ["--url", url] : []),
-      ], { env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir, stderr, stdout: stream() }, { fetch: fetchInvocations })
+    const fetchInvocations = vi.fn(async (target: string | URL | Request, init?: RequestInit) => String(target).includes("/_vitehub/rpc/")
+      ? new Response(null, { status: 403 })
+      : Response.json(init?.method === "POST"
+        ? { id: "invocation-1", outcome: "requested" }
+        : { root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }))
+    const stderr = stream()
+    const exitCode = await runAgentInvocationsCli([
+      "cancel", "invocation-1", ...(url ? ["--url", url] : []),
+    ], { env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir, stderr, stdout: stream() }, { fetch: fetchInvocations })
 
-      expect(exitCode, stderr.output()).toBe(0)
-      expect(fetchInvocations.mock.calls.map(([called]) => String(called))).toEqual([
-        "http://localhost:5173/__vitehub/agent/invocations/dev",
-        "http://localhost:5173/__vitehub/agent/invocations/dev",
-      ])
-      expect(fetchInvocations).toHaveBeenCalledWith("http://localhost:5173/__vitehub/agent/invocations/dev", expect.objectContaining({
-        body: JSON.stringify({ id: "invocation-1", operation: "cancel" }),
-        headers: expect.objectContaining({ [workspaceDevTokenHeader]: token, [agentInvocationsDevTokenServerHeader]: serverId }),
-        method: "POST",
-      }))
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode, stderr.output()).toBe(0)
+    expect(fetchInvocations.mock.calls.map(([called]) => String(called))).toEqual([
+      "http://localhost:5173/__vitehub/agent/invocations/dev",
+      "http://localhost:5173/__vitehub/agent/invocations/dev",
+    ])
+    expect(fetchInvocations).toHaveBeenCalledWith("http://localhost:5173/__vitehub/agent/invocations/dev", expect.objectContaining({
+      body: JSON.stringify({ id: "invocation-1", operation: "cancel" }),
+      headers: expect.objectContaining({ [workspaceDevTokenHeader]: token, [agentInvocationsDevTokenServerHeader]: serverId }),
+      method: "POST",
+    }))
   })
 
   it.each([{}, { root: process.cwd(), runtime: "nitro", workspaceDevTokenServerId: 42 }, { root: "/another-project", runtime: "nitro", workspaceDevTokenServerId: "other-server" }])("rejects invalid cancellation discovery %j before sending a write", async (discovery) => {
@@ -1687,39 +1348,34 @@ describe("agent CLI", () => {
   })
 
   it.each(["requested", "terminal", "not-found", "unavailable", "invalid"])("reports cancellation outcome %s in human and JSON output", async (outcome) => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-cancel-outcome-"))
+    const rootDir = await tempDir("vitehub-agent-cancel-outcome-")
     const serverId = `${process.pid + 1}:5173`
     await refreshWorkspaceDevToken(rootDir, { serverId })
-    try {
-      for (const json of [false, true]) {
-        const stdout = stream()
-        const stderr = stream()
-        const result = { id: "invocation-1", outcome, ...(outcome === "terminal" ? { status: "cancelled" } : {}) }
-        const exitCode = await runAgentInvocationsCli([
-          "cancel", "invocation-1", ...(json ? ["--json"] : []),
-        ], { env: { ...devServerEnv }, rootDir, stderr, stdout }, { fetch: async (url, init) => Response.json(init?.method === "POST"
-          ? result
-          : { root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }) })
+    for (const json of [false, true]) {
+      const stdout = stream()
+      const stderr = stream()
+      const result = { id: "invocation-1", outcome, ...(outcome === "terminal" ? { status: "cancelled" } : {}) }
+      const exitCode = await runAgentInvocationsCli([
+        "cancel", "invocation-1", ...(json ? ["--json"] : []),
+      ], { env: { ...devServerEnv }, rootDir, stderr, stdout }, { fetch: async (url, init) => Response.json(init?.method === "POST"
+        ? result
+        : { root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }) })
 
-        expect(exitCode).toBe(outcome === "requested" || outcome === "terminal" ? 0 : 1)
-        if (outcome === "invalid") {
-          expect(stdout.output()).toBe("")
-          expect(stderr.output()).toContain("invalid response")
-        }
-        else if (json) {
-          expect(JSON.parse(stdout.output())).toEqual(result)
-          expect(stderr.output()).toBe("")
-        }
-        else if (outcome === "requested") expect(stdout.output()).toContain("cancel requested")
-        else if (outcome === "terminal") expect(stdout.output()).toContain("already cancelled")
-        else {
-          expect(stdout.output()).toContain(outcome === "not-found" ? "not found" : "cancel request was not recorded")
-          expect(stderr.output()).toBe("")
-        }
+      expect(exitCode).toBe(outcome === "requested" || outcome === "terminal" ? 0 : 1)
+      if (outcome === "invalid") {
+        expect(stdout.output()).toBe("")
+        expect(stderr.output()).toContain("invalid response")
       }
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
+      else if (json) {
+        expect(JSON.parse(stdout.output())).toEqual(result)
+        expect(stderr.output()).toBe("")
+      }
+      else if (outcome === "requested") expect(stdout.output()).toContain("cancel requested")
+      else if (outcome === "terminal") expect(stdout.output()).toContain("already cancelled")
+      else {
+        expect(stdout.output()).toContain(outcome === "not-found" ? "not found" : "cancel request was not recorded")
+        expect(stderr.output()).toBe("")
+      }
     }
   })
 
@@ -1737,68 +1393,60 @@ describe("agent CLI", () => {
   })
 
   it("cancels an Invocation through the Agent Invocations dev endpoint in the Nitro runtime", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-invocation-cancel-"))
+    const rootDir = await tempDir("vitehub-agent-invocation-cancel-")
     const serverId = "cancel-cli-server"
     await refreshWorkspaceDevToken(rootDir, { serverId })
-    try {
-      const results = [
-        { delivery: "local", id: "invocation-1", notEnforcedBy: "run", outcome: "requested", status: "running" },
-        { id: "invocation-1", outcome: "terminal", status: "cancelled" },
-        { id: "invocation-1", outcome: "terminal", status: "completed" },
-        { delivery: "journal", id: "invocation-1", outcome: "requested", status: "running" },
-      ]
-      const fetchCancel = vi.fn(async (url: string | URL | Request, init?: RequestInit) => String(url).includes("/_vitehub/rpc/")
-        ? new Response("Not found", { status: 404 })
-        : init?.method === "POST"
-          ? Response.json(results.shift())
-          : Response.json({ root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }))
-      const run = async (args: string[]) => {
-        const stdout = stream()
-        const stderr = stream()
-        const exitCode = await runAgentInvocationsCli(args, { env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir, stderr, stdout }, { fetch: fetchCancel as never })
-        return { exitCode, stderr: stderr.output(), stdout: stdout.output() }
-      }
-
-      expect(await run(["cancel", "invocation-1"])).toEqual({ exitCode: 0, stderr: "", stdout: "invocation-1 cancel requested, not enforced by run\n" })
-      expect(fetchCancel.mock.calls[0]?.[0]).toBe("http://localhost:5173/__vitehub/agent/invocations/dev")
-      const post = fetchCancel.mock.calls[1]
-      expect(post?.[0]).toBe("http://localhost:5173/__vitehub/agent/invocations/dev")
-      expect(post?.[1]?.headers).toMatchObject({ "content-type": "application/json", "x-vitehub-agent-invocations-dev": "1" })
-      expect(JSON.parse(String(post?.[1]?.body))).toEqual({ id: "invocation-1", operation: "cancel" })
-
-      const json = await run(["cancel", "invocation-1", "--json", "--url", "http://127.0.0.1:5174"])
-      expect(json.exitCode).toBe(0)
-      expect(JSON.parse(json.stdout)).toEqual({ id: "invocation-1", outcome: "terminal", status: "cancelled" })
-      expect(json.stderr).toBe("")
-      expect(fetchCancel.mock.calls[2]?.[0]).toBe("http://127.0.0.1:5174/_vitehub/rpc/invocations.cancel")
-      expect(fetchCancel.mock.calls[3]?.[0]).toBe("http://127.0.0.1:5174/__vitehub/agent/invocations/dev")
-
-      expect(await run(["cancel", "invocation-1"])).toEqual({ exitCode: 1, stderr: "", stdout: "invocation-1 already completed\n" })
-      expect(await run(["cancel", "invocation-1"])).toEqual({ exitCode: 0, stderr: "", stdout: "invocation-1 cancel request recorded; execution stop is unconfirmed\n" })
+    const results = [
+      { delivery: "local", id: "invocation-1", notEnforcedBy: "run", outcome: "requested", status: "running" },
+      { id: "invocation-1", outcome: "terminal", status: "cancelled" },
+      { id: "invocation-1", outcome: "terminal", status: "completed" },
+      { delivery: "journal", id: "invocation-1", outcome: "requested", status: "running" },
+    ]
+    const fetchCancel = vi.fn(async (url: string | URL | Request, init?: RequestInit) => String(url).includes("/_vitehub/rpc/")
+      ? new Response("Not found", { status: 404 })
+      : init?.method === "POST"
+        ? Response.json(results.shift())
+        : Response.json({ root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }))
+    const run = async (args: string[]) => {
+      const stdout = stream()
+      const stderr = stream()
+      const exitCode = await runAgentInvocationsCli(args, { env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir, stderr, stdout }, { fetch: fetchCancel as never })
+      return { exitCode, stderr: stderr.output(), stdout: stdout.output() }
     }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+
+    expect(await run(["cancel", "invocation-1"])).toEqual({ exitCode: 0, stderr: "", stdout: "invocation-1 cancel requested, not enforced by run\n" })
+    expect(fetchCancel.mock.calls[0]?.[0]).toBe("http://localhost:5173/__vitehub/agent/invocations/dev")
+    const post = fetchCancel.mock.calls[1]
+    expect(post?.[0]).toBe("http://localhost:5173/__vitehub/agent/invocations/dev")
+    expect(post?.[1]?.headers).toMatchObject({ "content-type": "application/json", "x-vitehub-agent-invocations-dev": "1" })
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ id: "invocation-1", operation: "cancel" })
+
+    const json = await run(["cancel", "invocation-1", "--json", "--url", "http://127.0.0.1:5174"])
+    expect(json.exitCode).toBe(0)
+    expect(JSON.parse(json.stdout)).toEqual({ id: "invocation-1", outcome: "terminal", status: "cancelled" })
+    expect(json.stderr).toBe("")
+    expect(fetchCancel.mock.calls[2]?.[0]).toBe("http://127.0.0.1:5174/_vitehub/rpc/invocations.cancel")
+    expect(fetchCancel.mock.calls[3]?.[0]).toBe("http://127.0.0.1:5174/__vitehub/agent/invocations/dev")
+
+    expect(await run(["cancel", "invocation-1"])).toEqual({ exitCode: 1, stderr: "", stdout: "invocation-1 already completed\n" })
+    expect(await run(["cancel", "invocation-1"])).toEqual({ exitCode: 0, stderr: "", stdout: "invocation-1 cancel request recorded; execution stop is unconfirmed\n" })
   })
 
   it.each(["completed", "failed", "cancelled"] as const)("reports the unenforced stale local abort when the journal is %s", async status => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-terminal-cancel-warning-"))
+    const rootDir = await tempDir("vitehub-terminal-cancel-warning-")
     const serverId = "cancel-cli-server"
     await refreshWorkspaceDevToken(rootDir, { serverId })
     const result = { delivery: "local", id: "invocation-1", notEnforcedBy: "run", outcome: "terminal", status }
     const fetchCancel = vi.fn<typeof fetch>(async (_url, init) => init?.method === "POST" ? Response.json(result) : Response.json({ root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }))
-    try {
-      for (const json of [false, true]) {
-        const stdout = stream()
-        const stderr = stream()
-        const exitCode = await runAgentInvocationsCli(["cancel", "invocation-1", ...(json ? ["--json"] : [])], { env: { ...devServerEnv }, rootDir, stderr, stdout }, { fetch: fetchCancel })
-        expect(exitCode).toBe(1)
-        expect(stderr.output()).toBe("")
-        if (json) expect(JSON.parse(stdout.output())).toEqual(result)
-        else expect(stdout.output()).toBe(`invocation-1 journal is ${status}; local abort requested, not enforced by run\n`)
-      }
+    for (const json of [false, true]) {
+      const stdout = stream()
+      const stderr = stream()
+      const exitCode = await runAgentInvocationsCli(["cancel", "invocation-1", ...(json ? ["--json"] : [])], { env: { ...devServerEnv }, rootDir, stderr, stdout }, { fetch: fetchCancel })
+      expect(exitCode).toBe(1)
+      expect(stderr.output()).toBe("")
+      if (json) expect(JSON.parse(stdout.output())).toEqual(result)
+      else expect(stdout.output()).toBe(`invocation-1 journal is ${status}; local abort requested, not enforced by run\n`)
     }
-    finally { await rm(rootDir, { force: true, recursive: true }) }
   })
 
   it("times out stalled Invocation cancellation discovery before posting", async () => {
@@ -1822,21 +1470,16 @@ describe("agent CLI", () => {
   })
 
   it("reports a rejected Invocation cancel request", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-invocation-cancel-"))
+    const rootDir = await tempDir("vitehub-agent-invocation-cancel-")
     const serverId = "cancel-cli-server"
     await refreshWorkspaceDevToken(rootDir, { serverId })
-    try {
-      const stderr = stream()
-      const fetchCancel = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => init?.method === "POST"
-        ? Response.json({ error: { message: "No Agent invocation journal is configured." } }, { status: 404 })
-        : Response.json({ root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }))
-      const exitCode = await runAgentInvocationsCli(["cancel", "invocation-1"], { env: { ...devServerEnv }, rootDir, stderr, stdout: stream() }, { fetch: fetchCancel as never })
-      expect(exitCode).toBe(1)
-      expect(stderr.output()).toMatch(/^\[AGENT_R0972\] No Agent invocation journal is configured\.\n.*fix: /s)
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const stderr = stream()
+    const fetchCancel = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => init?.method === "POST"
+      ? Response.json({ error: { message: "No Agent invocation journal is configured." } }, { status: 404 })
+      : Response.json({ root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }))
+    const exitCode = await runAgentInvocationsCli(["cancel", "invocation-1"], { env: { ...devServerEnv }, rootDir, stderr, stdout: stream() }, { fetch: fetchCancel as never })
+    expect(exitCode).toBe(1)
+    expect(stderr.output()).toMatch(/^\[AGENT_R0972\] No Agent invocation journal is configured\.\n.*fix: /s)
   })
 
   it("does not post a cancel after malformed discovery", async () => {
@@ -1848,18 +1491,13 @@ describe("agent CLI", () => {
   })
 
   it("does not send a cancel when the Development Server has no Nitro runtime", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-invocation-cancel-"))
-    try {
-      const stderr = stream()
-      const fetchCancel = vi.fn(async () => Response.json({ message: "Nuxt and plain Vite are not supported.", root: rootDir, runtime: "unavailable" }))
-      const exitCode = await runAgentInvocationsCli(["cancel", "invocation-1", "--json"], { env: { ...devServerEnv }, rootDir, stderr, stdout: stream() }, { fetch: fetchCancel as never })
-      expect(exitCode).toBe(1)
-      expect(stderr.output()).toBe("Nuxt and plain Vite are not supported.\n")
-      expect(fetchCancel).toHaveBeenCalledTimes(1)
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const rootDir = await tempDir("vitehub-agent-invocation-cancel-")
+    const stderr = stream()
+    const fetchCancel = vi.fn(async () => Response.json({ message: "Nuxt and plain Vite are not supported.", root: rootDir, runtime: "unavailable" }))
+    const exitCode = await runAgentInvocationsCli(["cancel", "invocation-1", "--json"], { env: { ...devServerEnv }, rootDir, stderr, stdout: stream() }, { fetch: fetchCancel as never })
+    expect(exitCode).toBe(1)
+    expect(stderr.output()).toBe("Nuxt and plain Vite are not supported.\n")
+    expect(fetchCancel).toHaveBeenCalledTimes(1)
   })
 
   it("shows a wrapped invocation detail record", async () => {
@@ -1939,13 +1577,7 @@ describe("agent CLI", () => {
 
   it("prints unknown execution authority without inferring restrictions", async () => {
     const stdout = stream()
-    const exitCode = await runAgentInfoCli([], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr: stream(),
-      stdout,
-    }, {
+    const exitCode = await runAgentInfoCli([], cliContext("/repo", { stdout }), {
       fetch: vi.fn(async () => Response.json({
         inspection: {
           config: { driver: { executionAuthority: unknownExecutionAuthorityFixture, kind: "unknown" } },
@@ -1968,13 +1600,7 @@ describe("agent CLI", () => {
 
   it("reports unavailable execution authority without treating it as none", async () => {
     const stdout = stream()
-    const exitCode = await runAgentInfoCli([], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr: stream(),
-      stdout,
-    }, {
+    const exitCode = await runAgentInfoCli([], cliContext("/repo", { stdout }), {
       fetch: vi.fn(async () => Response.json({ inspection: { name: "legacy" } })) as never,
     })
 
@@ -1988,13 +1614,7 @@ describe("agent CLI", () => {
     { config: { driver: { executionAuthority: {}, kind: "unknown" } }, label: "malformed execution authority" },
   ])("reports $label as unavailable", async ({ config }) => {
     const stdout = stream()
-    const exitCode = await runAgentInfoCli([], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr: stream(),
-      stdout,
-    }, {
+    const exitCode = await runAgentInfoCli([], cliContext("/repo", { stdout }), {
       fetch: vi.fn(async () => Response.json({
         inspection: {
           config,
@@ -2011,13 +1631,7 @@ describe("agent CLI", () => {
     const stderr = stream()
     const fetchAgentInfo = vi.fn(async () => new Response("Multiple Agents discovered. Pass --agent review|support.", { status: 400 }))
 
-    const exitCode = await runAgentInfoCli([], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, { fetch: fetchAgentInfo as never })
+    const exitCode = await runAgentInfoCli([], cliContext("/repo", { stderr }), { fetch: fetchAgentInfo as never })
 
     expect(exitCode).toBe(1)
     expect(stderr.output()).toBe("Multiple Agents discovered. Pass --agent review|support.\n")
@@ -2025,13 +1639,7 @@ describe("agent CLI", () => {
 
   it("reports an invalid Agent inspection response", async () => {
     const stderr = stream()
-    const exitCode = await runAgentInfoCli([], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, { fetch: vi.fn(async () => new Response("not json")) as never })
+    const exitCode = await runAgentInfoCli([], cliContext("/repo", { stderr }), { fetch: vi.fn(async () => new Response("not json")) as never })
 
     expect(exitCode).toBe(1)
     expect(stderr.output()).toBe("Agent inspection returned an invalid response from http://localhost:5173.\n")
@@ -2046,13 +1654,7 @@ describe("agent CLI", () => {
       return Response.json({})
     })
 
-    const exitCode = await runAgentInfoCli([], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, { fetch: fetchAgentInfo as never, timeout: 1 })
+    const exitCode = await runAgentInfoCli([], cliContext("/repo", { stderr }), { fetch: fetchAgentInfo as never, timeout: 1 })
 
     expect(exitCode).toBe(1)
     expect(stderr.output()).toBe("Agent inspection request timed out after 1ms.\n")
@@ -2060,13 +1662,7 @@ describe("agent CLI", () => {
 
   it("rejects an Agent inspection server for a different project root", async () => {
     const stderr = stream()
-    const exitCode = await runAgentInfoCli([], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      stderr,
-      stdout: stream(),
-    }, { fetch: vi.fn(async () => Response.json({ inspection: { name: "support" }, root: "/other-repo" })) as never })
+    const exitCode = await runAgentInfoCli([], cliContext("/repo", { stderr }), { fetch: vi.fn(async () => Response.json({ inspection: { name: "support" }, root: "/other-repo" })) as never })
 
     expect(exitCode).toBe(1)
     expect(stderr.output()).toBe("Compatible Vite Development Server root mismatch: /other-repo\n")
@@ -2074,29 +1670,17 @@ describe("agent CLI", () => {
 
   it("streams an Agent Dev Loop message when the Vite server root is nested under the project root", async () => {
     const stdout = stream()
-    const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        return ndjson([
-          { agent: "support", metadata: {}, trigger: "chat.message", type: "start" },
-          { text: "hello from agent", type: "text-delta" },
-          { type: "finish" },
-          { type: "done" },
-        ])
-      }
-      return Response.json({
-        agents: [{ name: "support", triggers: ["chat.message"] }],
-        root: "/repo/app",
-      })
+    const fetchAgentStream = routedFetch(() => ndjson([
+      { agent: "support", metadata: {}, trigger: "chat.message", type: "start" },
+      { text: "hello from agent", type: "text-delta" },
+      { type: "finish" },
+      { type: "done" },
+    ]), {
+      agents: [{ name: "support", triggers: ["chat.message"] }],
+      root: "/repo/app",
     })
 
-    const exitCode = await runAgentDevCli(["-p", "hello agent"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr: stream(),
-      stdout,
-    }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["-p", "hello agent"], cliContext("/repo", { stdout }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
     expect(stdout.output()).toBe("hello from agent\n")
@@ -2124,14 +1708,7 @@ describe("agent CLI", () => {
     const stderr = stream()
     const fetchAgentStream = vi.fn(async () => Response.json({ agents: [null], root: "/repo" }))
 
-    const exitCode = await runAgentDevCli(["-p", "hello agent"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr,
-      stdout: stream(),
-    }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["-p", "hello agent"], cliContext("/repo", { stderr }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(1)
     expect(stderr.output()).toBe("No Agents discovered.\n")
@@ -2139,29 +1716,17 @@ describe("agent CLI", () => {
   })
 
   it("keeps --prompt input literal when it starts with !", async () => {
-    const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        return ndjson([
-          { agent: "chat", metadata: {}, trigger: "chat.message", type: "start" },
-          { text: "portal commands", type: "text-delta" },
-          { type: "finish" },
-          { type: "done" },
-        ])
-      }
-      return Response.json({
-        agents: [{ name: "chat", triggers: ["chat.message"] }],
-        root: "/repo",
-      })
+    const fetchAgentStream = routedFetch(() => ndjson([
+      { agent: "chat", metadata: {}, trigger: "chat.message", type: "start" },
+      { text: "portal commands", type: "text-delta" },
+      { type: "finish" },
+      { type: "done" },
+    ]), {
+      agents: [{ name: "chat", triggers: ["chat.message"] }],
+      root: "/repo",
     })
 
-    const exitCode = await runAgentDevCli(["--agent", "chat", "--prompt", "!portal-api help"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr: stream(),
-      stdout: stream(),
-    }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["--agent", "chat", "--prompt", "!portal-api help"], cliContext("/repo", {}, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
     const post = fetchAgentStream.mock.calls.find(([, init]) => init?.method === "POST")
@@ -2177,29 +1742,17 @@ describe("agent CLI", () => {
 
   it("accepts Agent Dev Loop discovery aliases", async () => {
     const stdout = stream()
-    const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        return ndjson([
-          { agent: "review", type: "start" },
-          { text: "summary", type: "text-delta" },
-          { type: "finish" },
-          { type: "done" },
-        ])
-      }
-      return Response.json({
-        agents: [{ aliases: ["summary"], name: "review", triggers: ["github.webhook"] }],
-        root: "/repo",
-      })
+    const fetchAgentStream = routedFetch(() => ndjson([
+      { agent: "review", type: "start" },
+      { text: "summary", type: "text-delta" },
+      { type: "finish" },
+      { type: "done" },
+    ]), {
+      agents: [{ aliases: ["summary"], name: "review", triggers: ["github.webhook"] }],
+      root: "/repo",
     })
 
-    const exitCode = await runAgentDevCli(["--agent", "summary", "-p", "/summary"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr: stream(),
-      stdout,
-    }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["--agent", "summary", "-p", "/summary"], cliContext("/repo", { stdout }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
     expect(stdout.output()).toBe("summary\n")
@@ -2211,35 +1764,23 @@ describe("agent CLI", () => {
 
   it("runs a Capability CLI command through the Agent Dev Loop endpoint", async () => {
     const stdout = stream()
-    const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        return Response.json({
-          argv: ["items", "list", "--json"],
-          capability: "inventory-runtime",
-          cli: "inventory",
-          command: "inventory items list --json",
-          durationMs: 1,
-          exitCode: 0,
-          json: [{ id: "item_1" }],
-          outputTruncated: false,
-          stderr: "",
-          stdout: "[{\"id\":\"item_1\"}]\n",
-        })
-      }
-      return Response.json({
-        agents: [{ name: "chat", triggers: ["chat.message"] }],
-        root: "/repo",
-      })
+    const fetchAgentStream = routedFetch(() => Response.json({
+      argv: ["items", "list", "--json"],
+      capability: "inventory-runtime",
+      cli: "inventory",
+      command: "inventory items list --json",
+      durationMs: 1,
+      exitCode: 0,
+      json: [{ id: "item_1" }],
+      outputTruncated: false,
+      stderr: "",
+      stdout: "[{\"id\":\"item_1\"}]\n",
+    }), {
+      agents: [{ name: "chat", triggers: ["chat.message"] }],
+      root: "/repo",
     })
 
-    const exitCode = await runAgentDevCli(["--agent", "chat", "--cli", "inventory", "--", "items", "list", "--json"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr: stream(),
-      stdout,
-    }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["--agent", "chat", "--cli", "inventory", "--", "items", "list", "--json"], cliContext("/repo", { stdout }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
     expect(stdout.output()).toBe("[{\"id\":\"item_1\"}]\n")
@@ -2254,300 +1795,220 @@ describe("agent CLI", () => {
   })
 
   it("sends the private Dev Loop token with Agent messages, Capability CLI calls, and Agent inspection", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-token-"))
+    const rootDir = await tempDir("vitehub-agent-dev-token-")
     const tokenServerId = "pid-1:5173"
     const token = await refreshWorkspaceDevToken(rootDir, { serverId: tokenServerId })
-    try {
-      const discovery = { agents: [{ name: "chat", triggers: ["chat.message"] }], root: rootDir, workspaceDevTokenServerId: tokenServerId }
-      const fetchAgentStream = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-        if (init?.method === "POST") {
-          return JSON.parse(String(init.body)).cli ? Response.json({ exitCode: 0, stdout: "" }) : ndjson([{ text: "hi", type: "text-delta" }, { type: "done" }])
-        }
-        return Response.json(String(url).includes("inspect=1") ? { inspection: { name: "chat" }, root: rootDir } : discovery)
-      })
-      const context = { cwd: rootDir, env: { ...devServerEnv }, rootDir, spawn: vi.fn(), stderr: stream(), stdout: stream() }
+    const discovery = { agents: [{ name: "chat", triggers: ["chat.message"] }], root: rootDir, workspaceDevTokenServerId: tokenServerId }
+    const fetchAgentStream = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return JSON.parse(String(init.body)).cli ? Response.json({ exitCode: 0, stdout: "" }) : ndjson([{ text: "hi", type: "text-delta" }, { type: "done" }])
+      }
+      return Response.json(String(url).includes("inspect=1") ? { inspection: { name: "chat" }, root: rootDir } : discovery)
+    })
+    const context = { cwd: rootDir, env: { ...devServerEnv }, rootDir, spawn: vi.fn(), stderr: stream(), stdout: stream() }
 
-      expect(await runAgentDevCli(["-p", "hello"], context, { fetch: fetchAgentStream as never })).toBe(0)
-      expect(await runAgentDevCli(["--cli", "inventory", "--", "list"], context, { fetch: fetchAgentStream as never })).toBe(0)
-      expect(await runAgentInfoCli([], context, { fetch: fetchAgentStream as never })).toBe(0)
+    expect(await runAgentDevCli(["-p", "hello"], context, { fetch: fetchAgentStream as never })).toBe(0)
+    expect(await runAgentDevCli(["--cli", "inventory", "--", "list"], context, { fetch: fetchAgentStream as never })).toBe(0)
+    expect(await runAgentInfoCli([], context, { fetch: fetchAgentStream as never })).toBe(0)
 
-      const tokenRequests = fetchAgentStream.mock.calls.filter(([url, init]) => init?.method === "POST" || String(url).includes("inspect=1"))
-      expect(tokenRequests).toHaveLength(3)
-      for (const [, init] of tokenRequests) expect(init?.headers).toMatchObject({ [workspaceDevTokenHeader]: token })
-      const discoveries = fetchAgentStream.mock.calls.filter(([url, init]) => init?.method !== "POST" && !String(url).includes("inspect=1"))
-      for (const [, init] of discoveries) expect(init?.headers).not.toHaveProperty(workspaceDevTokenHeader)
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const tokenRequests = fetchAgentStream.mock.calls.filter(([url, init]) => init?.method === "POST" || String(url).includes("inspect=1"))
+    expect(tokenRequests).toHaveLength(3)
+    for (const [, init] of tokenRequests) expect(init?.headers).toMatchObject({ [workspaceDevTokenHeader]: token })
+    const discoveries = fetchAgentStream.mock.calls.filter(([url, init]) => init?.method !== "POST" && !String(url).includes("inspect=1"))
+    for (const [, init] of discoveries) expect(init?.headers).not.toHaveProperty(workspaceDevTokenHeader)
   })
 
   it("runs ! commands with the nested Vite server root's Workspace token", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-cli-"))
+    const rootDir = await tempDir("vitehub-agent-dev-cli-")
     const serverRoot = join(rootDir, "app")
     const stdout = stream()
     const stderr = stream()
     const tokenServerId = "pid-1:5173"
     const token = await refreshWorkspaceDevToken(serverRoot, { serverId: tokenServerId })
-    try {
-      const payloadPath = join(rootDir, "payload.json")
-      await writeFile(payloadPath, JSON.stringify({ tenant: "api" }), "utf8")
-      const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-        if (init?.method === "POST") {
-          return Response.json({
-            args: ["test", "--filter", "api"],
-            command: "pnpm",
-            exitCode: 0,
-            stderr: "",
-            stdout: "ok\n",
-          })
-        }
-        return Response.json({
-          agents: [{ name: "chat", triggers: ["chat.message"] }],
-          root: serverRoot,
-          workspaceDevTokenServerId: tokenServerId,
-        })
-      })
+    const payloadPath = join(rootDir, "payload.json")
+    await writeFile(payloadPath, JSON.stringify({ tenant: "api" }), "utf8")
+    const fetchAgentStream = routedFetch(() => Response.json({
+      args: ["test", "--filter", "api"],
+      command: "pnpm",
+      exitCode: 0,
+      stderr: "",
+      stdout: "ok\n",
+    }), {
+      agents: [{ name: "chat", triggers: ["chat.message"] }],
+      root: serverRoot,
+      workspaceDevTokenServerId: tokenServerId,
+    })
 
-      const exitCode = await runAgentDevCli(["--agent", "chat", "--input", "@payload.json", "!pnpm", "test", "--filter", "api"], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        spawn: vi.fn(),
-        stderr,
-        stdout,
-      }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["--agent", "chat", "--input", "@payload.json", "!pnpm", "test", "--filter", "api"], cliContext(rootDir, { stderr, stdout }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
-      expect(exitCode).toBe(0)
-      expect(stdout.output()).toBe("ok\n")
-      expect(stderr.output()).toContain(`Loaded payload: ${payloadPath}\n[workspace] command started; first run may materialize sources.\n`)
-      expect(stderr.output()).toContain("[workspace] command completed")
-      const post = fetchAgentStream.mock.calls[1]
-      expect(post?.[1]?.headers).toMatchObject({
-        [workspaceDevTokenHeader]: token,
-      })
-      expect(JSON.parse(String(post?.[1]?.body))).toEqual({
-        agent: "chat",
-        payload: { tenant: "api" },
-        workspaceCommand: {
-          args: ["test", "--filter", "api"],
-          command: "pnpm",
-        },
-      })
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
+    expect(stdout.output()).toBe("ok\n")
+    expect(stderr.output()).toContain(`Loaded payload: ${payloadPath}\n[workspace] command started; first run may materialize sources.\n`)
+    expect(stderr.output()).toContain("[workspace] command completed")
+    const post = fetchAgentStream.mock.calls[1]
+    expect(post?.[1]?.headers).toMatchObject({
+      [workspaceDevTokenHeader]: token,
+    })
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      agent: "chat",
+      payload: { tenant: "api" },
+      workspaceCommand: {
+        args: ["test", "--filter", "api"],
+        command: "pnpm",
+      },
+    })
   })
 
   it("runs positional Agent Dev Loop ! commands through the selected Agent Workspace", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-cli-"))
+    const rootDir = await tempDir("vitehub-agent-dev-cli-")
     const stdout = stream()
     const tokenServerId = "pid-1:5173"
     const token = await refreshWorkspaceDevToken(rootDir, { serverId: tokenServerId })
-    try {
-      const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-        if (init?.method === "POST") {
-          return Response.json({
-            args: ["ok", "--flag"],
-            command: "printf",
-            exitCode: 0,
-            stderr: "",
-            stdout: "ok\n",
-          })
-        }
-        return Response.json({
-          agents: [{ name: "proof-agent", triggers: [] }],
-          root: rootDir,
-          workspaceDevTokenServerId: tokenServerId,
-        })
-      })
+    const fetchAgentStream = routedFetch(() => Response.json({
+      args: ["ok", "--flag"],
+      command: "printf",
+      exitCode: 0,
+      stderr: "",
+      stdout: "ok\n",
+    }), {
+      agents: [{ name: "proof-agent", triggers: [] }],
+      root: rootDir,
+      workspaceDevTokenServerId: tokenServerId,
+    })
 
-      const exitCode = await runAgentDevCli(["--url", "http://127.0.0.1:5173", "--timeout", "10000", "proof-agent", "!printf", "ok", "--flag"], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        spawn: vi.fn(),
-        stderr: stream(),
-        stdout,
-      }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["--url", "http://127.0.0.1:5173", "--timeout", "10000", "proof-agent", "!printf", "ok", "--flag"], cliContext(rootDir, { stdout }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
-      expect(exitCode).toBe(0)
-      expect(stdout.output()).toBe("ok\n")
-      const [get, post] = fetchAgentStream.mock.calls
-      expect(String(get?.[0])).toBe("http://127.0.0.1:5173/__vitehub/agent/invocation-stream")
-      expect(post?.[1]?.headers).toMatchObject({
-        [workspaceDevTokenHeader]: token,
-      })
-      expect(JSON.parse(String(post?.[1]?.body))).toEqual({
-        agent: "proof-agent",
+    expect(exitCode).toBe(0)
+    expect(stdout.output()).toBe("ok\n")
+    const [get, post] = fetchAgentStream.mock.calls
+    expect(String(get?.[0])).toBe("http://127.0.0.1:5173/__vitehub/agent/invocation-stream")
+    expect(post?.[1]?.headers).toMatchObject({
+      [workspaceDevTokenHeader]: token,
+    })
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      agent: "proof-agent",
+      timeout: 10000,
+      workspaceCommand: {
+        args: ["ok", "--flag"],
+        command: "printf",
         timeout: 10000,
-        workspaceCommand: {
-          args: ["ok", "--flag"],
-          command: "printf",
-          timeout: 10000,
-        },
-      })
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+      },
+    })
   })
 
   it("keeps payload diagnostics off stdout for Capability CLI commands", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-cli-payload-"))
-    try {
-      const payloadPath = join(rootDir, "payload.json")
-      await writeFile(payloadPath, JSON.stringify({ tenant: "inventory" }), "utf8")
-      const stderr = stream()
-      const stdout = stream()
-      const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-        if (init?.method === "POST") {
-          return Response.json({
-            argv: ["list", "--json"],
-            capability: "inventory-runtime",
-            cli: "inventory",
-            command: "inventory list --json",
-            durationMs: 1,
-            exitCode: 0,
-            outputTruncated: false,
-            stderr: "",
-            stdout: "[]\n",
-          })
-        }
-        return Response.json({
-          agents: [{ name: "chat", triggers: ["chat.message"] }],
-          root: rootDir,
-        })
-      })
-
-      const exitCode = await runAgentDevCli(["--agent", "chat", "--input", "@payload.json", "--cli", "inventory", "--", "list", "--json"], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        spawn: vi.fn(),
-        stderr,
-        stdout,
-      }, { fetch: fetchAgentStream as never })
-
-      expect(exitCode).toBe(0)
-      expect(stdout.output()).toBe("[]\n")
-      expect(stderr.output()).toBe(`Loaded payload: ${payloadPath}\n`)
-      const post = fetchAgentStream.mock.calls.find(([, init]) => init?.method === "POST")
-      expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
-        agent: "chat",
-        cli: {
-          argv: ["list", "--json"],
-          name: "inventory",
-        },
-        payload: { tenant: "inventory" },
-      })
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
-  })
-
-  it("renders and clears the default Agent Dev Loop thinking fallback", async () => {
+    const rootDir = await tempDir("vitehub-agent-dev-cli-payload-")
+    const payloadPath = join(rootDir, "payload.json")
+    await writeFile(payloadPath, JSON.stringify({ tenant: "inventory" }), "utf8")
     const stderr = stream()
-    const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        return ndjson([
-          { agent: "support", trigger: "chat.message", type: "start" },
-          { text: "done", type: "text-delta" },
-          { type: "finish" },
-          { type: "done" },
-        ])
-      }
-      return Response.json({
-        agents: [{ name: "support", triggers: ["chat.message"] }],
-        root: "/repo",
-      })
+    const stdout = stream()
+    const fetchAgentStream = routedFetch(() => Response.json({
+      argv: ["list", "--json"],
+      capability: "inventory-runtime",
+      cli: "inventory",
+      command: "inventory list --json",
+      durationMs: 1,
+      exitCode: 0,
+      outputTruncated: false,
+      stderr: "",
+      stdout: "[]\n",
+    }), {
+      agents: [{ name: "chat", triggers: ["chat.message"] }],
+      root: rootDir,
     })
 
-    const exitCode = await runAgentDevCli(["hello"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr,
-      stdout: stream(),
-    }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["--agent", "chat", "--input", "@payload.json", "--cli", "inventory", "--", "list", "--json"], cliContext(rootDir, { stderr, stdout }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
-    expect(stderr.output()).toBe("\u001B[?25l\rThinking...\r\u001b[K\u001B[?25h")
+    expect(stdout.output()).toBe("[]\n")
+    expect(stderr.output()).toBe(`Loaded payload: ${payloadPath}\n`)
+    const post = fetchAgentStream.mock.calls.find(([, init]) => init?.method === "POST")
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      agent: "chat",
+      cli: {
+        argv: ["list", "--json"],
+        name: "inventory",
+      },
+      payload: { tenant: "inventory" },
+    })
   })
 
-  it("uses Agent Dev Loop thinking fallback metadata", async () => {
+  it.each(Object.entries({
+    "renders and clears the default Agent Dev Loop thinking fallback": {
+      events: [],
+      expectOutput: (output: string) => expect(output).toBe("\u001B[?25l\rThinking...\r\u001b[K\u001B[?25h"),
+      metadata: {},
+    },
+    "uses Agent Dev Loop thinking fallback metadata": {
+      events: [{ id: "tool-1", input: { command: "ls" }, name: "workspaceShell", type: "tool-call" }],
+      expectOutput: (output: string) => {
+        expect(output).toContain("\u001B[?25l\rReading PR...\r\u001b[K\u001B[?25h")
+        expect(output).toContain("[tool] ls")
+        expect(output).not.toContain("Thinking...")
+      },
+      metadata: { metadata: { thinkingFallback: "Reading PR..." } },
+    },
+    "respects disabled Agent Dev Loop thinking fallback metadata": {
+      events: [],
+      expectOutput: (output: string) => expect(output).toBe(""),
+      metadata: { metadata: { thinkingFallback: null } },
+    },
+  }))("%s", async (_title, { events, expectOutput, metadata }) => {
     const stderr = stream()
-    const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        return ndjson([
-          { agent: "support", metadata: { thinkingFallback: "Reading PR..." }, trigger: "chat.message", type: "start" },
-          { id: "tool-1", input: { command: "ls" }, name: "workspaceShell", type: "tool-call" },
-          { text: "done", type: "text-delta" },
-          { type: "finish" },
-          { type: "done" },
-        ])
-      }
-      return Response.json({
-        agents: [{ name: "support", triggers: ["chat.message"] }],
-        root: "/repo",
-      })
+    const fetchAgentStream = routedFetch(() => ndjson([
+      { agent: "support", ...metadata, trigger: "chat.message", type: "start" },
+      ...events,
+      { text: "done", type: "text-delta" },
+      { type: "finish" },
+      { type: "done" },
+    ]), {
+      agents: [{ name: "support", triggers: ["chat.message"] }],
+      root: "/repo",
     })
 
-    const exitCode = await runAgentDevCli(["hello"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr,
-      stdout: stream(),
-    }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["hello"], cliContext("/repo", { stderr }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
-    expect(stderr.output()).toContain("\u001B[?25l\rReading PR...\r\u001b[K\u001B[?25h")
-    expect(stderr.output()).toContain("[tool] ls")
-    expect(stderr.output()).not.toContain("Thinking...")
-  })
-
-  it("respects disabled Agent Dev Loop thinking fallback metadata", async () => {
-    const stderr = stream()
-    const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        return ndjson([
-          { agent: "support", metadata: { thinkingFallback: null }, trigger: "chat.message", type: "start" },
-          { text: "done", type: "text-delta" },
-          { type: "finish" },
-          { type: "done" },
-        ])
-      }
-      return Response.json({
-        agents: [{ name: "support", triggers: ["chat.message"] }],
-        root: "/repo",
-      })
-    })
-
-    const exitCode = await runAgentDevCli(["hello"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr,
-      stdout: stream(),
-    }, { fetch: fetchAgentStream as never })
-
-    expect(exitCode).toBe(0)
-    expect(stderr.output()).toBe("")
+    expectOutput(stderr.output())
   })
 
   it("loads an Agent Trigger payload from a JSON file", async () => {
-    const workspaceDir = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-payload-"))
+    const workspaceDir = await tempDir("vitehub-agent-dev-payload-")
     const rootDir = join(workspaceDir, "app")
     await mkdir(rootDir)
-    try {
-      const payloadPath = join(rootDir, "payload.json")
-      await writeFile(payloadPath, JSON.stringify({
+    const payloadPath = join(rootDir, "payload.json")
+    await writeFile(payloadPath, JSON.stringify({
+      meta: {
+        audience: "technical",
+      },
+      user: {
+        email: "dev@example.com",
+        id: "dev_1",
+      },
+    }), "utf8")
+    const stdout = stream()
+    const fetchAgentStream = routedFetch(() => ndjson([
+      { agent: "review", trigger: "github.webhook", type: "start" },
+      { text: "summary", type: "text-delta" },
+      { type: "finish" },
+      { type: "done" },
+    ]), {
+      agents: [{ name: "review", triggers: ["chat.message"] }],
+      root: rootDir,
+    })
+
+    const exitCode = await runAgentDevCli(["--agent", "review", "--input", "@payload.json", "--prompt=/summary"], cliContext(rootDir, { stdout }, { cwd: workspaceDir, spawn: vi.fn() }), { fetch: fetchAgentStream as never })
+
+    expect(exitCode).toBe(0)
+    expect(stdout.output()).toBe(`Loaded payload: ${payloadPath}\nsummary\n`)
+    const post = fetchAgentStream.mock.calls.find(([, init]) => init?.method === "POST")
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      agent: "review",
+      messages: [{
+        parts: [{ text: "/summary", type: "text" }],
+        role: "user",
+      }],
+      payload: {
         meta: {
           audience: "technical",
         },
@@ -2555,157 +2016,67 @@ describe("agent CLI", () => {
           email: "dev@example.com",
           id: "dev_1",
         },
-      }), "utf8")
-      const stdout = stream()
-      const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-        if (init?.method === "POST") {
-          return ndjson([
-            { agent: "review", trigger: "github.webhook", type: "start" },
-            { text: "summary", type: "text-delta" },
-            { type: "finish" },
-            { type: "done" },
-          ])
-        }
-        return Response.json({
-          agents: [{ name: "review", triggers: ["chat.message"] }],
-          root: rootDir,
-        })
-      })
-
-      const exitCode = await runAgentDevCli(["--agent", "review", "--input", "@payload.json", "--prompt=/summary"], {
-        cwd: workspaceDir,
-        env: { ...devServerEnv },
-        rootDir,
-        spawn: vi.fn(),
-        stderr: stream(),
-        stdout,
-      }, { fetch: fetchAgentStream as never })
-
-      expect(exitCode).toBe(0)
-      expect(stdout.output()).toBe(`Loaded payload: ${payloadPath}\nsummary\n`)
-      const post = fetchAgentStream.mock.calls.find(([, init]) => init?.method === "POST")
-      expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
-        agent: "review",
-        messages: [{
-          parts: [{ text: "/summary", type: "text" }],
-          role: "user",
-        }],
-        payload: {
-          meta: {
-            audience: "technical",
-          },
-          user: {
-            email: "dev@example.com",
-            id: "dev_1",
-          },
-        },
-      })
-    }
-    finally {
-      await rm(workspaceDir, { force: true, recursive: true })
-    }
+      },
+    })
   })
 
   it("keeps payload-only chat runs interactive unless messages are in the payload", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-payload-interactive-"))
+    const rootDir = await tempDir("vitehub-agent-dev-payload-interactive-")
     const stdin = process.stdin as { isTTY?: boolean }
     const originalIsTTY = process.stdin.isTTY
+    onTestFinished(() => { stdin.isTTY = originalIsTTY })
     stdin.isTTY = false
-    try {
-      const payloadPath = join(rootDir, "payload.json")
-      await writeFile(payloadPath, JSON.stringify({
-        meta: { audience: "technical" },
-        user: { id: "dev_1" },
-      }), "utf8")
-      const stderr = stream()
-      const stdout = stream()
-      const fetchAgentStream = vi.fn(async () => Response.json({
-        agents: [{ name: "support", triggers: ["chat.message"] }],
-        root: rootDir,
-      }))
+    const payloadPath = join(rootDir, "payload.json")
+    await writeFile(payloadPath, JSON.stringify({
+      meta: { audience: "technical" },
+      user: { id: "dev_1" },
+    }), "utf8")
+    const stderr = stream()
+    const stdout = stream()
+    const fetchAgentStream = vi.fn(async () => Response.json({
+      agents: [{ name: "support", triggers: ["chat.message"] }],
+      root: rootDir,
+    }))
 
-      const exitCode = await runAgentDevCli(["--agent", "support", "--input", "@payload.json"], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        spawn: vi.fn(),
-        stderr,
-        stdout,
-      }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["--agent", "support", "--input", "@payload.json"], cliContext(rootDir, { stderr, stdout }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
-      expect(exitCode).toBe(1)
-      expect(stdout.output()).toBe(`Loaded payload: ${payloadPath}\n`)
-      expect(stderr.output()).toBe("Pass a message or run in an interactive terminal.\n")
-      expect(fetchAgentStream).toHaveBeenCalledTimes(1)
-    }
-    finally {
-      stdin.isTTY = originalIsTTY
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(1)
+    expect(stdout.output()).toBe(`Loaded payload: ${payloadPath}\n`)
+    expect(stderr.output()).toBe("Pass a message or run in an interactive terminal.\n")
+    expect(fetchAgentStream).toHaveBeenCalledTimes(1)
   })
 
   it("rejects an Agent Dev Loop --input that is not a JSON object", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-payload-"))
-    try {
-      await writeFile(join(rootDir, "payload.json"), "[1,2,3]", "utf8")
-      const stderr = stream()
-      const fetchAgentStream = vi.fn()
-      const exitCode = await runAgentDevCli(["--input", "@payload.json", "hello"], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        spawn: vi.fn(),
-        stderr,
-        stdout: stream(),
-      }, { fetch: fetchAgentStream as never })
+    const rootDir = await tempDir("vitehub-agent-dev-payload-")
+    await writeFile(join(rootDir, "payload.json"), "[1,2,3]", "utf8")
+    const stderr = stream()
+    const fetchAgentStream = vi.fn()
+    const exitCode = await runAgentDevCli(["--input", "@payload.json", "hello"], cliContext(rootDir, { stderr }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
-      expect(exitCode).toBe(1)
-      expect(fetchAgentStream).not.toHaveBeenCalled()
-      expect(stderr.output()).toContain("Agent Dev Loop --input must be a JSON object.")
+    expect(exitCode).toBe(1)
+    expect(fetchAgentStream).not.toHaveBeenCalled()
+    expect(stderr.output()).toContain("Agent Dev Loop --input must be a JSON object.")
 
-      const inlineStderr = stream()
-      const inlineExitCode = await runAgentDevCli(["--input", "[1,2,3]", "hello"], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        spawn: vi.fn(),
-        stderr: inlineStderr,
-        stdout: stream(),
-      }, { fetch: fetchAgentStream as never })
-      expect(inlineExitCode).toBe(1)
-      expect(fetchAgentStream).not.toHaveBeenCalled()
-      expect(inlineStderr.output()).toContain("Agent Dev Loop --input must be a JSON object.")
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    const inlineStderr = stream()
+    const inlineExitCode = await runAgentDevCli(["--input", "[1,2,3]", "hello"], cliContext(rootDir, { stderr: inlineStderr }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
+    expect(inlineExitCode).toBe(1)
+    expect(fetchAgentStream).not.toHaveBeenCalled()
+    expect(inlineStderr.output()).toContain("Agent Dev Loop --input must be a JSON object.")
   })
 
   it("surfaces Agent Dev Loop approval requests", async () => {
     const stderr = stream()
-    const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        return ndjson([
-          { agent: "support", trigger: "chat.message", type: "start" },
-          { id: "approval-1", name: "workspace_write", reason: "Needs write access.", type: "approval-request" },
-          { type: "finish" },
-          { type: "done" },
-        ])
-      }
-      return Response.json({
-        agents: [{ name: "support", triggers: ["chat.message"] }],
-        root: "/repo",
-      })
+    const fetchAgentStream = routedFetch(() => ndjson([
+      { agent: "support", trigger: "chat.message", type: "start" },
+      { id: "approval-1", name: "workspace_write", reason: "Needs write access.", type: "approval-request" },
+      { type: "finish" },
+      { type: "done" },
+    ]), {
+      agents: [{ name: "support", triggers: ["chat.message"] }],
+      root: "/repo",
     })
 
-    const exitCode = await runAgentDevCli(["hello"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr,
-      stdout: stream(),
-    }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["hello"], cliContext("/repo", { stderr }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(1)
     expect(stderr.output()).toContain("[approval required] workspace_write: Needs write access.")
@@ -2715,57 +2086,45 @@ describe("agent CLI", () => {
     const stderr = stream()
     const stdout = stream()
     const longOutput = "x".repeat(1300)
-    const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        return ndjson([
-          { agent: "support", trigger: "chat.message", type: "start" },
-          { id: "tool-1", name: "shell", type: "tool-input-start" },
-          { id: "tool-1", input: { command: "cat file.md" }, name: "shell", type: "tool-call" },
-          { durationMs: 1200, id: "tool-1", name: "shell", output: { command: "cat file.md", exitCode: 0, stderr: "", stdout: longOutput }, type: "tool-result" },
-          { id: "tool-4", input: { cmd: "pnpm test" }, name: "bash", type: "tool-call" },
-          { id: "tool-5", input: {}, name: "mcp_nuxt_get_documentation_page", type: "tool-input-start" },
-          { id: "tool-5", input: { path: "/docs/4.x/api/composables/use-lazy-fetch" }, name: "mcp_nuxt_get_documentation_page", type: "tool-call" },
-          { id: "tool-5", name: "mcp_nuxt_get_documentation_page", output: { content: "useLazyFetch docs" }, type: "tool-result" },
-          { id: "tool-8", input: { command: "sleep 10" }, name: "shell", type: "tool-input-start" },
-          { id: "tool-6", input: { query: "Agent Dev Loop" }, name: "search_docs", type: "tool-input-start" },
-          { durationMs: 42, id: "tool-6", name: "search_docs", output: { text: "search result" }, type: "tool-result" },
-          { id: "tool-7", input: {}, name: "lookup_doc", type: "tool-call" },
-          { id: "tool-7", input: { slug: "final" }, name: "lookup_doc", type: "tool-call" },
-          { durationMs: 7, id: "tool-7", name: "lookup_doc", output: { text: "lookup result" }, type: "tool-result" },
-          { id: "tool-12", input: { argv: ["purchase-orders"] }, name: "portal", type: "tool-call" },
-          { id: "tool-12", input: { argv: ["purchase-orders"], input: { limit: 100, planningGroupId: "demo" }, json: true }, name: "portal", type: "tool-call" },
-          { id: "tool-15", input: { argv: ["post"], input: "abc" }, name: "portal", type: "tool-call" },
-          { id: "tool-14", input: { argv: ["post"], input: "line one\nline two" }, name: "portal", type: "tool-call" },
-          { id: "tool-13", input: { operation: "comment", body: "line one\nline two", target: { id: "PR-1" } }, name: "repository_host_write", type: "tool-call" },
-          { id: "tool-9", input: { query: "first" }, name: "first_tool", type: "tool-call" },
-          { id: "tool-10", input: { query: "second" }, name: "second_tool", type: "tool-call" },
-          { id: "tool-10", name: "second_tool", output: { text: "second done" }, type: "tool-result" },
-          { id: "tool-9", name: "first_tool", output: { text: "first done" }, type: "tool-result" },
-          { id: "tool-11", input: { query: "still running" }, name: "unfinished_tool", type: "tool-call" },
-          { id: "tool-2", name: "workspace_list", output: { path: "." }, type: "tool-result" },
-          { id: "tool-3", name: "run_summary", output: { raw: { raw: { steps: longOutput } }, text: "summary body" }, type: "tool-result" },
-          { text: "done", type: "text-delta" },
-          { type: "usage", usageRecord: { cost: { amount: "0.01", currency: "USD" }, usage: { totalTokens: 17 } } },
-          { type: "usage", usageRecord: { cost: { usd: "0.00000400", display: "~$0.000004", estimated: true, source: "estimated" }, latency: { durationMs: 2000, tokensPerSecond: 3.5 }, usage: { inputTokens: 10, outputTokenDetails: { reasoningTokens: 3 }, outputTokens: 7, totalTokens: 17 } } },
-          { type: "usage", usageRecord: { cost: { usd: "0.00000400", display: "~$0.000004", estimated: true, source: "estimated" }, latency: { durationMs: 2000, tokensPerSecond: 3.5 }, usage: { inputTokens: 10, outputTokenDetails: { reasoningTokens: 3 }, outputTokens: 7, totalTokens: 17 } } },
-          { type: "finish" },
-          { type: "done" },
-        ])
-      }
-      return Response.json({
-        agents: [{ name: "support", triggers: ["chat.message"] }],
-        root: "/repo",
-      })
+    const fetchAgentStream = routedFetch(() => ndjson([
+      { agent: "support", trigger: "chat.message", type: "start" },
+      { id: "tool-1", name: "shell", type: "tool-input-start" },
+      { id: "tool-1", input: { command: "cat file.md" }, name: "shell", type: "tool-call" },
+      { durationMs: 1200, id: "tool-1", name: "shell", output: { command: "cat file.md", exitCode: 0, stderr: "", stdout: longOutput }, type: "tool-result" },
+      { id: "tool-4", input: { cmd: "pnpm test" }, name: "bash", type: "tool-call" },
+      { id: "tool-5", input: {}, name: "mcp_nuxt_get_documentation_page", type: "tool-input-start" },
+      { id: "tool-5", input: { path: "/docs/4.x/api/composables/use-lazy-fetch" }, name: "mcp_nuxt_get_documentation_page", type: "tool-call" },
+      { id: "tool-5", name: "mcp_nuxt_get_documentation_page", output: { content: "useLazyFetch docs" }, type: "tool-result" },
+      { id: "tool-8", input: { command: "sleep 10" }, name: "shell", type: "tool-input-start" },
+      { id: "tool-6", input: { query: "Agent Dev Loop" }, name: "search_docs", type: "tool-input-start" },
+      { durationMs: 42, id: "tool-6", name: "search_docs", output: { text: "search result" }, type: "tool-result" },
+      { id: "tool-7", input: {}, name: "lookup_doc", type: "tool-call" },
+      { id: "tool-7", input: { slug: "final" }, name: "lookup_doc", type: "tool-call" },
+      { durationMs: 7, id: "tool-7", name: "lookup_doc", output: { text: "lookup result" }, type: "tool-result" },
+      { id: "tool-12", input: { argv: ["purchase-orders"] }, name: "portal", type: "tool-call" },
+      { id: "tool-12", input: { argv: ["purchase-orders"], input: { limit: 100, planningGroupId: "demo" }, json: true }, name: "portal", type: "tool-call" },
+      { id: "tool-15", input: { argv: ["post"], input: "abc" }, name: "portal", type: "tool-call" },
+      { id: "tool-14", input: { argv: ["post"], input: "line one\nline two" }, name: "portal", type: "tool-call" },
+      { id: "tool-13", input: { operation: "comment", body: "line one\nline two", target: { id: "PR-1" } }, name: "repository_host_write", type: "tool-call" },
+      { id: "tool-9", input: { query: "first" }, name: "first_tool", type: "tool-call" },
+      { id: "tool-10", input: { query: "second" }, name: "second_tool", type: "tool-call" },
+      { id: "tool-10", name: "second_tool", output: { text: "second done" }, type: "tool-result" },
+      { id: "tool-9", name: "first_tool", output: { text: "first done" }, type: "tool-result" },
+      { id: "tool-11", input: { query: "still running" }, name: "unfinished_tool", type: "tool-call" },
+      { id: "tool-2", name: "workspace_list", output: { path: "." }, type: "tool-result" },
+      { id: "tool-3", name: "run_summary", output: { raw: { raw: { steps: longOutput } }, text: "summary body" }, type: "tool-result" },
+      { text: "done", type: "text-delta" },
+      { type: "usage", usageRecord: { cost: { amount: "0.01", currency: "USD" }, usage: { totalTokens: 17 } } },
+      { type: "usage", usageRecord: { cost: { usd: "0.00000400", display: "~$0.000004", estimated: true, source: "estimated" }, latency: { durationMs: 2000, tokensPerSecond: 3.5 }, usage: { inputTokens: 10, outputTokenDetails: { reasoningTokens: 3 }, outputTokens: 7, totalTokens: 17 } } },
+      { type: "usage", usageRecord: { cost: { usd: "0.00000400", display: "~$0.000004", estimated: true, source: "estimated" }, latency: { durationMs: 2000, tokensPerSecond: 3.5 }, usage: { inputTokens: 10, outputTokenDetails: { reasoningTokens: 3 }, outputTokens: 7, totalTokens: 17 } } },
+      { type: "finish" },
+      { type: "done" },
+    ]), {
+      agents: [{ name: "support", triggers: ["chat.message"] }],
+      root: "/repo",
     })
 
-    const exitCode = await runAgentDevCli(["hello"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr,
-      stdout,
-    }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["hello"], cliContext("/repo", { stderr, stdout }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
     expect(stderr.output()).toContain("[tool] cat file.md")
@@ -2820,82 +2179,49 @@ describe("agent CLI", () => {
       },
     }))
     vi.stubGlobal("fetch", pricingFetch)
-    try {
-      const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-        if (init?.method === "POST") {
-          return ndjson([
-            { agent: "support", trigger: "chat.message", type: "start" },
-            { text: "done", type: "text-delta" },
-            { type: "usage", usageRecord: { latency: { durationMs: 1000 }, model: "anthropic/claude-opus-4-8", provider: "anthropic", usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } } },
-            { type: "finish" },
-          ])
-        }
-        return Response.json({
-          agents: [{ name: "support", triggers: ["chat.message"] }],
-          root: "/repo",
-        })
-      })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const fetchAgentStream = routedFetch(() => ndjson([
+      { agent: "support", trigger: "chat.message", type: "start" },
+      { text: "done", type: "text-delta" },
+      { type: "usage", usageRecord: { latency: { durationMs: 1000 }, model: "anthropic/claude-opus-4-8", provider: "anthropic", usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } } },
+      { type: "finish" },
+    ]), {
+      agents: [{ name: "support", triggers: ["chat.message"] }],
+      root: "/repo",
+    })
 
-      const exitCode = await runAgentDevCli(["hello"], {
-        cwd: "/repo",
-        env: { ...devServerEnv },
-        rootDir: "/repo",
-        spawn: vi.fn(),
-        stderr,
-        stdout,
-      }, { fetch: fetchAgentStream as never })
+    const exitCode = await runAgentDevCli(["hello"], cliContext("/repo", { stderr, stdout }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
-      expect(exitCode).toBe(0)
-      expect(stdout.output()).toContain("> Usage: cost ~$0.000175; 15 tokens: 10 in / 5 out; time 1.0s; speed 5.0 tok/s")
-      expect(pricingFetch).toHaveBeenCalledTimes(1)
-    }
-    finally {
-      vi.unstubAllGlobals()
-    }
+    expect(exitCode).toBe(0)
+    expect(stdout.output()).toContain("> Usage: cost ~$0.000175; 15 tokens: 10 in / 5 out; time 1.0s; speed 5.0 tok/s")
+    expect(pricingFetch).toHaveBeenCalledTimes(1)
   })
 
   it("renders Agent Dev Loop delivery previews", async () => {
     const stderr = stream()
     const stdout = stream()
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-delivery-payload-"))
-    const fetchAgentStream = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        return ndjson([
-          { agent: "review", trigger: "github.webhook", type: "start" },
-          { channelId: "github", effect: { kind: "reaction", payload: { content: "eyes" } }, type: "delivery-preview" },
-          { channelId: "discord", effect: { kind: "title", payload: { targetId: "thread-1", title: "Review agent summary" } }, type: "delivery-preview" },
-          { channelId: "slack", effect: { kind: "title", payload: { title: "Title only" } }, type: "delivery-preview" },
-          { channelId: "custom", effect: { kind: "title", payload: { value: "Inspect title payload" } }, type: "delivery-preview" },
-          { text: "verbose review prose", type: "text-delta" },
-          { channelId: "github", effect: { artifacts: [{ path: "screenshots/login.png", url: "https://assets.example/login.png" }], kind: "reply", payload: { body: "**Summary:** Short review.\n\n<details>\n<summary>Usage telemetry</summary>\n\nlarge table\n</details>" } }, type: "delivery-preview" },
-          { channelId: "github", effect: { kind: "reaction", payload: { action: "remove", content: "eyes" } }, type: "delivery-preview" },
-          { type: "finish" },
-          { type: "done" },
-        ])
-      }
-      return Response.json({
-        agents: [{ name: "review", triggers: ["github.webhook"] }],
-        root: rootDir,
-      })
+    const rootDir = await tempDir("vitehub-agent-delivery-payload-")
+    const fetchAgentStream = routedFetch(() => ndjson([
+      { agent: "review", trigger: "github.webhook", type: "start" },
+      { channelId: "github", effect: { kind: "reaction", payload: { content: "eyes" } }, type: "delivery-preview" },
+      { channelId: "discord", effect: { kind: "title", payload: { targetId: "thread-1", title: "Review agent summary" } }, type: "delivery-preview" },
+      { channelId: "slack", effect: { kind: "title", payload: { title: "Title only" } }, type: "delivery-preview" },
+      { channelId: "custom", effect: { kind: "title", payload: { value: "Inspect title payload" } }, type: "delivery-preview" },
+      { text: "verbose review prose", type: "text-delta" },
+      { channelId: "github", effect: { artifacts: [{ path: "screenshots/login.png", url: "https://assets.example/login.png" }], kind: "reply", payload: { body: "**Summary:** Short review.\n\n<details>\n<summary>Usage telemetry</summary>\n\nlarge table\n</details>" } }, type: "delivery-preview" },
+      { channelId: "github", effect: { kind: "reaction", payload: { action: "remove", content: "eyes" } }, type: "delivery-preview" },
+      { type: "finish" },
+      { type: "done" },
+    ]), {
+      agents: [{ name: "review", triggers: ["github.webhook"] }],
+      root: rootDir,
     })
 
-    try {
-      const payloadPath = join(rootDir, "payload.json")
-      await writeFile(payloadPath, "{}", "utf8")
-      const exitCode = await runAgentDevCli(["--agent", "review", "--trigger", "github.webhook", "--input", "@payload.json"], {
-        cwd: rootDir,
-        env: { ...devServerEnv },
-        rootDir,
-        spawn: vi.fn(),
-        stderr,
-        stdout,
-      }, { fetch: fetchAgentStream as never })
+    const payloadPath = join(rootDir, "payload.json")
+    await writeFile(payloadPath, "{}", "utf8")
+    const exitCode = await runAgentDevCli(["--agent", "review", "--trigger", "github.webhook", "--input", "@payload.json"], cliContext(rootDir, { stderr, stdout }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
-      expect(exitCode).toBe(0)
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    expect(exitCode).toBe(0)
 
     expect(stdout.output()).toBe(`Loaded payload: ${join(rootDir, "payload.json")}\nverbose review prose\n`)
     expect(stderr.output()).toContain("[delivery] reaction eyes on github")
@@ -2934,14 +2260,7 @@ describe("agent CLI", () => {
         })
       })
 
-      const exitCode = await runAgentDevCli(["--agent", "review", "--trigger", "github.webhook", "-p", "/review"], {
-        cwd: "/repo",
-        env: { ...devServerEnv },
-        rootDir: "/repo",
-        spawn: vi.fn(),
-        stderr,
-        stdout: stream(),
-      }, { fetch: fetchAgentStream as never })
+      const exitCode = await runAgentDevCli(["--agent", "review", "--trigger", "github.webhook", "-p", "/review"], cliContext("/repo", { stderr }, { spawn: vi.fn() }), { fetch: fetchAgentStream as never })
 
       return { exitCode, stderr: stderr.output() }
     }
@@ -2969,14 +2288,7 @@ describe("agent CLI", () => {
 
   it("runs Evalite through the Node runner with ViteHub defaults", async () => {
     const runner = vi.fn(async () => ({ exitCode: undefined }))
-    const exitCode = await runAgentEvalCli(["server/agents/support.eval.ts"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr: stream(),
-      stdout: stream(),
-    }, undefined, runner, vi.fn(async () => "/repo/.vitehub/agent/evalite.config.ts"), [
+    const exitCode = await runAgentEvalCli(["server/agents/support.eval.ts"], cliContext("/repo", {}, { spawn: vi.fn() }), undefined, runner, vi.fn(async () => "/repo/.vitehub/agent/evalite.config.ts"), [
       "/external/server/**/*.eval.?(m)ts",
       "/external/server/**/eval.?(m)ts",
     ])
@@ -3019,14 +2331,7 @@ describe("agent CLI", () => {
       "eval-results.json",
       "--hide-table",
       "--no-cache",
-    ], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr: stream(),
-      stdout: stream(),
-    }, {
+    ], cliContext("/repo", {}, { spawn: vi.fn() }), {
       forceRerunTriggers: ["server/agents/support/**"],
       maxConcurrency: 1,
       testTimeout: 300000,
@@ -3070,14 +2375,7 @@ describe("agent CLI", () => {
   it("prints help without spawning Evalite", async () => {
     const stdout = stream()
     const runner = vi.fn()
-    const exitCode = await runAgentEvalCli(["--help"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr: stream(),
-      stdout,
-    }, undefined, runner, vi.fn(async () => "/repo/.vitehub/agent/evalite.config.ts"))
+    const exitCode = await runAgentEvalCli(["--help"], cliContext("/repo", { stdout }, { spawn: vi.fn() }), undefined, runner, vi.fn(async () => "/repo/.vitehub/agent/evalite.config.ts"))
 
     expect(exitCode).toBe(0)
     expect(runner).not.toHaveBeenCalled()
@@ -3087,14 +2385,7 @@ describe("agent CLI", () => {
   it("rejects unsupported options before running Evalite", async () => {
     const stderr = stream()
     const runner = vi.fn()
-    const exitCode = await runAgentEvalCli(["--config", "evalite.config.ts"], {
-      cwd: "/repo",
-      env: { ...devServerEnv },
-      rootDir: "/repo",
-      spawn: vi.fn(),
-      stderr,
-      stdout: stream(),
-    }, undefined, runner, vi.fn(async () => "/repo/.vitehub/agent/evalite.config.ts"))
+    const exitCode = await runAgentEvalCli(["--config", "evalite.config.ts"], cliContext("/repo", { stderr }, { spawn: vi.fn() }), undefined, runner, vi.fn(async () => "/repo/.vitehub/agent/evalite.config.ts"))
 
     expect(exitCode).toBe(1)
     expect(runner).not.toHaveBeenCalled()
@@ -3102,20 +2393,15 @@ describe("agent CLI", () => {
   })
 
   it("writes generated Evalite config under .vitehub/agent", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-eval-"))
-    try {
-      await writeAgentEvaliteConfig(rootDir, {
-        forceRerunTriggers: ["server/agents/support/**"],
-        maxConcurrency: 1,
-        testTimeout: 300000,
-      })
+    const rootDir = await tempDir("vitehub-agent-eval-")
+    await writeAgentEvaliteConfig(rootDir, {
+      forceRerunTriggers: ["server/agents/support/**"],
+      maxConcurrency: 1,
+      testTimeout: 300000,
+    })
 
-      await expect(readFile(createAgentEvaliteConfigPath(rootDir), "utf8")).resolves.toContain(`"maxConcurrency": 1`)
-      await expect(readFile(createAgentEvaliteConfigPath(rootDir), "utf8")).resolves.toContain(`"testTimeout": 300000`)
-      await expect(readFile(createAgentEvaliteConfigPath(rootDir), "utf8")).resolves.toContain(`"server/agents/support/**"`)
-    }
-    finally {
-      await rm(rootDir, { force: true, recursive: true })
-    }
+    await expect(readFile(createAgentEvaliteConfigPath(rootDir), "utf8")).resolves.toContain(`"maxConcurrency": 1`)
+    await expect(readFile(createAgentEvaliteConfigPath(rootDir), "utf8")).resolves.toContain(`"testTimeout": 300000`)
+    await expect(readFile(createAgentEvaliteConfigPath(rootDir), "utf8")).resolves.toContain(`"server/agents/support/**"`)
   })
 })

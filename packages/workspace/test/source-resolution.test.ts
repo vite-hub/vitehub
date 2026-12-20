@@ -30,6 +30,7 @@ import { createWorkspace } from "../src/core/workspace.ts"
 import { getWorkspaceSourceRequestDescriptor, isWorkspaceSourceRequestOnly, normalizeWorkspaceSources } from "../src/sources/config.ts"
 import { provideWorkspaceStoreTarget } from "../src/storage/target.ts"
 import { forwardWorkspaceMetadataTarget, resolveWorkspaceMetadataTarget } from "../src/storage/metadata-target.ts"
+import { docsDefinition, keyedSource, keysOf, resolverSource } from "./support/sources.ts"
 
 const invocation = {
   context: {
@@ -53,7 +54,7 @@ function scope(scope: string, paths: string[]): WorkspaceSourceResolutionOptions
 }
 
 function customerSource() {
-  return custom({
+  return resolverSource({
     async resolve({ selectedWorkspaceScope }) {
       const customer = selectedWorkspaceScope?.name
       if (!customer) return false
@@ -61,9 +62,7 @@ function customerSource() {
         fingerprint: { customer },
         materialize: "lazy",
         mount: `ingestion/${customer}`,
-        async getKeys() {
-          return ["models/orders.sql"]
-        },
+        getKeys: keysOf("models/orders.sql"),
         async getItem(key) {
           return {
             key,
@@ -73,13 +72,7 @@ function customerSource() {
         },
       })
     },
-    async getKeys() {
-      return []
-    },
-    async getItem(key) {
-      throw new Error(`unresolved source read: ${key}`)
-    },
-  })
+  }, unresolvedItem)
 }
 
 function facade(workspace: ReturnType<typeof createWorkspace>): ReadonlyWorkspaceFacade {
@@ -118,7 +111,9 @@ function writableFacade(workspace: ReturnType<typeof createWorkspace>): Writable
   } as never
   const facade: WritableWorkspaceFacade = {
     capabilities: async () => await workspace.capabilities?.() ?? { conditionalWrites: false },
+    deletePartition: async partition => await workspace.deletePartition(partition),
     diff: async options => await workspace.diff(options),
+    listPartitions: async options => await workspace.listPartitions(options),
     fs: {
       appendFile: async (path, content) => {
         const current = await workspace.readFile(path).catch(() => "")
@@ -166,6 +161,18 @@ function writableFacade(workspace: ReturnType<typeof createWorkspace>): Writable
   return facade
 }
 
+async function unresolvedItem(key: string): Promise<never> {
+  throw new Error(`unresolved source read: ${key}`)
+}
+
+function resolveOverlay(
+  base: ReadonlyWorkspaceFacade,
+  definition: WorkspaceDefinition,
+  options: Partial<WorkspaceSourceResolutionOptions> = {},
+) {
+  return createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true, ...options })
+}
+
 async function runShell(workspace: ReadonlyWorkspaceFacade, command: string, sourceRequests = false): Promise<WorkspaceShellResult> {
   return await (sourceRequests ? workspace.tools.inspect({ sourceRequests: true }) : workspace.tools).shell.execute!(
     { command },
@@ -180,7 +187,7 @@ afterEach(() => {
 describe("Workspace Source Resolution", () => {
   it("keeps renamed write tools disabled in a Source overlay", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
-    const resolved = await createWorkspaceSourceResolutionFacade(writableFacade(base), { name: "support" }, { invocation, overlay: true })
+    const resolved = await resolveOverlay(writableFacade(base), { name: "support" })
     const workspace = resolved.workspace as WritableWorkspaceFacade
 
     const tools = workspace.tools.write({ writeFile: true, copyFile: true, rename: true, copyPath: false, movePath: false })
@@ -216,12 +223,8 @@ describe("Workspace Source Resolution", () => {
       sources: {
         ingestion: custom({
           resolve,
-          async getKeys() {
-            return []
-          },
-          async getItem(key: string) {
-            throw new Error(`unresolved source read: ${key}`)
-          },
+          getKeys: keysOf(),
+          getItem: unresolvedItem,
         }),
       },
     }, {
@@ -276,26 +279,14 @@ describe("Workspace Source Resolution", () => {
       name: "support",
       sources: {
         ingestion: {
-          source: custom({
+          source: resolverSource({
             async resolve({ selectedWorkspaceScope }) {
-              return custom({
+              return keyedSource(["summary.md"], "summary\n", {
                 materialize: "lazy",
                 mount: `ingestion/${selectedWorkspaceScope?.name}`,
-                async getKeys() {
-                  return ["summary.md"]
-                },
-                async getItem(key) {
-                  return { key, path: key, content: "summary\n" }
-                },
               })
             },
-            async getKeys() {
-              return []
-            },
-            async getItem(key) {
-              throw new Error(`unresolved source read: ${key}`)
-            },
-          }),
+          }, unresolvedItem),
         },
       },
     }
@@ -330,7 +321,35 @@ describe("Workspace Source Resolution", () => {
     })
   })
 
-  it("defaults resolved GitHub sources from pull request context", async () => {
+  const pullRequestPortal = {
+    key: "portal",
+    materialize: "lazy",
+    mountPath: "portal",
+    source: {
+      fingerprint: {
+        source: {
+          ref: "refs/pull/42/head",
+          repo: "quiver/portal",
+          root: "portal",
+        },
+      },
+    },
+  }
+
+  it.each(Object.entries({
+    "defaults resolved GitHub sources from pull request context": {
+      pullRequest: { pullRequest: { source: { ref: "refs/pull/42/head", repo: "quiver/portal" } } },
+      expected: pullRequestPortal,
+    },
+    "defaults resolved GitHub sources from flat pull request context": {
+      pullRequest: { headRef: "refs/pull/42/head", repository: "quiver/portal" },
+      expected: pullRequestPortal,
+    },
+    "prefers explicit source metadata from flat pull request context": {
+      pullRequest: { headRef: "feature", repository: "quiver/portal", source: { repo: "contributor/portal" } },
+      expected: { source: { fingerprint: { source: { ref: "feature", repo: "contributor/portal" } } } },
+    },
+  }))("%s", async (_title, { pullRequest, expected }) => {
     const definition: WorkspaceDefinition = {
       name: "review",
       sources: {
@@ -343,16 +362,7 @@ describe("Workspace Source Resolution", () => {
       invocation: {
         context: {
           entries: () => new Map<string, unknown>().entries(),
-          get: (id: string) => id === "pullRequest"
-            ? {
-                pullRequest: {
-                  source: {
-                    ref: "refs/pull/42/head",
-                    repo: "quiver/portal",
-                  },
-                },
-              }
-            : undefined,
+          get: (id: string) => id === "pullRequest" ? pullRequest : undefined,
           has: (id: string) => id === "pullRequest",
           toJSON: () => ({}),
         },
@@ -360,103 +370,7 @@ describe("Workspace Source Resolution", () => {
     })
     const [portal] = normalizeWorkspaceSources(resolved.sources)
 
-    expect(portal).toMatchObject({
-      key: "portal",
-      materialize: "lazy",
-      mountPath: "portal",
-      source: {
-        fingerprint: {
-          source: {
-            ref: "refs/pull/42/head",
-            repo: "quiver/portal",
-            root: "portal",
-          },
-        },
-      },
-    })
-  })
-
-  it("defaults resolved GitHub sources from flat pull request context", async () => {
-    const definition: WorkspaceDefinition = {
-      name: "review",
-      sources: {
-        portal: github(() => ({
-          root: "portal",
-        })),
-      },
-    }
-    const resolved = await resolveWorkspaceSources(definition, {
-      invocation: {
-        context: {
-          entries: () => new Map<string, unknown>().entries(),
-          get: (id: string) => id === "pullRequest"
-            ? {
-                headRef: "refs/pull/42/head",
-                repository: "quiver/portal",
-              }
-            : undefined,
-          has: (id: string) => id === "pullRequest",
-          toJSON: () => ({}),
-        },
-      },
-    })
-    const [portal] = normalizeWorkspaceSources(resolved.sources)
-
-    expect(portal).toMatchObject({
-      key: "portal",
-      materialize: "lazy",
-      mountPath: "portal",
-      source: {
-        fingerprint: {
-          source: {
-            ref: "refs/pull/42/head",
-            repo: "quiver/portal",
-            root: "portal",
-          },
-        },
-      },
-    })
-  })
-
-  it("prefers explicit source metadata from flat pull request context", async () => {
-    const definition: WorkspaceDefinition = {
-      name: "review",
-      sources: {
-        portal: github(() => ({
-          root: "portal",
-        })),
-      },
-    }
-    const resolved = await resolveWorkspaceSources(definition, {
-      invocation: {
-        context: {
-          entries: () => new Map<string, unknown>().entries(),
-          get: (id: string) => id === "pullRequest"
-            ? {
-                headRef: "feature",
-                repository: "quiver/portal",
-                source: {
-                  repo: "contributor/portal",
-                },
-              }
-            : undefined,
-          has: (id: string) => id === "pullRequest",
-          toJSON: () => ({}),
-        },
-      },
-    })
-    const [portal] = normalizeWorkspaceSources(resolved.sources)
-
-    expect(portal).toMatchObject({
-      source: {
-        fingerprint: {
-          source: {
-            ref: "feature",
-            repo: "contributor/portal",
-          },
-        },
-      },
-    })
+    expect(portal).toMatchObject(expected)
   })
 
   it("resolves fetch sources from fetch resolvers", async () => {
@@ -520,22 +434,9 @@ describe("Workspace Source Resolution", () => {
       name: "support",
       sources: {
         ingestion: {
-          source: custom({
+          source: resolverSource({
             async resolve() {
-              return custom({
-                async getKeys() {
-                  return ["models/orders.sql"]
-                },
-                async getItem(key) {
-                  return { key, path: key, content: "select 1\n" }
-                },
-              })
-            },
-            async getKeys() {
-              return []
-            },
-            async getItem(key) {
-              return { key, path: key, content: "" }
+              return keyedSource(["models/orders.sql"], "select 1\n")
             },
           }),
           mount: "ingestion/acme",
@@ -561,20 +462,14 @@ describe("Workspace Source Resolution", () => {
         hiddenInventory: urlSource({
           url: "https://portal.example.com/runtime/hidden-inventory",
         }),
-        inventoryHealthSummary: custom({
+        inventoryHealthSummary: resolverSource({
           async resolve() {
             return urlSource({
               query: { region: "eu" },
               url: "https://portal.example.com/runtime/inventory-health",
             })
           },
-          async getKeys() {
-            return []
-          },
-          async getItem(key) {
-            throw new Error(`unresolved source read: ${key}`)
-          },
-        }),
+        }, unresolvedItem),
       },
     }
 
@@ -611,7 +506,7 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        inventoryHealthSummary: custom({
+        inventoryHealthSummary: resolverSource({
           async resolve() {
             return urlSource({
               cookies: { auth_token: "secret" },
@@ -620,13 +515,7 @@ describe("Workspace Source Resolution", () => {
               url: "https://portal.example.com/runtime/inventory-health",
             })
           },
-          async getKeys() {
-            return []
-          },
-          async getItem(key) {
-            throw new Error(`unresolved source read: ${key}`)
-          },
-        }),
+        }, unresolvedItem),
       },
     }
 
@@ -674,13 +563,11 @@ describe("Workspace Source Resolution", () => {
         portal: custom({
           materialize: "lazy",
           mount: "portal",
-          async getKeys() {
-            return [
-              "app/pages/ordersuggestions.vue",
-              "app/components/ordersuggestions/MonthsOfStockCell.vue",
-              "other/unrelated.txt",
-            ]
-          },
+          getKeys: keysOf(
+            "app/pages/ordersuggestions.vue",
+            "app/components/ordersuggestions/MonthsOfStockCell.vue",
+            "other/unrelated.txt",
+          ),
           async getItem(key) {
             if (key === "other/unrelated.txt") throw new Error("unscoped source materialization")
             return {
@@ -692,26 +579,15 @@ describe("Workspace Source Resolution", () => {
             }
           },
         }),
-        forecastingEngine: custom({
-          materialize: "lazy",
-          mount: "forecasting-engine",
-          async getKeys() {
-            return ["services/purchase_orders/dtos.py"]
-          },
-          async getItem(key) {
-            return {
-              key,
-              path: key,
-              content: "months_of_stock_incl_order_suggestion = stock_after_order / monthly_forecast\n",
-            }
-          },
-        }),
+        forecastingEngine: keyedSource(
+          ["services/purchase_orders/dtos.py"],
+          "months_of_stock_incl_order_suggestion = stock_after_order / monthly_forecast\n",
+          { materialize: "lazy", mount: "forecasting-engine" },
+        ),
       },
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-      invocation,
-      overlay: true,
+    const { workspace } = await resolveOverlay(facade(base), definition, {
       selectedWorkspaceScope: {
         all: false,
         name: "support",
@@ -798,23 +674,9 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        ingestion: custom({
+        ingestion: resolverSource({
           async resolve() {
-            return custom({
-              mount: "ingestion/globex",
-              async getKeys() {
-                return ["models/orders.sql"]
-              },
-              async getItem(key) {
-                return { key, path: key, content: "select 1\n" }
-              },
-            })
-          },
-          async getKeys() {
-            return []
-          },
-          async getItem(key) {
-            return { key, path: key, content: "" }
+            return keyedSource(["models/orders.sql"], "select 1\n", { mount: "ingestion/globex" })
           },
         }),
       },
@@ -830,44 +692,19 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        privateDocs: custom({
-          materialize: "lazy",
-          mount: "private",
-          async getKeys() {
-            return ["secret.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "secret\n" }
-          },
-        }),
-        publicDocs: custom({
-          materialize: "lazy",
-          mount: "public",
-          async getKeys() {
-            return ["README.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "public\n" }
-          },
-        }),
-        restrictedDocs: custom({
-          materialize: "lazy",
-          mount: "public/restricted",
-          async getKeys() {
-            return ["secret.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "restricted\n" }
-          },
-        }),
+        privateDocs: keyedSource(["secret.md"], "secret\n", { materialize: "lazy", mount: "private" }),
+        publicDocs: keyedSource(["README.md"], "public\n", { materialize: "lazy", mount: "public" }),
+        restrictedDocs: keyedSource(
+          ["secret.md"],
+          "restricted\n",
+          { materialize: "lazy", mount: "public/restricted" },
+        ),
       },
     }
 
-    const { definition: resolvedDefinition, workspace } = await createWorkspaceSourceResolutionFacade(
+    const { definition: resolvedDefinition, workspace } = await resolveOverlay(
       facade(base),
-      definition,
-      { ...scope("public", ["public"]), overlay: true },
-    )
+      definition, scope("public", ["public"]))
 
     expect(resolvedDefinition.sources).toHaveProperty("publicDocs")
     expect(resolvedDefinition.sources).not.toHaveProperty("privateDocs")
@@ -900,25 +737,16 @@ describe("Workspace Source Resolution", () => {
       key,
       path: key,
     }))
-    const definition: WorkspaceDefinition = {
-      name: "support",
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          mount: "docs",
-          async getKeys() {
-            return ["public.md", "private.md"]
-          },
-          getItem,
-        }),
-      },
-    }
+    const definition: WorkspaceDefinition = docsDefinition("support", custom({
+      materialize: "lazy",
+      mount: "docs",
+      getKeys: keysOf("public.md", "private.md"),
+      getItem,
+    }))
 
-    const { definition: resolvedDefinition, workspace } = await createWorkspaceSourceResolutionFacade(
+    const { definition: resolvedDefinition, workspace } = await resolveOverlay(
       facade(base),
-      definition,
-      { ...scope("public", ["docs/public.md"]), overlay: true },
-    )
+      definition, scope("public", ["docs/public.md"]))
 
     expect(resolvedDefinition.sources).toHaveProperty("docs")
     await expect(workspace.fs.readFile("docs/public.md")).resolves.toBe("public\n")
@@ -961,11 +789,9 @@ describe("Workspace Source Resolution", () => {
       },
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(
+    const { workspace } = await resolveOverlay(
       facade(createWorkspace({ name: "support", store: { driver: "memory" } })),
-      definition,
-      { ...scope("docs", ["resources/nuxt-com/documentation-pages.json"]), overlay: true },
-    )
+      definition, scope("docs", ["resources/nuxt-com/documentation-pages.json"]))
 
     await expect(workspace.fs.exists("resources/nuxt-com/documentation-pages.json")).resolves.toBe(true)
     await expect(workspace.fs.list("resources/nuxt-com")).resolves.toEqual([
@@ -999,25 +825,12 @@ describe("Workspace Source Resolution", () => {
   it("preserves base Workspace files for non-lazy sources in overlays", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     await base.writeFile("docs/README.md", "# Docs\n")
-    const definition: WorkspaceDefinition = {
-      name: "support",
-      sources: {
-        docs: custom({
-          mount: "docs",
-          async getKeys() {
-            return ["README.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Source docs\n" }
-          },
-        }),
-      },
-    }
+    const definition: WorkspaceDefinition = docsDefinition(
+      "support",
+      keyedSource(["README.md"], "# Source docs\n", { mount: "docs" }),
+    )
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(facade(base), definition)
 
     await expect(workspace.fs.readFile("docs/README.md")).resolves.toBe("# Docs\n")
   })
@@ -1028,23 +841,15 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        ingestion: custom({
-          materialize: "lazy",
-          mount: "ingestion/acme",
-          async getKeys() {
-            return ["models/orders.sql"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "select 1\n" }
-          },
-        }),
+        ingestion: keyedSource(
+          ["models/orders.sql"],
+          "select 1\n",
+          { materialize: "lazy", mount: "ingestion/acme" },
+        ),
       },
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(facade(base), definition)
 
     await expect(workspace.fs.readFile("ingestion/acme/models/orders.sql")).resolves.toBe("select 1\n")
     await expect(workspace.fs.readFile("ingestion/acme/old.sql")).rejects.toThrow("does not exist")
@@ -1069,10 +874,7 @@ describe("Workspace Source Resolution", () => {
 
     const baseFacade = facade(base)
     provideWorkspaceStoreTarget(baseFacade, () => ({ provider }))
-    const { workspace } = await createWorkspaceSourceResolutionFacade(baseFacade, definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(baseFacade, definition)
 
     await expect(workspace.fs.readFile("docs/ready.md")).resolves.toBe("prepared\n")
     expect(getItem).toHaveBeenCalledTimes(provider === "local" ? 2 : 1)
@@ -1092,21 +894,17 @@ describe("Workspace Source Resolution", () => {
             getKeys,
             async getItem(key) { return { key, content: "guide\n" } },
           }),
-          invocationDocs: custom({
+          invocationDocs: resolverSource({
             materialize: "startup",
             mount: "invocation",
             async resolve() {
-              return custom({
+              return keyedSource(["notes.md"], "invocation only\n", {
                 cache: { maxAge: 3600 },
                 materialize: "startup",
                 mount: "invocation",
-                async getKeys() { return ["notes.md"] },
-                async getItem(key) { return { key, content: "invocation only\n" } },
               })
             },
-            async getKeys() { return [] },
-            async getItem(key) { throw new Error(`unresolved source read: ${key}`) },
-          }),
+          }, unresolvedItem),
         },
         store: { driver: "memory" },
       }
@@ -1119,7 +917,7 @@ describe("Workspace Source Resolution", () => {
     }
 
     async function overlay(base: ReturnType<typeof createWorkspace>, definition: WorkspaceDefinition) {
-      const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, { invocation, overlay: true })
+      const { workspace } = await resolveOverlay(facade(base), definition)
       return workspace
     }
 
@@ -1157,7 +955,7 @@ describe("Workspace Source Resolution", () => {
         vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
 
         for (const cacheStatus of ["miss", "hit"]) {
-          const { workspace } = await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })
+          const { workspace } = await resolveOverlay(base, definition)
           expect(workspace).toHaveProperty("materializeSources", expect.any(Function))
           const result = await (workspace as WritableWorkspaceFacade).materializeSources()
           expect(result.sources).toContainEqual(expect.objectContaining({ source: "docs", cacheStatus }))
@@ -1192,10 +990,7 @@ describe("Workspace Source Resolution", () => {
       getItem.mockClear()
       vi.setSystemTime(new Date("2026-12-08T14:00:00Z"))
 
-      const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-        ...scope("docs-a", ["docs/a.md"]),
-        overlay: true,
-      })
+      const { workspace } = await resolveOverlay(facade(base), definition, scope("docs-a", ["docs/a.md"]))
       const result = await workspace.fs.materializeSources?.({ details: "paths" })
 
       expect(getItem.mock.calls.map(([key]) => key)).toEqual(["a.md"])
@@ -1211,7 +1006,7 @@ describe("Workspace Source Resolution", () => {
       await expect(base.getMeta?.(snapshotKey)).resolves.toMatchObject({ status: "updating" })
       const readBase = facade(base)
       const materializeBase = vi.spyOn(readBase.fs, "materializeSources")
-      const { workspace } = await createWorkspaceSourceResolutionFacade(readBase, definition, { invocation, overlay: true })
+      const { workspace } = await resolveOverlay(readBase, definition)
       const completed: string[] = []
 
       const result = await workspace.fs.materializeSources?.({
@@ -1261,7 +1056,7 @@ describe("Workspace Source Resolution", () => {
       declaredKeys.mockClear()
 
       const resolved = await resolveWorkspaceSources(definition, { invocation })
-      const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), resolved, { invocation, overlay: true })
+      const { workspace } = await resolveOverlay(facade(base), resolved)
       const started: string[] = []
       const result = await workspace.fs.materializeSources?.({
         path: "",
@@ -1321,11 +1116,7 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        docs: custom({
-          materialize: "startup",
-          async getKeys() { return ["guide.md"] },
-          async getItem(key) { return { key, content: "guide\n" } },
-        }),
+        docs: keyedSource(["guide.md"], "guide\n", { materialize: "startup" }),
         tenant: custom({
           materialize: "startup",
           async resolve(): Promise<false> { return false },
@@ -1339,7 +1130,7 @@ describe("Workspace Source Resolution", () => {
     await base.materializeSources?.({ path: "" })
     await expect(base.exists("tenant/default.md")).resolves.toBe(true)
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, { invocation, overlay: true })
+    const { workspace } = await resolveOverlay(facade(base), definition)
     await workspace.fs.materializeSources?.({ path: "" })
 
     await expect(workspace.fs.exists("tenant/default.md")).resolves.toBe(false)
@@ -1363,10 +1154,7 @@ describe("Workspace Source Resolution", () => {
     await base.materializeSources?.({ sources: ["docs"] })
     keys = ["kept.md"]
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(facade(base), definition)
     await workspace.fs.materializeSources?.({ sources: ["docs"] })
 
     await expect(workspace.fs.readFile("docs/kept.md")).resolves.toBe("kept.md\n")
@@ -1395,10 +1183,7 @@ describe("Workspace Source Resolution", () => {
     await base.materializeSources?.({ sources: ["root"] })
     keys = ["kept.md"]
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(facade(base), definition)
     await workspace.fs.materializeSources?.({ sources: ["root"] })
 
     await expect(workspace.fs.readFile("kept.md")).resolves.toBe("kept.md\n")
@@ -1420,9 +1205,7 @@ describe("Workspace Source Resolution", () => {
     const base = createWorkspace(definition)
     await base.materializeSources?.({ sources: ["docs"] })
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-      invocation,
-      overlay: true,
+    const { workspace } = await resolveOverlay(facade(base), definition, {
       selectedWorkspaceScope: {
         all: false,
         name: "public",
@@ -1452,9 +1235,7 @@ describe("Workspace Source Resolution", () => {
     const base = createWorkspace(definition)
     await base.materializeSources?.({ sources: ["docs"] })
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-      invocation,
-      overlay: true,
+    const { workspace } = await resolveOverlay(facade(base), definition, {
       selectedWorkspaceScope: {
         all: false,
         name: "public",
@@ -1481,13 +1262,12 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        docs: custom({
-          materialize: "startup",
-          mount: "docs",
-          async getKeys() { return ["private/secret.md"] },
-          async getItem(key) { return { key, content: "prepared parent\n" } },
-        }),
-        privateDocs: custom({
+        docs: keyedSource(
+          ["private/secret.md"],
+          "prepared parent\n",
+          { materialize: "startup", mount: "docs" },
+        ),
+        privateDocs: resolverSource({
           materialize: "lazy",
           mount: "docs/private",
           async resolve() {
@@ -1497,19 +1277,14 @@ describe("Workspace Source Resolution", () => {
               getItem: childGetItem,
             })
           },
-          async getKeys() { return [] },
-          async getItem(key) { throw new Error(`unresolved source read: ${key}`) },
-        }),
+        }, unresolvedItem),
       },
       store: { driver: "memory" },
     }
     const base = createWorkspace(definition)
     await base.materializeSources?.({ sources: ["docs"] })
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(facade(base), definition)
 
     await expect(workspace.fs.readFile("docs/private/secret.md")).resolves.toBe("resolved\n")
     expect(childGetItem).toHaveBeenCalledOnce()
@@ -1524,23 +1299,15 @@ describe("Workspace Source Resolution", () => {
         "artifacts/review.md": { write: true, maxBytes: 2 },
       },
       sources: {
-        pullRequest: custom({
-          materialize: "lazy",
-          mount: "pull-request",
-          async getKeys() {
-            return ["body.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Pull request\n" }
-          },
-        }),
+        pullRequest: keyedSource(
+          ["body.md"],
+          "# Pull request\n",
+          { materialize: "lazy", mount: "pull-request" },
+        ),
       },
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(writableFacade(base), definition)
     const writable = workspace as WritableWorkspaceFacade
 
     await expect(writable.fs.readFile("pull-request/body.md")).resolves.toBe("# Pull request\n")
@@ -1567,23 +1334,15 @@ describe("Workspace Source Resolution", () => {
         "redirect/**": { validate: input => ({ ...input, path: input.path.replace(/^redirect\//, "pull-request/") }) },
       },
       sources: {
-        pullRequest: custom({
-          materialize: "lazy",
-          mount: "pull-request",
-          async getKeys() {
-            return ["body.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Pull request\n" }
-          },
-        }),
+        pullRequest: keyedSource(
+          ["body.md"],
+          "# Pull request\n",
+          { materialize: "lazy", mount: "pull-request" },
+        ),
       },
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(writableFacade(base), definition)
     const writable = workspace as WritableWorkspaceFacade
 
     await expect(writable.fs.appendFile("pull-request/body.md", "nope")).rejects.toThrow("read-only")
@@ -1613,14 +1372,10 @@ describe("Workspace Source Resolution", () => {
     const facade: WritableWorkspaceFacade = { ...registered, fs: { ...registered.fs } }
     expect(await resolveWorkspaceMetadataTarget(facade)).toBeUndefined()
     const write = vi.spyOn(facade.fs, "writeFile")
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade, {
-      name: "support",
-      sources: { docs: custom({
-        mount: "docs", materialize: "lazy",
-        async getKeys() { return ["guide.md"] },
-        async getItem(key) { return { key, path: key, content: "guide" } },
-      }) },
-    }, { invocation, overlay: true })
+    const { workspace } = await resolveOverlay(
+      facade,
+      docsDefinition("support", keyedSource(["guide.md"], "guide", { mount: "docs", materialize: "lazy" })),
+    )
     const writable = workspace as WritableWorkspaceFacade
     await writable.fs.writeFile("notes/draft.md", "draft")
     expect(write.mock.calls[0]?.slice(0, 2)).toEqual(["notes/draft.md", "draft"])
@@ -1649,7 +1404,7 @@ describe("Workspace Source Resolution", () => {
     }
     const facade = writableFacade(base)
     facade.history = new History()
-    const resolved = await createWorkspaceSourceResolutionFacade(facade, { name: "support" }, { invocation, overlay: true })
+    const resolved = await resolveOverlay(facade, { name: "support" })
     const history = (resolved.workspace as WritableWorkspaceFacade).history
     await expect(history.checkpoint()).resolves.toMatchObject({})
     await expect(history.head()).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED" })
@@ -1661,38 +1416,30 @@ describe("Workspace Source Resolution", () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const facade = writableFacade(base)
     facade.capabilities = async () => ({ ...(await base.capabilities()), retainedHistory: true, deleteRef: true, revisionStats: true })
-    const partial = await createWorkspaceSourceResolutionFacade(facade, { name: "support" }, { ...scope("support", ["notes"]), overlay: true })
+    const partial = await resolveOverlay(facade, { name: "support" }, scope("support", ["notes"]))
     const history = (partial.workspace as WritableWorkspaceFacade).history
     await expect((partial.workspace as WritableWorkspaceFacade).capabilities()).resolves.toMatchObject({ retainedHistory: false, deleteRef: false, revisionStats: false })
     await expect(history.deleteRef({ ref: "main" })).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED", data: { operation: "deleteRef" } })
     await expect(history.usage()).rejects.toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED", data: { operation: "revisionStats" } })
-    const complete = await createWorkspaceSourceResolutionFacade(facade, { name: "support" }, { invocation, overlay: true })
+    const complete = await resolveOverlay(facade, { name: "support" })
     await expect((complete.workspace as WritableWorkspaceFacade).capabilities()).resolves.toMatchObject({ deleteRef: true, revisionStats: true })
   })
 
   it.each([false, true])("keeps parent Source guards during nested sync and ordinary writes (wrapped: %s)", async (wrapped) => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
-    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), {
+    const parent = await resolveOverlay(writableFacade(base), {
       name: "support",
-      sources: { protected: custom({
-        mount: "docs", materialize: "lazy",
-        async getKeys() { return ["guide.md"] },
-        async getItem(key) { return { key, path: key, content: "parent" } },
-      }) },
-    }, { invocation, overlay: true })
+      sources: { protected: keyedSource(["guide.md"], "parent", { mount: "docs", materialize: "lazy" }) },
+    })
     const enclosing = parent.workspace as WritableWorkspaceFacade
     const wrapper = Object.fromEntries(Object.entries(enclosing)) as unknown as WritableWorkspaceFacade
     wrapper.fs = { ...enclosing.fs }
     wrapper.setMeta = (key, value) => enclosing.setMeta!(key, value)
     forwardWorkspaceFacade(enclosing, wrapper)
-    const child = await createWorkspaceSourceResolutionFacade(wrapped ? wrapper : enclosing, {
+    const child = await resolveOverlay(wrapped ? wrapper : enclosing, {
       name: "support",
-      sources: { child: custom({
-        mount: "docs", sync: { stale: "remove" },
-        async getKeys() { return ["guide.md"] },
-        async getItem(key) { return { key, path: key, content: "child" } },
-      }) },
-    }, { invocation, overlay: true })
+      sources: { child: keyedSource(["guide.md"], "child", { mount: "docs", sync: { stale: "remove" } }) },
+    })
     const writable = child.workspace as WritableWorkspaceFacade
     await writable.fs.writeFile("notes.md", "allowed")
     await expect(base.readFile("notes.md")).resolves.toBe("allowed")
@@ -1704,21 +1451,10 @@ describe("Workspace Source Resolution", () => {
 
   it("retains same Source sync authority in scoped nested views", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
-    const source = custom({
-      mount: "docs",
-      sync: { stale: "remove" },
-      async getKeys() { return ["guide.md"] },
-      async getItem(key) { return { key, path: key, content: "scoped" } },
-    })
-    const definition = { name: "support", sources: { docs: source }}
-    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
-      ...scope("acme", ["docs"]),
-      overlay: true,
-    })
-    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, {
-      ...scope("acme", ["docs"]),
-      overlay: true,
-    })
+    const source = keyedSource(["guide.md"], "scoped", { mount: "docs", sync: { stale: "remove" } })
+    const definition = docsDefinition("support", source)
+    const parent = await resolveOverlay(writableFacade(base), definition, scope("acme", ["docs"]))
+    const child = await resolveOverlay(parent.workspace, definition, scope("acme", ["docs"]))
 
     await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
       status: "ready",
@@ -1728,32 +1464,17 @@ describe("Workspace Source Resolution", () => {
 
   it("retains sync authority when scoped resolution recreates a Source binding", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
-    const definition = {
-      name: "support",
-      sources: {
-        docs: custom({
-          async resolve() {
-            return custom({
-              fingerprint: { provider: "stable-docs" },
-              mount: "docs",
-              sync: { stale: "remove" },
-              async getKeys() { return ["guide.md"] },
-              async getItem(key) { return { key, path: key, content: "resolved" } },
-            })
-          },
-          async getKeys() { return [] },
-          async getItem(key) { return { key, content: "" } },
-        }),
+    const definition = docsDefinition("support", resolverSource({
+      async resolve() {
+        return keyedSource(["guide.md"], "resolved", {
+          fingerprint: { provider: "stable-docs" },
+          mount: "docs",
+          sync: { stale: "remove" },
+        })
       },
-    }
-    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
-      ...scope("acme", ["docs"]),
-      overlay: true,
-    })
-    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, {
-      ...scope("acme", ["docs"]),
-      overlay: true,
-    })
+    }))
+    const parent = await resolveOverlay(writableFacade(base), definition, scope("acme", ["docs"]))
+    const child = await resolveOverlay(parent.workspace, definition, scope("acme", ["docs"]))
 
     await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({ status: "ready" })
     await expect(base.readFile("docs/guide.md")).resolves.toBe("resolved")
@@ -1761,19 +1482,15 @@ describe("Workspace Source Resolution", () => {
 
   it.each([false, true])("retains the parent guard for a forged matching fingerprint (resolved: %s)", async (resolved) => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
-    const original = custom({
+    const original = keyedSource(["guide.md"], "original", {
       fingerprint: { provider: "docs" },
       mount: "docs",
       sync: { stale: "remove" },
-      async getKeys() { return ["guide.md"] },
-      async getItem(key) { return { key, path: key, content: "original" } },
     })
-    const declared = resolved ? custom({
+    const declared = resolved ? resolverSource({
       async resolve() { return original },
-      async getKeys() { return [] },
-      async getItem(key) { return { key, content: "" } },
     }) : original
-    const definition = { name: "support", sources: { docs: declared } }
+    const definition = docsDefinition("support", declared)
     const options = { ...scope("acme", ["docs"]), overlay: true }
     const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, options)
     await (parent.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })
@@ -1791,28 +1508,19 @@ describe("Workspace Source Resolution", () => {
   it.each([false, true])("keeps the guard when fingerprint property order changes (nested: %s)", async (nested) => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     let resolution = 0
-    const definition = {
-      name: "support",
-      sources: {
-        docs: custom({
-          async resolve() {
-            const fingerprint = resolution++ === 0 ? { a: 1, b: 2 } : { b: 2, a: 1 }
-            return custom({
-              fingerprint: nested ? { config: fingerprint } : fingerprint,
-              mount: "docs",
-              sync: { stale: "remove" },
-              async getKeys() { return ["guide.md"] },
-              async getItem(key) { return { key, path: key, content: "child" } },
-            })
-          },
-          async getKeys() { return [] },
-          async getItem(key) { return { key, content: "" } },
-        }),
+    const definition = docsDefinition("support", resolverSource({
+      async resolve() {
+        const fingerprint = resolution++ === 0 ? { a: 1, b: 2 } : { b: 2, a: 1 }
+        return keyedSource(["guide.md"], "child", {
+          fingerprint: nested ? { config: fingerprint } : fingerprint,
+          mount: "docs",
+          sync: { stale: "remove" },
+        })
       },
-    }
+    }))
     await base.writeFile("docs/guide.md", "parent")
-    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, { invocation, overlay: true })
-    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, { invocation, overlay: true })
+    const parent = await resolveOverlay(writableFacade(base), definition)
+    const child = await resolveOverlay(parent.workspace, definition)
 
     await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
       status: "error",
@@ -1845,27 +1553,18 @@ describe("Workspace Source Resolution", () => {
   ])("retains the parent guard for $name fingerprints", async ({ left, right }) => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     let resolution = 0
-    const definition = {
-      name: "support",
-      sources: {
-        docs: custom({
-          async resolve() {
-            return custom({
-              fingerprint: { value: resolution++ === 0 ? left : right },
-              mount: "docs",
-              sync: { stale: "remove" },
-              async getKeys() { return ["guide.md"] },
-              async getItem(key) { return { key, path: key, content: "child" } },
-            })
-          },
-          async getKeys() { return [] },
-          async getItem(key) { return { key, content: "" } },
-        }),
+    const definition = docsDefinition("support", resolverSource({
+      async resolve() {
+        return keyedSource(["guide.md"], "child", {
+          fingerprint: { value: resolution++ === 0 ? left : right },
+          mount: "docs",
+          sync: { stale: "remove" },
+        })
       },
-    }
+    }))
     await base.writeFile("docs/guide.md", "parent")
-    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, { invocation, overlay: true })
-    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, { invocation, overlay: true })
+    const parent = await resolveOverlay(writableFacade(base), definition)
+    const child = await resolveOverlay(parent.workspace, definition)
 
     await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({ status: "error" })
     await expect(base.readFile("docs/guide.md")).resolves.toBe("parent")
@@ -1874,26 +1573,17 @@ describe("Workspace Source Resolution", () => {
   it("keeps the guard when resolved Source fingerprints contain distinct Dates", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     let resolution = 0
-    const definition = {
-      name: "support",
-      sources: {
-        docs: custom({
-          async resolve() {
-            return custom({
-              fingerprint: { generatedAt: new Date(resolution++) },
-              mount: "docs",
-              sync: { stale: "remove" },
-              async getKeys() { return ["guide.md"] },
-              async getItem(key) { return { key, path: key, content: "resolved" } },
-            })
-          },
-          async getKeys() { return [] },
-          async getItem(key) { return { key, content: "" } },
-        }),
+    const definition = docsDefinition("support", resolverSource({
+      async resolve() {
+        return keyedSource(["guide.md"], "resolved", {
+          fingerprint: { generatedAt: new Date(resolution++) },
+          mount: "docs",
+          sync: { stale: "remove" },
+        })
       },
-    }
-    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, { invocation, overlay: true })
-    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, { invocation, overlay: true })
+    }))
+    const parent = await resolveOverlay(writableFacade(base), definition)
+    const child = await resolveOverlay(parent.workspace, definition)
 
     await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
       status: "error",
@@ -1905,30 +1595,21 @@ describe("Workspace Source Resolution", () => {
   it("keeps the guard when resolved Source fingerprints use distinct toJSON values", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     let resolution = 0
-    const definition = {
-      name: "support",
-      sources: {
-        docs: custom({
-          async resolve() {
-            const id = resolution++
-            return custom({
-              fingerprint: {
-                sourceUrl: new URL(`https://example.com/source-${id}`),
-                custom: { toJSON: () => `custom-${id}` },
-              },
-              mount: "docs",
-              sync: { stale: "remove" },
-              async getKeys() { return ["guide.md"] },
-              async getItem(key) { return { key, path: key, content: "resolved" } },
-            })
+    const definition = docsDefinition("support", resolverSource({
+      async resolve() {
+        const id = resolution++
+        return keyedSource(["guide.md"], "resolved", {
+          fingerprint: {
+            sourceUrl: new URL(`https://example.com/source-${id}`),
+            custom: { toJSON: () => `custom-${id}` },
           },
-          async getKeys() { return [] },
-          async getItem(key) { return { key, content: "" } },
-        }),
+          mount: "docs",
+          sync: { stale: "remove" },
+        })
       },
-    }
-    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, { invocation, overlay: true })
-    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, { invocation, overlay: true })
+    }))
+    const parent = await resolveOverlay(writableFacade(base), definition)
+    const child = await resolveOverlay(parent.workspace, definition)
 
     await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
       status: "error",
@@ -1945,23 +1626,15 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        pullRequest: custom({
-          materialize: "lazy",
-          mount: "pull-request",
-          async getKeys() {
-            return ["body.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Pull request\n" }
-          },
-        }),
+        pullRequest: keyedSource(
+          ["body.md"],
+          "# Pull request\n",
+          { materialize: "lazy", mount: "pull-request" },
+        ),
       },
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade, definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(facade, definition)
     const writable = workspace as WritableWorkspaceFacade
 
     await expect(writable.history.rebase({ takeRemote: ["pull-request/body.md"] })).rejects.toThrow("read-only")
@@ -1972,26 +1645,12 @@ describe("Workspace Source Resolution", () => {
 
   it("syncs contributed sources through writable overlays", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
-    const definition: WorkspaceDefinition = {
-      name: "support",
-      sources: {
-        docs: custom({
-          mount: "docs",
-          sync: true,
-          async getKeys() {
-            return ["README.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Docs\n" }
-          },
-        }),
-      },
-    }
+    const definition: WorkspaceDefinition = docsDefinition(
+      "support",
+      keyedSource(["README.md"], "# Docs\n", { mount: "docs", sync: true }),
+    )
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(writableFacade(base), definition)
 
     await expect((workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
       status: "ready",
@@ -2003,26 +1662,18 @@ describe("Workspace Source Resolution", () => {
   it("persists Source Sync state across writable overlay facades", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     let keys = ["README.md", "old.md"]
-    const definition: WorkspaceDefinition = {
-      name: "support",
-      sources: {
-        docs: custom({
-          mount: "docs",
-          sync: { stale: "remove" },
-          async getKeys() {
-            return keys
-          },
-          async getItem(key) {
-            return { key, path: key, content: `# ${key}\n`, metadata: { title: key } }
-          },
-        }),
+    const definition: WorkspaceDefinition = docsDefinition("support", custom({
+      mount: "docs",
+      sync: { stale: "remove" },
+      async getKeys() {
+        return keys
       },
-    }
+      async getItem(key) {
+        return { key, path: key, content: `# ${key}\n`, metadata: { title: key } }
+      },
+    }))
 
-    const first = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const first = await resolveOverlay(writableFacade(base), definition)
     await expect((first.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
       status: "ready",
     })
@@ -2031,10 +1682,7 @@ describe("Workspace Source Resolution", () => {
     await expect(stored?.readFile?.("docs/old.md")).resolves.toMatchObject({ metadata: { title: "old.md", source: "docs" } })
 
     keys = ["README.md"]
-    const second = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const second = await resolveOverlay(writableFacade(base), definition)
     await expect((second.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
       status: "ready",
       sources: [expect.objectContaining({
@@ -2049,33 +1697,12 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        docs: custom({
-          materialize: "lazy",
-          mount: "docs",
-          async getKeys() {
-            return ["guide.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "needle\n" }
-          },
-        }),
-        privateDocs: custom({
-          materialize: "lazy",
-          mount: "private",
-          async getKeys() {
-            return ["secret.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "secret\n" }
-          },
-        }),
+        docs: keyedSource(["guide.md"], "needle\n", { materialize: "lazy", mount: "docs" }),
+        privateDocs: keyedSource(["secret.md"], "secret\n", { materialize: "lazy", mount: "private" }),
       },
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(facade(base), definition)
     await expect(workspace.fs.readFile("private/secret.md")).resolves.toBe("secret\n")
     const startSession = Reflect.get(workspace.fs, "startSession")
     expect(startSession).toBeTypeOf("function")
@@ -2095,27 +1722,15 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        portal: custom({
-          materialize: "lazy",
-          mount: "portal",
-          async getKeys() {
-            return ["app/components/OrderSuggestion.vue"]
-          },
-          async getItem(key) {
-            return {
-              key,
-              path: key,
-              content: "Months of Stock (Incl. Order Suggestion)\n",
-            }
-          },
-        }),
+        portal: keyedSource(
+          ["app/components/OrderSuggestion.vue"],
+          "Months of Stock (Incl. Order Suggestion)\n",
+          { materialize: "lazy", mount: "portal" },
+        ),
       },
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(facade(base), definition)
     const startSession = vi.spyOn(workspace.fs as typeof workspace.fs & {
       startSession(options?: { paths?: string[] }): Promise<unknown>
     }, "startSession")
@@ -2159,23 +1774,15 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        pullRequest: custom({
-          materialize: "lazy",
-          mount: "pull-request",
-          async getKeys() {
-            return ["body.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Pull request\n" }
-          },
-        }),
+        pullRequest: keyedSource(
+          ["body.md"],
+          "# Pull request\n",
+          { materialize: "lazy", mount: "pull-request" },
+        ),
       },
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(scopedFacade, definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(scopedFacade, definition)
 
     expect(workspace).toHaveProperty("startSession")
     await (workspace as ReadonlyWorkspaceFacade & { startSession(options?: { paths?: string[] }): Promise<unknown> }).startSession({
@@ -2192,23 +1799,15 @@ describe("Workspace Source Resolution", () => {
         "artifacts/**": { write: true },
       },
       sources: {
-        pullRequest: custom({
-          materialize: "lazy",
-          mount: "pull-request",
-          async getKeys() {
-            return ["body.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Pull request\n" }
-          },
-        }),
+        pullRequest: keyedSource(
+          ["body.md"],
+          "# Pull request\n",
+          { materialize: "lazy", mount: "pull-request" },
+        ),
       },
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(writableFacade(base), definition)
     const session = await (workspace as WritableWorkspaceFacade).startSession()
 
     await expect(session.readFile("pull-request/body.md")).resolves.toBe("# Pull request\n")
@@ -2227,10 +1826,7 @@ describe("Workspace Source Resolution", () => {
       sources: {},
     }
 
-    const { workspace } = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
-      invocation,
-      overlay: true,
-    })
+    const { workspace } = await resolveOverlay(writableFacade(base), definition)
     const session = await (workspace as WritableWorkspaceFacade).startSession({ paths: ["artifacts"] })
 
     try {
