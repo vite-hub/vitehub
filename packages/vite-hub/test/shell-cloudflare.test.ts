@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 import { Miniflare } from "miniflare"
@@ -7,6 +6,7 @@ import { createBuilder } from "vite"
 import { expect, it } from "vitest"
 
 import { vitehub } from "vite-hub"
+import { tempDir } from "./support/slice-b/temp-dir.ts"
 
 const route = `
 import { defineEventHandler } from "h3"
@@ -33,40 +33,35 @@ export default defineEventHandler(async () => {
 `
 
 it("parses shell commands with sh-syntax in a Cloudflare Worker", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-shell-cloudflare-"))
-  try {
-    await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
-    await mkdir(join(root, "server/api"), { recursive: true })
-    await writeFile(join(root, "server/api/shell.get.ts"), route)
-    const builder = await createBuilder({ logLevel: "silent", plugins: [vitehub({ host: "cloudflare" })], root })
-    await builder.buildApp()
+  const root = await tempDir("vitehub-shell-cloudflare-")
+  await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
+  await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+  await mkdir(join(root, "server/api"), { recursive: true })
+  await writeFile(join(root, "server/api/shell.get.ts"), route)
+  const builder = await createBuilder({ logLevel: "silent", plugins: [vitehub({ host: "cloudflare" })], root })
+  await builder.buildApp()
 
-    const server = join(root, ".output/server")
-    const files = await readdir(server, { recursive: true })
-    const worker = new Miniflare({
-      compatibilityDate: "2026-04-20",
-      compatibilityFlags: ["nodejs_compat"],
-      modules: [
-        ...["index.mjs", ...files.filter(file => file.endsWith(".mjs") && file !== "index.mjs")].map(file => ({ path: join(server, file), type: "ESModule" as const })),
-        ...files.filter(file => file.endsWith(".wasm")).map(file => ({ path: join(server, file), type: "CompiledWasm" as const })),
-      ],
-      modulesRoot: server,
+  const server = join(root, ".output/server")
+  const files = await readdir(server, { recursive: true })
+  const worker = new Miniflare({
+    compatibilityDate: "2026-04-20",
+    compatibilityFlags: ["nodejs_compat"],
+    modules: [
+      ...["index.mjs", ...files.filter(file => file.endsWith(".mjs") && file !== "index.mjs")].map(file => ({ path: join(server, file), type: "ESModule" as const })),
+      ...files.filter(file => file.endsWith(".wasm")).map(file => ({ path: join(server, file), type: "CompiledWasm" as const })),
+    ],
+    modulesRoot: server,
+  })
+  try {
+    const response = await worker.dispatchFetch("http://localhost/api/shell")
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      allowed: "# Docs\n",
+      analysis: { commands: ["cat", "rg"], hasPipelines: true, ok: true },
+      denied: "policy_denied",
     })
-    try {
-      const response = await worker.dispatchFetch("http://localhost/api/shell")
-      expect(response.status).toBe(200)
-      expect(await response.json()).toMatchObject({
-        allowed: "# Docs\n",
-        analysis: { commands: ["cat", "rg"], hasPipelines: true, ok: true },
-        denied: "policy_denied",
-      })
-    }
-    finally {
-      await worker.dispose()
-    }
   }
   finally {
-    await rm(root, { force: true, recursive: true, maxRetries: 3 })
+    await worker.dispose()
   }
 }, 300_000)
