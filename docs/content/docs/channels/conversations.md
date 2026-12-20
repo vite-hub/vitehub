@@ -96,11 +96,9 @@ pnpm vitehub channels conversation support telegram telegram:456
 pnpm vitehub channels status labeller gmail
 pnpm vitehub channels deliveries support teams
 pnpm vitehub channels deliveries builds
-pnpm vitehub agent conversations export support telegram telegram:456 > chat.md
-pnpm vitehub agent conversations export support telegram telegram:456 --format json --output ./chat
 ```
 
-Without `--output`, the export goes to stdout without attachments. `--output <directory>` writes the file and a `media/` directory in the `channels history` layout. It refuses server file names or paths that leave the directory. Add `--url <origin>` for a deployed app. See the [CLI](/docs/cli/agents#export-a-channel-conversation).
+To export a conversation from the terminal, see [Export a Channel conversation](/docs/cli/agents#export-a-channel-conversation). `--output` refuses server file names or paths that leave the directory.
 
 The Markdown export is safe to open:
 
@@ -133,18 +131,4 @@ With a custom State that the generated code does not install, the operations ans
 
 A Channel with its own `history` collection has no per-thread conversation. Use `channels history` and `channels replay` for it. See [Replay Channel history](/docs/channels/replay).
 
-## Next steps
-
-::card-group
-:::card{title="Replay history" icon="i-lucide-history" to="/docs/channels/replay"}
-Run the Agent again on messages that a Channel already received.
-:::
-
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages"}
-Choose which messages start the Agent and inspect delivery custody.
-:::
-
-:::card{title="Chat History and sessions" icon="i-lucide-messages-square" to="/docs/agents/chat-history-sessions"}
-Choose which prior messages reach the model.
-:::
-::
+See [Admission and delivery](/docs/channels/messages) and [Chat History and sessions](/docs/agents/chat-history-sessions).

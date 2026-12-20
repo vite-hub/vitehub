@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url"
 import { transform } from "esbuild"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { hubSchedule } from "../src/vite.ts"
 import { logScheduleRuntimeError, normalizeScheduleRuntimeError } from "../src/runtime/static.ts"
 
@@ -35,19 +36,16 @@ interface NitroAppHarness {
   }
 }
 
-const roots: string[] = []
 const harnessGlobal = globalThis as typeof globalThis & {
   __vitehubSchedulePluginHarness?: PluginHarness
 }
 
-afterEach(async () => {
+afterEach(() => {
   delete harnessGlobal.__vitehubSchedulePluginHarness
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 async function loadProcessPlugin(installProcessScheduleRuntime: PluginHarness["installProcessScheduleRuntime"], catchUp?: "0s") {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-process-plugin-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-schedule-process-plugin-", tmpdir())
   await mkdir(join(root, "server"), { recursive: true })
 
   const plugin = hubSchedule({
@@ -239,8 +237,7 @@ describe("generated Nitro Process Runtime plugin", () => {
 
 describe("generated Nitro Process Runtime files", () => {
   it("keeps unchanged files untouched when another process resolves the same config", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-process-files-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-schedule-process-files-", tmpdir())
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "daily-report.ts"), "export default { cron: '0 8 * * *', run() {} }\n")
     const configure = async () => {

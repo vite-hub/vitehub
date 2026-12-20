@@ -28,17 +28,7 @@ The file default-exports `defineWorkflow()` with one object:
 
 ## Type the payload
 
-Without `schema`, pass the payload type as the type argument. `useWorkflow()` reads it, so `start()` checks the payload in TypeScript only.
-
-```ts [server/workflows/onboard-user.ts]
-import { defineWorkflow } from 'vite-hub/workflow'
-
-export default defineWorkflow<{ email: string }>({
-  async run(event, step) {
-    return await step.do('create user', async () => ({ email: event.payload.email }))
-  },
-})
-```
+Without `schema`, pass the payload type as the type argument, such as `defineWorkflow<{ email: string }>(...)` in [Define the Workflow](/docs/workflow/get-started#define-the-workflow). `useWorkflow()` reads it, so `start()` checks the payload in TypeScript only.
 
 ## Check the payload
 

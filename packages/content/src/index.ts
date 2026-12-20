@@ -968,7 +968,7 @@ export function defineContent<
   const documentsApi = {
     preview,
     seo,
-    live,
+    live: liveMode,
     route,
     ...access ? { access } : {},
     hasPolicy: policy !== undefined,

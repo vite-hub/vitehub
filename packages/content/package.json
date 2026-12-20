@@ -136,6 +136,7 @@
     "drizzle-orm": "catalog:database",
     "h3": "catalog:unjs",
     "nitro": "catalog:unjs",
+    "markshape": "catalog:markdown-ui",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
@@ -160,6 +161,7 @@
     "comark-ui": "catalog:markdown-ui",
     "drizzle-orm": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0",
     "nitro": "catalog:nitro-compat",
+    "markshape": "catalog:markdown-ui",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {
