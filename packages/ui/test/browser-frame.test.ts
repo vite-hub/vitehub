@@ -1,16 +1,14 @@
 // @vitest-environment happy-dom
-import { mount } from "@vue/test-utils";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { type DefineComponent, h } from "vue";
 import { BrowserFrame as BrowserFrameSFC, type BrowserFrameProps } from "../src/index.ts";
+import { mountTest, stubResizeObserver } from "./support/dom.ts";
 
 const BrowserFrame = BrowserFrameSFC as DefineComponent<BrowserFrameProps>;
 
-afterEach(() => vi.unstubAllGlobals());
-
 function frame(props: BrowserFrameProps = {}, slots: Record<string, () => unknown> = {}) {
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  return mount(BrowserFrame, { props, slots: { default: () => h("iframe", { title: "Page" }), ...slots } });
+  stubResizeObserver();
+  return mountTest(BrowserFrame, { props, slots: { default: () => h("iframe", { title: "Page" }), ...slots } });
 }
 const page = (wrapper: ReturnType<typeof frame>) => wrapper.get('[data-slot="device-frame-page"]');
 const button = (wrapper: ReturnType<typeof frame>, label: string) => wrapper.get(`[data-slot="browser-frame-button"][aria-label="${label}"]`);
@@ -24,7 +22,6 @@ it("shows the address and emits reload, and reload waits while the page loads", 
   expect(button(wrapper, "Reload").attributes()).toMatchObject({ "aria-busy": "true", "aria-disabled": "true" });
   await button(wrapper, "Reload").trigger("click");
   expect(wrapper.emitted("reload")).toHaveLength(1);
-  wrapper.unmount();
 });
 
 it("sizes the same page to a phone and back", async () => {
@@ -39,7 +36,6 @@ it("sizes the same page to a phone and back", async () => {
   await button(wrapper, "Desktop").trigger("click");
   expect(page(wrapper).attributes("style")).toBeUndefined();
   expect(wrapper.get("iframe").element).toBe(iframe);
-  wrapper.unmount();
 });
 
 it("starts from the default viewport and rulers when they are not bound", async () => {
@@ -48,7 +44,6 @@ it("starts from the default viewport and rulers when they are not bound", async 
   expect(wrapper.find('[data-slot="device-frame-ruler"]').exists()).toBe(true);
   await button(wrapper, "Desktop").trigger("click");
   expect(page(wrapper).attributes("style")).toBeUndefined();
-  wrapper.unmount();
 });
 
 it("draws rulers with the page size and a tick for each breakpoint that fits", async () => {
@@ -62,7 +57,6 @@ it("draws rulers with the page size and a tick for each breakpoint that fits", a
   const ticks = wrapper.findAll('[data-slot="device-frame-ruler-breakpoint"]');
   expect(ticks).toHaveLength(1);
   expect(ticks[0]!.attributes("data-within")).toBe("");
-  wrapper.unmount();
 });
 
 it("links to the page in a new tab only when it has an href", async () => {
@@ -70,7 +64,6 @@ it("links to the page in a new tab only when it has an href", async () => {
   expect(wrapper.find('[aria-label="Open in a new tab"]').exists()).toBe(false);
   await wrapper.setProps({ href: "https://example.com/blog" });
   expect(button(wrapper, "Open in a new tab").attributes()).toMatchObject({ href: "https://example.com/blog", target: "_blank", rel: "noopener" });
-  wrapper.unmount();
 });
 
 it("shows only the listed controls, and no bar when there are none", async () => {
@@ -92,5 +85,4 @@ it("shows only the listed controls, and no bar when there are none", async () =>
   const bare = frame({ controls: [] });
   expect(bare.find('[data-slot="browser-frame-bar"]').exists()).toBe(false);
   expect(bare.find("iframe").exists()).toBe(true);
-  bare.unmount();
 });

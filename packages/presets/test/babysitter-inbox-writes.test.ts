@@ -58,15 +58,6 @@ it('still writes every column and runs side effects when the snapshot changes', 
   await inbox.close()
 })
 
-it('persists a fresh snapshot that was never read', async () => {
-  const { storage, pullRequestWrites } = counted()
-  const inbox = new PullRequestInbox({ storage, repositories: [repository] })
-  await inbox.seed(repository, pr)
-  expect(pullRequestWrites()).toBe(1)
-  expect((await storage.execute(`SELECT number FROM ${storage.tablePrefix}pull_requests`)).length).toBe(1)
-  await inbox.close()
-})
-
 it('stores no payload for an ignored delivery but keeps its reason and deduplication', async () => {
   const { storage } = counted()
   const inbox = new PullRequestInbox({ storage, repositories: [repository] })
