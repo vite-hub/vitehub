@@ -895,7 +895,7 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(await guarded.can({ user: { role: "editor" }, collection: "posts", action: "write", id: "hello" })).toBe(true)
     expect(await guarded.can({ user: { role: "editor" }, collection: "posts", action: "publish" })).toBe(false)
     expect(await guarded.can({ user: null, collection: "posts", action: "read-draft" })).toBe(false)
-    expect(policy).toHaveBeenCalledWith({ user: { role: "editor" }, collection: "posts", action: "write", id: "hello" })
+    expect(policy).toHaveBeenCalledWith({ user: { role: "editor" }, collection: "posts", action: "write", id: "hello", tenant: null })
     // @ts-expect-error unknown collection
     await expect(guarded.can({ user: null, collection: "pages", action: "read-draft" })).rejects.toMatchObject({ code: "CONTENT_COLLECTION_UNKNOWN" })
   })
@@ -905,9 +905,9 @@ describe("document collections", { timeout: 30_000 }, () => {
     const { content } = await setup({ authorize: policy })
     const actor = { id: "agent:writer", kind: "agent", meta: { authUserId: "u1" } }
     expect(await content.can({ actor, collection: "posts", action: "read-draft" })).toBe(true)
-    expect(policy).toHaveBeenLastCalledWith({ user: null, actor, collection: "posts", action: "read-draft" })
+    expect(policy).toHaveBeenLastCalledWith({ user: null, actor, collection: "posts", action: "read-draft", tenant: null })
     expect(await content.can({ user: { role: "editor" }, actor, collection: "posts", action: "publish", id: "hello" })).toBe(true)
-    expect(policy).toHaveBeenLastCalledWith({ user: { role: "editor" }, actor, collection: "posts", action: "publish", id: "hello" })
+    expect(policy).toHaveBeenLastCalledWith({ user: { role: "editor" }, actor, collection: "posts", action: "publish", id: "hello", tenant: null })
     expect(await content.can({ actor, collection: "posts", action: "write" })).toBe(false)
     await expect(content.can({ actor: { kind: "agent" } as never, collection: "posts", action: "read-draft" })).rejects.toMatchObject({ code: "CONTENT_CAN_INPUT_INVALID" })
     await expect(content.can({ user: "editor" as never, collection: "posts", action: "read-draft" })).rejects.toMatchObject({ code: "CONTENT_CAN_INPUT_INVALID" })

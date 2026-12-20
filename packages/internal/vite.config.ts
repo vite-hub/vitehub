@@ -10,6 +10,8 @@ export default defineConfig({
     dts: true,
     entry: [
       "src/abort.ts",
+      "src/agent-plugins/format.ts",
+      "src/agent-plugins/index.ts",
       "src/agent-workflow.ts",
       "src/arrays.ts",
       "src/ast.ts",
@@ -68,6 +70,7 @@ export default defineConfig({
       "src/standard-schema.ts",
       "src/strings.ts",
       "src/systemd.ts",
+      "src/tar.ts",
       "src/valibot.ts",
       "src/vite-stage.ts",
       "src/workspace-inventory.ts",
