@@ -8,11 +8,50 @@ import { installProcessScheduleRuntime } from "../../src/runtime/process.ts"
 import { createMemoryScheduleRunStore } from "../../src/runtime/store.ts"
 import { tempRoot } from "./temp-root.ts"
 
+import type { ScheduleKVStorage } from "../../src/runtime/kv-storage.ts"
 import type { ProcessScheduleRuntimeOptions, ScheduleRuntimeController } from "../../src/runtime/process.ts"
-import type { ScheduleRunStore } from "../../src/types.ts"
+import type { ScheduleRunAttemptRecord, ScheduleRunRecord, ScheduleRunStore } from "../../src/types.ts"
 import type { ScheduleVitePlugin } from "../../src/vite.ts"
 
 export { tempRoot }
+
+export function createTestKVStore(options: { clone?: boolean } = {}): ScheduleKVStorage & { entries: () => [string, unknown][] } {
+  const data = new Map<string, unknown>()
+  const copy = <T>(value: T): T => options.clone ? structuredClone(value) : value
+  return {
+    entries: () => [...data.entries()],
+    async delete(key) { data.delete(key) },
+    async get(key) { return (data.has(key) ? copy(data.get(key)) : null) as never },
+    async has(key) { return data.has(key) },
+    async keys(base = "") { return [...data.keys()].filter(key => key.startsWith(base)).sort() },
+    async set(key, value) { data.set(key, copy(value)) },
+  }
+}
+
+export function makeRun(overrides: Partial<ScheduleRunRecord> & { id: string }): ScheduleRunRecord {
+  const scheduledAt = overrides.scheduledAt ?? new Date("2026-05-23T09:00:00.000Z")
+  return {
+    attemptCount: 0,
+    createdAt: scheduledAt,
+    scheduleId: "daily",
+    scheduledAt,
+    status: "queued",
+    target: "report",
+    updatedAt: scheduledAt,
+    ...overrides,
+  }
+}
+
+export function makeAttempt(overrides: Partial<ScheduleRunAttemptRecord> & { id: string, runId: string }): ScheduleRunAttemptRecord {
+  const createdAt = overrides.createdAt ?? new Date("2026-05-23T09:00:00.000Z")
+  return {
+    createdAt,
+    startedAt: createdAt,
+    status: "running",
+    updatedAt: createdAt,
+    ...overrides,
+  }
+}
 
 export function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void
