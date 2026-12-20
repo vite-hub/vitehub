@@ -84,13 +84,20 @@ type NuxtComponent = {
 
 const composables = ["useAbility", "useAuthClient", "useUserSession"]
 const abilityComponents = ["AuthPermission"]
-const nitroRegistered = new WeakSet<object>()
-const vueBridgeRegistered = new WeakSet<object>()
-const pageMetaRegistered = new WeakSet<object>()
-const componentsRegistered = new WeakSet<object>()
-const abilitiesWatchRegistered = new WeakSet<object>()
-const manifestRegistered = new WeakSet<object>()
-const pageCacheCheckRegistered = new WeakSet<object>()
+const registeredHooks = new WeakMap<object, Set<string>>()
+
+function registerOnce(nuxt: object, key: string): boolean {
+  let keys = registeredHooks.get(nuxt)
+  if (keys?.has(key)) return false
+  if (!keys) registeredHooks.set(nuxt, keys = new Set())
+  keys.add(key)
+  return true
+}
+
+function addNuxtHook<TArgs extends unknown[]>(nuxt: NuxtLike, name: string, handler: (...args: TArgs) => unknown): void {
+  // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- `NuxtLike` types only the core hooks that every caller passes; Nuxt invokes these additional lifecycle hooks with the handler signatures checked in nuxt.test.ts.
+  ;(nuxt.hook as unknown as ((hookName: string, fn: (...args: TArgs) => unknown) => void) | undefined)?.(name, handler)
+}
 
 type NitroBuild = {
   hooks: { hook: (name: "build:config", callback: () => Promise<void> | void) => void }
@@ -200,8 +207,7 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
     })
   }
 
-  if (options.nitro !== false && !nitroRegistered.has(nuxt)) {
-    nitroRegistered.add(nuxt)
+  if (options.nitro !== false && registerOnce(nuxt, "nitro")) {
     nuxt.hook?.("nitro:config", async (nitroConfig) => {
       const authConfig = resolveAuthConfig()
       if (authConfig) {
@@ -220,9 +226,8 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
     })
   }
 
-  if (!vueBridgeRegistered.has(nuxt) && nuxt.hook) {
-    vueBridgeRegistered.add(nuxt)
-    ;(nuxt.hook as unknown as (name: "modules:done", handler: () => Promise<void>) => void)("modules:done", async () => {
+  if (nuxt.hook && registerOnce(nuxt, "vue-bridge")) {
+    addNuxtHook(nuxt, "modules:done", async () => {
       ensureVueRuntimePlugin()
     })
   }
@@ -247,24 +252,21 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
   } satisfies AuthPageGuardConfig
   if (accessPages) {
     guardPages(nuxt.options.routeRules ??= {}, accessPages, pageRoles)
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- `NuxtLike` types only the hook that every caller passes; Nuxt calls `pages:resolved` before it merges the rules of the pages, and nuxt.test.ts checks it.
-    if (nuxt.hook) (nuxt.hook as unknown as (name: "pages:resolved", handler: (pages: PageWithRules[]) => Promise<void>) => void)("pages:resolved", async (pages) => {
+    if (nuxt.hook) addNuxtHook(nuxt, "pages:resolved", async (pages: PageWithRules[]) => {
       const { vueRouterToRou3 } = await import("unrouting")
       expandPageMiddleware(pages, path => vueRouterToRou3(path, { collapse: true }).patterns, new Set(Object.keys(accessPages)), nuxt.options.routeRules ??= {})
     })
   }
-  if (!pageMetaRegistered.has(nuxt) && nuxt.hook) {
-    pageMetaRegistered.add(nuxt)
-    ;(nuxt.hook as unknown as (name: "prepare:types", handler: (options: { declarations: string[] }) => void) => void)("prepare:types", ({ declarations }) => {
+  if (nuxt.hook && registerOnce(nuxt, "page-meta")) {
+    addNuxtHook(nuxt, "prepare:types", ({ declarations }: { declarations: string[] }) => {
       declarations.push(`declare module "#app" {\n  interface PageMeta {\n    /** Who may open the page. See https://vitehub.dev/docs/auth/protect-pages. */\n    auth?: import("@vite-hub/auth/nuxt").AuthPageMeta\n  }\n}`)
     })
   }
 
-  if (authConfig?.abilities && !componentsRegistered.has(nuxt) && nuxt.hook) {
-    componentsRegistered.add(nuxt)
+  if (authConfig?.abilities && nuxt.hook && registerOnce(nuxt, "components")) {
     const filePath = options.importsFrom || "@vite-hub/auth/vue"
     const prefix = authConfig.components?.prefix ?? ""
-    ;(nuxt.hook as unknown as (name: "components:extend", handler: (components: NuxtComponent[]) => void) => void)("components:extend", (components) => {
+    addNuxtHook(nuxt, "components:extend", (components: NuxtComponent[]) => {
       for (const name of abilityComponents) {
         const { kebabName, pascalName } = componentNames(prefix, name)
         if (components.some(component => component.pascalName === pascalName)) continue
@@ -286,9 +288,8 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
     })
   }
 
-  if (!manifestRegistered.has(nuxt) && nuxt.hook) {
-    manifestRegistered.add(nuxt)
-    ;(nuxt.hook as unknown as (name: "build:manifest", handler: (manifest: Record<string, { dynamicImports?: string[] }>) => void) => void)("build:manifest", (manifest) => {
+  if (nuxt.hook && registerOnce(nuxt, "manifest")) {
+    addNuxtHook(nuxt, "build:manifest", (manifest: Record<string, { dynamicImports?: string[] }>) => {
       const lazy = new Set([resolveBetterAuthVueClient(), fileURLToPath(new URL("./vue.js", import.meta.url))])
       const root = nuxt.options.vite?.root || nuxt.options.srcDir || nuxt.options.rootDir || process.cwd()
       const keys = new Set(Object.keys(manifest).filter(id => lazy.has(resolve(root, id))))
@@ -297,18 +298,15 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
     })
   }
 
-  if (resolveAuthOptions() !== false && !pageCacheCheckRegistered.has(nuxt) && nuxt.hook) {
-    pageCacheCheckRegistered.add(nuxt)
+  if (resolveAuthOptions() !== false && nuxt.hook && registerOnce(nuxt, "page-cache-check")) {
     nuxt.options.experimental ??= {}
     const extractionKeys = nuxt.options.experimental.extraPageMetaExtractionKeys ??= []
     if (!extractionKeys.includes("auth")) extractionKeys.push("auth")
     let pages: readonly NuxtPageLike[] = []
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- `NuxtLike` types only the hook that every caller passes; Nuxt calls `pages:resolved` with the handler shape below, and nuxt.test.ts and page-guard-cache.test.ts check it.
-    ;(nuxt.hook as unknown as (name: "pages:resolved", handler: (resolved: NuxtPageLike[]) => void) => void)("pages:resolved", (resolved) => {
+    addNuxtHook(nuxt, "pages:resolved", (resolved: NuxtPageLike[]) => {
       pages = resolved
     })
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- `NuxtLike` types only the hook that every caller passes; Nuxt calls `nitro:init` with the handler shape below, and nuxt.test.ts and page-guard-cache.test.ts check it.
-    ;(nuxt.hook as unknown as (name: "nitro:init", handler: (nitro: NitroBuild) => void) => void)("nitro:init", (nitro) => {
+    addNuxtHook(nuxt, "nitro:init", (nitro: NitroBuild) => {
       nitro.hooks.hook("build:config", async () => {
         const { sensitive, strict } = nuxt.options.router?.options ?? {}
         const options = { sensitive, strict, accessPages: authConfig?.access.pages }
@@ -320,14 +318,13 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
 
   addNuxtVueImports(nuxt, options.importsFrom || "@vite-hub/auth/vue", composables)
 
-  if (nuxt.options.dev && options.auth !== false && nuxt.hook && !abilitiesWatchRegistered.has(nuxt)) {
-    abilitiesWatchRegistered.add(nuxt)
+  if (nuxt.options.dev && options.auth !== false && nuxt.hook && registerOnce(nuxt, "abilities-watch")) {
     const files = authAbilitiesCandidates(viteRoot, { serverDirs: resolveNuxtServerDirs(nuxt.options) })
     nuxt.options.watch ??= []
     for (const directory of new Set([...files.app, ...files.layers].map(dirname))) {
       if (!nuxt.options.watch.includes(directory)) nuxt.options.watch.push(directory)
     }
-    ;(nuxt.hook as unknown as (name: "builder:watch", handler: (event: string, path: string) => Promise<void>) => void)("builder:watch", async (event, path) => {
+    addNuxtHook(nuxt, "builder:watch", async (event: string, path: string) => {
       if (event !== "add" && event !== "unlink") return
       const candidates = authAbilitiesCandidates(viteRoot, { serverDirs: resolveNuxtServerDirs(nuxt.options) })
       if ([...candidates.app, ...candidates.layers].includes(resolve(nuxt.options.rootDir || viteRoot, path))) {
