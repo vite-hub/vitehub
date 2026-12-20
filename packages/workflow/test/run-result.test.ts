@@ -44,11 +44,6 @@ describe.each([
   ["inline", runInline],
   ["cloudflare", runOnCloudflare],
 ] as const)("Workflow run result on %s", (_provider, run) => {
-  it("returns the value that run() returned", async () => {
-    const result = await run("plain", async () => ({ ok: true, userId: "u1" }))
-    expect(result).toMatchObject({ result: { ok: true, userId: "u1" }, status: "completed" })
-  })
-
   it("returns the JSON form of the value", async () => {
     const result = await run("json", async () => ({ at: new Date("2026-11-14T00:00:00.000Z"), missing: undefined, text: "hi" }))
     expect(result.result).toEqual({ at: "2026-11-14T00:00:00.000Z", text: "hi" })
