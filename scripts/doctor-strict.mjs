@@ -28,6 +28,9 @@ function scan(project, config, baseline) {
   ], { cwd: root, stdio: "inherit" })
   if (error) throw error
   if (signal) throw new Error(`Doctor scan for ${project} stopped with ${signal}`)
+  if (status !== 0 && process.env.GITHUB_ACTIONS === "true" && !process.argv.includes("--update-baseline")) {
+    throw new Error(`Doctor scan for ${project} failed with exit code ${status}`)
+  }
   if (status !== 0) process.exitCode = status
 }
 

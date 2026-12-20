@@ -229,7 +229,7 @@ jobs:
           VITE_DOCTOR_SINCE: ${{ github.event.pull_request.base.sha }}
         run: vp run doctor:typescript --format agent
       - name: Check strict findings against the baseline
-        run: vp run doctor:strict --format agent
+        run: vp run doctor:strict --format text
 
   # Split from checks, which took 9 minutes because typecheck, contracts and
   # examples each ran a full build in sequence.
