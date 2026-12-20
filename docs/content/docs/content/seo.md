@@ -199,6 +199,8 @@ export async function checkSeo() {
 
 In another server, mount `defineContentSitemapHandler(content)` and `defineContentRobotsHandler(content)` yourself. Each one returns a Fetchable route, `{ fetch(request) }`, that Nitro and H3 accept as a route handler. You can also call `fetch(request)` directly. `renderContentSitemap(entries)` renders entries as sitemap XML, for example to add pages that are not Content documents.
 
+With [`tenants.resolve`](/docs/cms/tenants#the-tenant-of-a-request), the sitemap, RSS, llms, and MCP handlers and `defineContentChangesHandler()` run in the tenant of their request, so in another server they list the documents of that tenant too. `defineContentMarkdownHandler()` does not: call it inside `content.tenants.run(request, callback)`.
+
 ## RSS feed
 
 `seo: { rss: true }` serves `/rss.xml`, an RSS 2.0 feed of the pages that the sitemap lists, Markdown pages only. The newest page comes first, by the date of its latest `content.history()` entry: the last publish of a collection document, or the last commit that changed the file of a `github()` Source page.
