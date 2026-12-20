@@ -1,35 +1,16 @@
 import { execFile } from "node:child_process"
 import { EventEmitter, once } from "node:events"
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
-import { afterAll, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { codemods, runCli } from "../src/index.ts"
+import { codemods } from "../src/index.ts"
+import { cli } from "./support/codemod.ts"
+import { copyFixture, createApp, fixturesDir, packageRoot, readText } from "./support/temp.ts"
 
-const packageRoot = fileURLToPath(new URL("..", import.meta.url))
-const fixtures = join(packageRoot, "test/fixtures")
-const scratch = join(packageRoot, ".tmp/cli-test")
 const execute = promisify(execFile)
-
-async function cli(args: string[]) {
-  let stdout = ""
-  let stderr = ""
-  const code = await runCli(args, { stdout: text => stdout += text, stderr: text => stderr += text })
-  return { code, stdout, stderr }
-}
-
-async function app(name: string, files: Record<string, string>): Promise<string> {
-  const directory = join(scratch, name)
-  await rm(directory, { recursive: true, force: true })
-  await mkdir(directory, { recursive: true })
-  for (const [path, content] of Object.entries(files)) await writeFile(join(directory, path), content)
-  return directory
-}
-
-afterAll(() => rm(scratch, { recursive: true, force: true }))
+const app = (_name: string, files: Record<string, string>) => createApp(files)
 
 describe("codemods CLI", () => {
   it("keeps defineNuxtConfig available across overlapping dry runs", async () => {
@@ -41,50 +22,46 @@ describe("codemods CLI", () => {
       return once(gate, "release")
     })
     const runs: ReturnType<typeof cli>[] = []
-    try {
-      for (const [index, gate] of gates.entries()) {
-        const directory = await app(`concurrent-config-${index}`, {
-          "nuxt.config.mjs": `await globalThis.waitForCodemodConfig(${index}); const file = '.env.example'; export default defineNuxtConfig({ modules: ['nuxt-safe-runtime-config'], safeRuntimeConfig: { envSchema: file } })`,
-          "package.json": '{"dependencies":{"nuxt-safe-runtime-config":"^0.3.2"}}',
-          ".env.example": "NUXT_NAME=demo\n",
-        })
-        const entered = once(gate, "entered")
-        const run = cli(["nuxt-safe-runtime-config", directory, "--dry-run"])
-        runs.push(run)
-        await Promise.race([entered, run.then(result => { throw new Error(result.stderr) })])
-      }
-      for (const [index, run] of runs.entries()) {
-        gates[index]!.emit("release")
-        expect(await run).toMatchObject({ code: 0 })
-      }
-      expect(Object.getOwnPropertyDescriptor(globalThis, "defineNuxtConfig")).toEqual(previous)
-    }
-    finally {
+    onTestFinished(async () => {
       for (const gate of gates) gate.emit("release")
       await Promise.allSettled(runs)
       vi.unstubAllGlobals()
       if (previous) Object.defineProperty(globalThis, "defineNuxtConfig", previous)
       else Reflect.deleteProperty(globalThis, "defineNuxtConfig")
+    })
+    for (const [index, gate] of gates.entries()) {
+      const directory = await app(`concurrent-config-${index}`, {
+        "nuxt.config.mjs": `await globalThis.waitForCodemodConfig(${index}); const file = '.env.example'; export default defineNuxtConfig({ modules: ['nuxt-safe-runtime-config'], safeRuntimeConfig: { envSchema: file } })`,
+        "package.json": '{"dependencies":{"nuxt-safe-runtime-config":"^0.3.2"}}',
+        ".env.example": "NUXT_NAME=demo\n",
+      })
+      const entered = once(gate, "entered")
+      const run = cli(["nuxt-safe-runtime-config", directory, "--dry-run"])
+      runs.push(run)
+      await Promise.race([entered, run.then(result => { throw new Error(result.stderr) })])
     }
+    for (const [index, run] of runs.entries()) {
+      gates[index]!.emit("release")
+      expect(await run).toMatchObject({ code: 0 })
+    }
+    expect(Object.getOwnPropertyDescriptor(globalThis, "defineNuxtConfig")).toEqual(previous)
   })
 
   it("shares a helper already held by Nuxt Kit", async () => {
     const helper = Object.assign(vi.fn((config: unknown) => config), { count: 1 })
     vi.stubGlobal("defineNuxtConfig", helper)
-    try {
-      const directory = await app("config-with-kit", {
-        "nuxt.config.mjs": "const file = '.env.example'; export default defineNuxtConfig({ modules: ['nuxt-safe-runtime-config'], safeRuntimeConfig: { envSchema: file } })",
-        "package.json": '{"dependencies":{"nuxt-safe-runtime-config":"^0.3.2"}}',
-        ".env.example": "NUXT_NAME=demo\n",
-      })
-      expect(await cli(["nuxt-safe-runtime-config", directory, "--dry-run"])).toMatchObject({ code: 0 })
-      expect(helper).toHaveBeenCalled()
-      expect(helper.count).toBe(1)
-      expect(Reflect.get(globalThis, "defineNuxtConfig")).toBe(helper)
-    }
-    finally {
+    onTestFinished(() => {
       vi.unstubAllGlobals()
-    }
+    })
+    const directory = await app("config-with-kit", {
+      "nuxt.config.mjs": "const file = '.env.example'; export default defineNuxtConfig({ modules: ['nuxt-safe-runtime-config'], safeRuntimeConfig: { envSchema: file } })",
+      "package.json": '{"dependencies":{"nuxt-safe-runtime-config":"^0.3.2"}}',
+      ".env.example": "NUXT_NAME=demo\n",
+    })
+    expect(await cli(["nuxt-safe-runtime-config", directory, "--dry-run"])).toMatchObject({ code: 0 })
+    expect(helper).toHaveBeenCalled()
+    expect(helper.count).toBe(1)
+    expect(Reflect.get(globalThis, "defineNuxtConfig")).toBe(helper)
   })
 
   it("lists every codemod with one line for --help", async () => {
@@ -101,24 +78,22 @@ describe("codemods CLI", () => {
   })
 
   it("writes nothing in a dry run and prints the diff and the report", async () => {
-    const input = join(fixtures, "env-schema/input")
-    const before = await readFile(join(input, "nuxt.config.ts"), "utf8")
+    const input = join(fixturesDir, "env-schema/input")
+    const before = await readText(input, "nuxt.config.ts")
     const result = await cli(["nuxt-safe-runtime-config", input, "--dry-run"])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain("--- a/nuxt.config.ts\n+++ b/nuxt.config.ts")
     expect(result.stdout).toContain("Dry run: no files were written.")
-    expect(await readFile(join(input, "nuxt.config.ts"), "utf8")).toBe(before)
+    expect(await readText(input, "nuxt.config.ts")).toBe(before)
   })
 
   it("writes the planned files", async () => {
-    const directory = join(scratch, "write")
-    await rm(directory, { recursive: true, force: true })
-    await cp(join(fixtures, "env-schema/input"), directory, { recursive: true })
+    const directory = await copyFixture("env-schema")
     const result = await cli(["nuxt-safe-runtime-config", directory])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain("Files changed (5):")
-    expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).toBe(await readFile(join(fixtures, "env-schema/output/nuxt.config.ts"), "utf8"))
-    expect(await readFile(join(directory, "server/api/limits.get.ts"), "utf8")).toBe(await readFile(join(fixtures, "env-schema/output/server/api/limits.get.ts"), "utf8"))
+    expect(await readText(directory, "nuxt.config.ts")).toBe(await readText(fixturesDir, "env-schema/output/nuxt.config.ts"))
+    expect(await readText(directory, "server/api/limits.get.ts")).toBe(await readText(fixturesDir, "env-schema/output/server/api/limits.get.ts"))
   })
 
   it("removes a module that has no schema", async () => {
@@ -129,15 +104,15 @@ describe("codemods CLI", () => {
     const result = await cli(["nuxt-safe-runtime-config", directory])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain("removed nuxt-safe-runtime-config: it had no envSchema and no $schema")
-    expect(await readFile(join(directory, "nuxt.config.ts"), "utf8")).toBe("export default defineNuxtConfig({\n  modules: ['@nuxt/ui'],\n})\n")
-    expect(JSON.parse(await readFile(join(directory, "package.json"), "utf8"))).toEqual({ dependencies: { nuxt: "^5.0.0" } })
+    expect(await readText(directory, "nuxt.config.ts")).toBe("export default defineNuxtConfig({\n  modules: ['@nuxt/ui'],\n})\n")
+    expect(JSON.parse(await readText(directory, "package.json"))).toEqual({ dependencies: { nuxt: "^5.0.0" } })
   })
 
   it("runs as the package binary", async () => {
     const { stdout } = await execute(process.execPath, [join(packageRoot, "dist/cli.js"), "--help"])
     expect(stdout).toContain("Usage: npx @vite-hub/codemods")
     expect(stdout).toContain("nuxt-safe-runtime-config")
-    const manifest: unknown = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"))
+    const manifest: unknown = JSON.parse(await readText(packageRoot, "package.json"))
     expect(manifest).toMatchObject({ bin: { "vitehub-codemods": "./dist/cli.js" } })
   })
 })
@@ -153,7 +128,7 @@ describe("nuxt-safe-runtime-config errors", () => {
     const result = await cli(["nuxt-safe-runtime-config", directory])
     expect(result.code).toBe(1)
     expect(result.stderr).toContain(`plugin.${extension}:1 calls useSafeRuntimeConfig()`)
-    for (const [file, content] of Object.entries(files)) expect(await readFile(join(directory, file), "utf8")).toBe(content)
+    for (const [file, content] of Object.entries(files)) expect(await readText(directory, file)).toBe(content)
   })
 
   it.each([
@@ -172,7 +147,7 @@ describe("nuxt-safe-runtime-config errors", () => {
     expect(result.stdout).toContain("modules")
     expect(result.stdout).toContain("array literal")
     expect(result.stdout).toContain("Files changed (0):\n  none")
-    for (const [file, content] of Object.entries(files)) expect(await readFile(join(directory, file), "utf8")).toBe(content)
+    for (const [file, content] of Object.entries(files)) expect(await readText(directory, file)).toBe(content)
   })
 
   it.each([
