@@ -1,32 +1,24 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createRequire } from "node:module"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
-import { runViteHubCli } from "../src/index.ts"
+import { runCli } from "./support/cli.ts"
+import { createProject } from "./support/temp.ts"
 
 import type { ViteHubCliCommandNamespace } from "@vite-hub/internal/cli"
 
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
 async function createWorkspace() {
-  const workspace = await mkdtemp(join(tmpdir(), "vitehub-cli-help-cache-"))
-  directories.push(workspace)
+  const workspace = await createProject({
+    "app/node_modules/.keep": "",
+    "app/server/kv.ts": "export default 1\n",
+    "app/vite.config.ts": "export default {}\n",
+    "layer/nuxt.config.ts": "export default {}\n",
+  }, "vitehub-cli-help-cache-")
   const rootDir = join(workspace, "app")
   const layerDir = join(workspace, "layer")
   const contributor = join(workspace, "contributor.cjs")
-  await mkdir(join(rootDir, "node_modules"), { recursive: true })
-  await writeFile(join(rootDir, "vite.config.ts"), "export default {}\n")
-  await mkdir(join(rootDir, "server"), { recursive: true })
-  await mkdir(layerDir, { recursive: true })
-  await writeFile(join(rootDir, "server/kv.ts"), "export default 1\n")
-  await writeFile(join(layerDir, "nuxt.config.ts"), "export default {}\n")
   await writeContributor(contributor, "Read keys.")
   return { contributor, layerDir, rootDir }
 }
@@ -38,8 +30,7 @@ async function writeContributor(file: string, description: string) {
 function createCli(workspace: Awaited<ReturnType<typeof createWorkspace>>) {
   let loads = 0
   const run = async (args: string[], env: NodeJS.ProcessEnv = { VITEHUB_TEST: "one" }, duringLoad?: () => Promise<void>) => {
-    let output = ""
-    const exitCode = await runViteHubCli({
+    const result = await runCli({
       args,
       commands: [],
       cwd: workspace.rootDir,
@@ -53,10 +44,8 @@ function createCli(workspace: Awaited<ReturnType<typeof createWorkspace>>) {
         await duringLoad?.()
         return { inputs: [workspace.layerDir], plugins: [{ name: "kv", vitehub: { cli: { namespaces: [namespace] } } }], root: workspace.rootDir, vitehubConfigResolved: true }
       },
-      stderr: { write: () => true },
-      stdout: { write: (chunk: string | Uint8Array) => (output += String(chunk), true) },
     })
-    return { exitCode, output }
+    return { exitCode: result.exitCode, output: result.stdout }
   }
   return { loads: () => loads, run }
 }
