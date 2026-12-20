@@ -42,6 +42,89 @@ async function createRoot() {
   return root
 }
 
+async function createRootWithGitHubToken(token: string) {
+  const root = await createRoot()
+  await writeFile(join(root, ".env"), `VITEHUB_GITHUB_TOKEN=${token}\n`)
+  return root
+}
+
+async function createDirectory(root: string, ...segments: string[]) {
+  const directory = join(root, ...segments)
+  await mkdir(directory, { recursive: true })
+  return directory
+}
+
+async function writeLines(path: string, lines: string[]) {
+  await writeFile(path, [...lines, ""].join("\n"))
+}
+
+async function writeInstructionsConfig(directory: string, heading: string) {
+  await writeLines(join(directory, "config.mjs"), [
+    "export default {",
+    "  sources: {",
+    "    instructions: {",
+    "      async getKeys() { return ['AGENTS.md'] },",
+    `      async getItem(key) { return { key, path: key, content: '# ${heading}\\n' } },`,
+    "    },",
+    "  },",
+    "}",
+  ])
+}
+
+function discovered(directory: string, name: string, fileName: string, sourceRootDir?: string) {
+  const path = join(directory, fileName)
+  return { handler: path, name, path, source: "test", ...(sourceRootDir === undefined ? {} : { sourceRootDir }) }
+}
+
+function assetBuild(root: string, assets: true | string[] = true) {
+  return { root: join(root, ".vitehub", "workspaces"), store: { driver: "memory" as const }, assets }
+}
+
+interface BundledAsset {
+  content: string
+  mediaType?: string
+  metadata?: Record<string, unknown>
+}
+
+function bundleSupportAssets(assets: Record<string, BundledAsset>) {
+  const entries = Object.entries(assets).map(([path, { content, ...options }]) => [path, { load: async () => content, ...options }])
+  setWorkspaceRuntimeAssetsRegistry({ support: createWorkspaceAssets(Object.fromEntries(entries)) })
+}
+
+async function syncSupport(root: string, sources: WorkspaceDefinition["sources"]) {
+  const store = createMemoryWorkspaceStore()
+  await syncWorkspaceDefinition({ name: "support", rootDir: root, sourceRootDir: join(root, "missing"), sources }, store)
+  return store
+}
+
+function markdownFile(content: string, workspacePath: string) {
+  return file({ content, mediaType: "text/markdown", workspacePath })
+}
+
+function partiallyBundledDocs() {
+  return custom({
+    mount: "docs",
+    async getKeys() {
+      return ["README.md", "TODO.md"]
+    },
+    async getItem(key) {
+      return {
+        key,
+        content: key === "README.md" ? "# Source Docs\n" : "# Todo\n",
+        mediaType: "text/markdown",
+      }
+    },
+  })
+}
+
+async function waitForAbort(signal: AbortSignal | undefined) {
+  await new Promise<void>((_resolve, reject) => {
+    const abort = () => reject(signal?.reason)
+    if (signal?.aborted) abort()
+    else signal?.addEventListener("abort", abort, { once: true })
+  })
+}
+
 afterEach(async () => {
   for (const name of githubTokenEnvNames) delete process.env[name]
   ghAuthToken.mockReset()
@@ -153,6 +236,10 @@ function stubGitHubSource(files: Record<string, string>, options: StubGitHubSour
       sha: `sha-${path}`,
     })
   }))
+}
+
+function stubReadmeSource(options?: StubGitHubSourceOptions) {
+  stubGitHubSource({ "docs/README.md": "# Docs\n" }, options)
 }
 
 function requestAuthorization(init: RequestInit | undefined) {
@@ -375,9 +462,7 @@ describe("sources and loaders", () => {
   })
 
   it("resolves GitHub auth lazily from runtime env", async () => {
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    stubReadmeSource()
     process.env.VITEHUB_GITHUB_TOKEN = "first-token"
 
     const githubSource = github({ repo: "acme/private" })
@@ -393,11 +478,8 @@ describe("sources and loaders", () => {
   })
 
   it("resolves GitHub auth from local env files without mutating process env", async () => {
-    const root = await createRoot()
-    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=env-file-token\n")
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    const root = await createRootWithGitHubToken("env-file-token")
+    stubReadmeSource()
 
     const githubSource = github({ repo: "acme/private" })
 
@@ -408,9 +490,7 @@ describe("sources and loaders", () => {
   })
 
   it.each(["VITEHUB_GITHUB_TOKEN", "FORGES_GITHUB_TOKEN"] as const)("resolves GitHub auth from %s before the GitHub CLI", async (name) => {
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    stubReadmeSource()
     process.env[name] = "runtime-token"
     ghAuthToken.mockReturnValue("cli-token\n")
 
@@ -422,11 +502,8 @@ describe("sources and loaders", () => {
   })
 
   it("re-reads GitHub auth from local env files", async () => {
-    const root = await createRoot()
-    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=first-env-file-token\n")
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    const root = await createRootWithGitHubToken("first-env-file-token")
+    stubReadmeSource()
 
     const githubSource = github({ repo: "acme/private" })
 
@@ -441,11 +518,8 @@ describe("sources and loaders", () => {
   })
 
   it("prefers runtime GitHub auth over local env files", async () => {
-    const root = await createRoot()
-    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=env-file-token\n")
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    const root = await createRootWithGitHubToken("env-file-token")
+    stubReadmeSource()
     process.env.VITEHUB_GITHUB_TOKEN = "runtime-token"
 
     const githubSource = github({ repo: "acme/private" })
@@ -456,11 +530,8 @@ describe("sources and loaders", () => {
   })
 
   it("prefers Cloudflare GitHub auth over local env files", async () => {
-    const root = await createRoot()
-    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=env-file-token\n")
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    const root = await createRootWithGitHubToken("env-file-token")
+    stubReadmeSource()
     ;(globalThis as { __env__?: Record<string, unknown> }).__env__ = { VITEHUB_GITHUB_TOKEN: "cloudflare-token" }
 
     const githubSource = github({ repo: "acme/private" })
@@ -471,9 +542,7 @@ describe("sources and loaders", () => {
   })
 
   it("prefers explicit GitHub auth over Cloudflare runtime env", async () => {
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    stubReadmeSource()
     ;(globalThis as { __env__?: Record<string, unknown> }).__env__ = { VITEHUB_GITHUB_TOKEN: "cloudflare-token" }
 
     const githubSource = github({ auth: "explicit-token", repo: "acme/private" })
@@ -484,11 +553,8 @@ describe("sources and loaders", () => {
   })
 
   it("prefers explicit GitHub auth over local env files", async () => {
-    const root = await createRoot()
-    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=env-file-token\n")
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    const root = await createRootWithGitHubToken("env-file-token")
+    stubReadmeSource()
 
     const githubSource = github({ auth: "explicit-token", repo: "acme/private" })
 
@@ -498,13 +564,10 @@ describe("sources and loaders", () => {
   })
 
   it("skips all GitHub auth fallbacks when auth is false", async () => {
-    const root = await createRoot()
-    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=env-file-token\n")
+    const root = await createRootWithGitHubToken("env-file-token")
     process.env.VITEHUB_GITHUB_TOKEN = "runtime-token"
     ;(globalThis as { __env__?: Record<string, unknown> }).__env__ = { VITEHUB_GITHUB_TOKEN: "cloudflare-token" }
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    stubReadmeSource()
 
     const githubSource = github({ auth: false, repo: "acme/public" })
 
@@ -514,9 +577,7 @@ describe("sources and loaders", () => {
   })
 
   it("keeps public GitHub source requests unauthenticated when no token exists", async () => {
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    stubReadmeSource()
 
     const githubSource = github({ repo: "acme/public" })
 
@@ -529,9 +590,7 @@ describe("sources and loaders", () => {
   })
 
   it("falls back to GitHub CLI auth when no configured token exists", async () => {
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    stubReadmeSource()
     ghAuthToken.mockReturnValue("cli-token\n")
 
     const githubSource = github({ repo: "acme/private" })
@@ -561,9 +620,7 @@ describe("sources and loaders", () => {
   })
 
   it("falls back to GitHub archives when an env token is rate limited", async () => {
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    }, { apiStatus: 403 })
+    stubReadmeSource({ apiStatus: 403 })
     process.env.VITEHUB_GITHUB_TOKEN = "stale-token"
 
     const githubSource = github({
@@ -642,9 +699,7 @@ describe("sources and loaders", () => {
   })
 
   it("dedupes concurrent cached GitHub archive reads while materializing once", async () => {
-    stubGitHubSource({
-      "docs/README.md": "# Docs\n",
-    })
+    stubReadmeSource()
 
     registerWorkspace("github-lazy-content-cache", defineWorkspace({
       store: { driver: "memory" },
@@ -699,8 +754,7 @@ describe("sources and loaders", () => {
 
   it("initializes empty workspace assets before explicit source sync", async () => {
     const root = await createRoot()
-    const directory = join(root, "server", "workspaces", "docs")
-    await mkdir(directory, { recursive: true })
+    const directory = await createDirectory(root, "server", "workspaces", "docs")
     await writeFile(join(directory, "config.ts"), "export default {}\n")
     await writeFile(join(directory, "AGENTS.md"), "# Instructions\n")
     await writeFile(join(directory, "README.md"), "# Docs\n")
@@ -714,32 +768,12 @@ describe("sources and loaders", () => {
 
   it("syncs explicit directory workspace sources on build", async () => {
     const root = await createRoot()
-    const directory = join(root, "server", "workspaces", "docs")
-    await mkdir(directory, { recursive: true })
-    await writeFile(join(directory, "config.mjs"), [
-      "export default {",
-      "  sources: {",
-      "    instructions: {",
-      "      async getKeys() { return ['AGENTS.md'] },",
-      "      async getItem(key) { return { key, path: key, content: '# Instructions\\n' } },",
-      "    },",
-      "  },",
-      "}",
-      "",
-    ].join("\n"))
+    const directory = await createDirectory(root, "server", "workspaces", "docs")
+    await writeInstructionsConfig(directory, "Instructions")
     await writeFile(join(directory, "AGENTS.md"), "# Instructions\n")
     const registryFile = join(root, ".vitehub", "workspace", "assets", "registry.mjs")
 
-    await syncWorkspaceBuildAssets([{
-      handler: join(directory, "config.mjs"),
-      name: "docs",
-      path: join(directory, "config.mjs"),
-      source: "test",
-    }], root, {
-      root: join(root, ".vitehub", "workspaces"),
-      store: { driver: "memory" },
-      assets: true,
-    }, registryFile)
+    await syncWorkspaceBuildAssets([discovered(directory, "docs", "config.mjs")], root, assetBuild(root), registryFile)
 
     const registry = (await import(`${pathToFileURL(registryFile).href}?t=${Date.now()}`)).default
     await expect(registry.docs.readFile("instructions/AGENTS.md")).resolves.toBe("# Instructions\n")
@@ -747,10 +781,9 @@ describe("sources and loaders", () => {
 
   it("loads raw text imports while syncing discovered Workspace Definitions", async () => {
     const root = await createRoot()
-    const directory = join(root, "server", "agents", "review")
-    await mkdir(directory, { recursive: true })
+    const directory = await createDirectory(root, "server", "agents", "review")
     await writeFile(join(directory, "repository-host-context.md"), "# Repository host context\n")
-    await writeFile(join(directory, "config.ts"), [
+    await writeLines(join(directory, "config.ts"), [
       `import repositoryHostContext from "./repository-host-context.md?raw"`,
       `export default {`,
       `  sources: {`,
@@ -760,20 +793,9 @@ describe("sources and loaders", () => {
       `    },`,
       `  },`,
       `}`,
-      ``,
-    ].join("\n"))
+    ])
 
-    const bundles = await syncDiscoveredWorkspaceAssetBundles([{
-      handler: join(directory, "config.ts"),
-      name: "review",
-      path: join(directory, "config.ts"),
-      source: "test",
-      sourceRootDir: directory,
-    }], root, {
-      root: join(root, ".vitehub", "workspaces"),
-      store: { driver: "memory" },
-      assets: true,
-    })
+    const bundles = await syncDiscoveredWorkspaceAssetBundles([discovered(directory, "review", "config.ts", directory)], root, assetBuild(root))
 
     expect(bundles).toMatchObject([{
       files: [{
@@ -786,22 +808,14 @@ describe("sources and loaders", () => {
 
   it("renders Markdown templates with literal references in Workspace Definitions", async () => {
     const root = await createRoot()
-    const directory = join(root, "server", "agents", "review")
-    await mkdir(directory, { recursive: true })
+    const directory = await createDirectory(root, "server", "agents", "review")
     await writeFile(join(directory, "prompt.template.md"), "Workspace {{ data.context.name }}\n@./missing.md\n@workspace.policy\n")
-    await writeFile(join(directory, "config.ts"), [
+    await writeLines(join(directory, "config.ts"), [
       `import prompt from "./prompt.template.md"`,
       `export default { rootDir: await prompt({ context: { name: "review" } }) }`,
-      ``,
-    ].join("\n"))
+    ])
 
-    const definition = {
-      handler: join(directory, "config.ts"),
-      name: "review",
-      path: join(directory, "config.ts"),
-      source: "test",
-      sourceRootDir: directory,
-    }
+    const definition = discovered(directory, "review", "config.ts", directory)
     const loader = createWorkspaceDefinitionLoader(root)
 
     await expect(loadDiscoveredWorkspaceDefinition(loader, definition)).resolves.toMatchObject({
@@ -811,24 +825,16 @@ describe("sources and loaders", () => {
 
   it("loads raw text re-exports from nested Workspace Definition modules", async () => {
     const root = await createRoot()
-    const directory = join(root, "server", "agents", "review")
-    await mkdir(directory, { recursive: true })
+    const directory = await createDirectory(root, "server", "agents", "review")
     await writeFile(join(directory, "repository-host-context.md"), "# Re-exported context\n")
     await writeFile(join(directory, "context.ts"),
       `export { default as repositoryHostContext } from "./repository-host-context.md?raw"\n`)
-    await writeFile(join(directory, "config.ts"), [
+    await writeLines(join(directory, "config.ts"), [
       `import { repositoryHostContext } from "./context.ts"`,
       `export default { rootDir: repositoryHostContext.trim() }`,
-      ``,
-    ].join("\n"))
+    ])
 
-    const definition = {
-      handler: join(directory, "config.ts"),
-      name: "review",
-      path: join(directory, "config.ts"),
-      source: "test",
-      sourceRootDir: directory,
-    }
+    const definition = discovered(directory, "review", "config.ts", directory)
     const loader = createWorkspaceDefinitionLoader(root)
 
     await expect(loadDiscoveredWorkspaceDefinition(loader, definition)).resolves.toMatchObject({
@@ -846,20 +852,13 @@ describe("sources and loaders", () => {
     await writeFile(join(root, "robots.txt"), "root robots\n")
     await writeFile(join(root, "public", "robots.txt"), "public robots\n")
     await writeFile(outsidePath, "outside context\n")
-    await writeFile(join(directory, "config.ts"), [
+    await writeLines(join(directory, "config.ts"), [
       `import robots from "/robots.txt?raw"`,
       `import outside from ${JSON.stringify(`/@fs/${outsidePath}?raw`)}`,
       `export default { rootDir: [robots.trim(), outside.trim()].join("|") }`,
-      ``,
-    ].join("\n"))
+    ])
 
-    const definition = {
-      handler: join(directory, "config.ts"),
-      name: "review",
-      path: join(directory, "config.ts"),
-      source: "test",
-      sourceRootDir: directory,
-    }
+    const definition = discovered(directory, "review", "config.ts", directory)
     const loader = createWorkspaceDefinitionLoader(root)
 
     await expect(loadDiscoveredWorkspaceDefinition(loader, definition)).resolves.toMatchObject({
@@ -970,30 +969,18 @@ describe("sources and loaders", () => {
 
   it("preserves empty source root overrides while syncing build assets", async () => {
     const root = await createRoot()
-    const directory = join(root, "server", "workspaces", "docs")
-    await mkdir(directory, { recursive: true })
+    const directory = await createDirectory(root, "server", "workspaces", "docs")
     await writeFile(join(root, "README.md"), "# Root\n")
     await writeFile(join(directory, "README.md"), "# Directory\n")
-    await writeFile(join(directory, "config.mjs"), [
+    await writeLines(join(directory, "config.mjs"), [
       `import { glob } from '${workspaceSourceImport}'`,
       "export default {",
       "  sourceRootDir: '',",
       "  sources: { docs: glob({ include: ['README.md'] }) },",
       "}",
-      "",
-    ].join("\n"))
+    ])
 
-    const bundles = await syncDiscoveredWorkspaceAssetBundles([{
-      handler: join(directory, "config.mjs"),
-      name: "docs",
-      path: join(directory, "config.mjs"),
-      source: "test",
-      sourceRootDir: directory,
-    }], root, {
-      root: join(root, ".vitehub", "workspaces"),
-      store: { driver: "memory" },
-      assets: true,
-    })
+    const bundles = await syncDiscoveredWorkspaceAssetBundles([discovered(directory, "docs", "config.mjs", directory)], root, assetBuild(root))
 
     expect(bundles).toHaveLength(1)
     expect(bundles[0]).toMatchObject({
@@ -1010,25 +997,14 @@ describe("sources and loaders", () => {
     await mkdir(sourceRoot, { recursive: true })
     await writeFile(join(root, "AGENTS.md"), "# Root\n")
     await writeFile(join(sourceRoot, "AGENTS.md"), "# Support\n")
-    await writeFile(join(directory, "config.mjs"), [
+    await writeLines(join(directory, "config.mjs"), [
       `import { file } from '${workspaceSourceImport}'`,
       "export default {",
       "  sources: { instructions: file('AGENTS.md') },",
       "}",
-      "",
-    ].join("\n"))
+    ])
 
-    const bundles = await syncDiscoveredWorkspaceAssetBundles([{
-      handler: join(directory, "config.mjs"),
-      name: "support",
-      path: join(directory, "config.mjs"),
-      source: "test",
-      sourceRootDir: sourceRoot,
-    }], root, {
-      root: join(root, ".vitehub", "workspaces"),
-      store: { driver: "memory" },
-      assets: true,
-    })
+    const bundles = await syncDiscoveredWorkspaceAssetBundles([discovered(directory, "support", "config.mjs", sourceRoot)], root, assetBuild(root))
 
     expect(bundles).toHaveLength(1)
     expect(bundles[0]).toMatchObject({
@@ -1044,25 +1020,14 @@ describe("sources and loaders", () => {
     const sourceRoot = join(directory, "workspace")
     await mkdir(sourceRoot, { recursive: true })
     await writeFile(join(sourceRoot, "AGENTS.md"), "# Bundled Support\n")
-    await writeFile(join(directory, "config.mjs"), [
+    await writeLines(join(directory, "config.mjs"), [
       `import { file } from '${workspaceSourceImport}'`,
       "export default {",
       "  sources: { instructions: file('AGENTS.md') },",
       "}",
-      "",
-    ].join("\n"))
+    ])
 
-    const [bundle] = await syncDiscoveredWorkspaceAssetBundles([{
-      handler: join(directory, "config.mjs"),
-      name: "support",
-      path: join(directory, "config.mjs"),
-      source: "test",
-      sourceRootDir: sourceRoot,
-    }], root, {
-      root: join(root, ".vitehub", "workspaces"),
-      store: { driver: "memory" },
-      assets: true,
-    })
+    const [bundle] = await syncDiscoveredWorkspaceAssetBundles([discovered(directory, "support", "config.mjs", sourceRoot)], root, assetBuild(root))
     await rm(sourceRoot, { recursive: true, force: true })
     setWorkspaceRuntimeAssetsRegistry({
       support: createWorkspaceAssets(Object.fromEntries(bundle!.files.map(file => [
@@ -1093,25 +1058,14 @@ describe("sources and loaders", () => {
     const sourceRoot = join(directory, "workspace")
     await mkdir(sourceRoot, { recursive: true })
     await writeFile(join(sourceRoot, "README.md"), "# Bundled Markdown\n")
-    await writeFile(join(directory, "config.mjs"), [
+    await writeLines(join(directory, "config.mjs"), [
       `import { markdown } from '${workspaceSourceImport}'`,
       "export default {",
       "  sources: { readme: markdown({ mount: '', path: 'README.md', workspacePath: 'README.md' }) },",
       "}",
-      "",
-    ].join("\n"))
+    ])
 
-    const [bundle] = await syncDiscoveredWorkspaceAssetBundles([{
-      handler: join(directory, "config.mjs"),
-      name: "support",
-      path: join(directory, "config.mjs"),
-      source: "test",
-      sourceRootDir: sourceRoot,
-    }], root, {
-      root: join(root, ".vitehub", "workspaces"),
-      store: { driver: "memory" },
-      assets: true,
-    })
+    const [bundle] = await syncDiscoveredWorkspaceAssetBundles([discovered(directory, "support", "config.mjs", sourceRoot)], root, assetBuild(root))
     await rm(sourceRoot, { recursive: true, force: true })
     setWorkspaceRuntimeAssetsRegistry({
       support: createWorkspaceAssets(Object.fromEntries(bundle!.files.map(file => [
@@ -1141,33 +1095,25 @@ describe("sources and loaders", () => {
 
   it("trusts complete bundled build source assets without probe keys when the original source root is absent", async () => {
     const root = await createRoot()
-    setWorkspaceRuntimeAssetsRegistry({
-      support: createWorkspaceAssets({
-        "docs/README.md": {
-          load: async () => "\uFEFF# Bundled Docs\n",
-          mediaType: "text/markdown",
-          metadata: { source: "docs" },
+    bundleSupportAssets({
+      "docs/README.md": {
+        content: "\uFEFF# Bundled Docs\n",
+        mediaType: "text/markdown",
+        metadata: { source: "docs" },
+      },
+    })
+
+    const store = await syncSupport(root, {
+      docs: custom({
+        mount: "docs",
+        async getKeys() {
+          throw new Error("source root is unavailable")
+        },
+        async getItem() {
+          throw new Error("source root is unavailable")
         },
       }),
     })
-
-    const store = createMemoryWorkspaceStore()
-    await syncWorkspaceDefinition({
-      name: "support",
-      rootDir: root,
-      sourceRootDir: join(root, "missing"),
-      sources: {
-        docs: custom({
-          mount: "docs",
-          async getKeys() {
-            throw new Error("source root is unavailable")
-          },
-          async getItem() {
-            throw new Error("source root is unavailable")
-          },
-        }),
-      },
-    }, store)
 
     await expect(store.readFile("docs/README.md")).resolves.toMatchObject({
       content: "\uFEFF# Bundled Docs\n",
@@ -1179,13 +1125,11 @@ describe("sources and loaders", () => {
   it("cancels bundled build source probes", async () => {
     let probing!: () => void
     const probeStarted = new Promise<void>((resolve) => { probing = resolve })
-    setWorkspaceRuntimeAssetsRegistry({
-      support: createWorkspaceAssets({
-        "docs/README.md": {
-          load: async () => "# Bundled Docs\n",
-          metadata: { source: "docs" },
-        },
-      }),
+    bundleSupportAssets({
+      "docs/README.md": {
+        content: "# Bundled Docs\n",
+        metadata: { source: "docs" },
+      },
     })
     const controller = new AbortController()
     const syncing = syncWorkspaceDefinition({
@@ -1195,11 +1139,7 @@ describe("sources and loaders", () => {
           mount: "docs",
           async getKeys(ctx) {
             probing()
-            await new Promise<void>((_resolve, reject) => {
-              const abort = () => reject(ctx.signal?.reason)
-              if (ctx.signal?.aborted) abort()
-              else ctx.signal?.addEventListener("abort", abort, { once: true })
-            })
+            await waitForAbort(ctx.signal)
             return []
           },
           async getItem() { throw new Error("unexpected item read") },
@@ -1222,11 +1162,7 @@ describe("sources and loaders", () => {
         docs: custom({
           async getKeys(ctx) {
             loading()
-            await new Promise<void>((_resolve, reject) => {
-              const abort = () => reject(ctx.signal?.reason)
-              if (ctx.signal?.aborted) abort()
-              else ctx.signal?.addEventListener("abort", abort, { once: true })
-            })
+            await waitForAbort(ctx.signal)
             return []
           },
           async getItem() { throw new Error("unexpected item read") },
@@ -1275,33 +1211,17 @@ describe("sources and loaders", () => {
 
   it("hydrates bundled runtime assets and loads unbundled build sources", async () => {
     const root = await createRoot()
-    setWorkspaceRuntimeAssetsRegistry({
-      support: createWorkspaceAssets({
-        "skills/agent-browser/SKILL.md": {
-          load: async () => "# Browser\n",
-          mediaType: "text/markdown",
-        },
-      }),
+    bundleSupportAssets({
+      "skills/agent-browser/SKILL.md": {
+        content: "# Browser\n",
+        mediaType: "text/markdown",
+      },
     })
 
-    const store = createMemoryWorkspaceStore()
-    await syncWorkspaceDefinition({
-      name: "support",
-      rootDir: root,
-      sourceRootDir: join(root, "missing"),
-      sources: {
-        agentBrowserSkill: file({
-          content: "# Browser\n",
-          mediaType: "text/markdown",
-          workspacePath: "skills/agent-browser/SKILL.md",
-        }),
-        instructions: file({
-          content: "# Instructions\n",
-          mediaType: "text/markdown",
-          workspacePath: "AGENTS.md",
-        }),
-      },
-    }, store)
+    const store = await syncSupport(root, {
+      agentBrowserSkill: markdownFile("# Browser\n", "skills/agent-browser/SKILL.md"),
+      instructions: markdownFile("# Instructions\n", "AGENTS.md"),
+    })
 
     await expect(store.readFile("skills/agent-browser/SKILL.md")).resolves.toMatchObject({
       content: "# Browser\n",
@@ -1313,37 +1233,21 @@ describe("sources and loaders", () => {
 
   it("preserves source identity for bundled root-mounted build source assets", async () => {
     const root = await createRoot()
-    setWorkspaceRuntimeAssetsRegistry({
-      support: createWorkspaceAssets({
-        "AGENTS.md": {
-          load: async () => "# Agents\n",
-          mediaType: "text/markdown",
-        },
-        "README.md": {
-          load: async () => "# Readme\n",
-          mediaType: "text/markdown",
-        },
-      }),
+    bundleSupportAssets({
+      "AGENTS.md": {
+        content: "# Agents\n",
+        mediaType: "text/markdown",
+      },
+      "README.md": {
+        content: "# Readme\n",
+        mediaType: "text/markdown",
+      },
     })
 
-    const store = createMemoryWorkspaceStore()
-    await syncWorkspaceDefinition({
-      name: "support",
-      rootDir: root,
-      sourceRootDir: join(root, "missing"),
-      sources: {
-        agents: file({
-          content: "# Agents\n",
-          mediaType: "text/markdown",
-          workspacePath: "AGENTS.md",
-        }),
-        readme: file({
-          content: "# Readme\n",
-          mediaType: "text/markdown",
-          workspacePath: "README.md",
-        }),
-      },
-    }, store)
+    const store = await syncSupport(root, {
+      agents: markdownFile("# Agents\n", "AGENTS.md"),
+      readme: markdownFile("# Readme\n", "README.md"),
+    })
 
     await expect(store.readFile("AGENTS.md")).resolves.toMatchObject({
       metadata: { source: "agents" },
@@ -1355,41 +1259,17 @@ describe("sources and loaders", () => {
 
   it("loads omitted files from partially bundled multi-file build sources", async () => {
     const root = await createRoot()
-    setWorkspaceRuntimeAssetsRegistry({
-      support: createWorkspaceAssets({
-        "docs/README.md": {
-          load: async () => "# Bundled Docs\n",
-          mediaType: "text/markdown",
-        },
-      }),
+    bundleSupportAssets({
+      "docs/README.md": {
+        content: "# Bundled Docs\n",
+        mediaType: "text/markdown",
+      },
     })
 
-    const store = createMemoryWorkspaceStore()
-    await syncWorkspaceDefinition({
-      name: "support",
-      rootDir: root,
-      sourceRootDir: join(root, "missing"),
-      sources: {
-        docs: custom({
-          mount: "docs",
-          async getKeys() {
-            return ["README.md", "TODO.md"]
-          },
-          async getItem(key) {
-            return {
-              key,
-              content: key === "README.md" ? "# Source Docs\n" : "# Todo\n",
-              mediaType: "text/markdown",
-            }
-          },
-        }),
-        instructions: file({
-          content: "# Instructions\n",
-          mediaType: "text/markdown",
-          workspacePath: "AGENTS.md",
-        }),
-      },
-    }, store)
+    const store = await syncSupport(root, {
+      docs: partiallyBundledDocs(),
+      instructions: markdownFile("# Instructions\n", "AGENTS.md"),
+    })
 
     await expect(store.readFile("docs/README.md")).resolves.toMatchObject({
       content: "# Source Docs\n",
@@ -1404,42 +1284,18 @@ describe("sources and loaders", () => {
 
   it("loads omitted files from partially bundled multi-file build sources with preserved metadata", async () => {
     const root = await createRoot()
-    setWorkspaceRuntimeAssetsRegistry({
-      support: createWorkspaceAssets({
-        "docs/README.md": {
-          load: async () => "# Bundled Docs\n",
-          mediaType: "text/markdown",
-          metadata: { source: "docs" },
-        },
-      }),
+    bundleSupportAssets({
+      "docs/README.md": {
+        content: "# Bundled Docs\n",
+        mediaType: "text/markdown",
+        metadata: { source: "docs" },
+      },
     })
 
-    const store = createMemoryWorkspaceStore()
-    await syncWorkspaceDefinition({
-      name: "support",
-      rootDir: root,
-      sourceRootDir: join(root, "missing"),
-      sources: {
-        docs: custom({
-          mount: "docs",
-          async getKeys() {
-            return ["README.md", "TODO.md"]
-          },
-          async getItem(key) {
-            return {
-              key,
-              content: key === "README.md" ? "# Source Docs\n" : "# Todo\n",
-              mediaType: "text/markdown",
-            }
-          },
-        }),
-        instructions: file({
-          content: "# Instructions\n",
-          mediaType: "text/markdown",
-          workspacePath: "AGENTS.md",
-        }),
-      },
-    }, store)
+    const store = await syncSupport(root, {
+      docs: partiallyBundledDocs(),
+      instructions: markdownFile("# Instructions\n", "AGENTS.md"),
+    })
 
     await expect(store.readFile("docs/README.md")).resolves.toMatchObject({
       content: "# Source Docs\n",
@@ -1719,49 +1575,18 @@ describe("sources and loaders", () => {
 
   it("filters synced explicit workspace assets by configured assets", async () => {
     const root = await createRoot()
-    const selectedDirectory = join(root, "server", "workspaces", "selected")
-    const skippedDirectory = join(root, "server", "workspaces", "skipped")
-    await mkdir(selectedDirectory, { recursive: true })
-    await mkdir(skippedDirectory, { recursive: true })
-    await writeFile(join(selectedDirectory, "config.mjs"), [
-      "export default {",
-      "  sources: {",
-      "    instructions: {",
-      "      async getKeys() { return ['AGENTS.md'] },",
-      "      async getItem(key) { return { key, path: key, content: '# Selected\\n' } },",
-      "    },",
-      "  },",
-      "}",
-      "",
-    ].join("\n"))
-    await writeFile(join(skippedDirectory, "config.mjs"), [
-      "export default {",
-      "  sources: {",
-      "    instructions: {",
-      "      async getKeys() { return ['AGENTS.md'] },",
-      "      async getItem(key) { return { key, path: key, content: '# Skipped\\n' } },",
-      "    },",
-      "  },",
-      "}",
-      "",
-    ].join("\n"))
+    const selectedDirectory = await createDirectory(root, "server", "workspaces", "selected")
+    const skippedDirectory = await createDirectory(root, "server", "workspaces", "skipped")
+    await writeInstructionsConfig(selectedDirectory, "Selected")
+    await writeInstructionsConfig(skippedDirectory, "Skipped")
     const registryFile = join(root, ".vitehub", "workspace", "assets", "registry.mjs")
 
-    await syncWorkspaceBuildAssets([{
-      handler: join(selectedDirectory, "config.mjs"),
-      name: "selected",
-      path: join(selectedDirectory, "config.mjs"),
-      source: "test",
-    }, {
-      handler: join(skippedDirectory, "config.mjs"),
-      name: "skipped",
-      path: join(skippedDirectory, "config.mjs"),
-      source: "test",
-    }], root, {
-      root: join(root, ".vitehub", "workspaces"),
-      store: { driver: "memory" },
-      assets: ["selected"],
-    }, registryFile)
+    await syncWorkspaceBuildAssets(
+      [discovered(selectedDirectory, "selected", "config.mjs"), discovered(skippedDirectory, "skipped", "config.mjs")],
+      root,
+      assetBuild(root, ["selected"]),
+      registryFile,
+    )
 
     const registry = (await import(`${pathToFileURL(registryFile).href}?t=${Date.now()}`)).default
     await expect(registry.selected.readFile("instructions/AGENTS.md")).resolves.toBe("# Selected\n")
@@ -1770,9 +1595,8 @@ describe("sources and loaders", () => {
 
   it("does not fetch lazy sources while syncing build assets", async () => {
     const root = await createRoot()
-    const directory = join(root, "server", "workspaces", "docs")
-    await mkdir(directory, { recursive: true })
-    await writeFile(join(directory, "config.mjs"), [
+    const directory = await createDirectory(root, "server", "workspaces", "docs")
+    await writeLines(join(directory, "config.mjs"), [
       "export default {",
       "  sources: {",
       "    docs: {",
@@ -1782,24 +1606,14 @@ describe("sources and loaders", () => {
       "    },",
       "  },",
       "}",
-      "",
-    ].join("\n"))
+    ])
     await writeFile(join(directory, "AGENTS.md"), "# Instructions\n")
     const registryFile = join(root, ".vitehub", "workspace", "assets", "registry.mjs")
     vi.stubGlobal("fetch", vi.fn(() => {
       throw new Error("lazy source should not be fetched")
     }))
 
-    await syncWorkspaceBuildAssets([{
-      handler: join(directory, "config.mjs"),
-      name: "docs",
-      path: join(directory, "config.mjs"),
-      source: "test",
-    }], root, {
-      root: join(root, ".vitehub", "workspaces"),
-      store: { driver: "memory" },
-      assets: true,
-    }, registryFile)
+    await syncWorkspaceBuildAssets([discovered(directory, "docs", "config.mjs")], root, assetBuild(root), registryFile)
 
     expect(fetch).not.toHaveBeenCalled()
     const registry = (await import(`${pathToFileURL(registryFile).href}?t=${Date.now()}`)).default
@@ -1808,23 +1622,12 @@ describe("sources and loaders", () => {
 
   async function syncCachedGitHubWorkspace(source: string) {
     const root = await createRoot()
-    const directory = join(root, "server", "workspaces", "forecasting")
-    await mkdir(directory, { recursive: true })
-    await writeFile(join(directory, "config.mjs"), [
+    const directory = await createDirectory(root, "server", "workspaces", "forecasting")
+    await writeLines(join(directory, "config.mjs"), [
       `import { github } from '${workspaceSourceImport}'`,
       `export default { sources: { engine: ${source} } }`,
-      "",
-    ].join("\n"))
-    return await syncWorkspaceBuildAssets([{
-      handler: join(directory, "config.mjs"),
-      name: "forecasting",
-      path: join(directory, "config.mjs"),
-      source: "test",
-    }], root, {
-      root: join(root, ".vitehub", "workspaces"),
-      store: { driver: "memory" },
-      assets: true,
-    }, join(root, ".vitehub", "workspace", "assets", "registry.mjs"))
+    ])
+    return await syncWorkspaceBuildAssets([discovered(directory, "forecasting", "config.mjs")], root, assetBuild(root), join(root, ".vitehub", "workspace", "assets", "registry.mjs"))
   }
 
   it.each([

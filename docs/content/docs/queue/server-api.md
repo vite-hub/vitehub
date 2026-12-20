@@ -25,17 +25,7 @@ Set `queue: true` in your ViteHub config, then import from `vite-hub/queue`. Rou
 
 ## Queue job
 
-The handler gets one job in the same shape on every provider. The examples on this page enqueue the `welcome-email` Definition from Get started:
-
-```ts [server/queues/welcome-email.ts]
-import { defineQueue } from 'vite-hub/queue'
-
-export default defineQueue<{ email: string }>({
-  run: async ({ payload, id }) => {
-    console.log(`Processing welcome job ${id} for ${payload.email}`)
-  },
-})
-```
+The handler gets one job in the same shape on every provider. The examples on this page enqueue the `welcome-email` Definition from [Get started](/docs/queue/get-started#define-the-job).
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -182,27 +172,7 @@ Error codes and details are public. Keep credentials, provider responses, and pr
 
 ## Enqueue work
 
-Call `useQueue(name).send()` in server code, with the payload and the options as separate arguments. This example delays delivery by 60 seconds on any provider.
-
-```ts [server/api/signup.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
-import { useQueue } from 'vite-hub/queue'
-
-export default defineEventHandler(async (event) => {
-  const body = await readBody<{ email?: unknown }>(event)
-  if (typeof body?.email !== 'string' || !body.email.trim()) {
-    throw new HTTPError({ status: 400, message: 'Send a non-empty email.' })
-  }
-
-  const [error, result] = await useQueue('welcome-email').send({ email: body.email.trim() }, {
-    delay: '1m',
-  })
-  if (error) throw error
-  return result
-})
-```
-
-The result confirms that the provider accepted the job, not that it ran. ViteHub never reads options from the payload, so payload fields such as `payload`, `region`, and `id` stay your data.
+Call `useQueue(name).send(payload, options?)` from server code, as in [Enqueue from a route](/docs/queue/get-started#enqueue-from-a-route) and the `send()` example below. The payload and options are separate arguments; ViteHub never reads options from the payload, so an object such as `{ payload, delay, region, id }` in the payload argument is sent whole as your data. The result confirms that the provider accepted the job, not that it ran.
 
 ## See enqueued jobs on each request
 
@@ -239,7 +209,7 @@ Vercel only. The app needs `host: 'vercel'`, Queue on, `@vercel/queue`, and a de
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `idempotencyKey` | `string` | A send with the same key does not add a second job. |
+| `idempotencyKey` | `string` | A send with the same key does not add a second job. Defaults to the message `id`. |
 | `region` | `string` | Send region for this job. |
 | `retention` | `Duration` | How long Vercel keeps the job, such as `'1h'`. |
 
@@ -490,20 +460,7 @@ const [error] = await queue.send({ email: 'ava@example.com' }, options)
 if (error) throw error
 ```
 
-The [hosts page](/docs/queue/hosts#capabilities) lists every flag for every driver, and a test checks it. The flags that change a call:
-
-| Flag | Option | Cloudflare | Vercel | Postgres | Local |
-| --- | --- | --- | --- | --- | --- |
-| `contentType` | `contentType` | Yes | No | No | No |
-| `delay.max` | `delay` | `'24h'` | `'7d'` | `false`, no limit | `false`, no limit |
-| `idempotency` | `idempotencyKey`, `dedupeFor` | Yes, with a Default Database | Yes | Yes | Yes |
-| `region` | `region` | No | Yes | No | No |
-| `retention` | `retention` | No | Yes | No | No |
-| `transaction` | `transaction` | With a Default Database | With a Default Database | Yes | With a Default Database |
-| `jobs` | `useQueue(name).jobs` | No | No | Yes | Yes |
-| `stats` | `useQueue(name).stats()` | No | No | Yes | Yes |
-
-An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED`, with `operation`, `driver`, and `reason` in `error.data`. ViteHub sends nothing. A `delay` above `delay.max` returns `QUEUE_DELAY_TOO_LONG` and sends nothing.
+The [hosts page](/docs/queue/hosts#capabilities) lists every capability flag for every driver, and a test checks it. An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED`, with `operation`, `driver`, and `reason` in `error.data`. ViteHub sends nothing. A `delay` above `delay.max` returns `QUEUE_DELAY_TOO_LONG` and sends nothing.
 
 ### `useQueue(name).jobs`
 
@@ -538,24 +495,10 @@ import type { VercelQueueCallbackOptions } from 'vite-hub/queue/vercel'
 
 ## Definition-owned dispatch types
 
-The Vite plugin writes `.vitehub/queue.d.ts`. The `vite-hub/tsconfig` setup in [Installation](/docs/getting-started/installation) loads it. With your own TypeScript config, include this file. Nuxt adds it for you. Names and payloads then come from your queue files:
-
-```ts [examples/typed-dispatch.ts]
-import { useQueue } from 'vite-hub/queue'
-
-const [error] = await useQueue('welcome-email').send({ email: 'ada@example.com' }, { delay: '1m' })
-if (error) throw error
-const queue = useQueue('welcome-email')
-const [sendError] = await queue.send({ email: 'ada@example.com' })
-if (sendError) throw sendError
-```
+The Vite plugin writes `.vitehub/queue.d.ts`. The `vite-hub/tsconfig` setup in [Installation](/docs/getting-started/installation) loads it. With your own TypeScript config, include this file. Nuxt adds it for you. Names and payloads then come from your queue files, as in the `useQueue()` examples above.
 
 `QueueRegistry` is the generated map of queues. `QueuePayload<'welcome-email'>` gets a payload type. The lookup also works with a generic name. `QueuePayload<'detect' | 'capture'>` is the union of those Queues' payload types. A missing name or wrong payload is a type error. Run Vite or Nuxt prepare after you add a queue. For a standalone TypeScript host, extend `QueueRegistry` with `typeof import('./welcome.queue').default`.
 
 When the name can refer to more than one queue, `send()`, `defer()`, `stage()`, and each item in `sendBatch()` require a payload that fits every possible queue. Check the handle's `name` before you send a payload for just one queue.
 
 `useQueue(topic)` binds to one runtime name. You can also narrow `topic` before you call `useQueue(topic)`. A Queue with a `schema` validates its payload at runtime.
-
-::note
-The payload and the options are separate arguments: `useQueue(name).send(payload, options)` and `client.send(payload, options)`. An object such as `{ payload, delay }` in the payload argument is sent whole as the payload.
-::
