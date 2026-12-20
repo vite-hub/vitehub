@@ -100,25 +100,21 @@ describe("Auth request instances", () => {
       expect((await handleAuthRequest(definition, request("https://app.example/api/auth/ok"))).status).toBe(200)
       expect(provider.betterAuth).toHaveBeenCalledOnce()
 
-      // Spoofed X-Forwarded-Host without trustedProxyHeaders still reuses the ready provider.
       const spoofed = authForRequest(new Request("https://app.example/four", { headers: { "x-forwarded-host": "evil.example" } }), undefined, definition)
       expect(spoofed).toBe(first)
       expect(provider.betterAuth).toHaveBeenCalledOnce()
 
-      // Different requestOrigin creates a separate provider.
       const otherOrigin = authForRequest(request("https://other.example/one"), undefined, definition)
       await otherOrigin.$context
       expect(otherOrigin).not.toBe(first)
       expect(provider.betterAuth).toHaveBeenCalledTimes(2)
 
-      // Different env value (including plugin-only option) creates a separate provider.
       currentEnv = { SECRET: "first-secret-at-least-32-characters", DEFAULT_ROLE: "member" }
       const otherRole = authForRequest(request("https://app.example/five"), undefined, definition)
       await otherRole.$context
       expect(otherRole).not.toBe(first)
       expect(provider.betterAuth).toHaveBeenCalledTimes(3)
 
-      // Different secret in env creates a separate provider.
       currentEnv = { SECRET: "second-secret-at-least-32-characters", DEFAULT_ROLE: "member" }
       const otherSecret = authForRequest(request("https://app.example/six"), undefined, definition)
       await otherSecret.$context

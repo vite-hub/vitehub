@@ -442,35 +442,31 @@ function cachesSessions(options: Record<string, unknown>): boolean {
   return options.preset === undefined && isRecord(session) && isRecord(session.cookieCache) && session.cookieCache.enabled === true
 }
 
-async function readRequestSession(
-  input: AuthRequestInput,
-  definition: AuthDefinition,
-  options?: {
-    disableCookieCache?: boolean
-    logSession?: boolean
-    resolved?: ReturnType<typeof resolveAuthOptions>
-  },
-) {
+async function readRequestSession(input: AuthRequestInput, definition: AuthDefinition, routeIndexes?: number[]) {
   const request = unwrapAuthRequest(input)
   const event = authRequestEvent(input)
-  const resolved = options?.resolved ?? resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
+  const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
   const auth = requestProvider(definition, resolved, request)
   let reads = sessionReads.get(request)
   if (!reads) sessionReads.set(request, reads = new WeakMap())
   let entry = reads.get(definition)
   if (!entry) reads.set(definition, entry = {})
-  const disableCookieCache = options?.disableCookieCache === true
+  const routes = routeIndexes && accessConfiguration(resolved.options)?.routes
+  const hasRoleRoute = routeIndexes?.some((index) => {
+    const route = routes?.[index]
+    return typeof route === "object" && route !== null && route.role !== undefined
+  })
   let read: Promise<RequestSessionRead>
-  if (disableCookieCache) {
+  if (hasRoleRoute && cachesSessions(resolved.options)) {
     read = entry.live ??= readSession(input, auth, request.headers, { disableCookieCache: true })
-    entry.cached ??= read
+    entry.cached = read
   }
   else {
     read = entry.cached ??= readSession(input, auth, request.headers)
   }
   const result = await read
-  if (options?.logSession !== false) setSessionUser(input, result)
-  return { auth, event, options: resolved.options, request, read: result, ...result }
+  if (routeIndexes === undefined) setSessionUser(input, result)
+  return { auth, event, hasRoleRoute, options: resolved.options, request, read: result, ...result }
 }
 
 type CoreAuthorization = AuthAuthorization<unknown>
@@ -535,18 +531,7 @@ async function checkAuthRequest(
   signInURLs?: AuthSignInURLs,
   requiredRoleRouteIndexes: number[] = [],
 ): Promise<AuthCheck> {
-  const request = unwrapAuthRequest(input)
-  const event = authRequestEvent(input)
-  const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
-  const hasRoleRoute = routeIndexes !== undefined && routeIndexes.some((routeIndex) => {
-    const route = accessConfiguration(resolved.options)?.routes?.[routeIndex]
-    return typeof route === "object" && route !== null && route.role !== undefined
-  })
-  const { auth, options, read, refusal: providerRefusal, session } = await readRequestSession(input, definition, {
-    disableCookieCache: hasRoleRoute && cachesSessions(resolved.options),
-    logSession: routeIndexes === undefined,
-    resolved,
-  })
+  const { auth, event, hasRoleRoute, options, read, refusal: providerRefusal, request, session } = await readRequestSession(input, definition, routeIndexes)
   if (providerRefusal) return reject(input, createProviderRefusalResponse(providerRefusal))
   const identity = await resolveIdentity?.(toRequest(request), input, Boolean(session))
   if (isRuntimeResponse(identity)) {
