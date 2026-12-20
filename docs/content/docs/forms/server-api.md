@@ -80,19 +80,19 @@ Each file at `server/forms/<name>.ts` mounts `POST <base>_vitehub/forms/<name>`.
 
 ### Responses
 
-The method, content type, and origin checks run before HTML redirects are enabled. A `Response` that `authorize` or `onSubmit` returns is sent to the caller. A native browser form follows a redirect. `submitForm()` does not follow it or report the message as sent.
+Method, content-type, and origin checks run before HTML redirects apply. A `Response` returned by `authorize` or `onSubmit` goes straight to the caller. Native browser forms follow redirects; `submitForm()` does not follow them or report success.
 
 | Status | Body or headers | When |
 | --- | --- | --- |
-| `201` | `{ id }`, plus the fields of the object that `onSubmit` returned | JSON response: stored, or finished with `store: false`. A retry of a stored `Idempotency-Key` answers `{ id }` only. |
+| `201` | `{ id }`, plus fields returned by `onSubmit` | JSON response: stored, or finished with `store: false`. Replaying a stored `Idempotency-Key` for the same form and values answers `{ id }` only, without running `onSubmit` or `notify.email` again. |
 | `202` | `{ ok: true }` | JSON response: honeypot field held a non-empty string. Nothing stored. |
-| `303` | `Location` header | Redirect for a URL-encoded or multipart form whose `Accept` includes `text/html`. Goes to `page` or `/` with `?form=<name>.sent` on success or filled honeypot, or `?form=<name>.error` on failures after method, content-type, and origin checks. |
+| `303` | `Location` header | Redirect for a URL-encoded or multipart form whose `Accept` includes `text/html`. Targets `page` or `/` with `?form=<name>.sent` on success or filled honeypot, or `?form=<name>.error` on later failures. |
 | `400` | `{ message }` or `{ message, issues }` | Invalid JSON or form body, multipart file upload, non-UUID `Idempotency-Key`, or schema or JSON failure with `issues` (`{ message, path }`). |
 | `401` | `{ message }` | The caller is signed out and `authorize` is `true` or its callback returned `false`. |
 | `403` | `{ message }` | `authorize` returned `false` for a signed-in caller, or `Origin` is outside the app origin and `origins` (always JSON; requests without `Origin` pass). |
 | `404` | `{ message }` | No form matches `<name>`. |
 | `405` | `{ message }`, `Allow: POST` | Method is not `POST`. Always JSON. |
-| `409` | `{ message }` | The store holds a pending reservation for `Idempotency-Key`. Retry shortly. |
+| `409` | `{ message }` | Pending reservation for `Idempotency-Key` until commit or release. Retry shortly. |
 | `413` | `{ message }` | Body exceeds `maxBytes`. |
 | `415` | `{ message }` | Unsupported `Content-Type`. Always JSON. |
 | `422` | `{ message }` | `Idempotency-Key` belongs to a stored submission with different values or another form. |
@@ -105,30 +105,25 @@ See [Limits](/docs/forms/limits-and-errors#limits) for body size, metadata caps,
 
 #### Errors thrown by `onSubmit`
 
-For requests that accept JSON instead of HTML, such as those from `submitForm()`, a thrown error in `onSubmit` answers as it does in any server route:
+For requests that accept JSON, such as `submitForm()`, a thrown error in `onSubmit` answers like any server route:
 
-- `new HTTPError({ status: 400, message })` answers that status and message.
-- A ViteHub error answers its status and `code`, such as 409 for `WORKSPACE_CONFLICT` when a Content save loses a race.
-- Any other error answers 500 and hides its message.
+- `new HTTPError({ status: 400, message })` answers with that status and message.
+- A ViteHub error answers with its status and `code`, such as `409` for `WORKSPACE_CONFLICT` on a Content save race.
+- Any other error answers `500` and hides its message.
 
-For requests that accept HTML, such as native form posts, the framework handles the error. It may return 500 for a thrown ViteHub conflict.
+For form posts that accept HTML, the framework handles thrown errors and may return `500` for a ViteHub conflict.
 
-To show a message under a field, return `Response.json({ message, issues: [{ message, path: ['title'] }] }, { status: 400 })`.
+To show a field error, return `Response.json({ message, issues: [{ message, path: ['title'] }] }, { status: 400 })`.
 
 ### Retries
 
-`submitForm()`, `useFormAction()`, `AutoForm`, and `useFormSubmit()` send a UUID in `Idempotency-Key` and reuse it when retrying the same values. The route saves the message with that key as its `id`. Pass `idempotencyKey` to `submitForm()` to pick your own key.
+Send a UUID in `Idempotency-Key` to retry safely. The route saves it as `submission.id`, compares validated JSON ignoring key order, and answers per [Responses](#responses).
 
-With both a store and `onSubmit`, the store reserves the submission before `onSubmit` runs, with or without a key, so a store failure answers before `onSubmit` has side effects. With a key, the reservation holds across servers sharing one store. Pending reservations stay out of the inbox.
+`submitForm()` sends a new UUID per call, and `useFormAction()`, `AutoForm`, and `useFormSubmit()` call it. After a failure, it caches that key in memory per URL for the next call with matching values, `_page`, and `_anchor`. Success, another body, a concurrent first send, or a reload uses a new key. Retain a UUID per submission and pass `idempotencyKey` to `submitForm()`, `useFormAction()`, or `useFormSubmit()`, or send `Idempotency-Key`, to retry across those cases.
 
-| State | What a retry with the same `Idempotency-Key` gets |
-| --- | --- |
-| Stored (same form and values) | Returns `201 { id }` without running `onSubmit` or sending email again. |
-| Stored (different form or values) | Returns `422`. |
-| Pending reservation | Returns `409` until the write commits or releases. |
-| `onSubmit` returned a `Response` or threw | Reservation is released without storing; a retry runs again. |
-| Commit write failed after `onSubmit` | Store tries to release the reservation. If cleanup succeeds, a retry stores the message and runs `onSubmit` again; if cleanup fails or the server stops mid-flight, retries get `409`. |
-| `store: false` | No key reservation and no retry deduplication. |
+With a store and `onSubmit`, Forms reserves the submission first, with or without a key, so store failures precede `onSubmit`. Keyed reservations span shared stores and stay out of the inbox. If `onSubmit` returns a `Response` or throws, the reservation releases without storing or emailing, so retries run again.
+
+If the commit fails after `onSubmit`, the store tries to release the reservation. Successful cleanup lets retries store the message and rerun `onSubmit` and `notify.email`. Failed cleanup or a mid-flight crash leaves it pending. `store: false` skips reservations and deduplication, so every retry runs again.
 
 ## Inbox
 
