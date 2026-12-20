@@ -131,17 +131,12 @@ describe("Console Usage page", () => {
         { ...session("c"), models: ["gpt-5.6"] },
       ],
     }))
-    const { app, root } = await mount()
-    try {
-      const rows = [...root.querySelectorAll('[data-slot="agents-overview"] tbody tr')].map(row => [...row.querySelectorAll("td")].map(cell => cell.textContent?.trim()))
-      expect(rows).toEqual([
-        ["claude-code", "claude-haiku-5-5, claude-sonnet-5-5", "2", "1,900", "210", "640", "1"],
-        ["bot", "gpt-5.6", "1", "50", "5", "0", "0"],
-      ])
-    }
-    finally {
-      app.unmount()
-    }
+    const root = await mount()
+    const rows = [...root.querySelectorAll('[data-slot="agents-overview"] tbody tr')].map(row => [...row.querySelectorAll("td")].map(cell => cell.textContent?.trim()))
+    expect(rows).toEqual([
+      ["claude-code", "claude-haiku-5-5, claude-sonnet-5-5", "2", "1,900", "210", "640", "1"],
+      ["bot", "gpt-5.6", "1", "50", "5", "0", "0"],
+    ])
   })
 
   it("names the chart, keeps plotted periods out of the tab order, and lists values in a data table", async () => {
