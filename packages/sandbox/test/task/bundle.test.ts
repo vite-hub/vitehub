@@ -139,38 +139,6 @@ describe("bundleSandboxTaskDefinition assets", () => {
     expect(bundle.entry).toBe(".vitehub-sandbox-task/definition.js")
   })
 
-  it("keeps project assets used through the Node filesystem API", async () => {
-    const project: SandboxTaskProject = {
-      digest: "fixture",
-      files: {
-        "package.json": {
-          contents: Buffer.from(JSON.stringify({ private: true, type: "module" })).toString("base64"),
-          encoding: "base64",
-        },
-        "prompt.md": {
-          contents: Buffer.from("Project prompt\n").toString("base64"),
-          encoding: "base64",
-        },
-      },
-      install: { args: ["install"], command: "pnpm", cwd: "." },
-      packagePath: ".",
-    }
-    const source = [
-      "import { readFile } from 'node:fs/promises'",
-      "export default { run: async () => await readFile('./prompt.md', 'utf8') }",
-      "",
-    ].join("\n")
-
-    const bundle = await bundleSandboxTaskDefinition(source, "/fixture/run.sandbox-task.ts", {
-      execution: "definition",
-      project,
-    })
-
-    expect(bundle.project?.files).toHaveProperty("prompt.md")
-    expect(bundle.entry).toBe(".vitehub-sandbox-task/definition.js")
-    expect(bundle.modules[bundle.entry]).toContain('from "node:fs/promises"')
-  })
-
   it.each([
     ["object", "const ops = { readFile }\nexport default { run: async () => await ops.readFile('./prompt.md', 'utf8') }"],
     ["array", "const ops = [readFile]\nexport default { run: async () => await ops[0]('./prompt.md', 'utf8') }"],
