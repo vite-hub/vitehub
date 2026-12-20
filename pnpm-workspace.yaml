@@ -128,10 +128,11 @@ catalogs:
     "@comark/html": ^0.10.1
     "@comark/plugin-shiki": ^0.10.1
     comark: ^0.10.1
-    comark-blocks: ^0.17.1
+    comark-blocks: ^0.18.1
     comark-content: 0.7.0
-    comark-ui: ^0.15.4 || ^0.16.0 || ^0.17.1
-    comark-zoom: ^0.17.1
+    comark-ui: ^0.15.4 || ^0.16.0 || ^0.17.1 || ^0.18.1
+    comark-zoom: ^0.18.1
+    markshape: ^0.1.0
   # The Nitro versions that ViteHub supports as a peer: the workspace pin and the one that Nuxt 5 nightly uses.
   # A caret on an RC matches only that RC until Nitro 3 is stable, so each supported RC is listed.
   nitro-compat:
@@ -378,58 +379,59 @@ minimumReleaseAgeExclude:
   - "@nuxt/ui@4.13.2"
   - nuxt-schema-org@7.2.0
   - "@vivari/core@1.14.1"
-  - comark-annotate@0.17.1
-  - comark-badge@0.17.1
-  - comark-blocks@0.17.1
-  - comark-bundle@0.17.1
-  - comark-calendar@0.17.1
-  - comark-cards@0.17.1
-  - comark-carousel@0.17.1
-  - comark-cast@0.17.1
-  - comark-charts@0.17.1
-  - comark-chat@0.17.1
-  - comark-chips@0.17.1
-  - comark-cjk@0.17.1
-  - comark-code-notes@0.17.1
-  - comark-code@0.17.1
-  - comark-colors@0.17.1
-  - comark-comments@0.17.1
-  - comark-critic@0.17.1
-  - comark-deflist@0.17.1
-  - comark-details@0.17.1
-  - comark-diagrams@0.17.1
-  - comark-diff@0.17.1
-  - comark-embed@0.17.1
-  - comark-fields@0.17.1
-  - comark-figure@0.17.1
-  - comark-file-tree@0.17.1
-  - comark-files@0.17.1
-  - comark-footnotes@0.17.1
-  - comark-git-graph@0.17.1
-  - comark-github@0.17.1
-  - comark-icon@0.17.1
-  - comark-include@0.17.1
-  - comark-keys@0.17.1
-  - comark-links@0.17.1
-  - comark-magic-move@0.17.1
-  - comark-mark@0.17.1
-  - comark-mathml@0.17.1
-  - comark-media@0.17.1
-  - comark-metrics@0.17.1
-  - comark-motion@0.17.1
-  - comark-outline@0.17.1
-  - comark-properties@0.17.1
-  - comark-qr@0.17.1
-  - comark-quiz@0.17.1
-  - comark-reading-time@0.17.1
-  - comark-social@0.17.1
-  - comark-sources@0.17.1
-  - comark-steps@0.17.1
-  - comark-table@0.17.1
-  - comark-tabs@0.17.1
-  - comark-tests@0.17.1
-  - comark-time@0.17.1
-  - comark-ui@0.17.1
-  - comark-xref@0.17.1
-  - comark-zoom@0.17.1
+  - markshape@0.1.0
+  - comark-annotate@0.18.1
+  - comark-badge@0.18.1
+  - comark-blocks@0.18.1
+  - comark-bundle@0.18.1
+  - comark-calendar@0.18.1
+  - comark-cards@0.18.1
+  - comark-carousel@0.18.1
+  - comark-cast@0.18.1
+  - comark-charts@0.18.1
+  - comark-chat@0.18.1
+  - comark-chips@0.18.1
+  - comark-cjk@0.18.1
+  - comark-code-notes@0.18.1
+  - comark-code@0.18.1
+  - comark-colors@0.18.1
+  - comark-comments@0.18.1
+  - comark-critic@0.18.1
+  - comark-deflist@0.18.1
+  - comark-details@0.18.1
+  - comark-diagrams@0.18.1
+  - comark-diff@0.18.1
+  - comark-embed@0.18.1
+  - comark-fields@0.18.1
+  - comark-figure@0.18.1
+  - comark-file-tree@0.18.1
+  - comark-files@0.18.1
+  - comark-footnotes@0.18.1
+  - comark-git-graph@0.18.1
+  - comark-github@0.18.1
+  - comark-icon@0.18.1
+  - comark-include@0.18.1
+  - comark-keys@0.18.1
+  - comark-links@0.18.1
+  - comark-magic-move@0.18.1
+  - comark-mark@0.18.1
+  - comark-mathml@0.18.1
+  - comark-media@0.18.1
+  - comark-metrics@0.18.1
+  - comark-motion@0.18.1
+  - comark-outline@0.18.1
+  - comark-properties@0.18.1
+  - comark-qr@0.18.1
+  - comark-quiz@0.18.1
+  - comark-reading-time@0.18.1
+  - comark-social@0.18.1
+  - comark-sources@0.18.1
+  - comark-steps@0.18.1
+  - comark-table@0.18.1
+  - comark-tabs@0.18.1
+  - comark-tests@0.18.1
+  - comark-time@0.18.1
+  - comark-ui@0.18.1
+  - comark-xref@0.18.1
+  - comark-zoom@0.18.1
   - vite-doctor@0.9.4
