@@ -1,23 +1,9 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
-import { runInNewContext } from "node:vm"
-
 import { mount } from "@vue/test-utils"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { describe, expect, it } from "vitest"
 import * as vue from "vue"
-import { compileScript, parse } from "vue/compiler-sfc"
 
-const LinkStub = vue.defineComponent({
-  props: {
-    to: { type: String, default: undefined },
-    href: { type: String, default: undefined },
-  },
-  setup(props, { attrs, slots }) {
-    return () => vue.h("a", { ...attrs, href: props.to ?? props.href }, slots.default?.())
-  },
-})
+import { loadRuntimeComponent, NuxtLinkStub } from "./support/vue-vm.ts"
 
 const TooltipStub = vue.defineComponent({
   props: {
@@ -30,12 +16,7 @@ const TooltipStub = vue.defineComponent({
 })
 
 function loadComponent(name: string, globals: Record<string, unknown>) {
-  const filename = resolve(import.meta.dirname, "../runtime/app/components", `${name}.vue`)
-  const script = compileScript(parse(readFileSync(filename, "utf8"), { filename }).descriptor, { id: filename, inlineTemplate: true }).content
-  const { outputText } = transpileModule(script, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
-  const exports: { default?: vue.Component } = {}
-  const imports: Record<string, unknown> = {
-    vue,
+  return loadRuntimeComponent(`components/${name}.vue`, {
     "@vite-hub/ui": { Tooltip: TooltipStub, Button: "button", Icon: "span" },
     "@ui-sdk/vue/dialog": { Dialog: () => null },
     "@vueuse/core": { useMediaQuery: () => vue.ref(false) },
@@ -47,9 +28,7 @@ function loadComponent(name: string, globals: Record<string, unknown>) {
     },
     "../composables/headerActions": { useDocsHeaderActionsTarget: () => vue.ref(null) },
     "../utils/docs-search": { prefetchDocsSearch: () => {} },
-  }
-  runInNewContext(outputText, { ...vue, ...globals, exports, require: (id: string) => imports[id] })
-  return exports.default!
+  }, globals)
 }
 
 function mountHeader(badge: { label: string, tooltip: string | null, to: string | null } | null) {
@@ -64,17 +43,8 @@ function mountHeader(badge: { label: string, tooltip: string | null, to: string 
   })
   return mount(AppHeader, {
     global: {
-      components: {
-        NuxtLink: LinkStub,
-      },
-      stubs: [
-        "DocsBrandMark",
-        "DocsHeaderActions",
-        "LazyDocsSidebars",
-        "DocsColorModeButton",
-        "DocsSearchButton",
-        "Teleport",
-      ],
+      components: { NuxtLink: NuxtLinkStub },
+      stubs: ["DocsBrandMark", "DocsHeaderActions", "LazyDocsSidebars", "DocsColorModeButton", "DocsSearchButton", "Teleport"],
     },
   })
 }
@@ -90,9 +60,7 @@ function mountAsideTop(badge: { label: string, tooltip: string | null, to: strin
   return mount(DocsAsideLeftTop, {
     props: { brand: true },
     global: {
-      components: {
-        NuxtLink: LinkStub,
-      },
+      components: { NuxtLink: NuxtLinkStub },
       mocks: { docsSidebarToggleIds: { hide: "hide-navigation" } },
       stubs: ["DocsBrandMark", "DocsSearchButton"],
     },
