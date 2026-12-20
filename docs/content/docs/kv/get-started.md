@@ -79,7 +79,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 - `kv.set('settings', settings)` saves the object under the key `settings`. A new write replaces the old value.
-- `kv.set()` returns `[error, value]`. Check `error` for operation failures. Configuration errors can throw.
+- `kv.set()` returns `[error, value]`. Check `error` for operation failures. Configuration errors, such as an unknown store, throw (see [Limits and errors](/docs/kv/limits-and-errors)).
 
 ::
 
@@ -107,8 +107,6 @@ export default defineEventHandler(async () => {
 
 - `kv.get()` returns `[error, value]`. With `{ schema }`, the value has the type of the schema, and a saved value that does not match returns `KV_INVALID_VALUE`.
 - When the key does not exist, `value` is `null`. That is not an error. Here, the route returns `404`.
-
-A configuration error, such as an unknown store, throws. See [Limits and errors](/docs/kv/limits-and-errors).
 
 ::
 
