@@ -1,6 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -8,20 +6,13 @@ import { resolveDBViteConfig } from "../src/config.ts"
 import { createRuntimeEnvConfigValue } from "../src/config-value.ts"
 import { mergeCloudflareD1Bindings, resolveCloudflareD1Binding, resolveCloudflareD1Bindings } from "../src/internal/cloudflare.ts"
 import { resolveDevRemoteConfig } from "../src/internal/cloudflare-config.ts"
+import { tempDir, writeProjectFile } from "./support/temp.ts"
 
-const tempDirs: string[] = []
-
-async function createTempProject() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-cloudflare-"))
-  tempDirs.push(rootDir)
-  return rootDir
-}
+const createTempProject = () => tempDir("vitehub-db-cloudflare-")
 
 async function writeDefinition(rootDir: string, name: string, cloudflare: string) {
-  const file = join(rootDir, "server", "databases", name, "index.ts")
   const table = `${name.replace(/[^a-z0-9_]/gi, "_")}Items`
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, [
+  await writeProjectFile(join(rootDir, "server", "databases", name, "index.ts"), [
     "import { defineDatabase } from '@vite-hub/database'",
     "import { sqliteTable, text } from 'drizzle-orm/sqlite-core'",
     `const ${table} = sqliteTable('${name}_items', { title: text('title') })`,
@@ -32,13 +23,11 @@ async function writeDefinition(rootDir: string, name: string, cloudflare: string
     "  },",
     `  schema: { ${table} },`,
     "})",
-    "",
-  ].join("\n"))
+  ])
 }
 
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 describe("Cloudflare D1 binding projections", () => {
