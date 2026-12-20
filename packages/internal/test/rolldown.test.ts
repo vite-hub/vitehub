@@ -1,12 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
-import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { runInNewContext } from "node:vm"
 
 import { transform } from "esbuild"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
+import { createTempDir, writeFiles } from "../test-utils/temp-files.ts"
 import { bundleEsmEntry } from "../src/build/rolldown.ts"
 import { contributeProviderDeploymentOutput, finalizeProviderDeploymentOutputs, useProviderOutputCatalog, writeProviderDeploymentOutputs } from "../src/build/deployment-output.ts"
 import { encodeProviderOutputAliases } from "../src/build/bundle-options.ts"
@@ -17,17 +17,10 @@ type Plugin = Rolldown.Plugin
 
 const hostedConsoleLink = (project: string, path: string): string => `https://console.vitehub.dev/open?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}`
 
-const tempDirs: string[] = []
-
-async function createTempDir() {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-internal-rolldown-"))
-  tempDirs.push(dir)
-  return dir
+async function createBundleDir() {
+  const rootDir = await createTempDir()
+  return { entry: resolve(rootDir, "entry.mjs"), outfile: resolve(rootDir, "output.mjs"), rootDir }
 }
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
 
 describe("bundleEsmEntry", () => {
   it("preserves a handled missing dynamic import without tolerating required imports", async () => {
@@ -47,17 +40,15 @@ describe("bundleEsmEntry", () => {
   })
 
   it("resolves a private import alias without probing a synthetic private subpath", async () => {
-    const rootDir = await createTempDir()
-    const entry = resolve(rootDir, "entry.mjs")
+    const { entry, outfile, rootDir } = await createBundleDir()
     const dependency = resolve(rootDir, "dependency.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([
-      writeFile(resolve(rootDir, "package.json"), JSON.stringify({ imports: { "#generated/registry": "./fallback.mjs" } })),
-      writeFile(entry, `export { value } from ${JSON.stringify(dependency)}\nexport { registry } from "#generated/registry"\n`),
-      writeFile(dependency, 'export const value = "dependency"\n'),
-      writeFile(resolve(rootDir, "fallback.mjs"), 'export const registry = "fallback"\n'),
-      writeFile(replacement, 'export const registry = "replacement"\n'),
+    await writeFiles([
+      [resolve(rootDir, "package.json"), JSON.stringify({ imports: { "#generated/registry": "./fallback.mjs" } })],
+      [entry, `export { value } from ${JSON.stringify(dependency)}\nexport { registry } from "#generated/registry"\n`],
+      [dependency, 'export const value = "dependency"\n'],
+      [resolve(rootDir, "fallback.mjs"), 'export const registry = "fallback"\n'],
+      [replacement, 'export const registry = "replacement"\n'],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -76,13 +67,11 @@ describe("bundleEsmEntry", () => {
   })
 
   it("skips package alias probes for an explicitly selected entry", async () => {
-    const rootDir = await createTempDir()
-    const entry = resolve(rootDir, "entry.mjs")
+    const { entry, outfile, rootDir } = await createBundleDir()
     const replacement = resolve(rootDir, "replacement.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([
-      writeFile(entry, 'export const value = "entry"\n'),
-      writeFile(replacement, 'export const value = "replacement"\n'),
+    await writeFiles([
+      [entry, 'export const value = "entry"\n'],
+      [replacement, 'export const value = "replacement"\n'],
     ])
     const probedAliases: string[] = []
     const plugin: Plugin = {
@@ -109,9 +98,9 @@ describe("bundleEsmEntry", () => {
     const rootDir = await createTempDir()
     const entry = resolve(rootDir, "entry.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    await Promise.all([
-      writeFile(entry, 'export const value = "entry"\n'),
-      writeFile(replacement, 'export const value = "replacement"\n'),
+    await writeFiles([
+      [entry, 'export const value = "entry"\n'],
+      [replacement, 'export const value = "replacement"\n'],
     ])
     for (const resolveEntryPackageAliases of [undefined, true]) {
       const probedAliases: string[] = []
@@ -345,15 +334,12 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   }, 30_000)
 
   it("applies Vite replacement-string tokens in prefix aliases", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const replacementDir = resolve(rootDir, "replacement")
     const replacement = resolve(replacementDir, "@/job.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await mkdir(dirname(replacement), { recursive: true })
-    await Promise.all([
-      writeFile(entry, 'export { value } from "@/job.mjs"\n', "utf8"),
-      writeFile(replacement, "export const value = 'replacement-token'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "@/job.mjs"\n'],
+      [replacement, "export const value = 'replacement-token'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -366,9 +352,7 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("leaves unresolved optional package imports to the caller", async () => {
-    const rootDir = await createTempDir()
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
+    const { entry, outfile, rootDir } = await createBundleDir()
     await writeFile(entry, 'import "optional-package"\n', "utf8")
 
     await bundleEsmEntry(entry, outfile, {
@@ -382,18 +366,15 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("applies exact alias replacement tokens to the public specifier after resolution", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
     const original = resolve(packageDir, "index.mjs")
     const replacement = resolve(rootDir, "replacement/example")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([mkdir(packageDir, { recursive: true }), mkdir(dirname(replacement), { recursive: true })])
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ exports: "./index.mjs", name: "example", type: "module" })}\n`, "utf8"),
-      writeFile(original, "export const value = 'original'\n", "utf8"),
-      writeFile(replacement, "export const value = 'replacement-token'\n", "utf8"),
-      writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: "./index.mjs", name: "example", type: "module" })}\n`],
+      [original, "export const value = 'original'\n"],
+      [replacement, "export const value = 'replacement-token'\n"],
+      [entry, `export { value } from ${JSON.stringify(original)}\n`],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -406,18 +387,16 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("applies exact aliases to package roots with conditional exports", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
     const original = resolve(packageDir, "index.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await mkdir(packageDir, { recursive: true })
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { import: "./index.mjs", default: "./fallback.mjs" }, name: "example", type: "module" })}\n`, "utf8"),
-      writeFile(original, "export const value = 'original'\n", "utf8"),
-      writeFile(replacement, "export const value = 'conditional-replacement'\n", "utf8"),
-      writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { import: "./index.mjs", default: "./fallback.mjs" }, name: "example", type: "module" })}\n`],
+      [original, "export const value = 'original'\n"],
+      [replacement, "export const value = 'conditional-replacement'\n"],
+      [entry, `export { value } from ${JSON.stringify(original)}\n`],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -430,19 +409,17 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("preserves overlapping trailing-slash alias prefixes", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const broadDir = resolve(rootDir, "broad")
     const nestedDir = resolve(rootDir, "nested")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await Promise.all([
       mkdir(broadDir),
       mkdir(nestedDir),
     ])
-    await Promise.all([
-      writeFile(entry, 'export { value } from "@//job.mjs"\n', "utf8"),
-      writeFile(resolve(broadDir, "job.mjs"), "export const value = 'broad'\n", "utf8"),
-      writeFile(resolve(nestedDir, "job.mjs"), "export const value = 'nested'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "@//job.mjs"\n'],
+      [resolve(broadDir, "job.mjs"), "export const value = 'broad'\n"],
+      [resolve(nestedDir, "job.mjs"), "export const value = 'nested'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -459,13 +436,11 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("preserves special property names as exact aliases", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const replacement = resolve(rootDir, "replacement.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([
-      writeFile(entry, 'export { value } from "__proto__"\n', "utf8"),
-      writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "__proto__"\n'],
+      [replacement, "export const value = 'replacement'\n"],
     ])
 
     const alias = encodeProviderOutputAliases([{ find: "__proto__", replacement }])
@@ -476,15 +451,13 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("redirects imports that were resolved before bundling", async () => {
-    const rootDir = await createTempDir()
-    const entry = resolve(rootDir, "entry.mjs")
+    const { entry, outfile, rootDir } = await createBundleDir()
     const original = resolve(rootDir, "original.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([
-      writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
-      writeFile(original, "export const value = 'original'\n", "utf8"),
-      writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
+    await writeFiles([
+      [entry, `export { value } from ${JSON.stringify(original)}\n`],
+      [original, "export const value = 'original'\n"],
+      [replacement, "export const value = 'replacement'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -498,18 +471,16 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("preserves bare imports that resolve to an absolute alias key", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
     const original = resolve(packageDir, "index.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await mkdir(packageDir, { recursive: true })
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ exports: "./index.mjs", name: "example", type: "module" })}\n`, "utf8"),
-      writeFile(original, "export const value = 'package'\n", "utf8"),
-      writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
-      writeFile(entry, 'export { value } from "example"\n', "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: "./index.mjs", name: "example", type: "module" })}\n`],
+      [original, "export const value = 'package'\n"],
+      [replacement, "export const value = 'replacement'\n"],
+      [entry, 'export { value } from "example"\n'],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -530,10 +501,10 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const replacement = resolve(rootDir, "replacement.mjs")
     const outfile = resolve(rootDir, "output.mjs")
     await mkdir(sourceDir, { recursive: true })
-    await Promise.all([
-      writeFile(entry, 'export { value } from "../original.mjs"\n', "utf8"),
-      writeFile(original, "export const value = 'original'\n", "utf8"),
-      writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "../original.mjs"\n'],
+      [original, "export const value = 'original'\n"],
+      [replacement, "export const value = 'replacement'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -577,14 +548,12 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("canonicalizes absolute alias keys before matching copied dependencies", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const physicalDir = resolve(rootDir, "packages/kv/dist")
     const linkedDir = resolve(rootDir, "node_modules/@vite-hub/kv")
-    const entry = resolve(rootDir, "entry.mjs")
     const original = resolve(physicalDir, "vite.mjs")
     const linkedOriginal = resolve(linkedDir, "dist/vite.mjs")
     const replacement = resolve(rootDir, "guard.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await Promise.all([
       mkdir(physicalDir, { recursive: true }),
       mkdir(dirname(linkedDir), { recursive: true }),
@@ -607,18 +576,15 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("matches bare package aliases after relative imports become absolute", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/@vite-hub/kv")
     const original = resolve(packageDir, "dist/vite.mjs")
     const replacement = resolve(rootDir, "guard.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await mkdir(dirname(original), { recursive: true })
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./vite": "./dist/vite.mjs" }, name: "@vite-hub/kv", type: "module" })}\n`, "utf8"),
-      writeFile(original, 'import "node:os"\nexport const value = "config-only"\n', "utf8"),
-      writeFile(replacement, 'export const value = "runtime-guard"\n', "utf8"),
-      writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./vite": "./dist/vite.mjs" }, name: "@vite-hub/kv", type: "module" })}\n`],
+      [original, 'import "node:os"\nexport const value = "config-only"\n'],
+      [replacement, 'export const value = "runtime-guard"\n'],
+      [entry, `export { value } from ${JSON.stringify(original)}\n`],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -632,9 +598,7 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("does not resolve a relative raw alias beside an unrelated absolute entry", async () => {
-    const rootDir = await createTempDir()
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
+    const { entry, outfile, rootDir } = await createBundleDir()
     const replacement = resolve(rootDir, "replacement.mjs")
     await writeFile(entry, 'export { default } from "./theme.css?raw"\n')
     await writeFile(replacement, 'export default "custom theme"\n')
@@ -647,15 +611,13 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("does not probe a synthetic package prefix for unrelated absolute imports", async () => {
-    const rootDir = await createTempDir()
-    const entry = resolve(rootDir, "entry.mjs")
+    const { entry, outfile, rootDir } = await createBundleDir()
     const dependency = resolve(rootDir, "retained.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([
-      writeFile(entry, `export { value } from ${JSON.stringify(dependency)}\n`),
-      writeFile(dependency, 'export const value = "retained"\n'),
-      writeFile(replacement, 'export const value = "replacement"\n'),
+    await writeFiles([
+      [entry, `export { value } from ${JSON.stringify(dependency)}\n`],
+      [dependency, 'export const value = "retained"\n'],
+      [replacement, 'export const value = "replacement"\n'],
     ])
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "example/server/registry", replacement }]),
@@ -672,19 +634,16 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("matches scope aliases after scoped package imports become absolute", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/@scope/example")
     const original = resolve(packageDir, "dist/vite.mjs")
     const replacementDir = resolve(rootDir, "replacement")
     const replacement = resolve(replacementDir, "example/vite")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([mkdir(dirname(original), { recursive: true }), mkdir(dirname(replacement), { recursive: true })])
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./vite": "./dist/vite.mjs" }, name: "@scope/example", type: "module" })}\n`, "utf8"),
-      writeFile(original, "export const value = 'original'\n", "utf8"),
-      writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
-      writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./vite": "./dist/vite.mjs" }, name: "@scope/example", type: "module" })}\n`],
+      [original, "export const value = 'original'\n"],
+      [replacement, "export const value = 'replacement'\n"],
+      [entry, `export { value } from ${JSON.stringify(original)}\n`],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -703,22 +662,16 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     { exportTarget: "./src/jobs/*", replacementPath: "jobs/task.mjs", sourcePath: "src/jobs/task.mjs" },
     { exportTarget: "./src/*/generated/*.mjs", replacementPath: "jobs/task", sourcePath: "src/task/generated/task.mjs" },
   ])("matches bare package prefix aliases after $exportTarget imports become absolute", async ({ exportTarget, replacementPath, sourcePath }) => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
     const original = resolve(packageDir, sourcePath)
     const replacementDir = resolve(rootDir, "replacement")
     const replacement = resolve(replacementDir, replacementPath)
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([
-      mkdir(dirname(original), { recursive: true }),
-      mkdir(dirname(replacement), { recursive: true }),
-    ])
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./jobs/*": exportTarget }, name: "example", type: "module" })}\n`, "utf8"),
-      writeFile(original, "export const value = 'original'\n", "utf8"),
-      writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
-      writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./jobs/*": exportTarget }, name: "example", type: "module" })}\n`],
+      [original, "export const value = 'original'\n"],
+      [replacement, "export const value = 'replacement'\n"],
+      [entry, `export { value } from ${JSON.stringify(original)}\n`],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -732,22 +685,16 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("does not guess a legacy public suffix after imports become absolute", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
     const original = resolve(packageDir, "jobs/task.mjs")
     const replacementDir = resolve(rootDir, "replacement")
     const replacement = resolve(replacementDir, "jobs/task")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([
-      mkdir(dirname(original), { recursive: true }),
-      mkdir(dirname(replacement), { recursive: true }),
-    ])
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ name: "example", type: "module" })}\n`, "utf8"),
-      writeFile(original, "export const value = 'original'\n", "utf8"),
-      writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
-      writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ name: "example", type: "module" })}\n`],
+      [original, "export const value = 'original'\n"],
+      [replacement, "export const value = 'replacement'\n"],
+      [entry, `export { value } from ${JSON.stringify(original)}\n`],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -761,21 +708,18 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("preserves explicit legacy package suffixes before resolution", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
     const original = resolve(packageDir, "jobs/task.mjs")
     const replacementDir = resolve(rootDir, "replacement")
     const extensionlessReplacement = resolve(replacementDir, "jobs/task")
     const replacement = resolve(replacementDir, "jobs/task.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([mkdir(dirname(original), { recursive: true }), mkdir(dirname(replacement), { recursive: true })])
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ name: "example", type: "module" })}\n`, "utf8"),
-      writeFile(original, "export const value = 'original'\n", "utf8"),
-      writeFile(extensionlessReplacement, "export const value = 'extensionless-replacement'\n", "utf8"),
-      writeFile(replacement, "export const value = 'explicit-replacement'\n", "utf8"),
-      writeFile(entry, 'export { value } from "example/jobs/task.mjs"\n', "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ name: "example", type: "module" })}\n`],
+      [original, "export const value = 'original'\n"],
+      [extensionlessReplacement, "export const value = 'extensionless-replacement'\n"],
+      [replacement, "export const value = 'explicit-replacement'\n"],
+      [entry, 'export { value } from "example/jobs/task.mjs"\n'],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -790,18 +734,16 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("does not reverse aliases through duplicate package exports", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
     const original = resolve(packageDir, "shared.mjs")
     const replacementDir = resolve(rootDir, "replacement")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await Promise.all([mkdir(packageDir, { recursive: true }), mkdir(replacementDir)])
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./foo": "./shared.mjs", "./bar": "./shared.mjs" }, name: "example", type: "module" })}\n`, "utf8"),
-      writeFile(original, "export const value = 'original'\n", "utf8"),
-      writeFile(resolve(replacementDir, "foo"), "export const value = 'replacement'\n", "utf8"),
-      writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./foo": "./shared.mjs", "./bar": "./shared.mjs" }, name: "example", type: "module" })}\n`],
+      [original, "export const value = 'original'\n"],
+      [resolve(replacementDir, "foo"), "export const value = 'replacement'\n"],
+      [entry, `export { value } from ${JSON.stringify(original)}\n`],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -815,18 +757,15 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("does not match exact aliases against sibling export prefixes", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
     const original = resolve(packageDir, "jobs/task.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await mkdir(dirname(original), { recursive: true })
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./jobs/task": "./jobs/task.mjs" }, name: "example", type: "module" })}\n`, "utf8"),
-      writeFile(original, "export const value = 'original'\n", "utf8"),
-      writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
-      writeFile(entry, `export { value } from ${JSON.stringify(original)}\n`, "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./jobs/task": "./jobs/task.mjs" }, name: "example", type: "module" })}\n`],
+      [original, "export const value = 'original'\n"],
+      [replacement, "export const value = 'replacement'\n"],
+      [entry, `export { value } from ${JSON.stringify(original)}\n`],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -840,20 +779,17 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("matches an exact package alias only for the file it names when one importer imports two files of the package", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
     const root = resolve(packageDir, "dist/index.mjs")
     const internal = resolve(packageDir, "dist/server/internal.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await mkdir(dirname(internal), { recursive: true })
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { ".": "./dist/index.mjs", "./server/internal": "./dist/server/internal.mjs" }, name: "example", type: "module" })}\n`, "utf8"),
-      writeFile(root, "export const rootValue = 'package-root'\n", "utf8"),
-      writeFile(internal, "export const internalValue = 'package-internal'\n", "utf8"),
-      writeFile(replacement, "export const rootValue = 'replacement'\n", "utf8"),
-      writeFile(entry, `export { rootValue } from ${JSON.stringify(root)}\nexport { internalValue } from ${JSON.stringify(internal)}\n`, "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { ".": "./dist/index.mjs", "./server/internal": "./dist/server/internal.mjs" }, name: "example", type: "module" })}\n`],
+      [root, "export const rootValue = 'package-root'\n"],
+      [internal, "export const internalValue = 'package-internal'\n"],
+      [replacement, "export const rootValue = 'replacement'\n"],
+      [entry, `export { rootValue } from ${JSON.stringify(root)}\nexport { internalValue } from ${JSON.stringify(internal)}\n`],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -869,29 +805,27 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("resolves bare aliases independently for each importer", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const rootPackageDir = resolve(rootDir, "node_modules/example")
     const nestedDir = resolve(rootDir, "nested")
     const nestedPackageDir = resolve(nestedDir, "node_modules/example")
     const candidate = resolve(nestedPackageDir, "index.json")
     const replacement = resolve(rootDir, "replacement.json")
-    const entry = resolve(rootDir, "entry.mjs")
     const rootImporter = resolve(rootDir, "root-importer.mjs")
     const nestedImporter = resolve(nestedDir, "nested-importer.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await Promise.all([
       mkdir(rootPackageDir, { recursive: true }),
       mkdir(nestedPackageDir, { recursive: true }),
     ])
-    await Promise.all([
-      writeFile(resolve(rootPackageDir, "package.json"), `${JSON.stringify({ main: "index.json", name: "example" })}\n`, "utf8"),
-      writeFile(resolve(rootPackageDir, "index.json"), `${JSON.stringify({ value: "root-package" })}\n`, "utf8"),
-      writeFile(resolve(nestedPackageDir, "package.json"), `${JSON.stringify({ main: "index.json", name: "example" })}\n`, "utf8"),
-      writeFile(candidate, `${JSON.stringify({ value: "nested-package" })}\n`, "utf8"),
-      writeFile(replacement, `${JSON.stringify({ value: "replacement" })}\n`, "utf8"),
-      writeFile(rootImporter, `export { default as rootValue } from ${JSON.stringify(candidate)}\n`, "utf8"),
-      writeFile(nestedImporter, `export { default as nestedValue } from ${JSON.stringify(candidate)} with { type: "json" }\n`, "utf8"),
-      writeFile(entry, 'export { rootValue } from "./root-importer.mjs"\nexport { nestedValue } from "./nested/nested-importer.mjs"\n', "utf8"),
+    await writeFiles([
+      [resolve(rootPackageDir, "package.json"), `${JSON.stringify({ main: "index.json", name: "example" })}\n`],
+      [resolve(rootPackageDir, "index.json"), `${JSON.stringify({ value: "root-package" })}\n`],
+      [resolve(nestedPackageDir, "package.json"), `${JSON.stringify({ main: "index.json", name: "example" })}\n`],
+      [candidate, `${JSON.stringify({ value: "nested-package" })}\n`],
+      [replacement, `${JSON.stringify({ value: "replacement" })}\n`],
+      [rootImporter, `export { default as rootValue } from ${JSON.stringify(candidate)}\n`],
+      [nestedImporter, `export { default as nestedValue } from ${JSON.stringify(candidate)} with { type: "json" }\n`],
+      [entry, 'export { rootValue } from "./root-importer.mjs"\nexport { nestedValue } from "./nested/nested-importer.mjs"\n'],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -907,20 +841,18 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("resolves bare aliases independently for each plugin context", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
     const candidate = resolve(packageDir, "index.mjs")
     const otherCandidate = resolve(rootDir, "other-example.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await mkdir(packageDir, { recursive: true })
-    await Promise.all([
-      writeFile(resolve(packageDir, "package.json"), `${JSON.stringify({ main: "index.mjs", name: "example" })}\n`, "utf8"),
-      writeFile(candidate, "export const value = 'original'\n", "utf8"),
-      writeFile(otherCandidate, "export const value = 'other'\n", "utf8"),
-      writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
-      writeFile(entry, 'export { value as first } from "context:first"\nexport { value as second } from "context:second"\n', "utf8"),
+    await writeFiles([
+      [resolve(packageDir, "package.json"), `${JSON.stringify({ main: "index.mjs", name: "example" })}\n`],
+      [candidate, "export const value = 'original'\n"],
+      [otherCandidate, "export const value = 'other'\n"],
+      [replacement, "export const value = 'replacement'\n"],
+      [entry, 'export { value as first } from "context:first"\nexport { value as second } from "context:second"\n'],
     ])
 
     const plugin: Plugin = {
@@ -948,19 +880,17 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("slices resolved relative prefix aliases from their absolute base", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const sourceDir = resolve(rootDir, "src")
     const replacementDir = resolve(rootDir, "replacement")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await Promise.all([
       mkdir(resolve(sourceDir, "jobs"), { recursive: true }),
       mkdir(resolve(replacementDir, "jobs"), { recursive: true }),
     ])
-    await Promise.all([
-      writeFile(entry, `export { value } from ${JSON.stringify(resolve(sourceDir, "jobs/task.mjs"))}\n`, "utf8"),
-      writeFile(resolve(sourceDir, "jobs/task.mjs"), "export const value = 'original'\n", "utf8"),
-      writeFile(resolve(replacementDir, "jobs/task.mjs"), "export const value = 'replacement'\n", "utf8"),
+    await writeFiles([
+      [entry, `export { value } from ${JSON.stringify(resolve(sourceDir, "jobs/task.mjs"))}\n`],
+      [resolve(sourceDir, "jobs/task.mjs"), "export const value = 'original'\n"],
+      [resolve(replacementDir, "jobs/task.mjs"), "export const value = 'replacement'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -975,19 +905,17 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("joins prefix alias replacements that omit a trailing slash", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const sourceDir = resolve(rootDir, "source")
     const replacementDir = resolve(rootDir, "replacement")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await Promise.all([
       mkdir(sourceDir),
       mkdir(replacementDir),
     ])
-    await Promise.all([
-      writeFile(entry, `export { value } from ${JSON.stringify(resolve(sourceDir, "job.mjs"))}\n`, "utf8"),
-      writeFile(resolve(sourceDir, "job.mjs"), "export const value = 'original'\n", "utf8"),
-      writeFile(resolve(replacementDir, "job.mjs"), "export const value = 'replacement'\n", "utf8"),
+    await writeFiles([
+      [entry, `export { value } from ${JSON.stringify(resolve(sourceDir, "job.mjs"))}\n`],
+      [resolve(sourceDir, "job.mjs"), "export const value = 'original'\n"],
+      [resolve(replacementDir, "job.mjs"), "export const value = 'replacement'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -1000,23 +928,21 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("resolves relative prefix aliases from a stable base for nested importers", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const sourceDir = resolve(rootDir, "src")
     const replacementDir = resolve(rootDir, "replacement")
     const nestedDir = resolve(rootDir, "nested")
-    const entry = resolve(rootDir, "entry.mjs")
     const importer = resolve(nestedDir, "importer.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await Promise.all([
       mkdir(resolve(sourceDir, "jobs"), { recursive: true }),
       mkdir(resolve(replacementDir, "jobs"), { recursive: true }),
       mkdir(nestedDir, { recursive: true }),
     ])
-    await Promise.all([
-      writeFile(entry, 'export { value } from "./nested/importer.mjs"\n', "utf8"),
-      writeFile(importer, `export { value } from ${JSON.stringify(resolve(sourceDir, "jobs/task.mjs"))}\n`, "utf8"),
-      writeFile(resolve(sourceDir, "jobs/task.mjs"), "export const value = 'original'\n", "utf8"),
-      writeFile(resolve(replacementDir, "jobs/task.mjs"), "export const value = 'replacement'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "./nested/importer.mjs"\n'],
+      [importer, `export { value } from ${JSON.stringify(resolve(sourceDir, "jobs/task.mjs"))}\n`],
+      [resolve(sourceDir, "jobs/task.mjs"), "export const value = 'original'\n"],
+      [resolve(replacementDir, "jobs/task.mjs"), "export const value = 'replacement'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -1031,21 +957,19 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("matches relative prefix aliases before resolving nested imports", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const nestedDir = resolve(rootDir, "nested")
     const replacementDir = resolve(rootDir, "replacement")
-    const entry = resolve(rootDir, "entry.mjs")
     const importer = resolve(nestedDir, "importer.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await Promise.all([
       mkdir(resolve(nestedDir, "src/jobs"), { recursive: true }),
       mkdir(resolve(replacementDir, "jobs"), { recursive: true }),
     ])
-    await Promise.all([
-      writeFile(entry, 'export { value } from "./nested/importer.mjs"\n', "utf8"),
-      writeFile(importer, 'export { value } from "./src/jobs/task.mjs"\n', "utf8"),
-      writeFile(resolve(nestedDir, "src/jobs/task.mjs"), "export const value = 'original'\n", "utf8"),
-      writeFile(resolve(replacementDir, "jobs/task.mjs"), "export const value = 'replacement'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "./nested/importer.mjs"\n'],
+      [importer, 'export { value } from "./src/jobs/task.mjs"\n'],
+      [resolve(nestedDir, "src/jobs/task.mjs"), "export const value = 'original'\n"],
+      [resolve(replacementDir, "jobs/task.mjs"), "export const value = 'replacement'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -1060,21 +984,19 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("does not match normalized relative imports against relative prefix aliases", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const sourceDir = resolve(rootDir, "src")
     const otherDir = resolve(rootDir, "other")
     const replacementDir = resolve(rootDir, "replacement")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await Promise.all([
       mkdir(sourceDir, { recursive: true }),
       mkdir(otherDir, { recursive: true }),
       mkdir(replacementDir, { recursive: true }),
     ])
-    await Promise.all([
-      writeFile(entry, 'export { value } from "./other/../src/job.mjs"\n', "utf8"),
-      writeFile(resolve(sourceDir, "job.mjs"), "export const value = 'original'\n", "utf8"),
-      writeFile(resolve(replacementDir, "job.mjs"), "export const value = 'replacement'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "./other/../src/job.mjs"\n'],
+      [resolve(sourceDir, "job.mjs"), "export const value = 'original'\n"],
+      [resolve(replacementDir, "job.mjs"), "export const value = 'replacement'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -1089,17 +1011,15 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("resolves relative alias replacements from a stable base for nested importers", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const nestedDir = resolve(rootDir, "nested")
-    const entry = resolve(rootDir, "entry.mjs")
     const importer = resolve(nestedDir, "importer.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await mkdir(nestedDir, { recursive: true })
-    await Promise.all([
-      writeFile(entry, 'export { value } from "./nested/importer.mjs"\n', "utf8"),
-      writeFile(importer, 'export { value } from "alias-source"\n', "utf8"),
-      writeFile(replacement, "export const value = 'replacement'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "./nested/importer.mjs"\n'],
+      [importer, 'export { value } from "alias-source"\n'],
+      [replacement, "export const value = 'replacement'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -1113,13 +1033,11 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("keeps explicit trailing-slash aliases exact", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const replacement = resolve(rootDir, "replacement.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([
-      writeFile(replacement, "export const value = 'exact'\n", "utf8"),
-      writeFile(entry, 'export { value } from "@/"\n', "utf8"),
+    await writeFiles([
+      [replacement, "export const value = 'exact'\n"],
+      [entry, 'export { value } from "@/"\n'],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -1139,19 +1057,17 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("preserves declaration order for overlapping prefix aliases", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const broadDir = resolve(rootDir, "broad")
     const specificDir = resolve(rootDir, "specific")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await Promise.all([
       mkdir(resolve(broadDir, "jobs"), { recursive: true }),
       mkdir(specificDir, { recursive: true }),
     ])
-    await Promise.all([
-      writeFile(entry, 'export { value } from "@/jobs/task.mjs"\n', "utf8"),
-      writeFile(resolve(broadDir, "jobs/task.mjs"), "export const value = 'broad'\n", "utf8"),
-      writeFile(resolve(specificDir, "task.mjs"), "export const value = 'specific'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "@/jobs/task.mjs"\n'],
+      [resolve(broadDir, "jobs/task.mjs"), "export const value = 'broad'\n"],
+      [resolve(specificDir, "task.mjs"), "export const value = 'specific'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -1168,16 +1084,14 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("preserves declaration order across prefix and exact aliases", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const broadDir = resolve(rootDir, "broad")
     const specific = resolve(rootDir, "specific.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await mkdir(broadDir)
-    await Promise.all([
-      writeFile(entry, 'export { value } from "@/jobs.mjs"\n', "utf8"),
-      writeFile(resolve(broadDir, "jobs.mjs"), "export const value = 'broad'\n", "utf8"),
-      writeFile(specific, "export const value = 'specific'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "@/jobs.mjs"\n'],
+      [resolve(broadDir, "jobs.mjs"), "export const value = 'broad'\n"],
+      [specific, "export const value = 'specific'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -1194,15 +1108,13 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("preserves first-match semantics for duplicate exact aliases", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const first = resolve(rootDir, "first.mjs")
     const second = resolve(rootDir, "second.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
-    await Promise.all([
-      writeFile(entry, 'export { value } from "duplicate"\n', "utf8"),
-      writeFile(first, "export const value = 'first'\n", "utf8"),
-      writeFile(second, "export const value = 'second'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "duplicate"\n'],
+      [first, "export const value = 'first'\n"],
+      [second, "export const value = 'second'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -1219,16 +1131,14 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   })
 
   it("preserves broad aliases when an explicit slash alias follows", async () => {
-    const rootDir = await createTempDir()
+    const { entry, outfile, rootDir } = await createBundleDir()
     const broadDir = resolve(rootDir, "broad")
     const explicit = resolve(rootDir, "explicit.mjs")
-    const entry = resolve(rootDir, "entry.mjs")
-    const outfile = resolve(rootDir, "output.mjs")
     await mkdir(broadDir)
-    await Promise.all([
-      writeFile(entry, 'export { value } from "@/jobs.mjs"\n', "utf8"),
-      writeFile(resolve(broadDir, "jobs.mjs"), "export const value = 'broad'\n", "utf8"),
-      writeFile(explicit, "export const value = 'explicit'\n", "utf8"),
+    await writeFiles([
+      [entry, 'export { value } from "@/jobs.mjs"\n'],
+      [resolve(broadDir, "jobs.mjs"), "export const value = 'broad'\n"],
+      [explicit, "export const value = 'explicit'\n"],
     ])
 
     await bundleEsmEntry(entry, outfile, {
@@ -1309,14 +1219,14 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const entry = join(rootDir, "server", "entry.ts")
     const outfile = join(rootDir, "bundle.mjs")
     await Promise.all(["server", "lib", "node_modules/theme"].map(dir => mkdir(join(rootDir, dir), { recursive: true })))
-    await Promise.all([
-      writeFile(join(rootDir, "tsconfig.json"), JSON.stringify({ files: [], references: [{ path: "./.nuxt/tsconfig.server.json" }] })),
-      writeFile(join(rootDir, "lib", "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: { theme: ["./theme.ts"] } } })),
-      writeFile(join(rootDir, "lib", "theme.ts"), 'export const theme: string = "workspace"\n'),
-      writeFile(join(rootDir, "lib", "helper.ts"), 'export { theme } from "theme"\n'),
-      writeFile(join(rootDir, "node_modules", "theme", "package.json"), JSON.stringify({ name: "theme", type: "module", exports: "./index.js" })),
-      writeFile(join(rootDir, "node_modules", "theme", "index.js"), 'export const theme = "installed"\n'),
-      writeFile(entry, 'export { theme } from "../lib/helper"\n'),
+    await writeFiles([
+      [join(rootDir, "tsconfig.json"), JSON.stringify({ files: [], references: [{ path: "./.nuxt/tsconfig.server.json" }] })],
+      [join(rootDir, "lib", "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: { theme: ["./theme.ts"] } } })],
+      [join(rootDir, "lib", "theme.ts"), 'export const theme: string = "workspace"\n'],
+      [join(rootDir, "lib", "helper.ts"), 'export { theme } from "theme"\n'],
+      [join(rootDir, "node_modules", "theme", "package.json"), JSON.stringify({ name: "theme", type: "module", exports: "./index.js" })],
+      [join(rootDir, "node_modules", "theme", "index.js"), 'export const theme = "installed"\n'],
+      [entry, 'export { theme } from "../lib/helper"\n'],
     ])
 
     await expect(bundleEsmEntry(entry, outfile, { platform: "node", rootDir })).rejects.toThrow(".nuxt/tsconfig.server.json")
@@ -1707,18 +1617,17 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     const entry = join(rootDir, "entry.mjs")
     const registry = join(rootDir, "registry.mjs")
     const outfile = join(rootDir, "bundle.mjs")
-    await mkdir(packageDir, { recursive: true })
-    await Promise.all([
-      writeFile(join(packageDir, "package.json"), JSON.stringify({ exports: "./index.mjs", name: "agent-kit", sideEffects: false, type: "module" })),
-      writeFile(join(packageDir, "index.mjs"), 'export { named } from "./named.mjs"\nexport { runAgent } from "./run.mjs"\n'),
-      writeFile(join(packageDir, "named.mjs"), "export const named = value => `named ${value}`\n"),
-      writeFile(join(packageDir, "run.mjs"), 'import registry from "#agent-registry"\nexport const runAgent = name => registry[name]()\n'),
-      writeFile(registry, 'export default {\n  agent: () => import("./agent.mjs"),\n  host: () => import("./host.mjs"),\n}\n'),
-      writeFile(join(rootDir, "agent.mjs"), 'import { named } from "agent-kit"\nimport config from "./config.json"\nexport default named(config.agent)\n'),
-      writeFile(join(rootDir, "config.json"), '{"agent":"UNUSED_AGENT"}'),
-      writeFile(join(rootDir, "host.mjs"), 'import { named } from "agent-kit"\nexport default named("UNUSED_HOST")\n'),
-      writeFile(join(rootDir, "job\u2028config.mjs"), 'import { named } from "agent-kit"\nexport default named("job")\n'),
-      writeFile(entry, 'import config from "./config.json"\nconst unused = () => config.agent\nexport const load = async () => (await import("./job\\u2028config.mjs")).default\n'),
+    await writeFiles([
+      [join(packageDir, "package.json"), JSON.stringify({ exports: "./index.mjs", name: "agent-kit", sideEffects: false, type: "module" })],
+      [join(packageDir, "index.mjs"), 'export { named } from "./named.mjs"\nexport { runAgent } from "./run.mjs"\n'],
+      [join(packageDir, "named.mjs"), "export const named = value => `named ${value}`\n"],
+      [join(packageDir, "run.mjs"), 'import registry from "#agent-registry"\nexport const runAgent = name => registry[name]()\n'],
+      [registry, 'export default {\n  agent: () => import("./agent.mjs"),\n  host: () => import("./host.mjs"),\n}\n'],
+      [join(rootDir, "agent.mjs"), 'import { named } from "agent-kit"\nimport config from "./config.json"\nexport default named(config.agent)\n'],
+      [join(rootDir, "config.json"), '{"agent":"UNUSED_AGENT"}'],
+      [join(rootDir, "host.mjs"), 'import { named } from "agent-kit"\nexport default named("UNUSED_HOST")\n'],
+      [join(rootDir, "job\u2028config.mjs"), 'import { named } from "agent-kit"\nexport default named("job")\n'],
+      [entry, 'import config from "./config.json"\nconst unused = () => config.agent\nexport const load = async () => (await import("./job\\u2028config.mjs")).default\n'],
     ])
 
     await bundleEsmEntry(entry, outfile, {
