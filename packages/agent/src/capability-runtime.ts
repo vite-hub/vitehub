@@ -652,7 +652,7 @@ export async function sourceConflictPaths(source: ConflictSource, definition: Wo
   if (source.source) {
     try {
       const keys = await runtime.listWorkspaceSourceKeys(definition, { ...source, source: source.source })
-      if (keys.length) return keys.map(key => joinSourcePath(source.mountPath, key))
+      return keys.map(key => joinSourcePath(source.mountPath, key))
     }
     catch {
       console.warn("[vitehub] Could not list Workspace Source keys. Checking its mount path instead.")

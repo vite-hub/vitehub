@@ -149,6 +149,17 @@ describe("mcp() Skills", () => {
     }
   }
 
+  it("installs MCP Skills when a root Source lists no files", async () => {
+    const server = skillServer([["skill://review/SKILL.md"]], { "skill://review/SKILL.md": "# Review" })
+    const { resolved } = await resolveWithWorkspace(mcp({ servers: { docs: server } }), rootCorpus({}))
+    try {
+      await expect(resolved.workspace!.fs.readFile(".agents/skills/review/SKILL.md")).resolves.toBe("# Review")
+    }
+    finally {
+      await resolved.close()
+    }
+  })
+
   it("installs the Skills when a Source without probe keys is mounted at the Workspace root", async () => {
     const server = skillServer([["skill://review/SKILL.md", "skill://extra/SKILL.md"]], {
       "skill://review/SKILL.md": "# Review from MCP",
