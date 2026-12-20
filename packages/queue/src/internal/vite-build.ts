@@ -167,27 +167,11 @@ function isQueueRetriesLimit(value: unknown): value is number {
 export function readQueueBuildOptions(file: string, scanner: QueueModuleScanner): QueueBuildOptions {
   const { argumentExpression, defaultExportExpression, findCalls, scanModule } = scanner
   const module = scanModule(readFileSync(file, "utf8"), file)
-  const unreadable = (): never => {
-    throw queueErrorDiagnostics.QUEUE_BUILD_OPTIONS_UNREADABLE({ where: file })
+  const fail = (error: Error): never => {
+    throw error
   }
-  const invalidConcurrency = (): never => {
-    throw queueErrorDiagnostics.QUEUE_CONCURRENCY_INVALID({ where: file })
-  }
-  const invalidBatchSize = (): never => {
-    throw queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: file })
-  }
-  const invalidBatchTimeout = (): never => {
-    throw queueErrorDiagnostics.QUEUE_BATCH_TIMEOUT_INVALID({ where: file })
-  }
-  const invalidDeadLetter = (): never => {
-    throw queueErrorDiagnostics.QUEUE_DEAD_LETTER_INVALID({ where: file })
-  }
-  const invalidRetriesDelay = (): never => {
-    throw queueErrorDiagnostics.QUEUE_RETRIES_DELAY_INVALID({ where: file })
-  }
-  const invalidRetries = (): never => {
-    throw queueErrorDiagnostics.QUEUE_RETRIES_LIMIT_INVALID({ where: file })
-  }
+  const unreadable = () => fail(queueErrorDiagnostics.QUEUE_BUILD_OPTIONS_UNREADABLE({ where: file }))
+  const invalidRetries = () => fail(queueErrorDiagnostics.QUEUE_RETRIES_LIMIT_INVALID({ where: file }))
   const exported = defaultExportExpression(module)
   const names = new Set(["defineQueue"])
   for (const statement of module.program.body) {
@@ -209,13 +193,13 @@ export function readQueueBuildOptions(file: string, scanner: QueueModuleScanner)
     if (definition.options?.node.type !== "ObjectExpression") return unreadable()
     const properties = locatedProperties(scanner, { module: definition.options.module, node: definition.options.node })
     if (!properties) return unreadable()
-    const concurrency = readLiteral(scanner, properties, "concurrency", isQueueConcurrency, definition.exported, invalidConcurrency)
+    const concurrency = readLiteral(scanner, properties, "concurrency", isQueueConcurrency, definition.exported, () => fail(queueErrorDiagnostics.QUEUE_CONCURRENCY_INVALID({ where: file })))
     if (concurrency !== undefined) options.concurrency = concurrency
-    const maxBatchSize = readLiteral(scanner, properties, "maxBatchSize", isQueueMaxBatchSize, definition.exported, invalidBatchSize)
+    const maxBatchSize = readLiteral(scanner, properties, "maxBatchSize", isQueueMaxBatchSize, definition.exported, () => fail(queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: file })))
     if (maxBatchSize !== undefined) options.maxBatchSize = maxBatchSize
-    const batchTimeout = readLiteral(scanner, properties, "maxBatchTimeout", isQueueBatchTimeout, definition.exported, invalidBatchTimeout)
+    const batchTimeout = readLiteral(scanner, properties, "maxBatchTimeout", isQueueBatchTimeout, definition.exported, () => fail(queueErrorDiagnostics.QUEUE_BATCH_TIMEOUT_INVALID({ where: file })))
     if (batchTimeout !== undefined) options.maxBatchTimeoutSeconds = parseDuration(batchTimeout) / 1000
-    const deadLetter = readLiteral(scanner, properties, "deadLetter", isQueueDeadLetter, definition.exported, invalidDeadLetter)
+    const deadLetter = readLiteral(scanner, properties, "deadLetter", isQueueDeadLetter, definition.exported, () => fail(queueErrorDiagnostics.QUEUE_DEAD_LETTER_INVALID({ where: file })))
     if (deadLetter !== undefined) options.deadLetter = deadLetter
     const retries = properties.findLast(candidate => candidate.key === "retries")
     if (!retries) continue
@@ -225,7 +209,7 @@ export function readQueueBuildOptions(file: string, scanner: QueueModuleScanner)
     if (!retryProperties) return invalidRetries()
     const limit = readLiteral(scanner, retryProperties, "limit", isQueueRetriesLimit, definition.exported, invalidRetries)
     if (limit !== undefined) options.retriesLimit = limit
-    const retryDelay = readLiteral(scanner, retryProperties, "delay", isQueueRetryDelay, definition.exported, invalidRetriesDelay)
+    const retryDelay = readLiteral(scanner, retryProperties, "delay", isQueueRetryDelay, definition.exported, () => fail(queueErrorDiagnostics.QUEUE_RETRIES_DELAY_INVALID({ where: file })))
     if (retryDelay !== undefined) options.retriesDelaySeconds = parseDuration(retryDelay) / 1000
   }
   if (!definitions.some(definition => definition.exported)) return unreadable()
@@ -282,39 +266,34 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
   }
 }
 
+const runtimeClientSpecs = new Map([
+  ["cloudflare", { factory: "createCloudflareQueueRuntimeClient", imports: "createCloudflareQueueRuntimeClient", module: "internal/runtime/cloudflare-client" }],
+  ["local", { factory: "createLocalQueueRuntimeClient", imports: "closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue", module: "internal/runtime/local-client" }],
+  ["netlify", { factory: "createNetlifyQueueRuntimeClient", imports: "createNetlifyQueueRuntimeClient", module: "internal/runtime/netlify-client" }],
+  ["postgres", { factory: "createPostgresQueueRuntimeClient", imports: "closePostgresQueues, createPostgresQueueRuntimeClient, readQueueWorkers, startPostgresQueue", module: "internal/runtime/postgres-client" }],
+  ["vercel", { factory: "createVercelQueueRuntimeClient", imports: "createVercelQueueRuntimeClient", module: "internal/runtime/vercel-client" }],
+])
+
 function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig: false | QueueRuntimeOptions, cloudflareQueues: boolean, queueDefinitions: Record<string, string>, development: boolean, databaseImport: string, idempotencyImport: string, outbox: boolean) {
-  const cloudflareRuntime = queueConfig !== false && queueConfig.driver === "cloudflare"
-  const vercelRuntime = queueConfig !== false && queueConfig.driver === "vercel"
-  const netlifyRuntime = queueConfig !== false && queueConfig.driver === "netlify"
-  const localRuntime = queueConfig !== false && queueConfig.driver === "local"
-  const postgresRuntime = queueConfig !== false && queueConfig.driver === "postgres"
+  const driver = queueConfig !== false ? queueConfig.driver : undefined
+  const cloudflareRuntime = driver === "cloudflare"
+  const vercelRuntime = driver === "vercel"
+  const netlifyRuntime = driver === "netlify"
+  const localRuntime = driver === "local"
+  const postgresRuntime = driver === "postgres"
   const postgresDatabase = queueConfig !== false && queueConfig.driver === "postgres" ? queueConfig.database : undefined
   const cloudflare = cloudflareQueues && cloudflareRuntime
   const cloudflareGlobals = cloudflareRuntime && !development
-  const cloudflareIdempotency = cloudflareRuntime && queueConfig.defaultDatabase
+  const cloudflareIdempotency = queueConfig !== false && queueConfig.driver === "cloudflare" && queueConfig.defaultDatabase
   const databaseImports = [...(outbox ? ["useOutbox"] : []), ...(cloudflareIdempotency ? ["withIdempotency"] : [])]
-  const runtimeClientFactory = cloudflareRuntime
-    ? "createCloudflareQueueRuntimeClient"
-    : vercelRuntime
-      ? "createVercelQueueRuntimeClient"
-      : netlifyRuntime
-        ? "createNetlifyQueueRuntimeClient"
-        : localRuntime
-        ? "createLocalQueueRuntimeClient"
-        : postgresRuntime
-          ? "createPostgresQueueRuntimeClient"
-          : undefined
+  const clientSpec = driver ? runtimeClientSpecs.get(driver) : undefined
   return [
     "import { definePlugin } from 'nitro'",
     ...(vercelRuntime ? [`import * as __vitehubVercelQueue from ${JSON.stringify(createImportPath(pluginFile, resolveVercelDependency("@vercel/queue")))}`] : []),
     ...(netlifyRuntime ? [`import * as __vitehubNetlifyQueue from ${JSON.stringify(createImportPath(pluginFile, resolveNetlifyDependency(pluginFile)))}`] : []),
     ...(cloudflareGlobals ? ["import * as vitehubCloudflareWorkers from 'cloudflare:workers'"] : []),
     ...(cloudflare ? [`import { createQueueCloudflareWorker } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/cloudflare-vite")))}`] : []),
-    ...(cloudflareRuntime ? [`import { createCloudflareQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/cloudflare-client")))}`] : []),
-    ...(localRuntime ? [`import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/local-client")))}`] : []),
-    ...(netlifyRuntime ? [`import { createNetlifyQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/netlify-client")))}`] : []),
-    ...(postgresRuntime ? [`import { closePostgresQueues, createPostgresQueueRuntimeClient, readQueueWorkers, startPostgresQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/postgres-client")))}`] : []),
-    ...(vercelRuntime ? [`import { createVercelQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/vercel-client")))}`] : []),
+    ...(clientSpec ? [`import { ${clientSpec.imports} } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule(clientSpec.module)))}`] : []),
     ...(databaseImports.length > 0 ? [`import { ${databaseImports.join(", ")} } from ${JSON.stringify(idempotencyImport)}`] : []),
     `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, ${cloudflareIdempotency ? "setQueueRuntimeIdempotency, " : ""}${outbox ? "setQueueRuntimeOutbox, " : ""}setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
     `import queueRegistry from ${JSON.stringify(createImportPath(pluginFile, registryFile))}`,
@@ -327,7 +306,7 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     ...(cloudflare ? [`const queueDefinitions = ${JSON.stringify(queueDefinitions, null, 2)}`, "const queueWorker = createQueueCloudflareWorker({ definitions: queueDefinitions, queue: queueConfig, registry: queueRegistry })"] : []),
     "",
     `export default definePlugin((${cloudflare || localRuntime || postgresRuntime ? "nitro" : ""}) => {`,
-    `  setQueueRuntimeConfig(queueConfig${runtimeClientFactory ? `, ${runtimeClientFactory}` : ""})`,
+    `  setQueueRuntimeConfig(queueConfig${clientSpec ? `, ${clientSpec.factory}` : ""})`,
     "  setQueueRuntimeRegistry(queueRegistry)",
     ...(cloudflareIdempotency ? ['  setQueueRuntimeIdempotency((key, send, options) => withIdempotency(key, send, { ttl: options?.ttl ?? "1d" }))'] : []),
     ...(outbox ? ["  setQueueRuntimeOutbox(() => useOutbox())"] : []),
@@ -417,21 +396,12 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
 }
 
 function sanitizeVercelConsumerName(functionPath: string) {
-  let result = ""
-  for (const char of functionPath) {
-    if (char === "_") {
-      result += "__"
-    } else if (char === "/") {
-      result += "_S"
-    } else if (char === ".") {
-      result += "_D"
-    } else if (/[A-Za-z0-9-]/.test(char)) {
-      result += char
-    } else {
-      result += `_${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`
-    }
-  }
-  return result
+  return [...functionPath].map((char) => {
+    if (char === "_") return "__"
+    if (char === "/") return "_S"
+    if (char === ".") return "_D"
+    return /[A-Za-z0-9-]/.test(char) ? char : `_${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`
+  }).join("")
 }
 
 /**

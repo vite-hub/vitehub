@@ -1,6 +1,6 @@
 import { defaultRetries, normalizeRetries, retryDelayMs } from "@vite-hub/runtime/grammar"
 
-import type { QueueRetries } from "../types.ts"
+import type { QueueDefinition, QueueRetries, QueueSendResult } from "../types.ts"
 
 export const defaultQueueRetries = defaultRetries
 
@@ -26,6 +26,20 @@ export function queueRetryPolicy(retries: QueueRetries | undefined): QueueRetryP
     delaySeconds: attempts => Math.min(Math.ceil(delayMs(attempts) / 1000), maxSeconds),
     limit: resolved.limit,
   }
+}
+
+export function resolveQueueRetryPolicy(definition: QueueDefinition | undefined, customDelayMs?: (attempts: number) => number): QueueRetryPolicy {
+  const policy = queueRetryPolicy(definition?.retries)
+  return customDelayMs ? { ...policy, delayMs: customDelayMs } : policy
+}
+
+export function normalizeQueueConcurrency(concurrency: unknown): number {
+  const limit = Number(concurrency ?? 1)
+  return Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1
+}
+
+export function queueEnqueueReceipts(ids: readonly string[], entries: readonly { id: string }[]): QueueSendResult[] {
+  return ids.map((messageId, index) => ({ messageId, status: messageId === entries[index]?.id ? "queued" : "duplicate" }))
 }
 
 /**

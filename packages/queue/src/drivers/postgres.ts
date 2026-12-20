@@ -13,14 +13,13 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { openPostgresQueueDriver, postgresQueueDriver } from "../internal/postgres-driver.ts"
-import { queueRetryPolicy } from "../internal/retries.ts"
+import { normalizeQueueConcurrency, queueEnqueueReceipts, resolveQueueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
 import { delayMs, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts"
 
 import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobClaim, QueueJobsFilter, QueueJobStore, QueueRetryDeadResult, QueueTransaction } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
 import type { PostgresQueueDriver, PostgresQueueQuery } from "../internal/postgres-driver.ts"
-import type { QueueRetryPolicy } from "../internal/retries.ts"
 import type { QueueRetryLater } from "../internal/retry-later.ts"
 
 /** The table of the jobs. All Queue Definitions of the app share it. */
@@ -200,6 +199,9 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const d = raw(dedupeName)
   let sweptAt = 0
   const times = sql`to_json(run_at) #>> '{}' as run_at, to_json(created_at) #>> '{}' as created_at, to_json(failed_at) #>> '{}' as failed_at, to_json(updated_at) #>> '{}' as updated_at, to_json(locked_until) #>> '{}' as locked_until`
+  const isRunning = sql`status = 'running' and locked_until >= now()`
+  const isPending = sql`(status = 'pending' or (status = 'running' and locked_until < now()))`
+  const claimFence = (row: JobRow) => sql`where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`
 
   const running = new Map<string, Promise<void>>()
   const renewals = new Set<() => void>()
@@ -286,8 +288,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     if (known !== undefined) return known
     const definition = await options.load(queue)
     if (!definition) return undefined
-    const limit = Number(definition.concurrency ?? 1)
-    const value = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1
+    const value = normalizeQueueConcurrency(definition.concurrency)
     concurrency.set(queue, value)
     return value
   }
@@ -334,7 +335,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     return await jobRows(sql`
       with next_jobs as materialized (
         select id as claim_id from ${t}
-        where queue = ${queue} and run_at <= now() and (status = 'pending' or (status = 'running' and locked_until < now()))
+        where queue = ${queue} and run_at <= now() and ${isPending}
         and id <> all(${uuidArrayText([...running.keys()])}::text::uuid[])
         order by run_at, created_at
         for update skip locked
@@ -358,15 +359,12 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   async function markDead(row: JobRow, error: DeliveryError, reason: string) {
     const { count } = await run(sql`update ${t} set status = 'dead', last_error = ${JSON.stringify(error)}::text::jsonb, failed_at = now(), locked_by = null,
-      locked_until = null, updated_at = now() where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`)
+      locked_until = null, updated_at = now() ${claimFence(row)}`)
     if (!count) return
     console.error(`[vitehub:queue] The postgres provider stopped delivery of a "${row.queue}" job ${reason}. The job stays in ${base}.`)
   }
 
-  function retryPolicy(definition: QueueDefinition | undefined): QueueRetryPolicy {
-    const policy = queueRetryPolicy(definition?.retries)
-    return options.retryDelayMs ? { ...policy, delayMs: options.retryDelayMs } : policy
-  }
+  const retryPolicy = (definition: QueueDefinition | undefined) => resolveQueueRetryPolicy(definition, options.retryDelayMs)
 
   async function deliver(row: JobRow, claimedAt: number) {
     const retries = await options.load(row.queue).then(retryPolicy).catch(() => retryPolicy(undefined))
@@ -381,12 +379,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     let deadline = claimedAt + lockMs
     let expiry: ReturnType<typeof setTimeout> | undefined
     const claim = new AbortController()
+    const clearExpiry = () => {
+      if (!expiry) return
+      clearTimeout(expiry)
+      expiry = undefined
+    }
     const stopTimers = () => {
       clearInterval(renew)
-      if (expiry) {
-        clearTimeout(expiry)
-        expiry = undefined
-      }
+      clearExpiry()
       renewals.delete(stopTimers)
     }
     const loseClaim = () => {
@@ -400,10 +400,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     }
     const armExpiry = (nextDeadline: number) => {
       deadline = nextDeadline
-      if (expiry) {
-        clearTimeout(expiry)
-        expiry = undefined
-      }
+      clearExpiry()
       if (!handling || claim.signal.aborted) return
       const remaining = deadline - performance.now()
       if (remaining <= 0) {
@@ -417,8 +414,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       if (!handling || checkExpiry() || renewing) return
       renewing = true
       const nextDeadline = performance.now() + lockMs
-      void run(sql`update ${t} set locked_until = now() + make_interval(secs => ${lockSeconds})
-        where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`).then((result) => {
+      void run(sql`update ${t} set locked_until = now() + make_interval(secs => ${lockSeconds}) ${claimFence(row)}`).then((result) => {
         if (!handling || checkExpiry()) return
         if (!result.count) {
           loseClaim()
@@ -455,8 +451,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       handling = false
       stopTimers()
     }
+    const context = { attempts: row.attempts, development: options.development, id: row.message_id, provider: "postgres", queue: row.queue } as const
     if (claim.signal.aborted) {
-      const context = { attempts: row.attempts, development: options.development, id: row.message_id, provider: "postgres", queue: row.queue } as const
       reportQueueDeliveryError(claim.signal.reason, context)
       await handler?.catch(() => {})
       return
@@ -464,14 +460,13 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     try {
       if (retryLater) {
         await run(sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retryLater.delaySeconds}), locked_by = null,
-          locked_until = null, updated_at = now() where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`)
+          locked_until = null, updated_at = now() ${claimFence(row)}`)
         return
       }
       if (!failure) {
-        await run(sql`delete from ${t} where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`)
+        await run(sql`delete from ${t} ${claimFence(row)}`)
         return
       }
-      const context = { attempts: row.attempts, development: options.development, id: row.message_id, provider: "postgres", queue: row.queue } as const
       reportQueueDeliveryError(failure.error, context)
       const report = createQueueDeliveryErrorReport(failure.error, context).error
       if (isNonRetryableQueueError(failure.error) || row.attempts > retries.limit) {
@@ -480,15 +475,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       }
       await run(sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retries.delayMs(row.attempts) / 1000}),
         last_error = ${JSON.stringify(report)}::text::jsonb, locked_by = null, locked_until = null, updated_at = now()
-        where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`)
+        ${claimFence(row)}`)
     }
     catch (storeError) {
       console.error(`[vitehub:queue] The postgres provider cannot update a job in ${base}. The job runs again when its claim ends.`, storeError)
     }
   }
 
-  const columns = sql`id, message_id, queue, attempts, status, ${times}, last_error, idempotency_key, locked_by,
-    (status = 'running' and locked_until >= now()) as locked`
+  const columns = sql`id, message_id, queue, attempts, status, ${times}, last_error, idempotency_key, locked_by, (${isRunning}) as locked`
 
   async function findJob(id: string, payload: boolean): Promise<JobRow | undefined> {
     await ensureTable()
@@ -596,9 +590,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       await ensureTable()
       const state = filter.state === "dead"
         ? sql`status = 'dead'`
-        : filter.state === "pending"
-          ? sql`(status = 'pending' or (status = 'running' and locked_until < now()))`
-          : sql`not (status = 'running' and locked_until >= now())`
+        : filter.state === "pending" ? isPending : sql`not (${isRunning})`
       const { count } = await run(sql`delete from ${t} where ${state}${filter.queue === undefined ? sql`` : sql` and queue = ${filter.queue}`}`)
       if (filter.state === undefined) await run(sql`delete from ${d} where until <= now()${filter.queue === undefined ? sql`` : sql` or queue = ${filter.queue}`}`)
       return count
@@ -649,9 +641,9 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       const limit = queueJobsLimit(filter.limit)
       await ensureTable()
       const state = filter.state === "running"
-        ? sql` and status = 'running' and locked_until >= now()`
+        ? sql` and ${isRunning}`
         : filter.state === "pending"
-          ? sql` and (status = 'pending' or (status = 'running' and locked_until < now()))`
+          ? sql` and ${isPending}`
           : filter.state === "dead" ? sql` and status = 'dead'` : sql``
       const found = await jobRows(sql`select ${columns} from ${t}
         where true${filter.queue === undefined ? sql`` : sql` and queue = ${filter.queue}`}${state}${after ? sql` and (created_at, id) < (${after.at}::text::timestamptz, ${after.id}::uuid)` : sql``}
@@ -674,7 +666,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           ? await jobRows(sql`update ${t} set status = 'pending', attempts = 0, last_error = null, failed_at = null,
               run_at = now(), updated_at = now() where id = ${row.id} and status = 'dead' returning ${columns}`)
           : await jobRows(sql`update ${t} set run_at = now(), updated_at = now()
-              where id = ${row.id} and not (status = 'running' and locked_until >= now()) returning ${columns}`)
+              where id = ${row.id} and not (${isRunning}) returning ${columns}`)
       }
       catch (error) {
         if (isDuplicateKey(error)) return "duplicate"
@@ -738,8 +730,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       await ensureTable()
       const { rows: counts } = await run(sql`select queue,
         count(*) filter (where status = 'dead')::int as dead,
-        count(*) filter (where status = 'running' and locked_until >= now())::int as running,
-        count(*) filter (where status = 'pending' or (status = 'running' and locked_until < now()))::int as pending
+        count(*) filter (where ${isRunning})::int as running,
+        count(*) filter (where ${isPending})::int as pending
         from ${t} group by queue`)
       const queues: LocalQueueStatus["queues"] = {}
       for (const { queue, dead, pending, running } of counts) {
@@ -779,7 +771,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       }], normalized.options.transaction))
       if (isQueueError(error?.cause, ["QUEUE_TRANSACTION_DATABASE_MISMATCH"])) return [error.cause, undefined]
       if (error) return [error, undefined]
-      return [undefined, { messageId: ids[0], status: ids[0] === normalized.id ? "queued" : "duplicate" }]
+      return [undefined, queueEnqueueReceipts(ids, [normalized])[0]!]
     },
     async sendBatch(items, options) {
       const removed = queueBatchOptionsError("postgres", queueCapabilities("postgres"), options, items)
@@ -792,7 +784,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       }
       const [error, ids] = await queueProviderResult("postgres", "send-batch", () => enqueue(entries))
       if (error) return [error, undefined]
-      return [undefined, ids.map((messageId, index) => ({ messageId, status: messageId === entries[index]?.id ? "queued" : "duplicate" }))]
+      return [undefined, queueEnqueueReceipts(ids, entries)]
     },
   }
 }

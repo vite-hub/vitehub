@@ -7,7 +7,7 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { getCloudflareQueueDefinitionName } from "../integrations/cloudflare.ts"
 import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
-import { queueRetryPolicy } from "../internal/retries.ts"
+import { normalizeQueueConcurrency, queueRetryPolicy } from "../internal/retries.ts"
 import { QueueRetryLater } from "../internal/retry-later.ts"
 
 import { parseDelay } from "@vite-hub/runtime"
@@ -56,8 +56,7 @@ function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: 
 }
 
 export function createCloudflareQueueBatchHandler<TPayload = unknown>(options: CloudflareQueueBatchHandlerOptions<TPayload>) {
-  const requested = Number(options.concurrency ?? 1)
-  const concurrency = Number.isFinite(requested) ? Math.max(1, Math.floor(requested)) : 1
+  const concurrency = normalizeQueueConcurrency(options.concurrency)
   const retries = queueRetryPolicy(options.retries)
 
   return async (batch: CloudflareQueueMessageBatch<TPayload>): Promise<void> => {

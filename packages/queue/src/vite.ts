@@ -407,6 +407,24 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
     if (host !== "node") return
     nodeWrites.set(rootDir, { cloudflareQueues, definitions, development: localDevelopment, nitroQueue, owner: generatedOwner, postgres: postgresDatabase, queue })
   }
+  function syncHostState(config: object, nitro: Record<string, unknown>, activeQueue: QueueOptions | undefined, development: boolean): ViteHubHost | undefined {
+    const host = resolveQueueHost(config, nitro)
+    postgresDatabase = host === "node" && hasPostgresDefaultDatabase(databasePlugin)
+    hosting = resolveQueueHosting(activeQueue, host, postgresDatabase)
+    const nitroHosting = getHostingProvider(resolveHost({ nitro }))
+    const resolvedQueue = normalizeQueueOptions(activeQueue, { hosting: nitroHosting })
+    nitroQueue = resolvedQueue?.driver && nitroHosting && resolvedQueue.driver !== nitroHosting ? false : activeQueue
+    cloudflareQueues = supportsCloudflareQueues(nitro)
+    localDevelopment = development
+    return host
+  }
+  async function writeIntegration(
+    rootDir: string,
+    definitions: DiscoveredQueueDefinition[] | undefined,
+    source: { cloudflareQueues: boolean, development: boolean, nitroQueue: QueueOptions | undefined, owner: ViteHubGeneratedOwner } = { cloudflareQueues, development: localDevelopment, nitroQueue, owner: generatedOwner },
+  ) {
+    writtenQueue = await writeQueueNitroIntegration(rootDir, source.nitroQueue, hosting, source.cloudflareQueues, definitions, source.development, internalOptions.importBase, database(), source.owner)
+  }
 
   return {
     name: "@vite-hub/queue/vite",
@@ -470,18 +488,11 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
           nuxtConfiguredDefinitions = definitions
           const configuredNitro = await mergeNitroConfig(config, nitro, projectQueue, projectRoot, definitions)
           databasePlugin = findDatabasePlugin(viteConfig?.plugins) ?? databasePlugin
-          const host = resolveQueueHost(config, configuredNitro)
-          postgresDatabase = host === "node" && hasPostgresDefaultDatabase(databasePlugin)
-          hosting = resolveQueueHosting(projectQueue, host, postgresDatabase)
-          const nitroHosting = getHostingProvider(resolveHost({ nitro: configuredNitro }))
-          const resolvedQueue = normalizeQueueOptions(projectQueue, { hosting: nitroHosting })
-          nitroQueue = resolvedQueue?.driver && nitroHosting && resolvedQueue.driver !== nitroHosting ? false : projectQueue
-          cloudflareQueues = supportsCloudflareQueues(configuredNitro)
-          localDevelopment = development
+          const host = syncHostState(config, configuredNitro, projectQueue, development)
           const nuxtState = { nuxtConfiguredDefinitions, nuxtProjectRoot, resolveNuxtDefinitions }
           nuxtStates.set(root, nuxtState)
           if (state) Object.assign(state, nuxtState)
-          writtenQueue = await writeQueueNitroIntegration(projectRoot, nitroQueue, hosting, cloudflareQueues, definitions, localDevelopment, internalOptions.importBase, database(), generatedOwner)
+          await writeIntegration(projectRoot, definitions)
           recordNodeWrite(projectRoot, projectQueue, host, definitions)
           return configuredNitro
         },
@@ -528,16 +539,9 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
       ;(config as { nitro?: unknown }).nitro = nitro
       databasePlugin = findDatabasePlugin(config.plugins) ?? databasePlugin
       await databasePlugin?.api?.whenConfigResolved?.()
-      const host = resolveQueueHost(config, nitro)
-      postgresDatabase = host === "node" && hasPostgresDefaultDatabase(databasePlugin)
-      hosting = resolveQueueHosting(queue, host, postgresDatabase)
-      cloudflareQueues = supportsCloudflareQueues(nitro)
-      const nitroHosting = getHostingProvider(resolveHost({ nitro }))
-      const resolvedQueue = normalizeQueueOptions(queue, { hosting: nitroHosting })
-      nitroQueue = resolvedQueue?.driver && nitroHosting && resolvedQueue.driver !== nitroHosting ? false : queue
+      const host = syncHostState(config, nitro, queue, config.command === "serve" && !preview)
       validatesNitroDefinitions = hasNitroConfigContext(config) && nitroQueue !== false
-      localDevelopment = config.command === "serve" && !preview
-      writtenQueue = await writeQueueNitroIntegration(outputRoot, nitroQueue, hosting, cloudflareQueues, configuredDefinitions, localDevelopment, internalOptions.importBase, database(), generatedOwner)
+      await writeIntegration(outputRoot, configuredDefinitions)
       recordNodeWrite(outputRoot, queue, host, configuredDefinitions)
       buildStates.set(config, {
         configuredDefinitions,
@@ -566,7 +570,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
       resolved = context.server.config
       const outputRoot = nuxtProjectRoot || frameworkProjectRoot(resolved) || resolve(resolved.root)
       const definitions = resolveNuxtDefinitions?.() ?? discoverViteQueueDefinitions(resolved.root, outputRoot, contributions)
-      writtenQueue = await writeQueueNitroIntegration(outputRoot, nitroQueue, hosting, cloudflareQueues, definitions, localDevelopment, internalOptions.importBase, database(), generatedOwner)
+      await writeIntegration(outputRoot, definitions)
     },
     async buildStart() {
       const databaseConfig = databasePlugin?.api?.getConfig?.()
@@ -576,7 +580,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
         if (write.postgres === postgresDatabase) continue
         write.postgres = postgresDatabase
         hosting = resolveQueueHosting(write.queue, "node", postgresDatabase)
-        writtenQueue = await writeQueueNitroIntegration(rootDir, write.nitroQueue, hosting, write.cloudflareQueues, write.definitions, write.development, internalOptions.importBase, database(), write.owner)
+        await writeIntegration(rootDir, write.definitions, write)
       }
     },
     buildEnd(error) {
