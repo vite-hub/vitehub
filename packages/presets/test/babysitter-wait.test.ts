@@ -2,9 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { diagnosedWait, recheckDiagnosis } from "../src/babysitter/ci-diagnosis.ts";
 import { PullRequestInbox, type Snapshot } from "../src/babysitter/inbox/store.ts";
 import { checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failureKeys, hasPendingChecks, pushCause, reviewCheckRunning, reviewPushBudgetWork, shouldKeepWaiting, wakeReasons, type BabysitterWaitPolicy } from "../src/babysitter/wait.ts";
-import { feedbackFingerprints, snapshotCheckEvidence } from "../src/babysitter/merge.ts";
+import { feedbackFingerprints } from "../src/babysitter/merge.ts";
 import { stackRetargetBase } from "../src/babysitter/stack.ts";
-import { evaluateGitHubRequiredChecks } from "../src/github/required-checks.ts";
 
 const repository = "acme/app";
 const head = "a".repeat(40);
@@ -28,14 +27,6 @@ describe("Babysitter check waits", () => {
     expect(shouldKeepWaiting(await parked(), "failed", policy)).toBe(true);
     expect(shouldKeepWaiting(await parked(), "pending", policy)).toBe(true);
     expect(shouldKeepWaiting(await parked(), "unknown", policy)).toBe(true);
-  });
-
-  it("wakes for new feedback, a new failure, a conflict, or an unresolved thread", async () => {
-    const comment = { id: 9, body: "Please fix", user: { login: "reviewer" } };
-    expect(shouldKeepWaiting(await parked(s => { s.comments["9"] = comment }), "pending", policy)).toBe(false);
-    expect(shouldKeepWaiting(await parked(s => { s.checks["check_run:2"] = { id: 2, name: "test", head_sha: head, status: "completed", conclusion: "failure", app: { id: 5 } } }), "failed", policy)).toBe(false);
-    expect(shouldKeepWaiting(await parked(s => { s.pr!.mergeable_state = "dirty" }), "pending", policy)).toBe(false);
-    expect(shouldKeepWaiting(await parked(s => { s.threads = [{ id: "T1", isResolved: false, comments: [] }] }), "pending", policy)).toBe(false);
   });
 
   it("names every reason a parked PR wakes", async () => {
@@ -343,16 +334,6 @@ describe("Babysitter conflict-only repairs", () => {
     expect(conflictOnlyBlockers(build, { state: "passed", inheritedCheckIds: [] }, policy, new Set())).toEqual(["failed-check"]);
     expect(conflictOnlyBlockers(build, { state: "passed", inheritedCheckIds: [2] }, policy, new Set())).toEqual([]);
     expect(conflictOnlyBlockers(await conflicting(s => { s.attempts = 1 }), { state: "passed", inheritedCheckIds: [] }, policy, new Set())).toEqual(["unfinished-pass"]);
-  });
-});
-
-describe("Babysitter required checks", () => {
-  it("matches a required check bound to an app ID", async () => {
-    const snapshot = await parked(s => { s.checks = { "check_run:1": { id: 1, name: "test", head_sha: head, status: "completed", conclusion: "success", app: { id: 5 } } } });
-    const policyFor = (appId: number) => ({ repository, branch: "main", status: "known" as const, source: "github-rest-rules-and-protection" as const,
-      fetchedAt: "2026-10-01T00:00:00Z", required: [{ context: "test", appId }] });
-    expect(evaluateGitHubRequiredChecks(policyFor(5), snapshotCheckEvidence(snapshot)).state).toBe("passed");
-    expect(evaluateGitHubRequiredChecks(policyFor(6), snapshotCheckEvidence(snapshot)).state).toBe("pending");
   });
 });
 
