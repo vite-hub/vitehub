@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it, vi } from "vitest"
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest"
 import postgres from "postgres"
 import * as Y from "yjs"
 
@@ -100,13 +100,11 @@ describe.each(backends)("rooms shared through $name", ({ name, url, create }) =>
     expect(await waitFor(() => paragraphs(onB.doc).includes(large))).toBe(true)
     if (name === "Postgres") {
       const sql = postgres(url!, { max: 1, onnotice: () => {} })
-      try {
-        const [row] = await sql`select count(*)::int as count from vitehub_realtime_messages where octet_length(payload) > 8000`
-        expect(row?.count).toBeGreaterThan(0)
-      }
-      finally {
+      onTestFinished(async () => {
         await sql.end()
-      }
+      })
+      const [row] = await sql`select count(*)::int as count from vitehub_realtime_messages where octet_length(payload) > 8000`
+      expect(row?.count).toBeGreaterThan(0)
     }
   })
 

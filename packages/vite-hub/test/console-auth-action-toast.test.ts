@@ -1,24 +1,14 @@
-import { createRenderer, ssrContextKey } from "vue"
 import { describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({ change: vi.fn(), show: vi.fn() }))
 vi.mock("../src/console/runtime/client/auth-management", () => ({ authDuration: () => "1 hour", changeAuthConsole: mocks.change }))
 vi.mock("../src/console/runtime/client/toast", () => ({ useConsoleToast: () => ({ show: mocks.show }) }))
 import Action from "../src/console/runtime/components/console-auth-action.vue"
-
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
+import { mountHeadless } from "./support/console-harness.ts"
 
 async function submit(props: Record<string, unknown>): Promise<void> {
-  const app = renderer.createApp({ ...Action, render: () => null }, { userId: "u1", ...props })
-  app.provide(ssrContextKey, {})
-  const instance = app.mount({})
-  try {
-    await (instance.$ as unknown as { setupState: { submit: () => Promise<void> } }).setupState.submit()
-  } finally { app.unmount() }
+  const { state } = mountHeadless<{ submit: () => Promise<void> }>(Action, { userId: "u1", ...props })
+  await state.submit()
 }
 
 describe("Auth action toasts", () => {

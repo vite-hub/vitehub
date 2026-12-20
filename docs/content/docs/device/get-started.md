@@ -25,7 +25,7 @@ The device reads the stored answers into memory, so a render can show them.
 
 :::tabs{sync="framework"}
 ::::tabs-item{label="Nuxt"}
-The ViteHub module opens the device for you when `@vite-hub/device` is installed. On a page that the server rendered, it opens the device after hydration, so hydration does not wait for it. With `ssr: false`, it opens the device before the app mounts.
+The ViteHub module opens the device automatically and auto-imports the Device helpers; see [Nuxt](/docs/device/browser-api#nuxt):
 
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
@@ -33,8 +33,6 @@ export default defineNuxtConfig({
   vitehub: { device: { version: '1' } },
 })
 ```
-
-`useStoredData()`, `useStoredFetch()`, `setDeviceAccount()`, `clearDevice()`, and `inspectDevice()` are auto-imported.
 ::::
 
 ::::tabs-item{label="Vite"}
@@ -123,23 +121,10 @@ For a request that is not a GET of JSON, use `useStoredData()` with your own loa
 
 Open the page, wait for the list to load after naming the account, then reload. A client-only app renders the saved copy immediately with "Saved" above it. A server-rendered app starts with the server's empty list and shows the saved copy after hydration if it arrives before the fresh response. Once the server responds, the fresh list replaces it and "Saved" disappears.
 
-To see what the device holds, log `inspectDevice()` from your app:
-
-```ts [src/debug.ts]
-import { inspectDevice } from 'vite-hub/device'
-
-console.log(inspectDevice())
-```
-
-It returns the account that you named, `persisted: true`, `storage: 'indexeddb'`, and one entry for `/api/projects` with its time and size in bytes.
+To see what the device holds, log `inspectDevice()` from `vite-hub/device`: it returns the named account, `persisted: true`, `storage: 'indexeddb'`, and one entry for `/api/projects` with its time and size in bytes.
 
 ::
 
 ## In production
 
-The stored copy lives in the browser, not on the server. Each read still calls your route, and your route still checks the session. On a shared computer, the next visitor sees the previous account's copies until your app sets the new account, so call `setDeviceAccount(null)` on sign-out. ViteHub Auth in Nuxt does this automatically.
-
-## Next
-
-- [Browser API](/docs/device/browser-api): every function and option.
-- [Limits and errors](/docs/device/limits-and-errors): what the device does not do, and the `DEVICE_*` codes.
+The stored copy lives in the browser only; your server still verifies every request, and on shared computers you must call `setDeviceAccount(null)` on sign-out (automatic with ViteHub Auth in Nuxt). Next, read [Browser API](/docs/device/browser-api) and [Limits and errors](/docs/device/limits-and-errors).

@@ -2,6 +2,14 @@ import { ViteHubError } from "@vite-hub/runtime"
 import { describe, expect, it, vi } from "vitest"
 
 import type { MemoryRecord, MemoryStoreAdapter } from "../src/capabilities/memory.ts"
+import { defineAgent } from "../src/index.ts"
+import { join } from "node:path"
+import { memory, workspaceJsonlMemoryStore } from "../src/capabilities.ts"
+import { mkdtemp, rm } from "node:fs/promises"
+import { registerWorkspace } from "@vite-hub/workspace/test"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
+import { tmpdir } from "node:os"
+import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 
 const runtime = () => ({
   memo: vi.fn(),
@@ -47,9 +55,6 @@ describe("agent memory capability", () => {
       read: vi.fn(async request => ({ item: records.find(record => record.id === request.id) || null })),
       search: vi.fn(async () => ({ items: [{ createdAt: records[0]!.createdAt, id: "mem_1", kind: "procedural", snippet: records[0]!.content, title: records[0]!.title, updatedAt: records[0]!.updatedAt }] })),
     }
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown, policy?: unknown }> = {}
     const agent = defineAgent({
       driver: { async run(context) {
@@ -95,9 +100,6 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown, policy?: (context: { input?: unknown }) => unknown }> = {}
     const agent = defineAgent({
       driver: { async run(context) {
@@ -150,9 +152,6 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown }> = {}
     const agent = defineAgent({
       driver: { async run(context) {
@@ -193,9 +192,6 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(async () => ({ items: [] })),
     }
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown }> = {}
     const agent = defineAgent({
       driver: { async run(context) {
@@ -230,9 +226,6 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown }> = {}
     const agent = defineAgent({
       driver: { async run(context) {
@@ -261,9 +254,6 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { inputSchema?: unknown }> = {}
     const agent = defineAgent({
       driver: { async run(context) {
@@ -298,9 +288,6 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { memory } = await import("../src/capabilities.ts")
     const agent = defineAgent({
       driver: { async run(context) {
           return { text: Object.keys(context.tools || {}).sort().join(",") }
@@ -324,7 +311,6 @@ describe("agent memory capability", () => {
 
   it("persists workspace JSONL memory as append-only events", async () => {
     const files = new Map<string, string>()
-    const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
     const adapter = await workspaceJsonlMemoryStore({ path: ".vitehub/memory/test.jsonl" }).create({
       workspace: {
         fs: {
@@ -352,12 +338,6 @@ describe("agent memory capability", () => {
   })
 
   it.each(["memory", "local"] as const)("keeps every memory of 5 parallel saves on a %s Workspace", async (driver) => {
-    const { mkdtemp, rm } = await import("node:fs/promises")
-    const { tmpdir } = await import("node:os")
-    const { join } = await import("node:path")
-    const { useWorkspaceFacade } = await import("@vite-hub/workspace/internal/workspace")
-    const { registerWorkspace } = await import("@vite-hub/workspace/test")
-    const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-memory-"))
     try {
       const name = `agent-memory-${driver}`
@@ -378,7 +358,6 @@ describe("agent memory capability", () => {
   })
 
   it("reads a missing JSONL file as empty memory and fails on other read errors", async () => {
-    const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
     const store = (error: Error) => workspaceJsonlMemoryStore().create({
       workspace: {
         fs: {
@@ -400,7 +379,6 @@ describe("agent memory capability", () => {
   })
 
   it("throws AGENT_MEMORY_EVENT_INVALID for a JSONL line that is not a memory event, and skips a torn last line", async () => {
-    const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
     const valid = { op: "delete", deletedAt: "2026-11-01T00:00:00.000Z", digest: "d", id: "mem_1", scope: { agent: "support" }, store: "agent", tombstoneId: "mem_del_1", version: 1 }
     const store = (contents: string) => workspaceJsonlMemoryStore({ path: "memory/memory.jsonl" }).create({
       workspace: { fs: { appendFile: vi.fn(), mkdir: vi.fn(), readFile: async () => contents, writeFile: vi.fn() } },
@@ -416,7 +394,6 @@ describe("agent memory capability", () => {
   })
 
   it("rejects store retention, which memory() does not apply", async () => {
-    const { memory } = await import("../src/capabilities.ts")
     const adapter = { create: vi.fn(), kind: "test" }
     const stores = { agent: { adapter, retention: { hardDelete: true }, scope: { agent: "support" } } } as never
     expect(() => memory({ stores })).toThrow(/Memory store "agent" sets retention/)
@@ -424,7 +401,6 @@ describe("agent memory capability", () => {
 
   it("uses a workspace-level JSONL path by default", async () => {
     const files = new Map<string, string>()
-    const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
     const adapter = await workspaceJsonlMemoryStore().create({
       workspace: {
         fs: {
@@ -449,7 +425,6 @@ describe("agent memory capability", () => {
   it("writes root-level workspace JSONL memory without creating the current directory", async () => {
     const files = new Map<string, string>()
     const mkdir = vi.fn()
-    const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
     const adapter = await workspaceJsonlMemoryStore({ path: "memory.jsonl" }).create({
       workspace: {
         fs: {
@@ -480,9 +455,6 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown }> = {}
     const agent = defineAgent({
       driver: { async run(context) {
@@ -518,9 +490,6 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown }> = {}
     const agent = defineAgent({
       driver: { async run(context) {
@@ -549,7 +518,6 @@ describe("agent memory capability", () => {
 
   it("supersedes old workspace JSONL memory records", async () => {
     const files = new Map<string, string>()
-    const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
     const adapter = await workspaceJsonlMemoryStore({ path: ".vitehub/memory/test.jsonl" }).create({
       workspace: {
         fs: {
