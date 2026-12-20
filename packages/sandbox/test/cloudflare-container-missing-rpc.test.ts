@@ -1,6 +1,6 @@
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 it("returns the Sandbox Task code when the Durable Object has no Container, across Durable Object RPC", async () => {
   const bundle = await build({
@@ -45,14 +45,11 @@ it("returns the Sandbox Task code when the Durable Object has no Container, acro
     modules: true,
     script: bundle.outputFiles![0]!.text,
   });
-  try {
-    for (const path of ["/", "/check"]) {
-      const response = await worker.dispatchFetch(`https://example.com${path}`);
-      const body = await response.json() as { code: string, ms: number, taskCode: string };
-      expect(body).toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_MISSING", taskCode: "SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING" });
-      expect(body.ms).toBeLessThan(5_000);
-    }
-  } finally {
-    await worker.dispose();
+  onTestFinished(() => worker.dispose());
+  for (const path of ["/", "/check"]) {
+    const response = await worker.dispatchFetch(`https://example.com${path}`);
+    const body = await response.json() as { code: string, ms: number, taskCode: string };
+    expect(body).toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_MISSING", taskCode: "SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING" });
+    expect(body.ms).toBeLessThan(5_000);
   }
 }, 30_000);

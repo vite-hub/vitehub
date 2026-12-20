@@ -1,12 +1,13 @@
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
+
+import { stubBrowser } from "./support/browser.ts"
 
 vi.useFakeTimers()
 const { connectRealtimeRoom } = await import("../src/client.ts")
 
 it("keeps idle sockets open past y-websocket's 30 second silence limit while the server answers pings", async () => {
   const sockets: Array<{ closed: boolean, pings: number }> = []
-  vi.stubGlobal("window", { location: { protocol: "https:", host: "site.test" } })
-  vi.stubGlobal("WebSocket", class {
+  stubBrowser({ protocol: "https:", host: "site.test" }, class {
     OPEN = 1
     readyState = 0
     onmessage: ((event: { data: unknown }) => void) | null = null
@@ -30,14 +31,11 @@ it("keeps idle sockets open past y-websocket's 30 second silence limit while the
     }
   })
   const room = connectRealtimeRoom("latest", "drop", { changes: true })
-  try {
-    await vi.advanceTimersByTimeAsync(65_000)
-    expect(sockets).toEqual([{ closed: false, pings: 4 }, { closed: false, pings: 4 }])
-    expect(room.status()).toBe("connected")
-  }
-  finally {
+  onTestFinished(() => {
     room.destroy()
     vi.useRealTimers()
-    vi.unstubAllGlobals()
-  }
+  })
+  await vi.advanceTimersByTimeAsync(65_000)
+  expect(sockets).toEqual([{ closed: false, pings: 4 }, { closed: false, pings: 4 }])
+  expect(room.status()).toBe("connected")
 })
