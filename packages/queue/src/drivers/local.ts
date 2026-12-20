@@ -719,7 +719,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     },
     async status() {
       await this.start()
-      const queues: LocalQueueStatus["queues"] = {}
+      const queues: LocalQueueStatus["queues"] = Object.create(null)
       for (const job of jobs.values()) {
         if (job.state === "done") continue
         const entry = queues[job.queue] ??= { dead: 0, pending: 0, running: 0 }
