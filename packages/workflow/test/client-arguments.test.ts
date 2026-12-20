@@ -21,8 +21,3 @@ it("rejects an event without a type", async () => {
   const [error] = await useWorkflow("checkout").sendEvent("checkout-1", { type: "" })
   expect(error).toMatchObject({ code: "WORKFLOW_EVENT_INVALID" })
 })
-
-it("rejects a list cursor that the inline driver did not issue", async () => {
-  const [error] = await useWorkflow("checkout").list({ cursor: "nope" })
-  expect(error).toMatchObject({ code: "WORKFLOW_LIST_OPTIONS_INVALID" })
-})

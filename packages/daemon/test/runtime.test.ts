@@ -333,8 +333,8 @@ describe("restart", () => {
     const daemon = defineDaemon<{ cursor: number }>({
       async run({ signal, state }) {
         const saved = await state.get()
-        seen.push(saved?.cursor)
         await state.set({ cursor: (saved?.cursor ?? 0) + 1 })
+        seen.push(saved?.cursor)
         await untilAborted(signal)
       },
     })
