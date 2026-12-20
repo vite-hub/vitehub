@@ -183,6 +183,20 @@ describe("runPluginHookEvent", () => {
     expect(run.handlers[0]!.outcome).toMatchObject({ kind: "failed", reports: [{ code: "hooks.invocation-failed", message: expect.stringContaining("timed out") }] })
   })
 
+  it("continues after timeout even if the driver never settles wait", async () => {
+    const { session, plugin } = await setup()
+    const spawn = session.spawn!.bind(session)
+    const start = vi.fn(spawn).mockImplementationOnce(async (...args) => {
+      const child = await spawn(...args)
+      vi.spyOn(child, "wait").mockReturnValue(new Promise(() => {}))
+      return child
+    })
+    const target = await plugin("stalled", {}, [{ command: "true" }, { command: "echo", args: [JSON.stringify({ additional_context: "ok" })] }])
+    const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session: { ...session, spawn: start }, concurrency: 1, timeout: 500 })
+    expect(run.handlers[0]!.outcome).toMatchObject({ kind: "failed", reports: [{ message: expect.stringContaining("timed out") }] })
+    expect(run.result).toEqual(["ok"])
+  })
+
   it("kills a handler when the signal aborts", async () => {
     const { session, plugin } = await setup()
     const target = await plugin("abort", { "hooks/slow.cjs": "setTimeout(() => {}, 30_000)\n" }, [{ command: "./hooks/slow.cjs" }])
