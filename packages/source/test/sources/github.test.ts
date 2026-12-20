@@ -940,4 +940,21 @@ describe("@vite-hub/source GitHub source", () => {
 
     expect(await docs.pullChanges(7)).toEqual(["a.md", "b.md"])
   })
+
+  it("treats an empty configured ref like an omitted ref when resolving revisions and rate-limit fallbacks", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const requestUrl = String(url)
+      if (requestUrl === "https://api.github.com/repos/acme/app") return jsonResponse(repositoryResponse(requestUrl, "trunk"))
+      if (requestUrl === "https://api.github.com/repos/acme/app/commits/trunk") return jsonResponse({ sha: "trunk-sha" })
+      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
+    }))
+
+    const docs = github({ ref: "", repo: "acme/app" })
+    await expect(docs.resolveRevision?.({ rootDir: process.cwd() })).resolves.toEqual({ id: "trunk-sha", immutable: true, ref: "trunk" })
+
+    for (const status of [403, 429]) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("rate limited", { status })))
+      await expect(docs.resolveRevision?.({ rootDir: process.cwd() })).resolves.toEqual({ id: "main", immutable: false, ref: "main" })
+    }
+  })
 })

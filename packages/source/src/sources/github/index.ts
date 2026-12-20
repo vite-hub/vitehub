@@ -104,9 +104,9 @@ export function github(options: GitHubSourceOptions): GitHubSource {
   }
 
   async function resolveSourceRevision(token: string | undefined, signal?: AbortSignal): Promise<SourceRevision> {
-    const fallbackRef = configuredRef ?? "main"
+    const fallbackRef = configuredRef || "main"
     try {
-      const ref = configuredRef ?? await client.defaultBranch(token, signal)
+      const ref = configuredRef || await client.defaultBranch(token, signal)
       return { id: await client.resolveCommit(ref, token, signal), immutable: true, ref }
     }
     catch (error) {
