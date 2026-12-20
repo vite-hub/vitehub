@@ -4,11 +4,14 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { defineMcpHooks } from "@vite-hub/mcp"
+import { createMcpHandler } from "@vite-hub/mcp/runtime"
 import { Parser } from "tar"
 import { describe, expect, it, vi } from "vitest"
 
 import { defineSkill, defineSkills, isSkillSettings, serveSkills, skillArchive, skillDigest, skillSettings, skillsMcp } from "../src/skills.ts"
 
+import type { H3Event } from "h3"
 import type { Skill, SkillSettingsStore } from "../src/skills.ts"
 
 const releaseMd = "---\nname: release\ndescription: Ship a release.\nlicense: MIT\n---\n\n# Release\n"
@@ -120,6 +123,20 @@ describe("defineSkills", () => {
       ["handoff", ["SKILL.md"]],
       ["release", ["SKILL.md", "references/checklist.md"]],
     ])
+  })
+
+  it("sends the cache hints of the options in every MCP result", async () => {
+    const skills = defineSkills({ "release/SKILL.md": releaseMd })
+    const hints = ({ cacheScope, ttlMs }: { cacheScope: string, ttlMs: number }) => ({ cacheScope, ttlMs })
+    const cached = skillsMcp(skills, { cache: { cacheScope: "public", ttlMs: 300_000 } })
+    const expected = { cacheScope: "public", ttlMs: 300_000 }
+    expect(hints(await cached.list())).toEqual(expected)
+    expect(hints((await cached.get("skill://release"))[1]!)).toEqual(expected)
+    expect(hints((await cached.read("skill://release/SKILL.md"))[1]!)).toEqual(expected)
+    expect(hints(await skillsMcp(skills).list())).toEqual({ cacheScope: "private", ttlMs: 0 })
+    for (const cache of [{ cacheScope: "public", ttlMs: -1 }, { cacheScope: "public", ttlMs: 1.5 }, { cacheScope: "shared", ttlMs: 0 }]) {
+      expect(() => skillsMcp(skills, { cache } as never)).toThrow(expect.objectContaining({ code: "SKILL_INVALID_CACHE" }))
+    }
   })
 
   it("keeps nested files in both skills with shared MCP resource URIs", async () => {
@@ -582,5 +599,55 @@ describe("skillSettings", () => {
   it("ignores a stored value that is not a list of names", async () => {
     const { store } = memoryStore({ release: false })
     expect(await skillSettings([release], { store }).enabled()).toEqual([release])
+  })
+})
+
+describe("skillsMcp in the app MCP server", () => {
+  const handler = createMcpHandler({ hooks: defineMcpHooks({ skills: skillsMcp([release]) }), name: "app", route: "/mcp", tools: {} })
+  const meta = { "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
+  async function call(method: string, params: Record<string, unknown> = {}, app = handler) {
+    const request = new Request("https://app.example.com/mcp", {
+      body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params: { _meta: meta, ...params } }),
+      headers: { "content-type": "application/json", "mcp-method": method, "mcp-protocol-version": "2026-07-28", ...(method === "resources/read" ? { "mcp-name": String(params.uri) } : {}) },
+      method: "POST",
+    })
+    const response = await app({ req: request, url: new URL(request.url) } as unknown as H3Event)
+    return (await response.json() as { error?: { code: number }, result?: Record<string, unknown> })
+  }
+
+  it("answers skills/list and skills/get, lists and reads the skill files, and announces the extension", async () => {
+    const { result: discover } = await call("server/discover")
+    expect(discover?.capabilities).toMatchObject({ extensions: { "io.modelcontextprotocol/skills": { directoryRead: true } }, resources: {} })
+    const listed = await skillsMcp([release]).list()
+    expect((await call("skills/list")).result).toMatchObject({ cacheScope: "private", resultType: "complete", skills: listed.skills, ttlMs: 0 })
+    expect((await call("skills/get", { uri: "skill://release" })).result?.skill).toEqual(listed.skills[0])
+    expect((await call("skills/get", { uri: "skill://missing" })).error?.code).toBe(-32602)
+    expect((await call("resources/list")).result?.resources).toMatchObject(["skill://release/SKILL.md", "skill://release/assets/logo.png", "skill://release/references/checklist.md"].map(uri => ({ uri })))
+    expect((await call("resources/read", { uri: "skill://release/references/checklist.md" })).result?.contents).toEqual([{ mimeType: "text/markdown", text: checklist, uri: "skill://release/references/checklist.md" }])
+  })
+
+  it("answers -32603 when the list of skills rejects", async () => {
+    const failing = createMcpHandler({ hooks: defineMcpHooks({ skills: skillsMcp(() => Promise.reject(new Error("store down"))) }), name: "app", route: "/mcp", tools: {} })
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    for (const [method, uri] of [["skills/list", undefined], ["skills/get", "skill://release"], ["resources/directory/read", "skill://release"], ["resources/read", "skill://release/SKILL.md"], ["resources/list", undefined]] as const) {
+      expect((await call(method, uri ? { uri } : {}, failing)).error?.code).toBe(-32603)
+    }
+    error.mockRestore()
+  })
+
+  it("lists the skill template and reads skill directories", async () => {
+    expect((await call("resources/templates/list")).result?.resourceTemplates).toEqual([{ name: "io.modelcontextprotocol/skills", uriTemplate: "skill://{+path}" }])
+    expect((await call("resources/directory/read", { uri: "skill://release" })).result).toMatchObject({
+      cacheScope: "private",
+      resources: [
+        { mimeType: "text/markdown", name: "SKILL.md", size: release.files.find(file => file.path === "SKILL.md")?.bytes.byteLength, uri: "skill://release/SKILL.md" },
+        { mimeType: "inode/directory", name: "assets", uri: "skill://release/assets" },
+        { mimeType: "inode/directory", name: "references", uri: "skill://release/references" },
+      ],
+      ttlMs: 0,
+    })
+    expect((await call("resources/directory/read", { uri: "skill://release/references/" })).result?.resources).toEqual([{ mimeType: "text/markdown", name: "checklist.md", size: new TextEncoder().encode(checklist).byteLength, uri: "skill://release/references/checklist.md" }])
+    expect((await call("resources/directory/read", { uri: "skill://release/SKILL.md" })).error?.code).toBe(-32602)
+    expect((await call("resources/directory/read", { uri: "skill://missing" })).error?.code).toBe(-32602)
   })
 })
