@@ -10,6 +10,7 @@ interface ConsoleAsk {
 const ask = (task: string, page: string): ConsoleAsk => ({ docs: `${consoleDocsBase}/${page}`, task })
 
 export const consoleEmptyAsks = {
+  agents: ask("Add a local greeting Agent to this app without a model key.", "getting-started/first-agent#enable-agents"),
   logs: ask("Enable ViteHub Logs in this app.", "logs/configure#turn-on-logs"),
   webhooks: ask("Add a webhook to this app.", "webhooks/get-started#define-the-webhook"),
   skills: ask("Bundle a skill with one of this app’s agents.", "agents/capabilities/skills#bundle-skills-with-one-agent"),
