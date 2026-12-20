@@ -362,8 +362,7 @@ export interface FetchSnapshotOptions {
  */
 export async function fetchSnapshot(urls: readonly string[], options: FetchSnapshotOptions = {}): Promise<Uint8Array> {
   const { cache: cacheName, sha256 } = options
-  const storage: unknown = Reflect.get(globalThis, "caches")
-  const cache = cacheName && isCacheStorage(storage) ? await storage.open(cacheName).catch(() => undefined) : undefined
+  const cache = cacheName ? await openSnapshotCache(cacheName).catch(() => undefined) : undefined
   const parts = await Promise.all(urls.map(async (url) => {
     const cached = cache && await readCachedPart(cache, url).catch(() => undefined)
     if (cached) return { url, blob: cached, downloaded: false }
@@ -399,6 +398,11 @@ async function inflateSnapshot(parts: Blob[], url: string, sha256?: string): Pro
     if (hex !== sha256.toLowerCase()) throw webContainerErrorDiagnostics.WEB_CONTAINER_SNAPSHOT_DAMAGED({ detail: `The snapshot has SHA-256 ${hex}, not ${sha256}.`, url })
   }
   return new Uint8Array(await new Response(joined.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
+}
+
+async function openSnapshotCache(name: string): Promise<SnapshotCache | undefined> {
+  const storage: unknown = Reflect.get(globalThis, "caches")
+  return isCacheStorage(storage) ? storage.open(name) : undefined
 }
 
 async function readCachedPart(cache: SnapshotCache, url: string): Promise<Blob | undefined> {
