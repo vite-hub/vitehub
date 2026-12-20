@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -11,9 +11,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { Nitro, NitroConfig, NitroModule } from "nitro/types"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
 
-const roots: string[] = []
 const scheduleGlobal = globalThis as typeof globalThis & {
   vitehubNetlifyScheduleRun?: { id: string, nitroPlugin: unknown, scheduledAt: unknown }
   vitehubNetlifyNitroPlugin?: string
@@ -21,14 +21,13 @@ const scheduleGlobal = globalThis as typeof globalThis & {
   vitehubNetlifyStartup?: Promise<void>
 }
 
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
   delete scheduleGlobal.vitehubNetlifyScheduleRun
   delete scheduleGlobal.vitehubNetlifyNitroPlugin
   delete scheduleGlobal.vitehubNetlifyDrained
   delete scheduleGlobal.vitehubNetlifyStartup
   Reflect.deleteProperty(globalThis, Symbol.for(evlogBridgeKey))
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 describe("Netlify scheduled functions in a Nitro build", () => {
@@ -38,8 +37,7 @@ describe("Netlify scheduled functions in a Nitro build", () => {
     { integration: "nitro", layout: "frameworks-api" },
     { integration: "vite", layout: "frameworks-api" },
   ])("publishes the final server bundle and runs after Nitro's plugins through $integration ($layout)", { timeout: 60_000 }, async ({ integration, layout }) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-nitro-netlify-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-schedule-nitro-netlify-", tmpdir())
     const functionsDir = join(root, ".netlify", ...(layout === "legacy" ? ["functions-internal"] : ["v1", "functions"]))
     const removedFunctionDir = join(functionsDir, "vitehub-schedule-removed")
     await mkdir(removedFunctionDir, { recursive: true })
@@ -166,8 +164,7 @@ describe("Netlify scheduled functions in a Nitro build", () => {
     vi.stubEnv("NITRO_PRESET", undefined)
     vi.stubEnv("SERVER_PRESET", undefined)
     vi.stubEnv("VITEHUB_HOST", undefined)
-    const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-nitro-names-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-schedule-nitro-names-", tmpdir())
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     for (const name of ["foo.bar", "foo_bar"]) {
       await writeFile(join(root, "server", "schedules", `${name}.ts`), "export default defineSchedule({ cron: '0 * * * *', run() {} })\n")

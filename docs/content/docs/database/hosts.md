@@ -71,29 +71,14 @@ export default defineDatabase({
     databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,
     databaseName: process.env.CLOUDFLARE_D1_DATABASE_NAME,
     http: true,
+    // Or send raw queries to an authenticated proxy:
+    // http: { authToken: process.env.D1_HTTP_TOKEN, url: process.env.D1_HTTP_URL },
   },
   schema: { notes },
 })
 ```
 
-Set `cloudflare.http: { url, authToken }` to send the same raw queries to an authenticated HTTP(S) proxy. Both values are required at runtime. The proxy never falls back to `CLOUDFLARE_API_TOKEN`.
-
-```ts [server/databases/default/index.ts] fragment
-import { defineDatabase } from 'vite-hub/database'
-
-import { notes } from './schema'
-
-export default defineDatabase({
-  cloudflare: {
-    databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,
-    http: {
-      authToken: process.env.D1_HTTP_TOKEN,
-      url: process.env.D1_HTTP_URL,
-    },
-  },
-  schema: { notes },
-})
-```
+With the object form `cloudflare.http: { url, authToken }`, both values are required at runtime, and the proxy never falls back to `CLOUDFLARE_API_TOKEN`.
 
 Production Nuxt builds with only D1 HTTP do not bundle libSQL or native SQLite. A Cloudflare build bundles libSQL only when a Database has a remote libSQL connection URL, a URL from the environment, or a Definition that the build cannot read. Local SQLite development keeps its local driver.
 
@@ -143,14 +128,9 @@ All queries of one request use the same session. Work outside a request, such as
 
 ### Use Postgres
 
-A Postgres Definition uses [postgres.js](https://github.com/porsager/postgres) through Drizzle. For each query, ViteHub picks the connection:
+A Postgres Definition uses [postgres.js](https://github.com/porsager/postgres) through Drizzle. See [Define a Postgres database](/docs/database/postgres#define-a-postgres-database) for the Definition shape and connection priority (Hyperdrive, `connection.url`, `PG*`, and dev-only [PGlite](/docs/database/postgres#run-postgres-locally-with-pglite); production output has no PGlite).
 
-1. With a Cloudflare Hyperdrive binding, `env.<binding>.connectionString`.
-2. Else `connection.url`.
-3. Outside a Cloudflare request with an empty URL, postgres.js reads `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` (or `PGUSERNAME`), and `PGPASSWORD`.
-4. In development and app tests, with none of these, [PGlite](/docs/database/postgres#run-postgres-locally-with-pglite). Production output has no PGlite.
-
-Use the PG* variables on Node, Vercel, and container hosts that give separate credentials, not a URL. Workers ignore them.
+Use `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` (or `PGUSERNAME`), and `PGPASSWORD` on Node, Vercel, and container hosts that give separate credentials, not a URL. Workers ignore them.
 
 Workers cannot reuse sockets across requests. Inside a Cloudflare request, ViteHub creates one client (up to 5 connections) for the request's queries; Hyperdrive pools origin connections underneath. On Node, Vercel, and local development, one client pool serves the process.
 
@@ -158,19 +138,6 @@ ViteHub finds the request through a request scope:
 
 - Vite Cloudflare output runs each request in its own scope.
 - Nitro 3 apps, including Nuxt 5, get a generated middleware that does the same.
-
-```ts [server/databases/default/index.ts] fragment
-import { defineDatabase } from 'vite-hub/database'
-
-import { notes } from './schema'
-
-export default defineDatabase({
-  dialect: 'postgresql',
-  cloudflare: { hyperdriveId: process.env.CLOUDFLARE_HYPERDRIVE_ID },
-  connection: { url: process.env.DATABASE_URL },
-  schema: { notes },
-})
-```
 
 Create a Hyperdrive config for your Postgres database, such as Neon, with `wrangler hyperdrive create`. Set `cloudflare.hyperdriveId` to its id. Cloudflare output then has a `hyperdrive` binding named `HYPERDRIVE`, or `HYPERDRIVE_<NAME>` for a named database. It replaces a Nitro Wrangler binding with the same name. Without `cloudflare.hyperdriveId`, add the binding to your Wrangler config yourself, or the Worker connects directly with `connection.url`.
 

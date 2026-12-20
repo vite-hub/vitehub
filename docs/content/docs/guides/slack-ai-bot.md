@@ -86,35 +86,7 @@ Use the version that matches ViteHub's `chat` package. `pnpm why chat` shows it.
 
 ### Enable Agents
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    agent: true,
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      agent: true,
-    }),
-  ],
-})
-```
-:::
-::
-
-The Agent runs each reply inline in the server process.
+Set `agent: true` in your ViteHub config. The Agent runs each reply inline in the server process.
 
 ### Define the Agent
 
@@ -214,51 +186,7 @@ export default defineConfig({
 
 ## Test the bot locally
 
-Slack must reach the Request URL over public HTTPS, so open a tunnel to the dev server. This example uses a [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/). Run the dev server:
-
-```bash [Terminal 1]
-pnpm dev
-```
-
-Then open the tunnel in a second terminal:
-
-```bash [Terminal 2]
-cloudflared tunnel --url http://localhost:3000
-```
-
-Vite blocks unknown host names, so add the tunnel domain to `server.allowedHosts` (`vite.server.allowedHosts` in Nuxt).
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    agent: true,
-  },
-  vite: {
-    server: { allowedHosts: ['.trycloudflare.com'] },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  server: { allowedHosts: ['.trycloudflare.com'] },
-  plugins: [
-    vitehub({
-      agent: true,
-    }),
-  ],
-})
-```
-:::
-::
+Slack must reach the Request URL over public HTTPS, so run `pnpm dev` in one terminal and open a [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/) (`cloudflared tunnel --url http://localhost:3000`) in a second terminal. Vite blocks unknown host names, so add `'.trycloudflare.com'` to `server.allowedHosts` (`vite.server.allowedHosts` in Nuxt).
 
 Check the webhook route. A `HEAD` request returns `204` and names the provider:
 
@@ -307,9 +235,4 @@ See [Deploy the same Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-c
 - **Socket Mode.** The ViteHub webhook route needs the Events API over HTTPS. ViteHub does not start a Socket Mode listener.
 - **Proof.** `slack()` is a thin Channel over your adapter. ViteHub tests its types and the shared Chat SDK webhook route, but it does not run a Slack adapter or a deployed Slack bot in CI.
 
-## Next steps
-
-- [Agent Channels](/docs/channels/agent-channels): admission, delivery, attachments, and Channel instructions.
-- [Trusted Invokers](/docs/agents/trusted-invokers): pass a trusted identity to the Agent.
-- [Learn to build with Agents](/docs/agents/get-started): add tools and Workspaces to the same Agent.
-- [Build an AI Discord bot](/docs/guides/discord-ai-bot) and [Build an AI Telegram bot](/docs/guides/telegram-ai-bot) with the same Agent file.
+Next, read [Learn to build with Agents](/docs/agents/get-started) to add tools and Workspaces, or reuse the same Agent file with [Discord](/docs/guides/discord-ai-bot) and [Telegram](/docs/guides/telegram-ai-bot).

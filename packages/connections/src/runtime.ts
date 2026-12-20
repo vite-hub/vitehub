@@ -48,6 +48,7 @@ import type {
 
 const REFRESH_WINDOW_MS = 60_000
 const REFRESH_LEASE_MS = 60_000
+const RELEASE_ATTEMPTS = 3
 const REFRESH_WAIT_MS = 30_000
 const AUTHORIZATION_TTL_MS = 10 * 60_000
 const APPROVAL_EXECUTION_TTL_MS = 5 * 60_000
@@ -305,6 +306,15 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   const scheduler = createRequestScheduler()
   const hostId = options.chatgptHostId ?? (async () => (await import("./internal/chatgpt-host.ts")).chatgptHostId((await getStore()).secrets))
   const now = options.now ?? Date.now
+
+  async function releaseOwnedLease(leases: ConnectionStore["refreshLeases"], name: string, owner: string): Promise<void> {
+    for (let attempt = 0; attempt < RELEASE_ATTEMPTS; attempt++) {
+      try { return await leases.release(name, owner) }
+      catch {
+        // A settled operation retries, so one failed delete cannot leave a lease that later quarantines a healthy Connection.
+      }
+    }
+  }
   const blueskyContext = { now, request }
   const refreshing = new Map<string, Promise<StoredToken>>()
   const tokenMutations = new Map<string, Promise<void>>()
@@ -638,7 +648,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         throw error
       }
       finally {
-        if (releaseLease) await connections.refreshLeases.release(name, owner).catch(() => undefined)
+        if (releaseLease) await releaseOwnedLease(connections.refreshLeases, name, owner)
       }
     }
   }
@@ -772,7 +782,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const startAttempt: StartProviderAttempt | undefined = connections && leases ? async (start, signal) => {
       signal?.throwIfAborted()
       const owner = await claimMutationLease(context.name)
-      const release = () => leases.release(context.name, owner).catch(() => undefined)
+      const release = () => releaseOwnedLease(leases, context.name, owner)
       let pending: Promise<Response>
       try {
         if (await connections.state.get(context.name) !== undefined) {
@@ -1193,7 +1203,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       throw error
     }
     finally {
-      if (releaseLease) await connections.refreshLeases.release(name, owner).catch(() => undefined)
+      if (releaseLease) await releaseOwnedLease(connections.refreshLeases, name, owner)
     }
   }
 
@@ -1313,7 +1323,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       throw providerFailure ?? error
     }
     finally {
-      if (releaseLease) await connections.refreshLeases.release(input.name, owner).catch(() => undefined)
+      if (releaseLease) await releaseOwnedLease(connections.refreshLeases, input.name, owner)
     }
   }
 
@@ -1398,7 +1408,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       throw error
     }
     finally {
-      if (!retainLease) await connections.refreshLeases.release(name, owner).catch(() => undefined)
+      if (!retainLease) await releaseOwnedLease(connections.refreshLeases, name, owner)
     }
   }
 
@@ -1530,7 +1540,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (!await setStatus(input.name, { status: "reauth_required" }, cleared.revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       return credential
     }
-    finally { await connections.refreshLeases.release(input.name, owner).catch(() => undefined) }
+    finally { await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
   }
 
   async function importChatGPT(input: { actor: string, name: string, credential: unknown }): Promise<ConnectionInspection> {
@@ -1576,7 +1586,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       releaseLease = true
       return await inspect(input.name)
     }
-    finally { if (releaseLease) await connections.refreshLeases.release(input.name, owner).catch(() => undefined) }
+    finally { if (releaseLease) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
   }
 
   async function chatgptModels(input: { actor: string, name: string }): Promise<Array<{ id: string, name: string }>> {

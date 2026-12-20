@@ -9,6 +9,9 @@ import type {
 import type { McpResourcesSourceOptions as SourcePackageMcpResourcesSourceOptions } from "@vite-hub/source/mcp"
 import type { ExecutionAuthority } from "@vite-hub/runtime"
 import type { replaceStorePath, WorkspaceReplacement } from "../storage/replacement.ts"
+import type { WorkspaceMergeOptions, WorkspaceOpenPullRequestOptions, WorkspacePullRequest } from "./merge-types.ts"
+
+export type * from "./merge-types.ts"
 
 export type WorkspaceContent = string | Uint8Array
 export type WorkspaceContentStream = ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>
@@ -73,6 +76,8 @@ export type WorkspaceWriteMode = boolean | "create" | "update" | "delete"
 
 export interface WorkspaceWriteInput {
   workspace: string
+  /** The partition of the Workspace that receives the write. Undefined for an unpartitioned Workspace. */
+  partition?: string
   operation: WorkspaceWriteOperation
   path: string
   /** The history ref of a history commit, such as `draft`. Undefined for writes to the working tree. */
@@ -465,79 +470,6 @@ export interface WorkspaceLastChange {
   createdAt: Date
 }
 
-/** An open pull request on a forge, for a Store whose refs are branches. */
-export interface WorkspacePullRequest {
-  number: number
-  url: string
-  title: string
-  /** The ref of the branch that the pull request merges. */
-  head: string
-  /** The ref that it merges into. */
-  base: string
-  /** Common ancestor of the head and base, for comparing all changes in the pull request. */
-  mergeBase?: string
-}
-
-export interface WorkspaceOpenPullRequestOptions {
-  /** The ref to merge. */
-  head: string
-  /** The ref to merge into. */
-  base: string
-  title: string
-  body?: string
-  draft?: boolean
-  /** Delete the head ref after GitHub definitively rejects the pull request. Unknown outcomes keep it for recovery. */
-  deleteHeadOnFailure?: boolean
-  /** Exclude overlapping open PRs across Store instances. Ambiguous requests retain their reservations until reconciled. */
-  reservation?: { headPrefix: string, paths: string[] }
-}
-
-/** A file that both refs changed in different ways. Digests are the Store's (`history.digest`); null means deleted. */
-export interface WorkspaceMergeConflict {
-  /** The Workspace path. */
-  path: string
-  /** The digest on the ref that receives the merge. */
-  ours: string | null
-  /** The digest on the ref that is merged in. */
-  theirs: string | null
-  /** The digest at the merge base of both refs. Null when the file did not exist there. */
-  base: string | null
-}
-
-/** What `onConflict` can use while it resolves conflicts. */
-export interface WorkspaceMergeConflictContext {
-  /** Reads the bytes of a digest that a conflict names. */
-  read(digest: string): Promise<Uint8Array>
-}
-
-/** What `onConflict` decided. */
-export interface WorkspaceMergeResolution {
-  /** Metadata for the merge commit. It is added to `metadata`. */
-  metadata?: Record<string, unknown>
-  /**
-   * Merged text of conflicting files, by Workspace path. The merge commit writes it instead of the receiving ref's
-   * version. A path that is not one of the conflicts throws.
-   */
-  files?: Record<string, string>
-}
-
-export interface WorkspaceMergeOptions {
-  /**
-   * Called when the Store's own merge conflicts. With it, the Store merges everything else and calls this with the
-   * files that both refs changed. Each file keeps the receiving ref's version unless the resolution gives its merged
-   * text. Without it, a conflict throws `WORKSPACE_CONFLICT`.
-   */
-  onConflict?(conflicts: WorkspaceMergeConflict[], context: WorkspaceMergeConflictContext): WorkspaceMergeResolution | Promise<WorkspaceMergeResolution>
-  /** The ref to bring in. */
-  from: string
-  /** The ref that receives the merge. */
-  into: string
-  /** The message of the merge commit. */
-  message?: string
-  /** Revision metadata, kept like the metadata of a commit. */
-  metadata?: Record<string, unknown>
-}
-
 export interface WorkspaceHistoryReader {
   /**
    * The open pull requests whose head ref starts with `headPrefix`, newest first, for a Store that has them. The GitHub
@@ -641,10 +573,33 @@ export interface WorkspaceRebaseOptions {
   takeRemote?: string[]
 }
 
+/** The partitions of a Workspace. Each partition has its own files, history, and metadata. */
+export interface WorkspaceStorePartitions {
+  /** The Store of one partition. Reads of a partition with no content create nothing. */
+  open(partition: string): WorkspacePartitionStore
+  /** The partitions that are not deleted, sorted. With `ref`, only partitions where that ref has a head. */
+  list(options?: WorkspaceListPartitionsOptions): Promise<string[]>
+  /** Delete the files, history, and metadata of a partition. A deleted partition cannot be used again. */
+  delete(partition: string): Promise<void>
+}
+
+export interface WorkspacePartitionStore extends WorkspaceStore {
+  history: WorkspaceStoreHistory
+  /** Delete the files, history, and metadata of the partition, after the writes that this Store runs. */
+  delete(): Promise<void>
+}
+
+export interface WorkspaceListPartitionsOptions {
+  /** Only list partitions where this history ref has a head, such as `"schedules"`. */
+  ref?: string
+}
+
 export interface WorkspaceStore {
   readonly capabilities?: WorkspaceCapabilities
   [replaceStorePath]?(replacement: WorkspaceReplacement): Promise<void>
   history?: WorkspaceStoreHistory
+  /** Present on the unpartitioned Store of a Store that supports partitions. */
+  partitions?: WorkspaceStorePartitions
   readFile(path: string): Promise<WorkspaceFile | undefined>
   writeFile(path: string, file: WorkspaceFile): Promise<void>
   writeFileConditional?(path: string, file: WorkspaceFile, ifDigest: string | null): Promise<void>
@@ -1071,6 +1026,8 @@ export type WorkspaceCapabilities = {
   readonly revisionStats: boolean
   /** A revision has a Git author that the Store gives to the commit. */
   readonly gitAuthor: boolean
+  /** The Workspace opens under a `partition`, with its own files and history. */
+  readonly partitions: boolean
 }
 
 export interface Workspace {
@@ -1095,6 +1052,10 @@ export interface Workspace {
   rebase(options?: WorkspaceRebaseOptions): Promise<void>
   diff(options?: DiffOptions): Promise<WorkspaceDiff>
   startSession(options?: WorkspaceSessionOptions): Promise<WorkspaceSession>
+  /** The partitions of this Workspace that are not deleted. */
+  listPartitions(options?: WorkspaceListPartitionsOptions): Promise<string[]>
+  /** Delete a partition with its files and history. A deleted partition cannot be used again. */
+  deletePartition(partition: string): Promise<void>
 }
 
 export interface WorkspaceSourceSyncCounts {

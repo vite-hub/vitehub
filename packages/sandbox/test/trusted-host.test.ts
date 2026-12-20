@@ -1,23 +1,18 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { resolveSandbox } from "../src/internal/resolve.ts";
 import { createTrustedHostRuntime } from "../src/internal/trusted-host.ts";
 import { sandboxProvider, type TestSession } from "./helpers.ts";
+import { tempRoot } from "./support/temp-root.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return { ...fs, rm: vi.fn(fs.rm) };
-});
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { force: true, recursive: true })));
 });
 
 describe("createTrustedHostRuntime", () => {
@@ -26,47 +21,40 @@ describe("createTrustedHostRuntime", () => {
     const session = (await sandboxProvider(sandbox).createSession()) as
       TestSession & { root: string };
 
-    try {
-      expect(session.defaultWorkingDirectory).toBe(join(session.root, "workspace"));
-      await expect(stat(session.defaultWorkingDirectory)).resolves.toMatchObject({});
-      expect(session.defaultWorkingDirectory).not.toBe(session.root);
-      await expect(session.run({ command: "pwd" })).resolves.toMatchObject({
-        stdout: `${session.defaultWorkingDirectory}\n`,
-      });
-    } finally {
+    onTestFinished(async () => {
       await session.destroy?.();
-    }
+    });
+    expect(session.defaultWorkingDirectory).toBe(join(session.root, "workspace"));
+    await expect(stat(session.defaultWorkingDirectory)).resolves.toMatchObject({});
+    expect(session.defaultWorkingDirectory).not.toBe(session.root);
+    await expect(session.run({ command: "pwd" })).resolves.toMatchObject({
+      stdout: `${session.defaultWorkingDirectory}\n`,
+    });
   });
 
   it("keeps a path whose first name starts with .. inside the session", async () => {
     const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
     const session = await sandbox.open();
 
-    try {
-      await session.fs.writeFile("..notes/today.txt", new TextEncoder().encode("inside"));
+    onTestFinished(() => session.close());
+    await session.fs.writeFile("..notes/today.txt", new TextEncoder().encode("inside"));
 
-      await expect(session.fs.readFile("..notes/today.txt")).resolves.toEqual(new TextEncoder().encode("inside"));
-      await expect(session.fs.exists("../notes")).rejects.toThrow("escapes the session root");
-    } finally {
-      await session.close();
-    }
+    await expect(session.fs.readFile("..notes/today.txt")).resolves.toEqual(new TextEncoder().encode("inside"));
+    await expect(session.fs.exists("../notes")).rejects.toThrow("escapes the session root");
   });
 
   it("reports dangling symlinks as existing files", async () => {
     const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
     const session = await sandbox.open();
 
-    try {
-      await symlink("missing.txt", join(session.cwd, "dangling.txt"));
+    onTestFinished(() => session.close());
+    await symlink("missing.txt", join(session.cwd, "dangling.txt"));
 
-      await expect(session.fs.exists("workspace/dangling.txt")).resolves.toBe(true);
-      await expect(session.fs.list("workspace")).resolves.toContainEqual({
-        path: "workspace/dangling.txt",
-        type: "symlink",
-      });
-    } finally {
-      await session.close();
-    }
+    await expect(session.fs.exists("workspace/dangling.txt")).resolves.toBe(true);
+    await expect(session.fs.list("workspace")).resolves.toContainEqual({
+      path: "workspace/dangling.txt",
+      type: "symlink",
+    });
   });
 
   it("materializes a relative workspace from the process directory", async () => {
@@ -417,12 +405,9 @@ describe("createTrustedHostRuntime", () => {
     await session.run({ command: "true" });
 
     const kill = vi.spyOn(process, "kill");
-    try {
-      await session.destroy?.();
-      expect(kill).not.toHaveBeenCalled();
-    } finally {
-      kill.mockRestore();
-    }
+    onTestFinished(() => kill.mockRestore());
+    await session.destroy?.();
+    expect(kill).not.toHaveBeenCalled();
   });
 
   it.skipIf(process.platform !== "linux")("stops commands that left their process group when the session closes", async () => {
@@ -430,15 +415,14 @@ describe("createTrustedHostRuntime", () => {
     const session = await sandboxProvider(sandbox).createSession();
     const result = await session.run({ command: "setsid sh -c 'echo $$; exec sleep 600 >/dev/null 2>&1' &" });
     const leftover = Number(result.stdout.trim());
-    try {
-      expect(leftover).toBeGreaterThan(0);
-      await session.destroy?.();
-      await expect.poll(() => readFile(`/proc/${leftover}/stat`, "utf8").then(stat => !/\) Z /.test(stat), () => false)).toBe(false);
-    } finally {
+    onTestFinished(() => {
       try {
         process.kill(leftover, "SIGKILL");
       } catch {}
-    }
+    });
+    expect(leftover).toBeGreaterThan(0);
+    await session.destroy?.();
+    await expect.poll(() => readFile(`/proc/${leftover}/stat`, "utf8").then(stat => !/\) Z /.test(stat), () => false)).toBe(false);
   });
 
   it("closes stdin for exec() unless the caller passes input", async () => {
@@ -446,16 +430,13 @@ describe("createTrustedHostRuntime", () => {
     const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
     const session = await sandbox.open();
 
-    try {
-      await expect(session.exec("cat", [], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: "" });
-      await expect(session.exec("wc", ["-l"], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: expect.stringMatching(/^\s*0\n$/) });
+    onTestFinished(() => session.close());
+    await expect(session.exec("cat", [], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: "" });
+    await expect(session.exec("wc", ["-l"], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: expect.stringMatching(/^\s*0\n$/) });
 
-      await expect(session.exec("cat", [], { stdin: "hello" })).resolves.toMatchObject({ code: 0, stdout: "hello" });
-      await expect(session.exec("wc", ["-l"], { stdin: new TextEncoder().encode("a\nb\n") })).resolves.toMatchObject({ stdout: expect.stringMatching(/^\s*2\n$/) });
-      await expect(session.exec("true", [], { stdin: "x".repeat(4 * 1024 * 1024) })).resolves.toMatchObject({ code: 0 });
-    } finally {
-      await session.close();
-    }
+    await expect(session.exec("cat", [], { stdin: "hello" })).resolves.toMatchObject({ code: 0, stdout: "hello" });
+    await expect(session.exec("wc", ["-l"], { stdin: new TextEncoder().encode("a\nb\n") })).resolves.toMatchObject({ stdout: expect.stringMatching(/^\s*2\n$/) });
+    await expect(session.exec("true", [], { stdin: "x".repeat(4 * 1024 * 1024) })).resolves.toMatchObject({ code: 0 });
   });
 
   it("closes completed command sessions idempotently", async () => {
@@ -481,16 +462,15 @@ describe("createTrustedHostRuntime", () => {
       }
       return originalKill(pid, signal);
     });
-    try {
-      await expect(session.destroy()).rejects.toThrow("stop failed");
-      await expect(stat(session.root)).resolves.toMatchObject({});
-      await session.destroy();
-      await expect(stat(session.root)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
+    onTestFinished(async () => {
       kill.mockRestore();
       await session.destroy().catch(() => undefined);
       await handle.kill().catch(() => undefined);
-    }
+    });
+    await expect(session.destroy()).rejects.toThrow("stop failed");
+    await expect(stat(session.root)).resolves.toMatchObject({});
+    await session.destroy();
+    await expect(stat(session.root)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("reports a teardown that keeps failing after initialization failed", async () => {
@@ -506,23 +486,22 @@ describe("createTrustedHostRuntime", () => {
       }
       return originalRemove(path, options);
     });
-    try {
-      const failure = await sandboxProvider(sandbox).createSession({
-        async onFirstCreate(session) {
-          sessionRoot = (session as TestSession & { root: string }).root;
-          throw new Error("initialization failed");
-        },
-      }).catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(AggregateError);
-      expect((failure as AggregateError).errors).toEqual([
-        expect.objectContaining({ message: "initialization failed" }),
-        expect.objectContaining({ message: "root removal failed" }),
-      ]);
-      expect(failedRemovals).toBe(3);
-    } finally {
+    onTestFinished(async () => {
       remove.mockImplementation(originalRemove);
-      if (sessionRoot) roots.push(sessionRoot);
-    }
+      if (sessionRoot) await rm(sessionRoot, { force: true, recursive: true });
+    });
+    const failure = await sandboxProvider(sandbox).createSession({
+      async onFirstCreate(session) {
+        sessionRoot = (session as TestSession & { root: string }).root;
+        throw new Error("initialization failed");
+      },
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect((failure as AggregateError).errors).toEqual([
+      expect.objectContaining({ message: "initialization failed" }),
+      expect.objectContaining({ message: "root removal failed" }),
+    ]);
+    expect(failedRemovals).toBe(3);
   });
 
   it("retries state-lock removal after a failed release", async () => {
@@ -545,17 +524,16 @@ describe("createTrustedHostRuntime", () => {
       }
       return originalRemove(path, options);
     });
-    try {
-      await expect(session.destroy()).rejects.toThrow("lock removal failed");
-      await expect(stat(lock)).resolves.toMatchObject({});
-      await session.destroy();
-      await expect(stat(lock)).rejects.toMatchObject({ code: "ENOENT" });
-      const next = await sandboxProvider(sandbox).createSession();
-      await next.destroy();
-    } finally {
+    onTestFinished(async () => {
       remove.mockImplementation(originalRemove);
       await session.destroy().catch(() => undefined);
-    }
+    });
+    await expect(session.destroy()).rejects.toThrow("lock removal failed");
+    await expect(stat(lock)).resolves.toMatchObject({});
+    await session.destroy();
+    await expect(stat(lock)).rejects.toMatchObject({ code: "ENOENT" });
+    const next = await sandboxProvider(sandbox).createSession();
+    await next.destroy();
   });
 
   it("recovers a Home state lease after reporting failed initialization cleanup", async () => {
@@ -576,19 +554,18 @@ describe("createTrustedHostRuntime", () => {
       if (path === lock && busy) throw leaseError;
       return originalRemove(path, options);
     });
-    try {
-      const failure = await sandbox.open({
-        async initialize() { throw initError; },
-      }).catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(AggregateError);
-      expect((failure as AggregateError).errors).toEqual([initError, leaseError]);
-      await expect(stat(lock)).resolves.toBeDefined();
-      busy = false;
-      const next = await sandbox.open({ signal: AbortSignal.timeout(2_000) });
-      await next.close();
-    } finally {
+    onTestFinished(() => {
       remove.mockImplementation(originalRemove);
-    }
+    });
+    const failure = await sandbox.open({
+      async initialize() { throw initError; },
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect((failure as AggregateError).errors).toEqual([initError, leaseError]);
+    await expect(stat(lock)).resolves.toBeDefined();
+    busy = false;
+    const next = await sandbox.open({ signal: AbortSignal.timeout(2_000) });
+    await next.close();
   });
 
   it("does not start commands with an already-aborted signal", async () => {
@@ -610,21 +587,18 @@ describe("createTrustedHostRuntime", () => {
     if (process.platform === "win32") return;
     const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
     const session = await sandbox.open();
-    try {
-      const child = await session.spawn!(process.execPath, ["-e",
-        "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)",
-      ]);
-      const reader = child.stdout.getReader();
-      await reader.read();
-      reader.releaseLock();
-      await expect(Promise.race([
-        child.kill(signal).then(() => "killed"),
-        new Promise(resolve => setTimeout(resolve, 1_500, "still running")),
-      ])).resolves.toBe("killed");
-      await expect(child.wait()).resolves.toMatchObject({ code: 1 });
-    } finally {
-      await session.close();
-    }
+    onTestFinished(() => session.close());
+    const child = await session.spawn!(process.execPath, ["-e",
+      "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)",
+    ]);
+    const reader = child.stdout.getReader();
+    await reader.read();
+    reader.releaseLock();
+    await expect(Promise.race([
+      child.kill(signal).then(() => "killed"),
+      new Promise(resolve => setTimeout(resolve, 1_500, "still running")),
+    ])).resolves.toBe("killed");
+    await expect(child.wait()).resolves.toMatchObject({ code: 1 });
   });
 
   it("terminates surviving descendants after the leader exits without shortening the grace period", async () => {
@@ -678,18 +652,15 @@ describe("createTrustedHostRuntime", () => {
     if (process.platform === "win32") return;
     const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
     const session = await sandbox.open();
-    try {
-      const child = await session.spawn!(process.execPath, ["-e",
-        "console.log('ready'); setInterval(() => {}, 1000)",
-      ]);
-      const reader = child.stdout.getReader();
-      await reader.read();
-      reader.releaseLock();
-      await child.kill("TERM");
-      await expect(child.wait()).resolves.toMatchObject({ code: 1 });
-    } finally {
-      await session.close();
-    }
+    onTestFinished(() => session.close());
+    const child = await session.spawn!(process.execPath, ["-e",
+      "console.log('ready'); setInterval(() => {}, 1000)",
+    ]);
+    const reader = child.stdout.getReader();
+    await reader.read();
+    reader.releaseLock();
+    await child.kill("TERM");
+    await expect(child.wait()).resolves.toMatchObject({ code: 1 });
   });
 
   it("does not start commands cancelled during working-directory resolution", async () => {
@@ -700,18 +671,17 @@ describe("createTrustedHostRuntime", () => {
     const controller = new AbortController();
     const reason = new Error("cancelled");
 
-    try {
-      const running = session.run({
-        abortSignal: controller.signal,
-        command: `touch '${marker}'`,
-      });
-      controller.abort(reason);
-
-      await expect(running).rejects.toBe(reason);
-      await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
+    onTestFinished(async () => {
       await session.destroy?.();
-    }
+    });
+    const running = session.run({
+      abortSignal: controller.signal,
+      command: `touch '${marker}'`,
+    });
+    controller.abort(reason);
+
+    await expect(running).rejects.toBe(reason);
+    await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("preserves cancellation when abort listener registration starts late", async () => {
@@ -727,28 +697,27 @@ describe("createTrustedHostRuntime", () => {
         addEventListener(type, listener, options);
       });
 
-    try {
-      const child = await session.spawn({
-        abortSignal: controller.signal,
-        command: `node -e "setInterval(() => {}, 1000)"`,
-      });
-      const settled = child.wait().then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-
-      await expect(
-        Promise.race([
-          settled,
-          new Promise((resolvePromise) => setTimeout(resolvePromise, 1_500, "still-running")),
-        ]),
-      ).resolves.toBe(reason);
-      if (process.platform !== "win32")
-        await vi.waitFor(() => expect(() => process.kill(-child.pid!, 0)).toThrow());
-    } finally {
+    onTestFinished(async () => {
       registration.mockRestore();
       await session.destroy?.();
-    }
+    });
+    const child = await session.spawn({
+      abortSignal: controller.signal,
+      command: `node -e "setInterval(() => {}, 1000)"`,
+    });
+    const settled = child.wait().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    await expect(
+      Promise.race([
+        settled,
+        new Promise((resolvePromise) => setTimeout(resolvePromise, 1_500, "still-running")),
+      ]),
+    ).resolves.toBe(reason);
+    if (process.platform !== "win32")
+      await vi.waitFor(() => expect(() => process.kill(-child.pid!, 0)).toThrow());
   });
 
   it("observes an aborted background process before wait is called", async () => {
@@ -758,19 +727,18 @@ describe("createTrustedHostRuntime", () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
-    try {
-      const child = await session.spawn({
-        abortSignal: controller.signal,
-        command: "node -e \"setInterval(() => {}, 1000)\"",
-      });
-      controller.abort(new Error("cancelled"));
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(unhandled).toEqual([]);
-      await expect(child.wait()).rejects.toThrow("cancelled");
-    } finally {
+    onTestFinished(async () => {
       process.off("unhandledRejection", onUnhandled);
       await session.destroy?.();
-    }
+    });
+    const child = await session.spawn({
+      abortSignal: controller.signal,
+      command: "node -e \"setInterval(() => {}, 1000)\"",
+    });
+    controller.abort(new Error("cancelled"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(unhandled).toEqual([]);
+    await expect(child.wait()).rejects.toThrow("cancelled");
   });
 
   it("force-kills commands that ignore abort termination", async () => {
@@ -787,22 +755,21 @@ describe("createTrustedHostRuntime", () => {
       env: { READY_MARKER: marker },
     });
 
-    try {
-      await vi.waitFor(() => expect(stat(marker)).resolves.toMatchObject({}));
-      const settled = child.wait().then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-      controller.abort(reason);
-
-      await expect(Promise.race([
-        settled,
-        new Promise((resolvePromise) => setTimeout(resolvePromise, 1_500, "still-running")),
-      ])).resolves.toBe(reason);
-      await vi.waitFor(() => expect(() => process.kill(-child.pid!, 0)).toThrow());
-    } finally {
+    onTestFinished(async () => {
       await session.destroy?.();
-    }
+    });
+    await vi.waitFor(() => expect(stat(marker)).resolves.toMatchObject({}));
+    const settled = child.wait().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    controller.abort(reason);
+
+    await expect(Promise.race([
+      settled,
+      new Promise((resolvePromise) => setTimeout(resolvePromise, 1_500, "still-running")),
+    ])).resolves.toBe(reason);
+    await vi.waitFor(() => expect(() => process.kill(-child.pid!, 0)).toThrow());
   });
 
   it("retries seed materialization after a later boot failure", async () => {
@@ -1236,10 +1203,8 @@ describe("createTrustedHostRuntime", () => {
   });
 });
 
-async function temporaryRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-sandbox-test-"));
-  roots.push(root);
-  return root;
+function temporaryRoot() {
+  return tempRoot("vitehub-sandbox-test-", tmpdir());
 }
 
 async function executable(bin: string, name: string, body: string) {
