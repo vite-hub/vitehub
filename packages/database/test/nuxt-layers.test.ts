@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { cp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
@@ -7,28 +7,21 @@ import { promisify } from "node:util"
 import { getResolvedFeatureOptions, resolveNuxtServerDirs } from "@vite-hub/internal/build/vite"
 import { sql as drizzleSql } from "drizzle-orm"
 import { createProgram, flattenDiagnosticMessageText, getPreEmitDiagnostics, ModuleKind, ModuleResolutionKind, ScriptTarget } from "typescript"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { discoverDatabaseDefinitions, resolveDBViteConfig } from "../src/config.ts"
 import { inspectDatabaseDefinitions } from "../src/inspect.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
-import { hubDatabase } from "../src/nuxt.ts"
+import { setupNuxtDatabase } from "./support/nuxt.ts"
+import { tempDir, vitestTmpDir, writeProjectFile } from "./support/temp.ts"
 
 import type { AnyRelations } from "drizzle-orm"
 
 const execFileAsync = promisify(execFile)
 const fixtureDir = join(import.meta.dirname, "../fixtures/nuxt-layers")
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
 
 async function createLayeredApp() {
-  const baseDir = join(import.meta.dirname, "../../../.vitest-tmp")
-  await mkdir(baseDir, { recursive: true })
-  const root = await mkdtemp(join(baseDir, "nuxt-layers-"))
-  tempDirs.push(root)
+  const root = await tempDir("nuxt-layers-", vitestTmpDir)
   await cp(fixtureDir, root, { recursive: true })
   const appDir = join(root, "app")
   const layerDir = (name: string) => join(root, "layers", name)
@@ -51,10 +44,26 @@ async function createLayeredApp() {
   }
 }
 
-async function writeModule(file: string, lines: string[]) {
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, [...lines, ""].join("\n"))
+function typeDiagnostics(rootNames: string[], paths: Record<string, string[]>) {
+  const program = createProgram({
+    options: {
+      allowImportingTsExtensions: true,
+      allowJs: true,
+      module: ModuleKind.ESNext,
+      moduleResolution: ModuleResolutionKind.Bundler,
+      noEmit: true,
+      paths,
+      skipLibCheck: true,
+      strict: true,
+      target: ScriptTarget.ES2022,
+      types: [],
+    },
+    rootNames,
+  })
+  return getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
 }
+
+const writeModule = writeProjectFile
 
 async function generateMigration(appDir: string, serverDirs: string[]) {
   const config = resolveDBViteConfig(undefined, appDir, { serverDirs })!
@@ -109,17 +118,10 @@ describe("Database Definitions in Nuxt layers", () => {
 
   it("serves the merged schema from the Nuxt development runtime", async () => {
     const app = await createLayeredApp()
-    const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
-    await hubDatabase()(undefined, {
-      hook: (name: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
-        if (name === "nitro:config") hooks.push(callback)
-      },
-      options: { ...app.options, dev: true },
-    })
+    const nuxt = await setupNuxtDatabase({ ...app.options, dev: true })
     expect(getResolvedFeatureOptions(app.options.vite, "database")).toMatchObject({ nuxtServerDirs: app.serverDirs, projectRoot: app.appDir })
 
-    const nitroConfig: Record<string, unknown> = {}
-    for (const hook of hooks) await hook(nitroConfig)
+    const nitroConfig = await nuxt.runNitroConfig<Record<string, unknown>>({})
 
     const runtime = await readFile(join(app.appDir, ".nuxt/vitehub/database/local-runtime.mjs"), "utf8")
     expect(runtime).toContain(`import schemaSource_0_0 from ${JSON.stringify(pathToFileURL(app.layerDefinition("blog")).href)}`)
@@ -150,15 +152,8 @@ describe("Database Definitions in Nuxt layers", () => {
       "import { defineDatabase } from '@vite-hub/database'",
       "export default defineDatabase({ dialect: 'postgresql', connection: { url: 'postgres://user:password@127.0.0.1:1/app' }, schema: {} })",
     ])
-    const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
-    await hubDatabase()(undefined, {
-      hook: (name: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
-        if (name === "nitro:config") hooks.push(callback)
-      },
-      options: { ...app.options, dev: false },
-    })
-    const nitroConfig: Record<string, unknown> = { alias: {}, preset }
-    for (const hook of hooks) await hook(nitroConfig)
+    const nuxt = await setupNuxtDatabase({ ...app.options, dev: false })
+    const nitroConfig = await nuxt.runNitroConfig<Record<string, unknown>>({ alias: {}, preset })
 
     const runtimeFile = join(app.appDir, `.vitehub/database/${provider}-runtime.mjs`)
     expect(nitroConfig.alias).toMatchObject({ "@vite-hub/database/runtime/registry": runtimeFile })
@@ -194,37 +189,15 @@ describe("Database Definitions in Nuxt layers", () => {
       "// @ts-expect-error The schema has no comments table.",
       "export const comments = db.query.comments",
     ])
-    const hooks: Record<string, Array<(value: Record<string, unknown>) => Promise<void> | void>> = {}
-    await hubDatabase()(undefined, {
-      hook: (name: string, callback: (value: Record<string, unknown>) => Promise<void> | void) => {
-        (hooks[name] ??= []).push(callback)
-      },
-      options: { ...app.options, dev },
-    })
-    const nitroConfig: { alias: Record<string, string>, preset: string } = { alias: {}, preset }
-    for (const hook of hooks["nitro:config"] ?? []) await hook(nitroConfig)
+    const nuxt = await setupNuxtDatabase({ ...app.options, dev })
+    const nitroConfig = await nuxt.runNitroConfig({ alias: {} as Record<string, string>, preset })
     if (dev) await writeGeneratedDatabaseArtifacts(resolveDBViteConfig(undefined, app.appDir, { serverDirs: app.serverDirs })!)
     expect(nitroConfig.alias["@vite-hub/database/runtime/registry"]).toBe(join(app.appDir, runtimePath))
 
     const paths: Record<string, string[]> = {}
-    for (const hook of hooks["prepare:types"] ?? []) await hook({ references: [], serverTsConfig: { compilerOptions: { paths } } })
+    await nuxt.runHook("prepare:types", { references: [], serverTsConfig: { compilerOptions: { paths } } })
     for (const [alias, target] of Object.entries(nitroConfig.alias)) paths[alias] ??= [target]
-    const program = createProgram({
-      options: {
-        allowImportingTsExtensions: true,
-        allowJs: true,
-        module: ModuleKind.ESNext,
-        moduleResolution: ModuleResolutionKind.Bundler,
-        noEmit: true,
-        paths,
-        skipLibCheck: true,
-        strict: true,
-        target: ScriptTarget.ES2022,
-        types: [],
-      },
-      rootNames: [route, join(app.appDir, ".vitehub/types/database.d.ts")],
-    })
-    expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+    expect(typeDiagnostics([route, join(app.appDir, ".vitehub/types/database.d.ts")], paths)).toEqual([])
   }, 60_000)
 
   it.each([false, true])("merges layer relations into db.query at runtime and in types (replace users: %s)", async (replaceUsers) => {
@@ -290,15 +263,8 @@ describe("Database Definitions in Nuxt layers", () => {
       await expect(query.posts!.findFirst({ with: { author: true } })).resolves.toMatchObject({ author: { name: "Ada" } })
     }
 
-    const hooks: Record<string, Array<(value: Record<string, unknown>) => Promise<void> | void>> = {}
-    await hubDatabase()(undefined, {
-      hook: (name: string, callback: (value: Record<string, unknown>) => Promise<void> | void) => {
-        (hooks[name] ??= []).push(callback)
-      },
-      options: { ...app.options, dev: true },
-    })
-    const nitroConfig: { alias: Record<string, string> } = { alias: {} }
-    for (const hook of hooks["nitro:config"] ?? []) await hook(nitroConfig)
+    const nuxt = await setupNuxtDatabase({ ...app.options, dev: true })
+    const nitroConfig = await nuxt.runNitroConfig({ alias: {} as Record<string, string> })
     const runtime = await readFile(join(app.appDir, ".nuxt/vitehub/database/local-runtime.mjs"), "utf8")
     expect(runtime).toContain("const relations_0 = mergeDatabaseRelations(\"default\", schema_0, [schemaSource_0_0.relations, schemaSource_0_1.relations, schemaSource_0_2.relations])")
     expect(runtime).toContain("db: createDefinitionRuntime({ ...definition_0, schema: schema_0, relations: relations_0 }, definitionDefaults),")
@@ -313,38 +279,17 @@ describe("Database Definitions in Nuxt layers", () => {
       "export const comments = db.query.posts.findMany({ with: { comments: true } })",
     ])
     const paths: Record<string, string[]> = {}
-    for (const hook of hooks["prepare:types"] ?? []) await hook({ references: [], serverTsConfig: { compilerOptions: { paths } } })
+    await nuxt.runHook("prepare:types", { references: [], serverTsConfig: { compilerOptions: { paths } } })
     for (const [alias, target] of Object.entries(nitroConfig.alias)) paths[alias] ??= [target]
-    const program = createProgram({
-      options: {
-        allowImportingTsExtensions: true,
-        allowJs: true,
-        module: ModuleKind.ESNext,
-        moduleResolution: ModuleResolutionKind.Bundler,
-        noEmit: true,
-        paths,
-        skipLibCheck: true,
-        strict: true,
-        target: ScriptTarget.ES2022,
-        types: [],
-      },
-      rootNames: [route, join(app.appDir, ".vitehub/types/database.d.ts")],
-    })
-    expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+    expect(typeDiagnostics([route, join(app.appDir, ".vitehub/types/database.d.ts")], paths)).toEqual([])
   }, 60_000)
 
   it("preserves an existing database type path", async () => {
     const app = await createLayeredApp()
-    const hooks: Array<(value: Record<string, unknown>) => Promise<void> | void> = []
-    await hubDatabase()(undefined, {
-      hook: (name: string, callback: (value: Record<string, unknown>) => Promise<void> | void) => {
-        if (name === "prepare:types") hooks.push(callback)
-      },
-      options: { ...app.options, dev: false },
-    })
+    const nuxt = await setupNuxtDatabase({ ...app.options, dev: false })
     const existing = ["/custom/database.d.ts"]
     const paths: Record<string, string[]> = { "@vite-hub/database/runtime/registry": existing }
-    for (const hook of hooks) await hook({ references: [], serverTsConfig: { compilerOptions: { paths } } })
+    await nuxt.runHook("prepare:types", { references: [], serverTsConfig: { compilerOptions: { paths } } })
     expect(paths["@vite-hub/database/runtime/registry"]).toBe(existing)
   })
 
