@@ -132,18 +132,4 @@ The response is the HTML of `https://example.com`.
 
 ::
 
-## Next steps
-
-::card-group
-:::card{title="Server API" icon="i-lucide-code" to="/docs/browser/server-api"}
-Keep a page open, take screenshots, and run browser actions.
-:::
-
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/browser/configure"}
-Configure the binding and remote mode, and read what each driver can do.
-:::
-
-:::card{title="Limits and errors" icon="i-lucide-triangle-alert" to="/docs/browser/limits-and-errors"}
-Review Browser Run limits and production checks.
-:::
-::
+Next, read [Server API](/docs/browser/server-api), [Configure](/docs/browser/configure), and [Limits and errors](/docs/browser/limits-and-errors).

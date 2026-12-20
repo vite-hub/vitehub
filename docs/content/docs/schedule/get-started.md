@@ -150,33 +150,10 @@ You can also see the same runs and start the schedule from the [Console](/docs/c
 Keep the schedule file when you change hosts. You do not need to change the `schedule` option:
 
 - **Node or Docker**: the server process runs the schedule at 08:00 UTC. With multiple server processes, add a Postgres or remote libSQL Database so one process runs each occurrence. Without a Database, keep one process running. A stopped process runs nothing.
-- **Cloudflare, Vercel, or Netlify**: the build writes the host's cron settings, and the host starts the schedule.
+- **Cloudflare, Vercel, or Netlify**: set `host` (for example `host: 'vercel'`, as in [Vercel Cron Jobs](/docs/schedule/vercel-cron-jobs)); the build writes the host's cron settings and the host starts the schedule.
+- **Deno**: the same file registers each Schedule with `Deno.cron`.
 
-For example, on Vercel:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [vercel/nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'vercel' },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vercel/vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ host: 'vercel' })],
-})
-```
-:::
-::
-
-On the `deno` host, the same file registers each Schedule with `Deno.cron`. [Hosts](/docs/schedule/hosts) shows the output for each host.
+[Hosts](/docs/schedule/hosts) shows the output for each host.
 
 ## Next steps
 

@@ -38,15 +38,7 @@ icon: i-lucide-code-2
 
 ViteHub mounts the Auth route at `/api/auth/**`, so same-origin apps need no route file.
 
-In Vue, `useUserSession()` gives you `user`, `session`, sign-in and sign-out actions, the `loggedIn`, `pending`, and `ready` refs, and the Better Auth `client`.
-
-```ts [lib/auth-client.ts]
-import { useUserSession } from 'vite-hub/auth/vue'
-
-export const userSession = useUserSession()
-```
-
-All components share one session state, so a list of 100 rows that call `useUserSession()` makes one Better Auth subscription. `await refresh()` reads the session again, updates every component, and returns the session, or `null` without one. Calls at the same time share one read. On the server, `refresh()` returns the session that the server read for the request. `ready` is `true` after the first read, and stays `true` while a later read runs. In Nuxt, the composables start with the session that the server read, and the browser reads it again only when it can change, such as when the tab shows again or another tab signs out.
+In Vue, `useUserSession()` gives you `user`, `session`, sign-in and sign-out actions, the `loggedIn`, `pending`, and `ready` refs, and the Better Auth `client`. All components share one session state, so a list of 100 rows that call `useUserSession()` makes one Better Auth subscription. `await refresh()` reads the session again, updates every component, and returns the session, or `null` without one. Calls at the same time share one read. On the server, `refresh()` returns the session that the server read for the request. `ready` is `true` after the first read, and stays `true` while a later read runs. In Nuxt, the composables start with the session that the server read, and the browser reads it again only when it can change, such as when the tab shows again or another tab signs out.
 
 In Nuxt, `useUserSession()` uses the Definition's `basePath` below `app.baseURL`, such as `/app/auth` for `basePath: '/auth'` below `/app/`. In the browser, they follow a `NUXT_APP_BASE_URL` that you set at runtime.
 
@@ -155,14 +147,7 @@ The default client has the user and session fields of your Auth Definition. See 
 
 Better Auth loads on the first Auth request, or the first request an access route matches. Importing `vite-hub/auth/server` also loads it, so import it in routes, not in a Nitro plugin or global middleware. A cold start then does not compile it.
 
-Server code reads the Better Auth instance of a request with `useAuth(event)`. In development, if no Auth URL is configured, direct API calls use the request origin to make absolute links, such as password reset links.
-
-```ts [server/api/session.get.ts]
-import { useAuth } from 'vite-hub/auth/server'
-import { defineHandler } from 'vite-hub/server'
-
-export default defineHandler(event => useAuth(event).api.getSession({ headers: event.req.headers }))
-```
+Server code reads the Better Auth instance of a request with `useAuth(event)` (for example `useAuth(event).api.getSession({ headers: event.req.headers })`). In development, if no Auth URL is configured, direct API calls use the request origin to make absolute links, such as password reset links.
 
 The instance has the endpoints of your Auth Definition's plugins, without a cast. With `admin()` in `server/auth.ts`, this type-checks:
 
@@ -187,7 +172,7 @@ export default defineEventHandler(withAuth((event, { user }) => ({ id: user.id }
 
 To check inside the handler, call `requireAuth(event)`. It returns the checked `authorization`, or throws an H3 `HTTPError` that rejects like `withAuth()`: `401`, or the `access.signIn` redirect for an HTML request. `requireAuthorization(event, authorize)` rejects like `withAuthorization()`: `401` without a session, `403` when `authorize` returns `false`, or an HTTP error from the callback's `Response`. The rest of the handler runs only after the check passes.
 
-Every refusal of the guards has one JSON body in H3's error format, with a stable code in `data.code`: `SIGNED_OUT` for `401` and `FORBIDDEN` for `403`. See [Read a refusal](/docs/auth/limits-and-errors#read-a-refusal). For a `Response` from `authorize`, the inline guards also use H3's JSON error format. They keep the response status and headers, except `content-length`, which changes with the body. JSON object fields stay at the top level, and other JSON values become `data`. JSON media types, such as `application/problem+json`, stay unchanged. Text becomes `message` with a JSON content type. Use `withAuthorization()` when the response body must stay unchanged.
+See [Read a refusal](/docs/auth/limits-and-errors#read-a-refusal) for the shared H3 refusal format (`SIGNED_OUT` and `FORBIDDEN`). For a `Response` from `authorize`, the inline guards also use H3's JSON error format. They keep the response status and headers, except `content-length`, which changes with the body. JSON object fields stay at the top level, and other JSON values become `data`. JSON media types, such as `application/problem+json`, stay unchanged. Text becomes `message` with a JSON content type. Use `withAuthorization()` when the response body must stay unchanged.
 
 ```ts [server/api/me.get.ts]
 import { requireAuth } from 'vite-hub/auth/server'
@@ -274,7 +259,7 @@ export default defineHandler(async (event) => {
 | `can(event, name, ...args)` | Returns `true` when the ability allows the caller, else `false`. |
 | `checkAuthMember(userId, event?)` | Checks [`VITEHUB_MEMBERS`](/docs/auth/configure#choose-who-can-sign-in) for a user without a session. See [Check a member without a session](#check-a-member-without-a-session). |
 
-`useAuth()` returns the instance typed from your Auth Definition, with the endpoints and fields of its plugins. The Vite plugin registers the type of `server/auth.ts` in `.vitehub/types/auth.d.ts`, so `useAuth(event).api.listUsers` type-checks when the definition uses the `admin()` plugin, without a cast. `AuthFor<typeof definition>` from `vite-hub/auth` names the instance type of another definition.
+`useAuth()` returns the instance typed from `server/auth.ts` in `.vitehub/types/auth.d.ts`. `AuthFor<typeof definition>` from `vite-hub/auth` names the instance type of another definition.
 
 The `authorization` argument and the `requireAuth()` result are a frozen `{ request, session, user }` object. With the default Auth Definition, the generated registry types plugin and custom fields such as `user.role` from `admin()`. Additional session fields are optional because API-key sessions can omit them. Passing an explicit Definition gives you Better Auth's core fields rather than the default Definition's custom fields. Only the guards create this object.
 
@@ -289,18 +274,7 @@ For `access.routes` and `withAuthorization()`, only `true` lets a signed-in requ
 | `cacheMs` | No cache | Keep a successful check this many milliseconds per token and organization. Failed checks are never kept. Cache keys are SHA-256 digests, not tokens, and expired keys are removed. |
 | `timeoutMs` | `5000` | Stop the GitHub request after this many milliseconds. |
 
-```ts [server/utils/members.ts]
-import { checkGitHubOrgMember } from 'vite-hub/auth'
-
-export async function isTeamMember(token: string | null | undefined) {
-  const [error] = await checkGitHubOrgMember(token, 'acme', { cacheMs: 300_000 })
-  return !error
-}
-```
-
-The cache is in memory, so each Worker isolate or server process has its own.
-
-The `error.code` tells the user why they cannot get in.
+The cache is in memory, so each Worker isolate or server process has its own. The `error.code` tells the user why they cannot get in.
 
 | `error.code` | When | What to do |
 | --- | --- | --- |
@@ -355,21 +329,7 @@ export default defineHandler(async (event) => {
 
 ### Authorize access routes
 
-Add `role` when only users with a role may call the route. A user passes with any of the roles, and gets `403` without them. ViteHub reads `user.role`, where Better Auth's `admin()` plugin stores the roles of a user separated by commas:
-
-```ts [server/auth.ts]
-import { admin } from 'better-auth/plugins'
-import { defineAuth } from 'vite-hub/auth'
-import { authDatabase } from 'vite-hub/auth/database'
-
-export default defineAuth({
-  database: authDatabase(),
-  plugins: [admin()],
-  access: { routes: [{ route: '/api/admin/**', role: 'admin' }] },
-})
-```
-
-`hasRole(user, roles)` from `vite-hub/auth` checks the same rule in your own code.
+Add `role` when only users with a role may call the route. A user passes with any of the roles, and gets `403` without them. ViteHub reads `user.role`, where Better Auth's `admin()` plugin stores the roles of a user separated by commas. `hasRole(user, roles)` from `vite-hub/auth` checks the same rule in your own code.
 
 Add `authorize` for other rules. ViteHub calls it only after authentication, and after the `role` check when the route has both.
 
@@ -389,10 +349,8 @@ export default defineAuth({
   plugins: [admin()],
   access: {
     routes: [
-      {
-        route: '/api/admin/**',
-        authorize: ({ user }) => user.role === 'admin',
-      },
+      { route: '/api/admin/**', role: 'admin' },
+      { route: '/api/reports/**', authorize: ({ user }) => user.role === 'admin' },
     ],
   },
 })
