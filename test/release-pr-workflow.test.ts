@@ -1,11 +1,12 @@
 import { execFile, execFileSync } from "node:child_process"
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { resolve, join } from "node:path"
 import { promisify } from "node:util"
 
 import { describe, expect, it } from "vitest"
 import { isMap, isSeq, parseDocument } from "yaml"
+
+import { tempDirSync } from "./utils/temp-dir.ts"
 
 const root = resolve(import.meta.dirname, "..")
 const workflow = readFileSync(resolve(root, ".github/workflows/release-pr.yml"), "utf8")
@@ -95,11 +96,10 @@ describe("release PR workflow", () => {
     const script = isMap(step) ? step.get("run") : undefined
     if (typeof script !== "string") throw new TypeError("Missing release reconcile script")
 
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-release-reconcile-"))
+    const directory = tempDirSync("vitehub-release-reconcile-")
     const output = join(directory, "output")
     writeFileSync(output, "")
-    try {
-      const log = execFileSync("bash", ["--noprofile", "--norc", "-c", `
+    const log = execFileSync("bash", ["--noprofile", "--norc", "-c", `
         node() { echo 0.5.0; }
         bash() {
           [[ "$1" == .github/scripts/lookup-release-tag.sh ]] || return 1
@@ -116,23 +116,19 @@ describe("release PR workflow", () => {
         }
         ${script}
       `], {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          GITHUB_OUTPUT: output,
-          GITHUB_REPOSITORY: "vite-hub/vitehub",
-          OPEN_PRS: openPrs,
-          TAGGED: tagged ? "1" : "",
-        },
-      })
-      expect(readFileSync(output, "utf8")).toBe(pending ? "pending=true\n" : "")
-      expect(log.split("\n").filter(line => line.startsWith("close ")).map(line => line.slice(6))).toEqual(closed)
-      if (pending) expect(log).toContain("::notice::main is at 0.5.0 and v0.5.0 is not tagged.")
-      else expect(log).not.toContain("::notice::")
-    }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: "vite-hub/vitehub",
+        OPEN_PRS: openPrs,
+        TAGGED: tagged ? "1" : "",
+      },
+    })
+    expect(readFileSync(output, "utf8")).toBe(pending ? "pending=true\n" : "")
+    expect(log.split("\n").filter(line => line.startsWith("close ")).map(line => line.slice(6))).toEqual(closed)
+    if (pending) expect(log).toContain("::notice::main is at 0.5.0 and v0.5.0 is not tagged.")
+    else expect(log).not.toContain("::notice::")
   })
 
   const fullRun = { id: 42, head_sha: "candidate-sha", event: "workflow_dispatch", status: "completed", conclusion: "success" }
@@ -153,9 +149,8 @@ describe("release PR workflow", () => {
     const script = isMap(step) ? step.get("run") : undefined
     if (typeof script !== "string") throw new TypeError("Missing release proposal check script")
 
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-release-ci-"))
-    try {
-      const output = execFileSync("bash", ["--noprofile", "--norc", "-c", `
+    const directory = tempDirSync("vitehub-release-ci-")
+    const output = execFileSync("bash", ["--noprofile", "--norc", "-c", `
         git() { :; }
         node() { :; }
         gh() {
@@ -174,48 +169,39 @@ describe("release PR workflow", () => {
         }
         ${script}
       `], {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          GITHUB_REPOSITORY: "vite-hub/vitehub",
-          GITHUB_WORKSPACE: root,
-          RUNNER_TEMP: directory,
-          WORKFLOW_RUNS: JSON.stringify({ workflow_runs: runs }),
-        },
-      })
-      expect(output.split("\n").filter(line => line.startsWith("dispatch ")))
-        .toEqual(dispatch ? ["dispatch ci.yml --repo vite-hub/vitehub --ref release/v0.5.0"] : [])
-    }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_REPOSITORY: "vite-hub/vitehub",
+        GITHUB_WORKSPACE: root,
+        RUNNER_TEMP: directory,
+        WORKFLOW_RUNS: JSON.stringify({ workflow_runs: runs }),
+      },
+    })
+    expect(output.split("\n").filter(line => line.startsWith("dispatch ")))
+      .toEqual(dispatch ? ["dispatch ci.yml --repo vite-hub/vitehub --ref release/v0.5.0"] : [])
   })
 
   it("rejects a branch or package version mismatch", () => {
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-release-pr-"))
-    try {
-      mkdirSync(join(directory, "packages", "public"), { recursive: true })
-      mkdirSync(join(directory, "packages", "private"))
-      writeFileSync(join(directory, "package.json"), JSON.stringify({ version: "0.1.0" }))
-      writeFileSync(join(directory, "packages", "public", "package.json"), JSON.stringify({ name: "public", version: "0.1.0" }))
-      writeFileSync(join(directory, "packages", "private", "package.json"), JSON.stringify({ name: "private", version: "0.0.1", private: true }))
-      writeFileSync(join(directory, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")
+    const directory = tempDirSync("vitehub-release-pr-")
+    mkdirSync(join(directory, "packages", "public"), { recursive: true })
+    mkdirSync(join(directory, "packages", "private"))
+    writeFileSync(join(directory, "package.json"), JSON.stringify({ version: "0.1.0" }))
+    writeFileSync(join(directory, "packages", "public", "package.json"), JSON.stringify({ name: "public", version: "0.1.0" }))
+    writeFileSync(join(directory, "packages", "private", "package.json"), JSON.stringify({ name: "private", version: "0.0.1", private: true }))
+    writeFileSync(join(directory, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")
 
-      const check = (branch: string) => execFileSync("node", [checker, branch], {
-        cwd: directory,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      })
-      expect(check("release/v0.1.0")).toContain("Validated 1 packages at 0.1.0")
-      expect(() => check("release/v0.0.1")).toThrow()
-      expect(() => check("release/other")).toThrow()
-      expect(() => check("release/v0.1.0-01")).toThrow()
-      writeFileSync(join(directory, "packages", "public", "package.json"), JSON.stringify({ name: "public", version: "0.0.1" }))
-      expect(() => check("release/v0.1.0")).toThrow()
-    }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
+    const check = (branch: string) => execFileSync("node", [checker, branch], {
+      cwd: directory,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    expect(check("release/v0.1.0")).toContain("Validated 1 packages at 0.1.0")
+    expect(() => check("release/v0.0.1")).toThrow()
+    expect(() => check("release/other")).toThrow()
+    expect(() => check("release/v0.1.0-01")).toThrow()
+    writeFileSync(join(directory, "packages", "public", "package.json"), JSON.stringify({ name: "public", version: "0.0.1" }))
+    expect(() => check("release/v0.1.0")).toThrow()
   })
 
   it("passes on this repository at its current version", () => {
@@ -224,7 +210,7 @@ describe("release PR workflow", () => {
   })
 
   it.each(["0.2.0", "0.2.1", "1.0.0-rc.1"])("needs only uppt's version commit to release %s", { timeout: 30_000 }, async (version) => {
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-release-bump-"))
+    const directory = tempDirSync("vitehub-release-bump-")
     const writeManifest = (path: string, manifest: object) => {
       const target = join(directory, path)
       mkdirSync(resolve(target, ".."), { recursive: true })
@@ -249,80 +235,70 @@ describe("release PR workflow", () => {
       env: { ...process.env, CI: "true", COREPACK_ENABLE_AUTO_PIN: "0" },
     })
     const check = () => runFile(process.execPath, [checker, `release/v${version}`], { cwd: directory, timeout: 2_000 })
-    try {
-      writeFileSync(join(directory, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n  - \"playground/*\"\n  - \"templates/nuxt/*\"\nlinkWorkspacePackages: true\n")
-      workspace("0.1.0", "*")
-      await pnpm("install", "--lockfile-only", "--no-frozen-lockfile")
-      const lockfile = readFileSync(join(directory, "pnpm-lock.yaml"), "utf8")
+    writeFileSync(join(directory, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n  - \"playground/*\"\n  - \"templates/nuxt/*\"\nlinkWorkspacePackages: true\n")
+    workspace("0.1.0", "*")
+    await pnpm("install", "--lockfile-only", "--no-frozen-lockfile")
+    const lockfile = readFileSync(join(directory, "pnpm-lock.yaml"), "utf8")
 
-      workspace(version, "*")
-      expect((await check()).stdout).toContain(`Validated 3 packages at ${version}`)
-      await pnpm("install", "--lockfile-only", "--frozen-lockfile")
-      expect(readFileSync(join(directory, "pnpm-lock.yaml"), "utf8")).toBe(lockfile)
+    workspace(version, "*")
+    expect((await check()).stdout).toContain(`Validated 3 packages at ${version}`)
+    await pnpm("install", "--lockfile-only", "--frozen-lockfile")
+    expect(readFileSync(join(directory, "pnpm-lock.yaml"), "utf8")).toBe(lockfile)
 
-      workspace(version, "^0.1.0")
-      await expect(check()).rejects.toThrow("packages/env/package.json peerDependencies @vite-hub/agent is ^0.1.0")
-      workspace(version, "*")
-      writeManifest("playground/app/package.json", { name: "app", private: true, dependencies: { "@vite-hub/peers": version } })
-      await expect(check()).rejects.toThrow(`playground/app/package.json dependencies @vite-hub/peers is ${version}`)
-      writeManifest("playground/app/package.json", { name: "app", private: true, dependencies: { "@vite-hub/peers": "workspace:*" } })
-      writeManifest("templates/nuxt/app/package.json", { name: "template", private: true, dependencies: { "@vite-hub/peers": "^0.1.0" } })
-      await expect(check()).rejects.toThrow("templates/nuxt/app/package.json dependencies @vite-hub/peers is ^0.1.0")
-    }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
+    workspace(version, "^0.1.0")
+    await expect(check()).rejects.toThrow("packages/env/package.json peerDependencies @vite-hub/agent is ^0.1.0")
+    workspace(version, "*")
+    writeManifest("playground/app/package.json", { name: "app", private: true, dependencies: { "@vite-hub/peers": version } })
+    await expect(check()).rejects.toThrow(`playground/app/package.json dependencies @vite-hub/peers is ${version}`)
+    writeManifest("playground/app/package.json", { name: "app", private: true, dependencies: { "@vite-hub/peers": "workspace:*" } })
+    writeManifest("templates/nuxt/app/package.json", { name: "template", private: true, dependencies: { "@vite-hub/peers": "^0.1.0" } })
+    await expect(check()).rejects.toThrow("templates/nuxt/app/package.json dependencies @vite-hub/peers is ^0.1.0")
   })
 
   it("recovers the unpublished version after a correction commit", () => {
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-release-recovery-"))
-    try {
-      mkdirSync(join(directory, "packages", "public"), { recursive: true })
-      const writeVersion = (version: string) => {
-        writeFileSync(join(directory, "package.json"), JSON.stringify({ version }))
-        writeFileSync(join(directory, "packages", "public", "package.json"), JSON.stringify({ name: "public", version }))
-      }
-      const git = (...args: string[]) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim()
-      const commit = (message: string) => {
-        git("add", ".")
-        git("-c", "user.name=Release Test", "-c", "user.email=release@example.test", "commit", "-qm", message)
-      }
-
-      git("init", "-q")
-      writeFileSync(join(directory, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")
-      writeVersion("1.0.0")
-      commit("chore: baseline")
-      git("tag", "v1.0.0")
-      writeVersion("1.1.0")
-      commit("feat: merged release candidate")
-      const failedSha = git("rev-parse", "HEAD")
-      writeFileSync(join(directory, "correction-1.txt"), "first correction\n")
-      commit("fix: correct release verification")
-      writeFileSync(join(directory, "correction-2.txt"), "second correction\n")
-      commit("fix: complete release correction")
-      const recoverySha = git("rev-parse", "HEAD")
-      writeFileSync(join(directory, "unrelated.txt"), "later change\n")
-      commit("chore: unrelated later work")
-
-      expect(git("describe", "--tags", "--abbrev=0")).toBe("v1.0.0")
-      expect(git("rev-parse", `${recoverySha}^1`)).not.toBe(failedSha)
-      expect(git("rev-list", "--first-parent", `${failedSha}..${recoverySha}`).split("\n")).toHaveLength(2)
-      expect(git("rev-parse", "HEAD")).not.toBe(recoverySha)
-      git("-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", recoverySha)
-      expect(execFileSync("node", [checker, "release/v1.1.0"], { cwd: directory, encoding: "utf8" }))
-        .toContain("Validated 1 packages at 1.1.0")
-      const recovery = workflow.slice(workflow.indexOf("  resolve-recovery:\n"), workflow.indexOf("  verify-release:\n"))
-      expect(recovery).toContain('release_tag="${release_branch#release/}"')
-      expect(recovery).toContain('git checkout --detach "$recovery_sha"')
-      expect(recovery).toContain('git rev-list --first-parent --reverse "${failed_sha}..${recovery_sha}"')
-      expect(recovery).toContain('"repos/${GITHUB_REPOSITORY}/commits/${commit_sha}/pulls"')
-      expect(recovery).toContain('-f "ref=refs/tags/${RELEASE_TAG}" -f "sha=${RELEASE_SHA}"')
-      expect(recovery).not.toContain('sha=${GITHUB_SHA}')
-      expect(recovery).toContain("uses: ./.github/actions/verify-release")
-      expect(recovery).not.toContain("danielroe/uppt/pr")
+    const directory = tempDirSync("vitehub-release-recovery-")
+    mkdirSync(join(directory, "packages", "public"), { recursive: true })
+    const writeVersion = (version: string) => {
+      writeFileSync(join(directory, "package.json"), JSON.stringify({ version }))
+      writeFileSync(join(directory, "packages", "public", "package.json"), JSON.stringify({ name: "public", version }))
     }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim()
+    const commit = (message: string) => {
+      git("add", ".")
+      git("-c", "user.name=Release Test", "-c", "user.email=release@example.test", "commit", "-qm", message)
     }
+
+    git("init", "-q")
+    writeFileSync(join(directory, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")
+    writeVersion("1.0.0")
+    commit("chore: baseline")
+    git("tag", "v1.0.0")
+    writeVersion("1.1.0")
+    commit("feat: merged release candidate")
+    const failedSha = git("rev-parse", "HEAD")
+    writeFileSync(join(directory, "correction-1.txt"), "first correction\n")
+    commit("fix: correct release verification")
+    writeFileSync(join(directory, "correction-2.txt"), "second correction\n")
+    commit("fix: complete release correction")
+    const recoverySha = git("rev-parse", "HEAD")
+    writeFileSync(join(directory, "unrelated.txt"), "later change\n")
+    commit("chore: unrelated later work")
+
+    expect(git("describe", "--tags", "--abbrev=0")).toBe("v1.0.0")
+    expect(git("rev-parse", `${recoverySha}^1`)).not.toBe(failedSha)
+    expect(git("rev-list", "--first-parent", `${failedSha}..${recoverySha}`).split("\n")).toHaveLength(2)
+    expect(git("rev-parse", "HEAD")).not.toBe(recoverySha)
+    git("-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", recoverySha)
+    expect(execFileSync("node", [checker, "release/v1.1.0"], { cwd: directory, encoding: "utf8" }))
+      .toContain("Validated 1 packages at 1.1.0")
+    const recovery = workflow.slice(workflow.indexOf("  resolve-recovery:\n"), workflow.indexOf("  verify-release:\n"))
+    expect(recovery).toContain('release_tag="${release_branch#release/}"')
+    expect(recovery).toContain('git checkout --detach "$recovery_sha"')
+    expect(recovery).toContain('git rev-list --first-parent --reverse "${failed_sha}..${recovery_sha}"')
+    expect(recovery).toContain('"repos/${GITHUB_REPOSITORY}/commits/${commit_sha}/pulls"')
+    expect(recovery).toContain('-f "ref=refs/tags/${RELEASE_TAG}" -f "sha=${RELEASE_SHA}"')
+    expect(recovery).not.toContain('sha=${GITHUB_SHA}')
+    expect(recovery).toContain("uses: ./.github/actions/verify-release")
+    expect(recovery).not.toContain("danielroe/uppt/pr")
   })
 })
