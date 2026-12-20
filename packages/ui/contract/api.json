@@ -6198,6 +6198,11 @@
           "default": "\"Close\""
         },
         {
+          "name": "collapsed",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
           "name": "defaultOpen",
           "type": "boolean | undefined",
           "required": false

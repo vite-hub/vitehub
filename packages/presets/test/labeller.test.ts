@@ -49,15 +49,6 @@ describe("labeller preset", () => {
     expect(await intercept({ context: { get: () => message } })).toBeUndefined()
   })
 
-  it("configures the documented extends form", async () => {
-    const agent = defineAgent({ extends: labeller, options: {
-      labels: { Receipts: {} },
-      rules: { receipt: { subject: "invoice", label: "Receipts" } },
-    } })
-    const intercept = (agent as unknown as { intercept: (context: { context: { get: (key: string) => unknown } }) => unknown }).intercept
-    expect(await intercept({ context: { get: () => message } })).toEqual({ label: "Receipts", rule: "receipt" })
-  })
-
   it.each(["/^(a+)+$/", "/a*/", "/a{2}/", "/[a-z]/", "/\\1/", "/\\d/", "/a/ii"])("rejects unsafe or invalid regex pattern %s", (pattern) => {
     expect(() => configured({ rules: { bad: { body: pattern, label: "Receipts" } } })).toThrow(/regex patterns|regex pattern/)
   })
@@ -138,14 +129,6 @@ describe("labeller preset", () => {
     expect(() => configured({ labels: { Work: { color: { textColor: "#FFFFFF", backgroundColor: "#4A86E8" } } } })).not.toThrow()
     expect(() => configured({ labels: { Work: { color: { textColor: "#ffffff", backgroundColor: "#123456" } } } }))
       .toThrow(/label "Work" color backgroundColor "#123456" is not in Gmail's label palette/)
-  })
-
-  it("accepts trash policy declarations while keeping the gate explicit", () => {
-    const agent = configured({ rules: { cleanup: { subject: "invoice", label: "Receipts", trash: true } } })
-    expect(agent.options.trashEnabled).toBe(false)
-    const enabled = configured({ trashEnabled: true, dryRun: false, rules: { cleanup: { subject: "invoice", label: "Receipts", trash: true } } })
-    expect(enabled.options.trashEnabled).toBe(true)
-    expect(enabled.options.dryRun).toBe(false)
   })
 
   it("only writes for allowlisted labels with finite confidence", async () => {

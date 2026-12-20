@@ -1,35 +1,25 @@
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
-import { runInNewContext } from "node:vm"
-
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 import { nextTick, ref, watchEffect, type Ref } from "vue"
 
-const source = readFileSync(resolve(import.meta.dirname, "../runtime/app/composables/tutorial.ts"), "utf8")
-const script = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } }).outputText
+import { loadRuntimeModule } from "./support/vue-vm.ts"
+
 const state = new Map<string, Ref<unknown>>()
-const exports = {} as {
+const { docsSidebarToggleIds, useDocsSidebarToggle } = loadRuntimeModule<{
   docsSidebarToggleIds: Record<"show" | "hide", string>
   useDocsSidebarToggle: () => { expanded: Ref<boolean>, toggle: (open: boolean) => void, focusMounted: () => void }
-}
-runInNewContext(script, {
-  exports,
-  get document() { return globalThis.document },
-  require: (id: string) => {
-    if (id === "vue") return { nextTick }
-    if (id === "#docs/navigation") return { docsTutorialNavigationCookie: "vh-tutorial-navigation" }
-    if (id === "#imports") return {
-      useCookie: () => ref(false),
-      useState: (key: string, init: () => unknown) => {
-        if (!state.has(key)) state.set(key, ref(init()))
-        return state.get(key)
-      },
-    }
-    throw new Error(`Unexpected composable import: ${id}`)
+}>("composables/tutorial.ts", {
+  "vue": { nextTick },
+  "#docs/navigation": { docsTutorialNavigationCookie: "vh-tutorial-navigation" },
+  "#imports": {
+    useCookie: () => ref(false),
+    useState: (key: string, init: () => unknown) => {
+      if (!state.has(key)) state.set(key, ref(init()))
+      return state.get(key)
+    },
   },
+}, {
+  get document() { return globalThis.document },
 })
-const { docsSidebarToggleIds, useDocsSidebarToggle } = exports
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -42,17 +32,13 @@ it("focuses the opposite toggle after a mounted rail updates, in both directions
   const stop = watchEffect(() => {
     button = { id: docsSidebarToggleIds[expanded.value ? "hide" : "show"], focus: vi.fn() }
   })
+  onTestFinished(stop)
   vi.stubGlobal("document", { getElementById: (id: string) => button.id === id ? button : null })
-  try {
-    for (const open of [true, false]) {
-      toggle(open)
-      await nextTick()
-      expect(button.id).toBe(docsSidebarToggleIds[open ? "hide" : "show"])
-      expect(button.focus).toHaveBeenCalledOnce()
-    }
-  }
-  finally {
-    stop()
+  for (const open of [true, false]) {
+    toggle(open)
+    await nextTick()
+    expect(button.id).toBe(docsSidebarToggleIds[open ? "hide" : "show"])
+    expect(button.focus).toHaveBeenCalledOnce()
   }
 })
 
