@@ -9,6 +9,35 @@ import {
 } from "../src/workspace/index.ts"
 import { MemoryWorkspace } from "./workspace-test-utils.ts"
 
+const searchTooBroad = {
+  event: "policy_denied",
+  exitCode: 126,
+  stdout: expect.stringContaining("Workspace search is too broad"),
+}
+
+const noMountOrSearchError = {
+  stderr: expect.not.stringContaining("Workspace path is not mounted"),
+  stdout: expect.not.stringContaining("Workspace search is too broad"),
+}
+
+const noMountError = {
+  stderr: expect.not.stringContaining("Workspace path is not mounted"),
+  stdout: expect.not.stringContaining("Workspace path is not mounted"),
+}
+
+const substitutionDenied = {
+  event: "policy_denied",
+  exitCode: 126,
+  stderr: expect.stringContaining("Unsupported workspace shell command: shell substitution"),
+}
+
+type InspectionOptions = Parameters<typeof runWorkspaceInspectionCommand>[2]
+
+function inspector(workspace: MemoryWorkspace, fs = createReadonlyWorkspaceFs(workspace)) {
+  return (command: string, options: Partial<InspectionOptions> = {}) =>
+    runWorkspaceInspectionCommand(workspace, command, { cwd: workspaceMountPoint, fs, ...options })
+}
+
 describe("@vite-hub/shell workspace inspection", () => {
   it.each([false, true])("runs controlled curl substitution with an injected driver: %s", async (injectDriver) => {
     const workspace = new MemoryWorkspace({})
@@ -92,11 +121,7 @@ describe("@vite-hub/shell workspace inspection", () => {
       commands: ["curl", "echo"],
       fs,
       driver,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stderr: expect.stringContaining("Unsupported workspace shell command: shell substitution"),
-    })
+    })).resolves.toMatchObject(substitutionDenied)
     expect(exec).not.toHaveBeenCalled()
   })
 
@@ -119,11 +144,7 @@ describe("@vite-hub/shell workspace inspection", () => {
       fs,
       networkGrants: { executeSourceRequest },
       driver,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stderr: expect.stringContaining("Unsupported workspace shell command: shell substitution"),
-    })
+    })).resolves.toMatchObject(substitutionDenied)
     expect(exec).not.toHaveBeenCalled()
     expect(executeSourceRequest).not.toHaveBeenCalled()
   })
@@ -222,17 +243,10 @@ describe("@vite-hub/shell workspace inspection", () => {
   it("reads heredoc bodies as data, not comments", async () => {
     const workspace = new MemoryWorkspace({ "README.md": "# Docs\n" })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat <<'EOF'\n# note \\\nhi\nEOF", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs: createReadonlyWorkspaceFs(workspace),
-    })).resolves.toMatchObject({ exitCode: 0, stdout: "# note \\\nhi\n" })
+    const inspect = inspector(workspace)
+    await expect(inspect("cat <<'EOF'\n# note \\\nhi\nEOF", { commands: ["cat"] })).resolves.toMatchObject({ exitCode: 0, stdout: "# note \\\nhi\n" })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat <<'E\"'\nE\"\ncat README.md", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs: createReadonlyWorkspaceFs(workspace),
-    })).resolves.toMatchObject({ exitCode: 0, stdout: "# Docs\n" })
+    await expect(inspect("cat <<'E\"'\nE\"\ncat README.md", { commands: ["cat"] })).resolves.toMatchObject({ exitCode: 0, stdout: "# Docs\n" })
   })
 
   it.each([
@@ -274,126 +288,61 @@ describe("@vite-hub/shell workspace inspection", () => {
     })
     const fs = createReadonlyWorkspaceFs(workspace)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "# note \\\nrm README.md", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-    })
+    const inspect = inspector(workspace, fs)
+    await expect(inspect("# note \\\nrm README.md", { commands: ["cat"] })).resolves.toMatchObject({ event: "policy_denied" })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "echo ok\nrm README.md\nif", {
-      commands: ["echo"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-    })
+    await expect(inspect("echo ok\nrm README.md\nif", { commands: ["echo"] })).resolves.toMatchObject({ event: "policy_denied" })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "# note\ncat README.md", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("# note\ncat README.md", { commands: ["cat"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "# Docs\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "if true; then rm README.md; fi", {
-      commands: ["rm"],
-      cwd: workspaceMountPoint,
-      fs,
-      driver: createJustBashDriver({ fs }),
-    })).resolves.toMatchObject({
+    await expect(inspect("if true; then rm README.md; fi", { commands: ["rm"], driver: createJustBashDriver({ fs }) })).resolves.toMatchObject({
       event: "policy_denied",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md && pwd", {
-      commands: ["cat", "pwd"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat README.md && pwd", { commands: ["cat", "pwd"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "# Docs\n/workspace\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md", {
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat README.md")).resolves.toMatchObject({ exitCode: 0, stdout: "# Docs\n" })
+
+    await expect(inspect("if true; then cat README.md; fi", { commands: ["cat"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "# Docs\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "if true; then cat README.md; fi", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "# Docs\n",
-    })
-
-    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md | wc -l", {
-      commands: ["cat", "wc"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat README.md | wc -l", { commands: ["cat", "wc"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "1\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "ls -la models", {
-      commands: ["ls"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("ls -la models", { commands: ["ls"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.stringContaining("customers.sql"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "ls .", {
-      commands: ["ls"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("ls .", { commands: ["ls"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "README.md\nmodels\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "ls -a .", {
-      commands: ["ls"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("ls -a .", { commands: ["ls"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: ".\n..\n.secret\nREADME.md\nmodels\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "ls -d models", {
-      commands: ["ls"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "models\n",
-    })
+    await expect(inspect("ls -d models", { commands: ["ls"] })).resolves.toMatchObject({ exitCode: 0, stdout: "models\n" })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "ls *.md", {
-      commands: ["ls"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "README.md\n",
-    })
+    await expect(inspect("ls *.md", { commands: ["ls"] })).resolves.toMatchObject({ exitCode: 0, stdout: "README.md\n" })
 
     const slowFs = createReadonlyWorkspaceFs(workspace)
     slowFs.readdirWithFileTypes = async () => await new Promise(() => {})
 
-    await expect(runWorkspaceInspectionCommand(workspace, "ls models", {
+    await expect(inspect("ls models", {
       commands: ["ls"],
-      cwd: workspaceMountPoint,
       fs: slowFs,
       timeout: 20,
     })).resolves.toMatchObject({
@@ -403,534 +352,242 @@ describe("@vite-hub/shell workspace inspection", () => {
       timedOut: true,
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "",
-    })
+    await expect(inspect("cat", { commands: ["cat"] })).resolves.toMatchObject({ exitCode: 0, stdout: "" })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find . -type f -name '*.sql'", {
-      commands: ["find"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("find . -type f -name '*.sql'", { commands: ["find"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find . -maxdepth 1", {
-      commands: ["find"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("find . -maxdepth 1", { commands: ["find"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find . -maxdepth 2 -name '*customer*'", {
-      commands: ["find"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("find . -maxdepth 2 -name '*customer*'", { commands: ["find"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "wc -l", {
-      commands: ["wc"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "0\n",
-    })
+    await expect(inspect("wc -l", { commands: ["wc"] })).resolves.toMatchObject({ exitCode: 0, stdout: "0\n" })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg orders models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg orders models", { commands: ["rg"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "models/orders.sql:1:select * from orders\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg -n orders models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg -n orders models", { commands: ["rg"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "models/orders.sql:1:select * from orders\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg --type sql orders models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg --type sql orders models", { commands: ["rg"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg --type=sql orders models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg --type=sql orders models", { commands: ["rg"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg --iglob '*.sql' orders models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg --iglob '*.sql' orders models", { commands: ["rg"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg --max-filesize 50K customers models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg --max-filesize 50K customers models", { commands: ["rg"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "models/customers.sql:1:select * from customers\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg --ignore-file .rgignore customers models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg --ignore-file .rgignore customers models", { commands: ["rg"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg --ignore-file=.rgignore customers models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg --ignore-file=.rgignore customers models", { commands: ["rg"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg --max-depth 1 customers models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg --max-depth 1 customers models", { commands: ["rg"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg --max-depth=1 customers models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg --max-depth=1 customers models", { commands: ["rg"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg '&&' models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg '&&' models", { commands: ["rg"] })).resolves.toMatchObject({
       exitCode: 1,
       stdout: expect.not.stringContaining("Workspace search is too broad"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "grep -ri customer models | head -n 1", {
-      commands: ["grep", "head"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("grep -ri customer models | head -n 1", { commands: ["grep", "head"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "models/customers.sql:select * from customers\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "head -c 6 README.md", {
-      commands: ["head"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("head -c 6 README.md", { commands: ["head"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "# Docs",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "tail -c 6 README.md", {
-      commands: ["tail"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("tail -c 6 README.md", { commands: ["tail"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: " Docs\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg orders models > search.txt", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs: createWritableWorkspaceFs(workspace),
-    })).resolves.toMatchObject({
+    await expect(inspect("rg orders models > search.txt", { commands: ["rg"], fs: createWritableWorkspaceFs(workspace) })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "",
     })
     await expect(workspace.readFile("search.txt")).resolves.toBe("models/orders.sql:1:select * from orders\n")
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find -L models -name '*.sql'", {
-      commands: ["find"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("find -L models -name '*.sql'", { commands: ["find"] })).resolves.toMatchObject({
       exitCode: 1,
       stdout: "",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "grep -ri customer . | grep -v orders | head -n 1", {
-      commands: ["grep", "head"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("grep -ri customer . | grep -v orders | head -n 1", { commands: ["grep", "head"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg customer|orders models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg customer|orders models", { commands: ["rg"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg customer forecasting-engine", {
+    await expect(inspect("rg customer forecasting-engine", {
       broadSearchPaths: ["forecasting-engine", "ingestion"],
       commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat missing/README.md", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat missing/README.md", { commands: ["cat"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.stringContaining("Workspace path is not mounted: missing/README.md"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md", {
-      commands: ["cat"],
-      cwd: "/workspace/models",
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat README.md", { commands: ["cat"], cwd: "/workspace/models" })).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.stringContaining("Workspace path is not mounted: models/README.md"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat orders.sql", {
-      commands: ["cat"],
-      cwd: "/workspace/models",
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat orders.sql", { commands: ["cat"], cwd: "/workspace/models" })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "select * from orders\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd /workspace && rg orders models", {
-      commands: ["cd", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd /workspace && rg orders models", { commands: ["cd", "rg"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "models/orders.sql:1:select * from orders\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd /workspace && cat README.md", {
-      commands: ["cat", "cd"],
-      cwd: "/workspace/models",
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd /workspace && cat README.md", { commands: ["cat", "cd"], cwd: "/workspace/models" })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "# Docs\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd && cat README.md", {
-      commands: ["cat", "cd"],
-      cwd: "/workspace/models",
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd && cat README.md", { commands: ["cat", "cd"], cwd: "/workspace/models" })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "# Docs\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd models; cat orders.sql", {
-      commands: ["cat", "cd"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd models; cat orders.sql", { commands: ["cat", "cd"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.stringContaining("select * from orders"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd models && cat missing.sql", {
-      commands: ["cat", "cd"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd models && cat missing.sql", { commands: ["cat", "cd"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.stringContaining("Workspace path is not mounted: models/missing.sql"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd models && rg orders .", {
-      commands: ["cd", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd models && rg orders .", { commands: ["cd", "rg"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "./orders.sql:1:select * from orders\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd models; rg orders .", {
-      commands: ["cd", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd models; rg orders .", { commands: ["cd", "rg"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "./orders.sql:1:select * from orders\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd models\nrg orders .", {
-      commands: ["cd", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd models\nrg orders .", { commands: ["cd", "rg"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "./orders.sql:1:select * from orders\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd models && find -name '*.sql'", {
-      commands: ["cd", "find"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd models && find -name '*.sql'", { commands: ["cd", "find"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.not.stringContaining("Workspace search is too broad"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find -name '*.sql'", {
-      commands: ["find"],
-      cwd: "/workspace/models",
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("find -name '*.sql'", { commands: ["find"], cwd: "/workspace/models" })).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.not.stringContaining("Workspace search is too broad"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find -- models -name '*.sql'", {
-      commands: ["find"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("find -- models -name '*.sql'", { commands: ["find"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.not.stringContaining("Workspace search is too broad"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find -name '*.sql'", {
-      commands: ["find"],
-      cwd: `${workspaceMountPoint}/models`,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("find -name '*.sql'", { commands: ["find"], cwd: `${workspaceMountPoint}/models` })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "./customers.sql\n./orders.sql\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find /workspace/models -name '*.sql'", {
-      commands: ["find"],
-      cwd: `${workspaceMountPoint}/models`,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("find /workspace/models -name '*.sql'", { commands: ["find"], cwd: `${workspaceMountPoint}/models` })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "/workspace/models/customers.sql\n/workspace/models/orders.sql\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find *.md -name README.md", {
-      commands: ["find"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("find *.md -name README.md", { commands: ["find"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "README.md\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find models -name", {
-      commands: ["find"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("find models -name", { commands: ["find"] })).resolves.toMatchObject({
       exitCode: 1,
       stderr: expect.stringContaining("missing argument to `-name'"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg customers models && wc -l models/customers.sql", {
-      commands: ["rg", "wc"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg customers models && wc -l models/customers.sql", { commands: ["rg", "wc"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "models/customers.sql:1:select * from customers\n1 models/customers.sql\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg customers models || cat missing.sql", {
-      commands: ["cat", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg customers models || cat missing.sql", { commands: ["cat", "rg"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "models/customers.sql:1:select * from customers\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg missing models && cat missing.sql", {
-      commands: ["cat", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg missing models && cat missing.sql", { commands: ["cat", "rg"] })).resolves.toMatchObject({
       exitCode: 1,
       stdout: "",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg customers models || grep -v customer", {
-      commands: ["grep", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg customers models || grep -v customer", { commands: ["grep", "rg"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd missing || cat README.md", {
-      commands: ["cat", "cd"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd missing || cat README.md", { commands: ["cat", "cd"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "# Docs\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat missing.md || cat README.md", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat missing.md || cat README.md", { commands: ["cat"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "# Docs\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd README.md || rg customer .", {
-      commands: ["cd", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("cd README.md || rg customer .", { commands: ["cd", "rg"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd models || cat README.md", {
-      commands: ["cat", "cd"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd models || cat README.md", { commands: ["cat", "cd"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd models || cat missing.sql", {
-      commands: ["cat", "cd"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd models || cat missing.sql", { commands: ["cat", "cd"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd models || cat missing.sql || cat missing-again.sql", {
-      commands: ["cat", "cd"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd models || cat missing.sql || cat missing-again.sql", { commands: ["cat", "cd"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd missing && cat README.md", {
-      commands: ["cat", "cd"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd missing && cat README.md", { commands: ["cat", "cd"] })).resolves.toMatchObject({
       exitCode: 1,
       stdout: "",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cd missing && cat missing/one.md && cat missing/two.md", {
-      commands: ["cat", "cd"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cd missing && cat missing/one.md && cat missing/two.md", { commands: ["cat", "cd"] })).resolves.toMatchObject({
       exitCode: 1,
       stdout: "",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "pwd && ls models", {
-      commands: ["pwd", "ls"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("pwd && ls models", { commands: ["pwd", "ls"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "/workspace\ncustomers.sql\norders.sql\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "f=models/orders.sql; cat \"$f\"", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("f=models/orders.sql; cat \"$f\"", { commands: ["cat"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.stringContaining("select * from orders"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat \"$missing\"", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace path is not mounted"),
-    })
+    await expect(inspect("cat \"$missing\"", { commands: ["cat"] })).resolves.toMatchObject(noMountError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find models -type d -name \"forecast*\" | xargs -I {} rg -i \"class.*Forecast\" {} || true", {
-      commands: ["find", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("find models -type d -name \"forecast*\" | xargs -I {} rg -i \"class.*Forecast\" {} || true", { commands: ["find", "rg"] })).resolves.toMatchObject({
       event: "policy_denied",
       exitCode: 126,
       stderr: expect.stringContaining("Unsupported workspace shell command: xargs"),
@@ -948,312 +605,128 @@ describe("@vite-hub/shell workspace inspection", () => {
     })
     const fs = createReadonlyWorkspaceFs(workspace)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg orders models > search.txt", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs: createWritableWorkspaceFs(workspace),
-    })).resolves.toMatchObject({
+    const inspect = inspector(workspace, fs)
+    await expect(inspect("rg orders models > search.txt", { commands: ["rg"], fs: createWritableWorkspaceFs(workspace) })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "",
     })
     await expect(workspace.readFile("search.txt")).resolves.toBe("models/orders.sql:1:select * from orders\n")
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg orders models >attached-search.txt", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs: createWritableWorkspaceFs(workspace),
-    })).resolves.toMatchObject({
+    await expect(inspect("rg orders models >attached-search.txt", { commands: ["rg"], fs: createWritableWorkspaceFs(workspace) })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "",
     })
     await expect(workspace.readFile("attached-search.txt")).resolves.toBe("models/orders.sql:1:select * from orders\n")
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg missing models 2>attached-error.txt", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs: createWritableWorkspaceFs(workspace),
-    })).resolves.toMatchObject({
+    await expect(inspect("rg missing models 2>attached-error.txt", { commands: ["rg"], fs: createWritableWorkspaceFs(workspace) })).resolves.toMatchObject({
       exitCode: 1,
       stdout: "",
     })
     await expect(workspace.readFile("attached-error.txt")).resolves.toBe("")
 
-    await expect(runWorkspaceInspectionCommand(workspace, "grep > grep-output.txt customer models/customers.sql", {
-      commands: ["grep"],
-      cwd: workspaceMountPoint,
-      fs: createWritableWorkspaceFs(workspace),
-    })).resolves.toMatchObject({
+    await expect(inspect("grep > grep-output.txt customer models/customers.sql", { commands: ["grep"], fs: createWritableWorkspaceFs(workspace) })).resolves.toMatchObject({
       exitCode: 0,
       stderr: expect.not.stringContaining("Workspace path is not mounted"),
       stdout: expect.not.stringContaining("Workspace path is not mounted"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "find -L models -name '*.sql'", {
-      commands: ["find"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("find -L models -name '*.sql'", { commands: ["find"] })).resolves.toMatchObject({
       stdout: expect.not.stringContaining("Workspace search is too broad"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg orders models | grep -v customers", {
-      commands: ["grep", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg orders models | grep -v customers", { commands: ["grep", "rg"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "models/orders.sql:1:select * from orders\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg orders models | grep -r orders", {
-      commands: ["grep", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg orders models | grep -r orders", { commands: ["grep", "rg"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg orders models | grep -Ri orders", {
-      commands: ["grep", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg orders models | grep -Ri orders", { commands: ["grep", "rg"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg orders models | grep --directories=recurse orders", {
-      commands: ["grep", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg orders models | grep --directories=recurse orders", { commands: ["grep", "rg"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg orders models | grep --directories recurse orders", {
-      commands: ["grep", "rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      event: "policy_denied",
-      exitCode: 126,
-      stdout: expect.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("rg orders models | grep --directories recurse orders", { commands: ["grep", "rg"] })).resolves.toMatchObject(searchTooBroad)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md | grep -dread Docs", {
-      commands: ["cat", "grep"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("cat README.md | grep -dread Docs", { commands: ["cat", "grep"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "grep -e customer models/customers.sql", {
-      commands: ["grep"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("grep -e customer models/customers.sql", { commands: ["grep"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "select * from customers\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "grep -T customer models/customers.sql", {
-      commands: ["grep"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("grep -T customer models/customers.sql", { commands: ["grep"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "grep -ecustomer models/customers.sql", {
-      commands: ["grep"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("grep -ecustomer models/customers.sql", { commands: ["grep"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg -eorders models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg -eorders models", { commands: ["rg"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "models/orders.sql:1:select * from orders\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "grep -- '-foo' flags.txt", {
-      commands: ["grep"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace path is not mounted"),
-    })
+    await expect(inspect("grep -- '-foo' flags.txt", { commands: ["grep"] })).resolves.toMatchObject(noMountError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg -- '-foo' flags.txt", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace path is not mounted"),
-    })
+    await expect(inspect("rg -- '-foo' flags.txt", { commands: ["rg"] })).resolves.toMatchObject(noMountError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "grep -f patterns.txt models/customers.sql", {
-      commands: ["grep"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("grep -f patterns.txt models/customers.sql", { commands: ["grep"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "grep --file=patterns.txt models/customers.sql", {
-      commands: ["grep"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace search is too broad"),
-    })
+    await expect(inspect("grep --file=patterns.txt models/customers.sql", { commands: ["grep"] })).resolves.toMatchObject(noMountOrSearchError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "grep --exclude-dir node_modules customer models", {
-      commands: ["grep"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace path is not mounted"),
-    })
+    await expect(inspect("grep --exclude-dir node_modules customer models", { commands: ["grep"] })).resolves.toMatchObject(noMountError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg --pre cat orders models", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace path is not mounted"),
-    })
+    await expect(inspect("rg --pre cat orders models", { commands: ["rg"] })).resolves.toMatchObject(noMountError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md | grep Docs -", {
-      commands: ["cat", "grep"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat README.md | grep Docs -", { commands: ["cat", "grep"] })).resolves.toMatchObject({
       stderr: expect.not.stringContaining("Workspace path is not mounted"),
       stdout: "# Docs\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md | grep --regexp -r", {
-      commands: ["cat", "grep"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat README.md | grep --regexp -r", { commands: ["cat", "grep"] })).resolves.toMatchObject({
       stderr: expect.not.stringContaining("Workspace search is too broad"),
       stdout: expect.not.stringContaining("Workspace search is too broad"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat -- README.md && ls models", {
-      commands: ["cat", "ls"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat -- README.md && ls models", { commands: ["cat", "ls"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "# Docs\ncustomers.sql\norders.sql\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "ls -I node_modules models", {
-      commands: ["ls"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace path is not mounted"),
-    })
+    await expect(inspect("ls -I node_modules models", { commands: ["ls"] })).resolves.toMatchObject(noMountError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "ls --ignore node_modules models", {
-      commands: ["ls"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
-      stderr: expect.not.stringContaining("Workspace path is not mounted"),
-      stdout: expect.not.stringContaining("Workspace path is not mounted"),
-    })
+    await expect(inspect("ls --ignore node_modules models", { commands: ["ls"] })).resolves.toMatchObject(noMountError)
 
-    await expect(runWorkspaceInspectionCommand(workspace, "ls -A missing-dir", {
-      commands: ["ls"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("ls -A missing-dir", { commands: ["ls"] })).resolves.toMatchObject({
       stdout: expect.stringContaining("Workspace path is not mounted: missing-dir"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat -n missing.md", {
-      commands: ["cat"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat -n missing.md", { commands: ["cat"] })).resolves.toMatchObject({
       stdout: expect.stringContaining("Workspace path is not mounted: missing.md"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat ./orders.sql", {
-      commands: ["cat"],
-      cwd: "/workspace/models",
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat ./orders.sql", { commands: ["cat"], cwd: "/workspace/models" })).resolves.toMatchObject({
       exitCode: 0,
       stdout: "select * from orders\nwhere id is not null\n",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg missing .", {
-      commands: ["rg"],
-      cwd: "/workspace/models",
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg missing .", { commands: ["rg"], cwd: "/workspace/models" })).resolves.toMatchObject({
       exitCode: 1,
       stdout: "",
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "rg missing models && rg missing .", {
-      commands: ["rg"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("rg missing models && rg missing .", { commands: ["rg"] })).resolves.toMatchObject({
       exitCode: 126,
       stdout: expect.stringContaining("Workspace search is too broad"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "head --lines 1 missing/README.md", {
-      commands: ["head"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("head --lines 1 missing/README.md", { commands: ["head"] })).resolves.toMatchObject({
       exitCode: 0,
       stdout: expect.stringContaining("Workspace path is not mounted: missing/README.md"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat missing.md && pwd", {
-      commands: ["cat", "pwd"],
-      cwd: workspaceMountPoint,
-      fs,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat missing.md && pwd", { commands: ["cat", "pwd"] })).resolves.toMatchObject({
       stdout: expect.stringContaining("Workspace path is not mounted: missing.md"),
     })
 
-    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md", {
-      cwd: workspaceMountPoint,
-      fs,
-      maxOutputLength: 0,
-    })).resolves.toMatchObject({
+    await expect(inspect("cat README.md", { maxOutputLength: 0 })).resolves.toMatchObject({
       event: "command_finished",
       outputTruncated: true,
       stdout: "\n[output truncated to 0 characters]\n",

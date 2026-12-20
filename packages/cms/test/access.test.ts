@@ -4,7 +4,7 @@ import { z } from "zod"
 import { defineContent } from "@vite-hub/content"
 import { documents } from "@vite-hub/content/collections"
 
-import { cmsAccess, cmsCan, cmsCommentsAuthorize, cmsConsoleAuthorize, cmsContentAuthorize, cmsRoles } from "../src/access.ts"
+import { cmsAccess, cmsCan, cmsCommentsAuthorize, cmsConsoleAuthorize, cmsContentAuthorize, cmsRoles, cmsTenantAuthorize } from "../src/access.ts"
 import { runCmsRoles } from "../src/cli.ts"
 
 import type { CmsRoleName } from "../src/access.ts"
@@ -137,6 +137,40 @@ describe("the CMS role policy of defineContent({ authorize })", () => {
     try {
       expect(await content.can({ user: { id: "owner" }, collection: "posts", action: "publish" })).toBe(true)
       expect(await content.can({ user: { id: "u1", role: "admin" }, collection: "posts", action: "read-draft" })).toBe(false)
+    }
+    finally {
+      content.dispose()
+    }
+  })
+})
+
+describe("cmsTenantAuthorize", () => {
+  const members: Record<string, Record<string, CmsRoleName>> = { ana: { a: "editor" }, ben: { a: "viewer", b: "publisher" } }
+  const authorize = cmsTenantAuthorize({ role: async ({ user, tenant }) => members[String(user.id)]?.[tenant] ?? null })
+
+  it("gives a user the role of each tenant in that tenant only", async () => {
+    const ana = { id: "ana" }
+    expect(await authorize({ user: ana, collection: "posts", action: "write", tenant: "a" })).toBe(true)
+    expect(await authorize({ user: ana, collection: "posts", action: "publish", tenant: "a" })).toBe(false)
+    expect(await authorize({ user: ana, collection: "posts", action: "read-draft", tenant: "b" })).toBe(false)
+    expect(await authorize({ user: ana, collection: "posts", action: "write", tenant: "b" })).toBe(false)
+    expect(await authorize({ user: { id: "ben" }, collection: "posts", action: "write", tenant: "a" })).toBe(false)
+    expect(await authorize({ user: { id: "ben" }, collection: "posts", action: "publish", tenant: "b" })).toBe(true)
+  })
+
+  it("keeps a role on the base for the base, and denies a missing user", async () => {
+    const admin = { id: "root", role: "admin" }
+    expect(await authorize({ user: admin, collection: "posts", action: "publish", tenant: null })).toBe(true)
+    expect(await authorize({ user: admin, collection: "posts", action: "read-draft", tenant: "a" })).toBe(false)
+    expect(await authorize({ user: { id: "ana" }, collection: "posts", action: "read-draft", tenant: null })).toBe(false)
+    expect(await authorize({ user: null, action: "read", tenant: "a" })).toBe(false)
+  })
+
+  it("decides content.tenant(id).can() with the role in that tenant", async () => {
+    const content = defineContent({ store: { workspace: "site" }, tenants: true, authorize, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }, logger: false })
+    try {
+      expect(await content.tenant("a").can({ user: { id: "ana" }, collection: "posts", action: "write" })).toBe(true)
+      expect(await content.tenant("b").can({ user: { id: "ana" }, collection: "posts", action: "write" })).toBe(false)
     }
     finally {
       content.dispose()

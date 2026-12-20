@@ -367,4 +367,10 @@ describe("content operations over MCP", () => {
     }
     expect(operationInputJsonSchema(catalog.find(operation => operation.name === "content.tenants")!).properties).not.toHaveProperty("tenant")
   })
+
+  it("offers the trash, purge and a restore that needs no revision", () => {
+    const catalog = contentOperations.filter(operation => operation.mcp !== undefined && "catalog" in operation.mcp)
+    expect(catalog.map(operation => operation.name)).toEqual(expect.arrayContaining(["content.trash", "content.purge"]))
+    expect(operationInputJsonSchema(catalog.find(operation => operation.name === "content.restore")!).required).not.toContain("revision")
+  })
 })

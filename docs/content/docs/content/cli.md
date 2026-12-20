@@ -8,17 +8,6 @@ icon: i-lucide-terminal-square
 
 `vitehub content` reads, edits, renames, deletes, restores, publishes, and schedules the [collections and singletons](/docs/content/configure#document-collections) of a running app. Start the app's dev server, then run the commands in another terminal. Each command runs a `content.*` [operation](/docs/console/operations) with the app's `server/content.ts`, so it uses the same storage as the app.
 
-```bash [Terminal]
-pnpm vitehub content collections
-pnpm vitehub content list posts
-pnpm vitehub content get posts hello
-pnpm vitehub content edit posts hello
-pnpm vitehub content status
-pnpm vitehub content diff posts hello
-pnpm vitehub content publish --collection posts --id hello
-pnpm vitehub content schedule --collection posts --id hello --at 2026-10-20T09:00:00+02:00
-```
-
 The commands appear when the app has a Content file. Without `--url`, they call the running dev server. With `--url https://app.example.com`, they target a deployed app with the [Console](/docs/console) on. The [transfer commands](#move-published-content) can use your Console membership. Other commands call the app directly and [sign each call](/docs/console/signed-requests) with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`.
 
 ## Commands
@@ -39,7 +28,9 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content edit <collection> [id]` | Edit the draft of one document in your editor, or save it from a file. |
 | `vitehub content delete <collection> [id]` | Delete one document from the draft. The next publish removes it from the site. |
 | `vitehub content rename <collection> <id> <to>` | Move one document and its translations to a new id on the draft. The site keeps the old URL until you publish. |
-| `vitehub content restore <collection> [id] --revision <id>` | Save one document's version from an earlier revision as its draft. |
+| `vitehub content trash [collection]` | List the documents deleted from the draft and not restored. |
+| `vitehub content restore <collection> [id] [--revision <id>]` | Save one document's version from an earlier revision as its draft, or without `--revision` its last version from the trash. |
+| `vitehub content purge [collection] [id] [--older-than <time>]` | Drop the trash record of one document, or of every document deleted longer ago than `--older-than`. |
 | `vitehub content publish` | Publish the listed drafts, exactly as listed, in one revision. |
 | `vitehub content schedule --at <time>` | Publish the listed drafts, exactly as listed, later. |
 | `vitehub content scheduled [collection] [id]` | List pending, overdue, and failed schedules. |
@@ -56,7 +47,7 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 
 Omit the id for a [singleton](/docs/content/configure#singletons-and-data-files): `vitehub content edit settings` edits `settings.json`.
 
-Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. With [tenants](/docs/cms/configure#tenants), every command except `tenants`, `infer`, and `check --dir` also takes `--tenant <id>`, which runs it on the content of that tenant. Without it, the app uses the tenant of the request. Without `--url`, it finds this project's dev server through `.vitehub/dev-server.json` or `VITEHUB_DEV_SERVER_URL` (see [Run any operation](/docs/cli/inspect#run-any-operation)). Errors go to stderr. With `--json`, they go to stdout as `{ "error": { "code", "message", "details"? } }`. Failed commands exit with status 1.
+Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. With [tenants](/docs/cms/tenants), every command except `tenants`, `infer`, and `check --dir` also takes `--tenant <id>`, which runs it on the content of that tenant. Without it, the app uses the tenant of the request. Without `--url`, it finds this project's dev server through `.vitehub/dev-server.json` or `VITEHUB_DEV_SERVER_URL` (see [Run any operation](/docs/cli/inspect#run-any-operation)). Errors go to stderr. With `--json`, they go to stdout as `{ "error": { "code", "message", "details"? } }`. Failed commands exit with status 1.
 
 ## Move published Content
 
@@ -82,12 +73,7 @@ Both servers must grant access to read all collections and referenced Blob store
 
 ## Schema
 
-```bash [Terminal]
-pnpm vitehub content schema posts
-pnpm vitehub content schema posts --json
-```
-
-`schema` prints one line for each field of the collection, with its type, whether it is required, its default, and its description. Then it prints the collection: kind, format, paths, page URL pattern, title field, default sort, and locales. It reads the collection from the running app, so it works with `--url` on a deployed app. It needs `read-draft` access to the collection and, for a singleton, to its document.
+Run `pnpm vitehub content schema posts` (add `--json` for JSON). `schema` prints one line for each field of the collection, with its type, whether it is required, its default, and its description. Then it prints the collection: kind, format, paths, page URL pattern, title field, default sort, and locales. It reads the collection from the running app, so it works with `--url` on a deployed app. It needs `read-draft` access to the collection and, for a singleton, to its document.
 
 ```txt [Output]
 title        string    required
@@ -174,14 +160,24 @@ pnpm vitehub content restore posts hello --revision 01JB8Z7Q4M3T5V2X9K6N8P1R0S
 
 `restore` saves the `--revision` version as the draft and publishes nothing. It also brings back a deleted draft. Like `edit`, it fails if the draft changed after the read. Get revision ids from `vitehub content revisions`, with `--ref published` for a published version.
 
-## Rename
+### The trash
+
+`delete` also records the document in the trash, and the record stays after the deletion is published. `trash` lists the records, and `restore` without `--revision` saves the last version of one as the draft:
 
 ```bash [Terminal]
-pnpm vitehub content rename posts old-id new-id
-pnpm vitehub content status posts
+pnpm vitehub content trash
+pnpm vitehub content restore posts hello
+pnpm vitehub content purge posts hello
+pnpm vitehub content purge --older-than 30d
 ```
 
-`rename` reads the draft and moves the document to the new id in one draft revision, pinned to the digest it read. In a collection with [locales](/docs/content/configure#locales), it moves every locale. The site keeps the old URL until you publish. `status` shows the move, and `publish` shows a rename for each locale when you select both ids:
+Use `restore posts hello --locale es` to restore only the Spanish version from the trash.
+
+`purge` drops the record for all locales, so `restore` without `--revision` then answers `CONTENT_NOT_IN_TRASH`. The revisions keep the text. It needs the permission to publish the document. With the GitHub store, which keeps no trash, `trash` and `purge` fail with `CONTENT_TRASH_UNSUPPORTED`.
+
+## Rename
+
+Run `pnpm vitehub content rename posts old-id new-id`. `rename` reads the draft and moves the document to the new id in one draft revision, pinned to the digest it read. In a collection with [locales](/docs/content/configure#locales), it moves every locale. The site keeps the old URL until you publish. `status` shows the move, and `publish` shows a rename for each locale when you select both ids:
 
 ```txt [Output]
 rename  posts/old-id to posts/new-id
@@ -302,12 +298,7 @@ failed   2026-10-18T07:00:00.000Z  8e7d6c5b-4a39-4281-b7c6-d5e4f3a2b1c0  posts/l
 
 ## Sitemap
 
-```bash [Terminal]
-pnpm vitehub content sitemap
-pnpm vitehub content sitemap --xml --site https://example.com
-```
-
-`sitemap` prints the URL and last change time of each published, indexable document in a collection with a [`url`](/docs/content/seo#document-urls). `--xml` prints the `/sitemap.xml` XML. `--site` sets the origin. It defaults to `defineContent({ seo: { site } })`, else URLs are paths.
+Run `pnpm vitehub content sitemap` (or `pnpm vitehub content sitemap --xml --site https://example.com`). `sitemap` prints the URL and last change time of each published, indexable document in a collection with a [`url`](/docs/content/seo#document-urls). `--xml` prints the `/sitemap.xml` XML. `--site` sets the origin. It defaults to `defineContent({ seo: { site } })`, else URLs are paths.
 
 ## GitHub Source heads
 
@@ -349,11 +340,7 @@ docs
 
 ## Pull request previews
 
-`previews comment` prints a Markdown comment with the [preview link](/docs/content/preview#branch-commit-and-pull-request-previews) of each page that a pull request adds or changes. It needs `previews: true` in `server/content.ts`.
-
-```bash [Terminal]
-pnpm vitehub content previews comment --pr 12 --url https://docs.example.com
-```
+`pnpm vitehub content previews comment --pr 12 --url https://docs.example.com` prints a Markdown comment with the [preview link](/docs/content/preview#branch-commit-and-pull-request-previews) of each page that a pull request adds or changes. It needs `previews: true` in `server/content.ts`.
 
 ```md [Output]
 <!-- vitehub-content-previews -->
@@ -371,9 +358,7 @@ A pull request from the same repository gets plain links and no note. A private 
 
 ## Infer fields
 
-```bash [Terminal]
-pnpm vitehub content infer 'posts/**/*.md'
-```
+Run `pnpm vitehub content infer 'posts/**/*.md'`:
 
 ```txt [Output]
 documents({
@@ -394,10 +379,7 @@ A field takes the most common non-null type. A key that some files lack is `.opt
 
 ## Import a folder
 
-```bash [Terminal]
-pnpm vitehub content import posts ./posts --dry-run
-pnpm vitehub content import posts ./posts
-```
+Run `pnpm vitehub content import posts ./posts` (pass `--dry-run` first to preview without writing):
 
 ```txt [Output]
   new       guide/setup
@@ -434,11 +416,7 @@ posts/hello.md:4  warning  CONTENT_REFERENCE_MISSING  author: no authors documen
 
 Without a Source name, `check` also reads each collection of `defineContent({ collections })` on `published` and validates every document against the `fields` of its collection. `--ref draft` checks the drafts instead. A document that does not validate is an error, so a change of `fields` that breaks published documents fails the check. A `reference()` value whose target does not exist is a warning: the document stays valid. The path of a collection finding is the Workspace path of the file.
 
-On the [GitHub store](/docs/cms/configure#github-store), when the app has no `github()` Source, `--sha` checks the collections at one commit. A CI step can then fail on a content pull request before it merges:
-
-```bash [Terminal]
-pnpm vitehub content check --sha "$GITHUB_SHA" --url https://acme.dev
-```
+On the [GitHub store](/docs/cms/configure#github-store), when the app has no `github()` Source, `pnpm vitehub content check --sha "$GITHUB_SHA" --url https://acme.dev` checks the collections at one commit so a CI step can fail on a content pull request before it merges.
 
 Links can target pages and headings in any configured Source. A check of one Source and a head change use the published heads of the other Sources, or their branch commits when no head exists. A check of all Sources uses their checked commits. Pages removed from a checked commit cannot resolve against its previous head.
 

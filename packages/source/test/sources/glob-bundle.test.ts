@@ -1,13 +1,14 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { parseAst } from "vite"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
 import { features } from "@vite-hub/internal/features"
 import { startViteHubHints, VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
 
+import { tempRoot } from "../support/temp-root.ts"
 import { files, glob } from "../../src/index.ts"
 import { BUNDLED_GLOB_ID, collectBundledGlob, findGlobCalls, loadBundledGlob, renderBundledGlob, rewriteGlobCalls } from "../../src/internal/bundle-glob.ts"
 import { resolveGlobInput } from "../../src/sources/glob.ts"
@@ -15,14 +16,8 @@ import { hubSource } from "../../src/vite.ts"
 
 import type { FileSource } from "../../src/core/types.ts"
 
-const tempDirs: string[] = []
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(path => rm(path, { recursive: true, force: true })))
-})
-
 async function project() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-source-glob-bundle-"))
-  tempDirs.push(root)
+  const root = await tempRoot("vitehub-source-glob-bundle-", tmpdir())
   const docs = join(root, "content/docs")
   await mkdir(join(docs, "guide"), { recursive: true })
   await mkdir(join(docs, "node_modules/pkg"), { recursive: true })
@@ -33,8 +28,7 @@ async function project() {
   await writeFile(join(docs, "node_modules/pkg/readme.md"), "# Dependency\n")
   await writeFile(join(docs, "logo.png"), new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0, 255]))
   await writeFile(join(docs, "bom.txt"), "\uFEFFbyte order mark\n")
-  const outside = await mkdtemp(join(tmpdir(), "vitehub-source-glob-bundle-outside-"))
-  tempDirs.push(outside)
+  const outside = await tempRoot("vitehub-source-glob-bundle-outside-", tmpdir())
   await writeFile(join(outside, "secret.md"), "secret")
   await symlink(join(outside, "secret.md"), join(docs, "linked.md"))
   return root
@@ -72,8 +66,7 @@ describe("glob() patterns", () => {
 
 describe("glob() bundled by the build", () => {
   it.each(["docs", "handbook"])("bundles and reads the %s starter before its Markdown directory exists", async (name) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-source-starter-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-source-starter-", tmpdir())
     const code = features.source.definition!.template(name)
     const [call] = findGlobCalls(parse(code))
     const input = call?.input
@@ -143,8 +136,7 @@ describe("glob() calls in a module", () => {
   })
 
   it("reports a glob() with options that are not literals as a hint with its place", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-source-glob-hint-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-source-glob-hint-", tmpdir())
     const plugin = hubSource()
     const transform = (plugin.transform as { handler: (this: unknown, code: string, id: string) => unknown }).handler
     const warn = vi.fn()
@@ -157,8 +149,7 @@ describe("glob() calls in a module", () => {
   })
 
   it("reports the hint in a legacy SSR build without an environment", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-source-glob-legacy-hint-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-source-glob-legacy-hint-", tmpdir())
     const plugin = hubSource()
     const transform = (plugin.transform as { handler: (this: unknown, code: string, id: string, options?: { ssr?: boolean }) => unknown }).handler
     const config = plugin.config as (config: { build: { ssr: boolean } }, env: { command: "build" | "serve", mode: string }) => unknown
@@ -198,8 +189,7 @@ describe("glob() calls in a module", () => {
   })
 
   it("reports Nitro transform hints in the active report without a Vite build", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-source-glob-nitro-hint-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-source-glob-nitro-hint-", tmpdir())
     const plugin = hubSource()
     const transform = (plugin.transform as { handler: (this: unknown, code: string, id: string, options?: { ssr?: boolean }) => unknown }).handler
     const config = plugin.config as (config: unknown, env: { command: "build", mode: string }) => unknown

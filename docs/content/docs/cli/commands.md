@@ -7,7 +7,7 @@ navigation.group: Learn
 icon: i-lucide-list
 ---
 
-The `vitehub` CLI is one entry point for developers and coding agents. It loads your Vite config and collects the commands that each ViteHub package adds, so each command stays with the package that knows the workflow. Each run reads the commands and Provision Steps of each active plugin once. The [`vite-hub` npm package](https://www.npmjs.com/package/vite-hub) ships one binary, `vitehub`.
+Each `vitehub` run loads your Vite config and collects the commands and Provision Steps of each active ViteHub plugin once.
 
 The CLI loads your Vite config with Console routes, but without the development invocation route. During `vite dev`, the development invocation endpoint stays inside the reserved `/_vitehub/agent` namespace. An app fallback route may contain it, but exact, parameterized, and wildcard routes still conflict. Your own routes keep strict conflict checks. The first SSR import can load the generated Agent registry before server internals finish starting. Registry refreshes still reset found public URL names.
 
@@ -136,6 +136,8 @@ Available namespaces:
 | `vitehub content delete` | Available | Content Package | Delete one draft after confirmation, pinned to its digest. The next publish deletes it from the site. |
 | `vitehub content rename` | Available | Content Package | Move one document and its translations to a new id on the draft, pinned to the draft digest that it read. The site keeps the old URL until the next publish. |
 | `vitehub content restore` | Available | Content Package | Save the version of a document from `--revision` as its draft, pinned to the draft digest that it read. Publishes nothing. |
+| `vitehub content trash` | Available | Content Package | List the documents deleted from the draft and not restored. |
+| `vitehub content purge` | Available | Content Package | Drop the trash record of one document, or of every document deleted longer ago than `--older-than`. |
 | `vitehub content publish` | Available | Content Package | Publish the listed draft documents in one revision after confirmation, pinned to their digests. |
 | `vitehub content export` | Available | Content Package | Save published documents and the Blob files selected with `--media` to an archive. |
 | `vitehub content load` | Available | Content Package | Check a [Content archive](/docs/content/cli#move-published-content) against the destination. Add `--yes` to copy missing files and publish documents. |
@@ -249,15 +251,3 @@ Available namespaces:
 | `vitehub inspect routes` | Available | ViteHub CLI | List the server routes and middleware that plugins add to the build, with method, path, and owner. |
 | `vitehub provision run` | Available | ViteHub CLI plus package Provision Steps | Create missing provider resources idempotently. |
 | `vitehub provision status` | Available | ViteHub CLI plus package Provision Steps | Show recorded provider ids, ids that no Definition declares, and pending plan actions. |
-
-## Next steps
-
-- [Project commands](/docs/cli/project): create, link, and deploy an app, or [update ViteHub packages](/docs/cli/project#update-vitehub-packages).
-- [Server Primitive commands](/docs/cli/primitives): read and write data in a running app.
-- [Agent commands](/docs/cli/agents): talk to an Agent and run Agent Evals.
-- [Inspect, operate, and provision](/docs/cli/inspect): see what ViteHub discovered and call any operation.
-- [CLI troubleshooting](/docs/cli/troubleshooting): what to do when a command fails.
-- [Agent Evals](/docs/agents/evals): check Agent behavior.
-- [Workspace](/docs/workspace): Workspace Sessions and write access.
-- [Provisioning](/docs/development/provisioning): provider resource ids.
-- [Config options](/docs/reference/config-options): package integration switches.

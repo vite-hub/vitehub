@@ -33,7 +33,7 @@ The Console [signs](/docs/console/signed-requests) the person who calls, with th
 - **Organizations** appears with the Better Auth organization plugin. It shows members, roles, and pending invitations.
 - **Agents** appears with the OAuth provider or MCP plugin. It shows each user's approved clients and scopes. Last use is `Unknown` when the provider does not record it.
 
-Active users are distinct users with a recorded sign-in in the last seven days, including sessions created at sign-up. The chart covers today, which is not complete, and the 29 UTC days before. Method shares use recorded sign-ins in this window. Counts cover only kept events, with no backfill. By default, the log keeps 90 days or 100,000 events.
+The chart covers today, which is not complete, and the 29 UTC days before. Method shares use recorded sign-ins in this window. See [Auth event log](/docs/auth/events) for how active users and retention are counted.
 
 Users and new users come from the user database. Active sessions count unexpired database sessions, so the count is missing when sessions live only in secondary storage. Approved agents counts consent grants, one per user and client.
 
@@ -45,27 +45,7 @@ Add a Database event store to `defineAuth()` in this app so the Console shows Au
 
 Without an event store, Overview and Activity show the setup steps. Overview still shows totals from the Auth database.
 
-Add `events.store` to `defineAuth()`. This example uses a SQLite Database Definition named `auth`. Keep your Better Auth adapter and options.
-
-```ts [server/databases/auth/index.ts]
-import { defineDatabase } from 'vite-hub/database'
-
-export default defineDatabase({ name: 'auth', schema: {} })
-```
-
-```ts [server/auth.ts]
-import { createDatabaseAuthEventStore, defineAuth } from 'vite-hub/auth'
-import { authDatabase } from 'vite-hub/auth/database'
-import { useDatabase } from 'vite-hub/database'
-
-export default defineAuth(() => ({
-  database: authDatabase('auth'),
-  emailAndPassword: { enabled: true },
-  events: { store: createDatabaseAuthEventStore({ db: useDatabase('auth').db }) },
-}))
-```
-
-The event store supports Node SQLite and Cloudflare D1, and records events from setup on. The [event log](/docs/auth/events) page covers retention, which events it records, and storage failures. The Console checks `console.authorize` for the `auth` section before it reads either store. `events.authorize` controls only the CLI endpoint, so the Console does not need it.
+Add `events.store` to `defineAuth()` as shown in [Enable the log](/docs/auth/events#enable-the-log). The [event log](/docs/auth/events) page covers supported databases, retention, which events it records, and storage failures. The Console checks `console.authorize` for the `auth` section before it reads either store. `events.authorize` controls only the CLI endpoint, so the Console does not need it.
 
 Activity sends event IDs, types, times, and actor and subject names and IDs. It never sends event metadata, IP addresses, tokens, or secrets to the client.
 
@@ -132,7 +112,7 @@ The `console` option also works in a request-time Auth Definition callback, and 
 
 In **Auth → Users**, open a user and choose a role. You can also call `auth.set-role` through the [Console MCP](/docs/console/mcp#where-the-mcp-and-the-cli-differ) with the app user ID and the new role. MCP requires confirmation. Both paths replace the user's role in this app and leave their Console team membership unchanged.
 
-For a linked app, you need write access to Auth and a live app session with the same verified email as your Console account. Better Auth checks your app account's `user:set-role` permission. Apps can disable role changes with `console.roles`.
+For a linked app, you need write access to Auth and a live app session as described in [Who makes Auth changes](#who-makes-auth-changes), plus Better Auth's `user:set-role` permission. Apps can disable role changes with `console.roles`.
 
 ### Computed roles
 

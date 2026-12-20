@@ -168,6 +168,7 @@ export default defineEventHandler(async (event) => {
 | `posts.restore(id, options?)` | Saves a document from `trash()` as the new draft, from its last draft revision, and drops its record. Throws `CONTENT_NOT_IN_TRASH` when the id is not listed, such as when it was saved again. |
 | `posts.purge(id)` | Drops the trash records of a document in every locale. Revisions keep the text, so `restore(id, revision)` still works. |
 | `content.purgeTrash({ olderThan })` | Drops the records of documents removed longer ago than `olderThan`, such as `'30d'`, and returns them. Run it from a Schedule. |
+| `content.restore`, `content.trash`, `content.purge` operations | The [CLI](/docs/content/cli#the-trash), MCP, and agents call them. `content.trash` takes an optional `collection`, and `content.restore` takes an optional `revision`. `content.purge` takes a `collection` and an `id`, or `olderThan`, and is refused without the permission to publish. Each takes an optional `tenant`. |
 | `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. |
 | `posts.name`, `posts.path`, `posts.fields` | The collection name, its glob, and its field names in definition order. |
 | `posts.kind`, `posts.format` | `documents` for a collection, and `markdown`, `json`, or `yaml` from the [file extension](/docs/content/configure#data-files). |
@@ -479,7 +480,7 @@ export async function tenantPosts(site: string) {
 
 `content.tenant(id)` returns the collections runtime of one tenant: `collection()`, `publish()`, `schedule()`, `revisions()`, `sessions`, `can()`, and the other methods of this section. It has no Sources or SEO routes. `content.base` is the runtime without a tenant. The methods on `content` use it, or, with `tenants.resolve`, the tenant of the current request. `tenant` is the id, or `null` on `content.base`. Without `tenants` in `defineContent()`, `content.tenant(id)` and the `tenant` input of an operation throw `CONTENT_TENANTS_UNDEFINED`.
 
-`content.tenants.list()` returns the ids of the tenants that have a save, sorted. `content.tenants.remove(id)` deletes a tenant and its history. A removed id cannot be used again: a later save in it throws `WORKSPACE_NOT_FOUND`. A bad id throws `CONTENT_TENANT_ID_INVALID`. See [Tenants](/docs/cms/configure#tenants) for the setup.
+`content.tenants.list()` returns the ids of the tenants that have a save, sorted. `content.tenants.remove(id)` deletes a tenant and its history. A removed id cannot be used again: a later save in it throws `WORKSPACE_NOT_FOUND`. A bad id throws `CONTENT_TENANT_ID_INVALID`. See [Tenants](/docs/cms/tenants) for the setup.
 
 `content.tenants.run(request, callback)` runs `callback` in the tenant that `tenants.resolve` gives `request`, for code that ViteHub does not serve, such as a test or a custom server. ViteHub already runs each request of the app this way. Without `resolve`, it only runs `callback`.
 

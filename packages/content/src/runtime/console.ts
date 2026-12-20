@@ -25,6 +25,7 @@ import type {
   ViteHubConsoleDocumentSearchResult,
   ViteHubConsoleDocumentSchedule,
   ViteHubConsoleDocumentScheduled,
+  ViteHubConsoleDocumentTrashEntry,
   ViteHubConsoleDocumentRecent,
   ViteHubConsoleDocumentScheduledChange,
   ViteHubConsoleDocumentPresence,
@@ -51,8 +52,9 @@ import { contentLive } from "../live.ts"
 import { contentPreviewDraftTag, contentPreviewFrameParameter } from "../preview.ts"
 import { mapContentReferrers } from "../reference.ts"
 import { revisionDocuments } from "../renames.ts"
+import { contentConsoleTenantActions } from "./console-tenants.ts"
 
-type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule">
+type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "tenant" | "tenants" | "trash" | "unschedule">
   & Partial<Pick<ContentDocumentsRuntime, "hasPolicy" | "live" | "preview" | "sessions">>
 
 const sessionActions: readonly ViteHubConsoleDocumentSessionAction[] = ["report", "acquire", "takeover", "release"]
@@ -76,6 +78,8 @@ function isContentRuntime(value: unknown): value is ContentRuntime {
     && value.supportsScheduling instanceof Function
     && value.schedule instanceof Function
     && value.schedules instanceof Function
+    && value.tenant instanceof Function
+    && value.trash instanceof Function
     && value.unschedule instanceof Function
 }
 
@@ -272,8 +276,10 @@ function sessionsUnavailable(error: unknown): string | undefined {
  * Create the Console document actions for the default export of `server/content.ts`. Every action checks
  * `content.can()` with the signed-in Console user before it calls the trusted runtime method.
  */
-export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory = (module) => {
-  const content = contentRuntime(module.default)
+export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory = module => contentConsoleTenantActions(contentRuntime(module.default), contentConsoleActions, translate)
+
+/** The Console document actions of one Content runtime, without the tenant picker of {@link createContentConsoleActions}. */
+export function contentConsoleActions(content: ContentRuntime): ViteHubConsoleDocumentActions {
   const collectionsRuntime = contentCollectionsRuntimeOf(content)
 
   function canReadDocument(context: ViteHubConsoleDocumentActionContext) {
@@ -727,14 +733,36 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
     },
 
     async restore(input, context) {
-      if (!isRecord(input)) throw invalidInput("restore() requires { collection, id, revision, ifDigest }.")
+      if (!isRecord(input)) throw invalidInput("restore() requires { collection, id, ifDigest } and a revision.")
       const collection = open(input.collection)
       const id = text(input.id, "id")
       await allow(context, collection, "write", id)
-      const revision = text(input.revision, "revision")
-      const ifDigest = digest(input.ifDigest)
+      const revision = optionalText(input.revision, "revision")
       const locale = localeInput(input)
+      if (revision === undefined) return await attempt(async () => await view(collection, await collection.restore(id, { metadata: writeMetadata(context), ...writeSession(input), ...await liveWrite(input, collection, id), ...locale }), locale.locale))
+      const ifDigest = digest(input.ifDigest)
       return await attempt(async () => await view(collection, await collection.restore(id, revision, { ifDigest, canReadDocument: canReadDocument(context), metadata: writeMetadata(context), ...writeSession(input), ...await liveWrite(input, collection, id), ...locale }), locale.locale))
+    },
+
+    async trash(input, context) {
+      if (!isRecord(input)) throw invalidInput("trash() requires an object.")
+      const name = optionalText(input.collection, "collection")
+      const found = await attempt(async () => name === undefined ? await content.trash() : await open(name).trash())
+      const entries: ViteHubConsoleDocumentTrashEntry[] = []
+      for (const entry of found) {
+        if (!await content.can({ user: context.user, collection: entry.collection, action: "read-draft", id: entry.id })) continue
+        const author = revisionAuthor(entry.metadata)
+        entries.push({ collection: entry.collection, id: entry.id, ...(entry.locale === undefined ? {} : { locale: entry.locale }), removedAt: entry.removedAt, published: entry.published, ...(author === undefined ? {} : { author }) })
+      }
+      return { entries }
+    },
+
+    async purge(input, context) {
+      if (!isRecord(input)) throw invalidInput("purge() requires { collection, id }.")
+      const collection = open(input.collection)
+      const id = text(input.id, "id")
+      await allow(context, collection, "publish", id)
+      await attempt(async () => await collection.purge(id))
     },
 
     async session(input, context): Promise<ViteHubConsoleDocumentPresence> {

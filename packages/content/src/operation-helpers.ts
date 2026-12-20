@@ -5,7 +5,8 @@ import * as v from "valibot"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
-import { createRequestScope } from "./preview.ts"
+import { operationTenant } from "./tenant-request.ts"
+import type { ContentTenantRequests } from "./tenant-request.ts"
 
 import type { OperationActor, OperationDefinition, OperationInit, OperationRunContext } from "@vite-hub/internal/operations"
 import type { AnyContentCollection, ContentDocumentStatus, ContentWriteOptions } from "./collections-types.ts"
@@ -13,7 +14,7 @@ import type { ContentAction, ContentActor, ContentDocumentsRuntime } from "./ind
 
 type CollectionAction = Exclude<ContentAction, "read">
 
-export type ContentOperationsRuntime = Pick<ContentDocumentsRuntime, "can" | "checkDocuments" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "tenant" | "tenants" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "canRenderDraft" | "preview" | "seo">>
+export type ContentOperationsRuntime = { [operationTenant]?: ContentTenantRequests["runTenant"] } & Pick<ContentDocumentsRuntime, "can" | "checkDocuments" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "tenant" | "tenants" | "trash" | "purgeTrash" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "canRenderDraft" | "preview" | "seo">>
 
 const runtimeMembers = ["can", "collection", "collections", "publish", "revisions", "schedule", "schedules", "sitemap", "unschedule"]
 
@@ -72,9 +73,7 @@ export async function attempt<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-let tenantScope: ReturnType<typeof createRequestScope<string>> | undefined
-
-async function loadContent(): Promise<ContentOperationsRuntime> {
+export async function contentRuntime(): Promise<ContentOperationsRuntime> {
   // SAFETY: only installContentModule() in operations.ts writes contentModuleKey, and it writes a ContentModuleLoader.
   const load = Reflect.get(globalThis, contentModuleKey) as ContentModuleLoader | undefined
   if (!load) {
@@ -92,18 +91,17 @@ export function tenantRuntime(content: ContentOperationsRuntime, tenant: string)
   return Object.assign(Object.create(content), content.tenant(tenant))
 }
 
-/** The Content of this call: the runtime, or with a `tenant` input, the runtime with the documents of that tenant. */
-export async function contentRuntime(): Promise<ContentOperationsRuntime> {
-  const content = await loadContent()
-  const tenant = tenantScope?.getStore()
-  return tenant === undefined ? content : tenantRuntime(content, tenant)
-}
-
 async function inTenant<T>(tenant: string | undefined, ctx: OperationRunContext, work: () => Promise<T>): Promise<T> {
   return await attempt(async () => {
-    if (tenant !== undefined) return await (tenantScope ??= createRequestScope<string>(true)).run(tenant, work)
+    if (tenant !== undefined) {
+      const content = await contentRuntime()
+      const runtime = content.tenant(tenant)
+      const run = content[operationTenant]
+      if (!run || runtime.tenant === null) throw contentErrorDiagnostics.CONTENT_TENANTS_UNDEFINED()
+      return await run(runtime.tenant, work)
+    }
     const { request } = ctx.app
-    return request === undefined ? await work() : await (await loadContent()).tenants.run(request, work)
+    return request === undefined ? await work() : await (await contentRuntime()).tenants.run(request, work)
   })
 }
 

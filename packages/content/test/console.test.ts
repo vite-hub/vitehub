@@ -237,6 +237,23 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(restored).toMatchObject({ data: { title: "Hello" }, state: "published" })
   })
 
+  it("lists a deleted document in the trash, restores it without a revision, and purges only with publish access", async () => {
+    const { actions } = await setup()
+    const first = await actions.save(hello, editor)
+    await actions.remove({ collection: "posts", id: "hello", ifDigest: first.digest }, writer)
+    expect(await actions.trash({}, reader)).toEqual({ entries: [{ collection: "posts", id: "hello", published: false, removedAt: expect.any(String), author: "wes" }] })
+    await expect(actions.trash({}, anonymous)).resolves.toEqual({ entries: [] })
+    await expect(failure(actions.purge({ collection: "posts", id: "hello" }, writer))).resolves.toMatchObject({ status: 403 })
+
+    const restored = await actions.restore({ collection: "posts", id: "hello", ifDigest: null }, writer)
+    expect(restored).toMatchObject({ id: "hello", data: { title: "Hello" }, state: "draft" })
+    expect(await actions.trash({ collection: "posts" }, reader)).toEqual({ entries: [] })
+
+    await actions.remove({ collection: "posts", id: "hello", ifDigest: restored.digest }, writer)
+    await actions.purge({ collection: "posts", id: "hello" }, editor)
+    expect(await actions.trash({}, reader)).toEqual({ entries: [] })
+  })
+
   it("renames a document, names the old id in its history, and refuses a taken id", async () => {
     const { actions } = await setup()
     const first = await actions.save(hello, editor)
@@ -767,6 +784,58 @@ describe("Content Console sessions", { timeout: 30_000 }, () => {
   })
 })
 
+describe("Content Console tenants", { timeout: 30_000 }, () => {
+  const editorOf = (tenant: string) => ({ user: { id: `editor-${tenant}` }, tenant })
+
+  async function tenanted(tenants = true) {
+    const content = defineContent({
+      workspace: await historyWorkspace({ sessions: true }),
+      ...tenants ? { tenants: true as const } : {},
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+      authorize: ({ user, tenant }) => user?.id === (tenant === null ? "base-editor" : `editor-${tenant}`),
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    return { actions: createContentConsoleActions({ default: content }), content }
+  }
+
+  it("lists the tenants that the user may read", async () => {
+    const { actions, content } = await tenanted()
+    await content.tenant("a").collection("posts").save("one", { data: { title: "One" } })
+    await content.tenant("b").collection("posts").save("one", { data: { title: "One" } })
+    expect(await actions.tenants?.({ user: { id: "editor-a" } })).toEqual(["a"])
+    expect(await actions.tenants?.({ user: null })).toEqual([])
+  })
+
+  it("runs each action in the picked tenant and nowhere else", async () => {
+    const { actions, content } = await tenanted()
+    const a = editorOf("a")
+    const saved = await actions.save({ collection: "posts", id: "hello", data: { title: "In a" }, body: "", ifDigest: null }, a)
+    expect(await content.tenant("a").collection("posts").get("hello", { ref: "draft" })).toMatchObject({ data: { title: "In a" } })
+    expect(await content.tenant("b").collection("posts").get("hello", { ref: "draft" })).toBeNull()
+    expect(await content.base.collection("posts").get("hello", { ref: "draft" })).toBeNull()
+    expect((await actions.list({ collection: "posts" }, a)).items.map(item => item.id)).toEqual(["hello"])
+    await actions.publish({ collection: "posts", expect: [{ id: "hello", digest: saved.digest }] }, a)
+    expect(await content.tenant("a").collection("posts").get("hello", { ref: "published" })).toMatchObject({ data: { title: "In a" } })
+    await actions.remove({ collection: "posts", id: "hello", ifDigest: saved.digest }, a)
+    expect(await actions.trash({}, a)).toMatchObject({ entries: [{ collection: "posts", id: "hello" }] })
+    await expect(actions.restore({ collection: "posts", id: "hello", ifDigest: null }, a)).resolves.toMatchObject({ id: "hello", state: "published" })
+    expect(await actions.get({ collection: "posts", id: "hello" }, editorOf("b"))).toBeNull()
+    expect(await actions.collections({ user: { id: "base-editor" } })).toHaveLength(1)
+    expect(await actions.collections({ user: { id: "editor-a" } })).toEqual([])
+  })
+
+  it("refuses a tenant that the user cannot read, an invalid id, and a tenant on an app without tenants", async () => {
+    const { actions } = await tenanted()
+    await expect(failure(actions.list({ collection: "posts" }, { user: { id: "editor-a" }, tenant: "b" }))).resolves.toMatchObject({ status: 403, code: "CONTENT_FORBIDDEN" })
+    await expect(failure(actions.collections({ user: { id: "editor-a" }, tenant: "b" }))).resolves.toMatchObject({ status: 403 })
+    await expect(failure(actions.list({ collection: "posts" }, { user: { id: "editor-a" }, tenant: "Not a tenant" }))).resolves.toMatchObject({ status: 400, code: "CONTENT_TENANT_ID_INVALID" })
+    const plain = await tenanted(false)
+    await expect(failure(plain.actions.list({ collection: "posts" }, editorOf("a")))).resolves.toMatchObject({ status: 400, code: "CONTENT_TENANTS_UNDEFINED" })
+    expect(await plain.actions.tenants?.({ user: { id: "editor-a" } })).toEqual([])
+  })
+})
+
 describe("Content Console locales", { timeout: 30_000 }, () => {
   async function localized() {
     const content = defineContent({
@@ -964,6 +1033,7 @@ describe("Content Console section", () => {
     expect(contentConsoleSection.pages).toEqual([
       { id: "dashboard", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } },
       { id: "settings", label: "Settings", icon: "i-lucide-settings-2", group: "Manage", view: { kind: "document-settings" } },
+      { id: "trash", label: "Trash", icon: "i-lucide-trash-2", group: "Manage", view: { kind: "document-trash" } },
       { id: "media", label: "Media", icon: "i-lucide-image", group: "Manage", requires: ["blob"], view: { kind: "media-library" } },
     ])
   })

@@ -52,7 +52,7 @@ function markRunnableSchedules(records: readonly ConsoleRecord[], runtimeRecords
 }
 
 /** The definitions of one Console section, for the `definitions.list` operation. */
-export async function listConsoleDefinitions(input: { section: string }, access: ConsoleAccess): Promise<ConsoleSectionContent & {
+export async function listConsoleDefinitions(input: { section: string, tenant?: string | undefined }, access: ConsoleAccess): Promise<ConsoleSectionContent & {
   section: ConsoleSectionId
 }> {
   const { section } = input
@@ -64,7 +64,7 @@ export async function listConsoleDefinitions(input: { section: string }, access:
   if (!content) throw requestError(404, "Definition section not found.")
   if (content.kind === "document-editor") {
     const { readConsoleDocumentSection } = await (import.meta.viteHubConsoleDocuments === false ? Promise.reject(requestError(404, "Definition section not found.")) : import("./documents.ts"))
-    return { ...await readConsoleDocumentSection(section, access, content.setup), kind: "document-editor", section }
+    return { ...await readConsoleDocumentSection(section, access, content.setup, input.tenant), kind: "document-editor", section }
   }
   if (section === "schedules" && content.kind === "definition-catalog") {
     const runnable = getConsoleSchedules()

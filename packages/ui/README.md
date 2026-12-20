@@ -88,7 +88,7 @@ When each page has its own sidebar, put a `PrimitiveRailSidebar` in the page and
 <main><TableRows /></main>
 ```
 
-A rail of your own gets the same behavior from two composables. `usePrimitiveRailLayout()` returns `sidebar`, `drawer` and `open` of the layout around it, so a rail that can stay open goes back to its icons while `sidebar` is true. `usePrimitiveRailExpansion({ item })` returns `expanded` and the `events` to bind on the rail: it expands after the pointer rests on it or the keyboard focus enters it, and closes when the person chooses an item.
+A rail of your own gets the same behavior from two composables. `usePrimitiveRailLayout()` returns `sidebar`, `drawer` and `open` of the layout around it, so a rail that can stay open goes back to its icons while `sidebar` is true. `usePrimitiveRailExpansion({ item })` returns `expanded` and the `events` to bind on the rail: it expands after the pointer rests on it or the keyboard focus enters it, and closes when the person chooses an item. Set `collapsed` on `PrimitiveRail` for a rail that keeps to its icons.
 
 For narrow screens without a layout sidebar, bind `drawer` on the rail to your app’s breakpoint and `v-model:open` to a boolean ref. The same rail shows its labels in a modal drawer. Selecting a page closes it. A menu trigger with `aria-haspopup` keeps it open. Set `close-label` to translate the close button.
 
@@ -477,7 +477,7 @@ The builder reads `registry/registry.json`. An item without `files` publishes ev
 | `base` | `registry:base` | The preset for `shadcn-vue init --preset https://vitehub.dev/r/base.json`: Lucide icons, the `@vitehub` registry, `theme`, and `core` |
 | `theme` | `registry:theme` | The tokens from `@vite-hub/kit`, light and dark, into the app's CSS |
 | `core` | `registry:file` | `vitehub.css` (ui-sdk's `web.css`, the `--ui-*` and `--vh-*` aliases), the live region helper, and one `@layer components` rule in the app's CSS |
-| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `inline-edit`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `browser-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `review-diff`, `file-tree`, `markdown`, `markdown-editor`, `comments`, `chat`, `chat-message`, `message-parts`, `tool-list`, `chat-session`, `trace`, `trace-run`, `agent-session`, `pull-request-view`, `ticket-view`, `activity-timeline` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
+| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `inline-edit`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `browser-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `review-diff`, `file-tree`, `markdown`, `markdown-editor`, `editor-preview`, `comments`, `chat`, `chat-message`, `message-parts`, `tool-list`, `chat-session`, `trace`, `trace-run`, `agent-session`, `pull-request-view`, `ticket-view`, `activity-timeline` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
 | `example-<item>` | `registry:block` | One page that uses the item |
 | `chat-app` | `registry:block` | A chat page with a session list, `chat-session`, and `prompt-input` |
 

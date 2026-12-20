@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useDocumentVisibility, useIntervalFn } from "@vueuse/core";
 import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from "vue-router";
 import { consoleDiagnostic } from "../diagnostics";
 import { isConsoleEmbed, tellConsoleEmbedParent } from "../client/embed";
 
@@ -12,6 +12,7 @@ import { provideConsoleReferences } from "../client/references";
 import { consoleMediaBase, consoleMediaFileUrl, consoleMediaTransformable, consoleMediaUrl, consoleMediaVariantUrl, createConsoleMediaClient, isConsoleMediaPathname } from "../client/media-library";
 import { ConsoleRequestError, isConsoleSignInRequired, requestConsole } from "../client/request";
 import { consoleQueryText } from "../client/route-query";
+import { consoleTenant, pickConsoleTenant } from "../client/tenant";
 import { resolveConsoleRouteName } from "../console-route";
 import { parseConsoleSectionContent } from "../definitions";
 import { consoleSectionPageRouteName, consoleSectionPageSegment, consoleSectionRouteName, rememberConsoleSection } from "../sections";
@@ -19,11 +20,13 @@ import ConsoleDocumentDashboard from "./console-document-dashboard.vue";
 import ConsoleDocumentList from "./console-document-list.vue";
 import ConsoleDocumentPublish from "./console-document-publish.vue";
 import ConsoleDocumentSettings from "./console-document-settings.vue";
+import ConsoleDocumentTrash from "./console-document-trash.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMediaLibrary from "./console-media-library.vue";
 import ConsoleMediaPicker from "./console-media-picker.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleSetupHint from "./console-setup-hint.vue";
 import ConsoleLoading from "./console-loading.vue";
 import ConsoleState from "./console-state.vue";
@@ -62,6 +65,18 @@ const section = computed(() => props.details.id);
 const client = computed(() => createConsoleDocumentsClient(props.documentsBase, section.value));
 const collections = ref<ConsoleDocumentCollection[]>([]);
 const setup = shallowRef<ConsoleDocumentSetup>();
+const tenants = shallowRef<readonly string[]>([]);
+const defaultTenant = "";
+const tenantItems = computed(() => [{ label: "Default", value: defaultTenant }, ...tenants.value.map(tenant => ({ label: tenant, value: tenant }))]);
+const tenant = computed(() => consoleTenant(section.value) ?? defaultTenant);
+async function changeTenant(value: unknown): Promise<void> {
+  if (typeof value !== "string" || value === tenant.value) return;
+  const current = section.value;
+  const failure = await router.replace({ name: mainRouteName(), params: { collection: "", document: [] }, query: {} });
+  if (current !== section.value || (failure && !isNavigationFailure(failure, NavigationFailureType.duplicated))) return;
+  pickConsoleTenant(current, value === defaultTenant ? undefined : value);
+  reload();
+}
 const loading = ref(true);
 const error = ref<unknown>();
 const sidebarOpen = ref(false);
@@ -77,6 +92,7 @@ function applyDefinitions(definitions: unknown): boolean {
   if (!content || content.kind !== "document-editor") return false;
   collections.value = [...content.collections];
   setup.value = content.setup;
+  tenants.value = content.tenants ?? [];
   return true;
 }
 function clearDocumentData(): void {
@@ -236,7 +252,7 @@ async function loadCollections(): Promise<void> {
   const current = ++collectionsRequest;
   if (!collections.value.length) loading.value = true;
   try {
-    const definitions = await requestConsole(props.definitionsBase, { query: { section: section.value } });
+    const definitions = await requestConsole(props.definitionsBase, { query: { section: section.value, tenant: consoleTenant(section.value) } });
     if (current !== collectionsRequest) return;
     if (!applyDefinitions(definitions)) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "The Console returned invalid collections.");
     loading.value = false;
@@ -306,7 +322,6 @@ watch(section, () => {
   void reload();
 });
 watch(changes, () => void loadOverview());
-
 const visibility = useDocumentVisibility();
 watch(visibility, (state) => {
   if (state !== "visible") return;
@@ -339,6 +354,7 @@ onBeforeUnmount(() => {
       <template #header="{ collapsed }">
         <div v-if="!collapsed" class="vitehub-console__panel-title flex-1">
           <span class="min-w-0 flex-1 truncate">{{ details.label }}</span>
+          <ConsoleSelect v-if="tenants.length" :model-value="tenant" :items="tenantItems" class="max-w-32" aria-label="Tenant" @update:model-value="changeTenant" />
           <ConsoleTooltip text="Collapse sidebar">
             <ConsoleDashboardCollapse class="hidden lg:inline-flex" size="xs" aria-label="Collapse sidebar" />
           </ConsoleTooltip>
@@ -560,6 +576,13 @@ onBeforeUnmount(() => {
         :section="section"
         :singletons="settings"
         @reload="reload"
+      />
+      <ConsoleDocumentTrash
+        v-else-if="page?.view.kind === 'document-trash'"
+        :client="client"
+        :collections="collections"
+        :label="page.label"
+        @changed="changes++"
       />
       <ConsoleMediaLibrary
         v-else-if="page?.view.kind === 'media-library'"

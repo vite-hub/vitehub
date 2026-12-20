@@ -20,16 +20,11 @@ The methods of `useSandbox()` return these codes as `error.code` in `[error, dat
 - `SANDBOX_PORT_FAILED`: `expose()` or `fetch()` could not reach the port. On Vercel, declare the port when the Sandbox opens.
 - `SANDBOX_CLOSED`: The handle was closed with `close()` or `destroy()`. Call `useSandbox(id)` again.
 
-```ts [server/utils/run-or-skip.ts]
-import { useSandbox } from 'vite-hub/sandbox'
-
-export async function snapshotIfPossible(id: string) {
-  const sandbox = useSandbox(id)
-  const [error, snapshot] = await sandbox.snapshot()
-  if (error?.code === 'SANDBOX_OPERATION_UNSUPPORTED') return { skipped: error.message }
-  if (error) throw error
-  return { snapshot: snapshot.id }
-}
+```ts [server/utils/run-or-skip.ts] fragment
+const [error, snapshot] = await sandbox.snapshot()
+if (error?.code === 'SANDBOX_OPERATION_UNSUPPORTED') return { skipped: error.message }
+if (error) throw error
+return { snapshot: snapshot.id }
 ```
 
 ### Why a driver returns SANDBOX_OPERATION_UNSUPPORTED
@@ -52,8 +47,6 @@ Each driver declares a `capabilities` object. A flag is `false` only with a reas
 | Snapshot expiration | Set with `expiration`, such as `'7d'` | Vercel deletes the snapshot after that time. |
 | Container network policy | `'deny-all'` and `{ allow }` need rootful Docker on native Linux | Docker Desktop, WSL, and rootless Docker have host routes outside the container network. |
 | Crabbox signals | `SIGTERM` only | ViteHub runs the command over SSH and cannot send other signals. |
-
-## Sandbox Task errors and limits
 
 ## Timeouts
 

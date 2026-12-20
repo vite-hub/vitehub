@@ -41,7 +41,7 @@ import { assertContentReferenceTargets } from "./reference.ts"
 import { contentExtendsRemovedError, contentStoreDefaults, contentStoreTypeOf } from "./store-options.ts"
 import { contentDocumentOperations, contentPublishDueSweep, createContentTenants } from "./tenants.ts"
 import type { ContentTenants } from "./tenants.ts"
-import { contentRequestOperations, createContentTenantRequests, serveContentTenant } from "./tenant-request.ts"
+import { contentRequestOperations, createContentTenantRequests, operationTenant, serveContentTenant } from "./tenant-request.ts"
 import type { ContentTenantsOptions } from "./tenant-request.ts"
 import { createCollectionHubs } from "./collection-hubs.ts"
 import type { CollectionHubs } from "./collection-hubs.ts"
@@ -962,9 +962,11 @@ export function defineContent<
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
     const runtime = createCollections({ ...collectionsOptions, live: false, tenant, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => preview.frame() })
     let tenantHubs: CollectionHubs | undefined
+    const api = contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender)
+    registerContentCollectionsRuntime(api, runtime)
     return {
       documents: runtime,
-      api: contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender),
+      api,
       hubs: () => tenantHubs ??= createCollectionHubs(sourceInstances, runtime, (name, source) => openCollection(name, source, tenant), hubOptions, refreshed(tenant)),
       close: async () => await tenantHubs?.dispose(),
     }
@@ -1048,7 +1050,8 @@ export function defineContent<
         disallow: robots !== null && Object(robots) === robots ? (robots as { disallow?: readonly string[] }).disallow : undefined,
       })
     },
-    ...tenantRequests.resolves ? contentRequestOperations(tenantRequests, base, id => tenantRuntimes.tenant(id).api) : base,
+    [operationTenant]: tenantRequests.runTenant,
+    ...tenants !== undefined ? contentRequestOperations(tenantRequests, base, id => tenantRuntimes.tenant(id).api) : base,
     ...tenants === undefined ? {} : { publishDue: contentPublishDueSweep(base, id => tenantRuntimes.tenant(id).api, () => requireDocuments().partitions) },
     base,
     tenant: (id: string) => tenantRuntimes.tenant(id).api,

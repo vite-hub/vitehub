@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, resolve } from "node:path"
+import { resolve } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { workspacePageSlug } from "../src/runnable/workspaces.ts"
+import { tempDir, writeFileAt, writeFiles } from "./support/temp.ts"
 
 import type { WorkspaceContentPage } from "../src/runnable/workspaces.ts"
 
@@ -21,20 +20,12 @@ const { setupDocsRunnable } = await import("../src/runnable/nuxt.ts")
 
 let dir: string
 beforeEach(async () => {
-  dir = await mkdtemp(resolve(tmpdir(), "runnable-nuxt-"))
+  dir = await tempDir("runnable-nuxt-")
   templates.clear()
   buildTutorialSnapshots.mockReset()
   vi.stubEnv("TUTORIAL_SNAPSHOTS", undefined)
 })
-afterEach(async () => {
-  vi.unstubAllEnvs()
-  await rm(dir, { recursive: true, force: true })
-})
-
-async function write(path: string, contents: string) {
-  await mkdir(dirname(resolve(dir, path)), { recursive: true })
-  await writeFile(resolve(dir, path), contents)
-}
+afterEach(() => { vi.unstubAllEnvs() })
 
 type Hook = (...args: never[]) => unknown
 function fakeNuxt(options: { dev?: boolean, prepare?: boolean, baseURL?: string } = {}) {
@@ -50,21 +41,22 @@ const fence = "```"
 const lessonPath = "/docs/try/lesson"
 const lessonSlug = workspacePageSlug(lessonPath)
 const lessonPage = (fixture: string) => `---\ntitle: Lesson\nlayout: learn\nfixture: ${fixture}\n---\n::tutorial-step{title="Add the route"}\n${fence}ts [server/api/kv.get.ts]\nexport default () => 1\n${fence}\n::\n`
-async function app() {
-  await write("content/docs/try/lesson.md", lessonPage("kv"))
-  await write("fixtures/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0" } }))
-  await write("fixtures/kv/server/api/kv.get.ts", "export default () => 1\n")
-}
+const app = () => writeFiles(dir, {
+  "content/docs/try/lesson.md": lessonPage("kv"),
+  "fixtures/kv/package.json": JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0" } }),
+  "fixtures/kv/server/api/kv.get.ts": "export default () => 1\n",
+})
 const snapshot = { parts: ["first-kv.abc.0.bin"], sha256: "abc" }
 const served = { parts: ["/_tutorials/snapshots/first-kv.abc.0.bin"], sha256: "abc" }
 const pages: WorkspaceContentPage[] = [
   { path: lessonPath, layout: "learn", workspace: { fixture: "kv" } },
   { path: "/docs/try/playground", layout: "playground", workspace: { examples: [{ id: "kv", label: "KV", dir: "fixtures/kv", open: "server/api/kv.get.ts", preview: "/api/kv" }] } },
 ]
-const content = {
-  pages: () => pages,
+const contentOf = (list: WorkspaceContentPage[] = pages) => ({
+  pages: () => list,
   read: (path: string) => readFileSync(resolve(dir, `content${path}.md`), "utf8"),
-}
+})
+const content = contentOf()
 
 describe("docs.runnable", () => {
   it("reads fixtures from the app folder and writes the lessons, the examples, and their snapshots", async () => {
@@ -134,26 +126,24 @@ describe("docs.runnable", () => {
   })
 
   it("writes one module per learn and playground page, and their loaders", async () => {
-    await write("content/docs/try/lesson.md", `---\ntitle: Lesson\nlayout: learn\nfixture: kv\n---\n::tutorial-step{title="Add the route"}\n${fence}ts [server/api/kv.get.ts]\nexport default () => 1\n${fence}\n::\n`)
-    await write("fixtures/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0" } }))
-    await write("fixtures/kv/server/api/kv.get.ts", "export default () => 1\n")
-    await write("examples/hello/package.json", JSON.stringify({ name: "hello", dependencies: { "vite-hub": "^1.0.0" } }))
-    await write("examples/page/index.html", "<h1>Hi</h1>\n")
-    await write("app/render.ts", "export default files => ({ html: files['index.html'] })\n")
-    await write("app/components/playground/PlaygroundTabMessages.vue", "<template><p /></template>\n")
+    await app()
+    await writeFiles(dir, {
+      "examples/hello/package.json": JSON.stringify({ name: "hello", dependencies: { "vite-hub": "^1.0.0" } }),
+      "examples/page/index.html": "<h1>Hi</h1>\n",
+      "app/render.ts": "export default files => ({ html: files['index.html'] })\n",
+      "app/components/playground/PlaygroundTabMessages.vue": "<template><p /></template>\n",
+    })
     const hello = { id: "hello", label: "Hello", dir: "examples/hello" }
     const sitePages: WorkspaceContentPage[] = [
       { path: "/docs/try/lesson", layout: "learn", workspace: { fixture: "kv", guide: "top" } },
       { path: "/docs/try/playground", layout: "playground", workspace: { examples: [hello], tabs: [{ value: "messages", label: "Messages" }], port: 4000 } },
       { path: "/docs/try/render", layout: "playground", workspace: { examples: [{ id: "page", label: "Page", dir: "examples/page" }], render: "app/render.ts" } },
     ]
-    const siteContent = { pages: () => sitePages, read: (path: string) => readFileSync(resolve(dir, `content${path}.md`), "utf8") }
-    const lessonSlug = workspacePageSlug("/docs/try/lesson")
     const playgroundSlug = workspacePageSlug("/docs/try/playground")
     const renderSlug = workspacePageSlug("/docs/try/render")
     buildTutorialSnapshots.mockResolvedValue({ [lessonSlug]: snapshot })
     const { nuxt, hooks } = fakeNuxt()
-    const { workspaces } = await setupDocsRunnable({}, { nuxt, content: siteContent })
+    const { workspaces } = await setupDocsRunnable({}, { nuxt, content: contentOf(sitePages) })
     await hooks.get("app:templates")!()
 
     expect(workspaces).toContain(`"/docs/try/lesson": () => import("./workspaces/${lessonSlug}.mjs"),`)
@@ -175,25 +165,24 @@ describe("docs.runnable", () => {
   })
 
   it("keeps local private files out of every workspace module", async () => {
-    await write("content/docs/try/lesson.md", `---\ntitle: Lesson\nlayout: learn\nfixture: kv\n---\n::tutorial-step{title="Add the route"}\n${fence}ts [server/api/kv.get.ts]\nexport default () => 1\n${fence}\n::\n`)
-    await write("fixtures/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0" } }))
-    await write("fixtures/kv/server/api/kv.get.ts", "export default () => 1\n")
-    await write("examples/hello/package.json", JSON.stringify({ name: "hello", dependencies: { "vite-hub": "^1.0.0" } }))
-    await write("examples/page/index.html", "<h1>Hi</h1>\n")
-    await write("app/render.ts", "export default files => ({ html: files['index.html'] })\n")
+    await app()
+    await writeFiles(dir, {
+      "examples/hello/package.json": JSON.stringify({ name: "hello", dependencies: { "vite-hub": "^1.0.0" } }),
+      "examples/page/index.html": "<h1>Hi</h1>\n",
+      "app/render.ts": "export default files => ({ html: files['index.html'] })\n",
+    })
     const secrets = [".env", ".env.local", "server/.env.production", ".dev.vars", "nested/.dev.vars.staging", ".npmrc", "certs/server.pem", "certs/server.key"]
     for (const root of ["fixtures/kv", "examples/hello", "examples/page"]) {
-      for (const file of secrets) await write(`${root}/${file}`, "TOKEN=private-value\n")
-      await write(`${root}/.env.example`, "TOKEN=\n")
+      for (const file of secrets) await writeFileAt(dir, `${root}/${file}`, "TOKEN=private-value\n")
+      await writeFileAt(dir, `${root}/.env.example`, "TOKEN=\n")
     }
     const sitePages: WorkspaceContentPage[] = [
       { path: "/docs/try/lesson", layout: "learn", workspace: { fixture: "kv" } },
       { path: "/docs/try/playground", layout: "playground", workspace: { examples: [{ id: "hello", label: "Hello", dir: "examples/hello" }] } },
       { path: "/docs/try/render", layout: "playground", workspace: { examples: [{ id: "page", label: "Page", dir: "examples/page" }], render: "app/render.ts" } },
     ]
-    const siteContent = { pages: () => sitePages, read: (path: string) => readFileSync(resolve(dir, `content${path}.md`), "utf8") }
     const { nuxt } = fakeNuxt()
-    await setupDocsRunnable({}, { nuxt, content: siteContent })
+    await setupDocsRunnable({}, { nuxt, content: contentOf(sitePages) })
 
     for (const path of ["/docs/try/lesson", "/docs/try/playground", "/docs/try/render"]) {
       const module = await templates.get(`docs/workspaces/${workspacePageSlug(path)}.mjs`)!()
@@ -203,30 +192,30 @@ describe("docs.runnable", () => {
   })
 
   it("gives a lesson at /constructor no snapshot when it has no dependencies", async () => {
-    await write("content/constructor.md", lessonPage("plain"))
-    await write("content/docs/try/lesson.md", lessonPage("kv"))
-    for (const fixture of ["plain", "kv"]) {
-      await write(`fixtures/${fixture}/package.json`, JSON.stringify({ name: fixture, ...fixture === "kv" ? { dependencies: { "vite-hub": "^1.0.0" } } : {} }))
-      await write(`fixtures/${fixture}/server/api/kv.get.ts`, "export default () => 1\n")
-    }
+    await app()
+    await writeFiles(dir, {
+      "content/constructor.md": lessonPage("plain"),
+      "fixtures/plain/package.json": JSON.stringify({ name: "plain" }),
+      "fixtures/plain/server/api/kv.get.ts": "export default () => 1\n",
+    })
     const sitePages: WorkspaceContentPage[] = [
       { path: "/constructor", layout: "learn", workspace: { fixture: "plain" } },
       { path: "/docs/try/lesson", layout: "learn", workspace: { fixture: "kv" } },
     ]
-    buildTutorialSnapshots.mockResolvedValue({ [workspacePageSlug("/docs/try/lesson")]: snapshot })
+    buildTutorialSnapshots.mockResolvedValue({ [lessonSlug]: snapshot })
     const { nuxt, hooks } = fakeNuxt()
-    await setupDocsRunnable({}, { nuxt, content: { pages: () => sitePages, read: (path: string) => readFileSync(resolve(dir, `content${path}.md`), "utf8") } })
+    await setupDocsRunnable({}, { nuxt, content: contentOf(sitePages) })
     await hooks.get("app:templates")!()
     expect(workspacePageSlug("/constructor")).toBe("constructor")
     const module = await templates.get("docs/workspaces/constructor.mjs")!()
     expect(module).toContain(`"slug":"constructor"`)
     expect(module).not.toContain(`"snapshot"`)
-    expect(await templates.get(`docs/workspaces/${workspacePageSlug("/docs/try/lesson")}.mjs`)!()).toContain(JSON.stringify(served))
+    expect(await templates.get(`docs/workspaces/${lessonSlug}.mjs`)!()).toContain(JSON.stringify(served))
   })
 
   it("asks for a pnpm workspace when a fixture uses one", async () => {
     await app()
-    await write("fixtures/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "workspace:*" } }))
+    await writeFileAt(dir, "fixtures/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "workspace:*" } }))
     const { nuxt } = fakeNuxt()
     await expect(setupDocsRunnable({}, { nuxt, content })).rejects.toThrow(expect.objectContaining({ fix: expect.stringContaining("docs.runnable.pnpmWorkspace") }))
   })
