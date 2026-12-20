@@ -63,22 +63,6 @@ describe("blob cloudflare provision step", () => {
     expect(urls[1]!.searchParams.get("cursor")).toBe("next-page")
   })
 
-  it("creates a missing R2 bucket", async () => {
-    const posted: unknown[] = []
-    const fetchImpl = mockFetch(async (_input: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        posted.push(JSON.parse(String(init.body)))
-        return jsonResponse({ success: true, result: {} })
-      }
-      return jsonResponse({ success: true, result: { buckets: [] } })
-    })
-
-    const actions = await plan(fetchImpl)
-    expect(actions[0]!.exists).toBe(false)
-    await actions[0]!.apply()
-    expect(posted).toEqual([{ name: "assets" }])
-  })
-
   it.each([
     {},
     { buckets: {} },

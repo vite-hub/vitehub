@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
 import { afterAll, describe, expect, it } from "vitest"
 
@@ -17,6 +17,7 @@ import {
   docsSidebarGroups,
 } from "../src/navigation.ts"
 import { docsPageResponse } from "../src/page.ts"
+import { writeFilesSync } from "./support/temp.ts"
 
 import type { DocsDocument } from "../src/markdown.ts"
 
@@ -37,10 +38,7 @@ const files: Record<string, string> = {
 }
 
 const dir = mkdtempSync(join(tmpdir(), "vh-docs-panel-"))
-for (const [file, source] of Object.entries(files)) {
-  mkdirSync(dirname(join(dir, file)), { recursive: true })
-  writeFileSync(join(dir, file), source)
-}
+writeFilesSync(dir, files)
 afterAll(() => rmSync(dir, { force: true, recursive: true }))
 
 const manifest = await createDocsManifest({ dir, base: "/docs" })

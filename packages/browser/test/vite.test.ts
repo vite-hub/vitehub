@@ -1,19 +1,18 @@
 import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, parse, resolve } from "node:path"
+import { dirname, join, parse, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 import { collectViteHubProviderOutputEntries } from "@vite-hub/internal/inspect"
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { nitro } from "nitro/vite"
 import { build, createServer, resolveConfig } from "vite"
 
 import { hubBrowser, selectBrowserDriver } from "../src/vite.ts"
 
 const execFileAsync = promisify(execFile)
-const roots: string[] = []
 const tsc = resolve(import.meta.dirname, "../../../node_modules/typescript/bin/tsc")
 
 interface BrowserBuildConfig extends Record<string, unknown> {
@@ -45,19 +44,47 @@ async function runBrowserProviderOutput(plugin: ReturnType<typeof hubBrowser>, c
   await runHook(plugin.closeBundle)
 }
 
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
+async function tempRoot(prefix: string, base = tmpdir()): Promise<string> {
+  const root = await mkdtemp(join(base, prefix))
+  onTestFinished(async () => {
+    await rm(root, { force: true, recursive: true })
+  })
+  return root
+}
+
+async function writeBrowserFile(root: string, name: string, source: string): Promise<void> {
+  await mkdir(join(root, "server", "browsers"), { recursive: true })
+  await writeFile(join(root, "server", "browsers", name), source, "utf8")
+}
+
+function buildConfig(root: string, nitro: Record<string, unknown> = { preset: "cloudflare-module" }): BrowserBuildConfig {
+  return { build: { outDir: "dist" }, command: "build", mode: "production", nitro, root }
+}
+
+function serveConfig(root: string) {
+  return { build: { outDir: "dist" }, command: "serve", mode: "development", nitro: { preset: "cloudflare-module" }, root }
+}
+
+function wranglerOutputFile(root: string): string {
+  return join(root, "dist", root.split("/").at(-1)!.toLowerCase(), "wrangler.json")
+}
+
+function bundledCode(buildResult: Awaited<ReturnType<typeof build>>): string {
+  const results = Array.isArray(buildResult) ? buildResult : [buildResult]
+  return results
+    .flatMap(result => "output" in result ? result.output : [])
+    .flatMap(chunk => chunk.type === "chunk" ? [chunk.code] : [])
+    .join("\n")
+}
 
 describe("hubBrowser", () => {
   it("inspects the Browser artifact written under a nested Vite root", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-inspection-root-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-browser-inspection-root-")
     const appRoot = join(root, "app")
     await mkdir(appRoot)
     await writeFile(join(root, "package.json"), '{"type":"module"}')
     const plugin = hubBrowser({ binding: "BROWSER" })
-    await runBrowserProviderOutput(plugin, { build: { outDir: "dist" }, command: "build", mode: "production", nitro: { preset: "cloudflare-module" }, root: appRoot })
+    await runBrowserProviderOutput(plugin, buildConfig(appRoot))
     const [entry] = await collectViteHubProviderOutputEntries([plugin])
     expect(entry?.path).toBe(join(appRoot, "dist/app/wrangler.json"))
     await expect(readFile(entry!.path, "utf8")).resolves.toContain("BROWSER")
@@ -68,18 +95,17 @@ describe("hubBrowser", () => {
     ["vercel", true],
     ["node-server", false],
   ])("warns on a %s build when a Browser Definition sets extensions it cannot load", async (preset, warns) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-extensions-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-browser-extensions-")
     await writeFile(join(root, "package.json"), '{"type":"module"}')
-    await mkdir(join(root, "server", "browsers"), { recursive: true })
-    await writeFile(
-      join(root, "server", "browsers", "capture.ts"),
+    await writeBrowserFile(
+      root,
+      "capture.ts",
       "const extensions = { paths: ['./extensions/consent'], required: false }; const task = { run: async () => undefined }; export default defineBrowser({ extensions, ...task })\n",
     )
-    await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ run: async () => ({ extensions: [] }) })\n")
+    await writeBrowserFile(root, "title.ts", "export default defineBrowser({ run: async () => ({ extensions: [] }) })\n")
     const warn = vi.fn()
     const plugin = hubBrowser({})
-    const config = { build: { outDir: "dist" }, command: "build" as const, logger: { warn }, mode: "production", nitro: { preset }, root }
+    const config = { ...buildConfig(root, { preset }), logger: { warn } }
     await runHook(plugin.config, config, { command: "build" })
     await runBrowserProviderOutput(plugin, config)
 
@@ -95,14 +121,12 @@ describe("hubBrowser", () => {
     ["vercel", "{ access: 'public', enforce: 'connections' }", true],
     ["node-server", "'public'", false],
   ])("fails a %s build when a Browser Definition with network %s needs per-connection checks that the driver lacks", async (preset, network, fails) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-enforce-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-browser-enforce-")
     await writeFile(join(root, "package.json"), '{"type":"module"}')
-    await mkdir(join(root, "server", "browsers"), { recursive: true })
-    await writeFile(join(root, "server", "browsers", "scan.ts"), `export default defineBrowser({ network: ${network}, run: async () => undefined })\n`)
-    await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ network: { access: 'public', enforce: 'requests' }, run: async () => undefined })\n")
+    await writeBrowserFile(root, "scan.ts", `export default defineBrowser({ network: ${network}, run: async () => undefined })\n`)
+    await writeBrowserFile(root, "title.ts", "export default defineBrowser({ network: { access: 'public', enforce: 'requests' }, run: async () => undefined })\n")
     const plugin = hubBrowser({})
-    const config = { build: { outDir: "dist" }, command: "build" as const, logger: { warn: vi.fn() }, mode: "production", nitro: { preset }, root }
+    const config = { ...buildConfig(root, { preset }), logger: { warn: vi.fn() } }
     await runHook(plugin.config, config, { command: "build" })
     const build = runBrowserProviderOutput(plugin, config)
     if (fails) await expect(build).rejects.toMatchObject({ code: "BROWSER_NETWORK_ENFORCE_UNAVAILABLE", message: expect.stringContaining('Browser Definition "scan" (server/browsers/scan.ts)') })
@@ -114,13 +138,11 @@ describe("hubBrowser", () => {
     ["a strict helper is not the exported definition", "const strict = defineBrowser({ network: 'public', run: async () => undefined })\nexport default defineBrowser({ network: { access: 'public', enforce: 'requests' }, run: async () => undefined })\n"],
     ["the policy is a variable", "const network = 'public'\nexport default defineBrowser({ network, run: async () => undefined })\n"],
   ])("leaves the check to run time when %s", async (_case, source) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-enforce-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-browser-enforce-")
     await writeFile(join(root, "package.json"), '{"type":"module"}')
-    await mkdir(join(root, "server", "browsers"), { recursive: true })
-    await writeFile(join(root, "server", "browsers", "scan.ts"), source)
+    await writeBrowserFile(root, "scan.ts", source)
     const plugin = hubBrowser({})
-    const config = { build: { outDir: "dist" }, command: "build" as const, logger: { warn: vi.fn() }, mode: "production", nitro: { preset: "cloudflare-module" }, root }
+    const config = { ...buildConfig(root), logger: { warn: vi.fn() } }
     await runHook(plugin.config, config, { command: "build" })
     await expect(runBrowserProviderOutput(plugin, config)).resolves.toBeUndefined()
   })
@@ -175,8 +197,7 @@ describe("hubBrowser", () => {
   })
 
   it.each(["config file", "plugin options"])("uses the Nitro preset from %s", async (source) => {
-    const root = await mkdtemp(join(import.meta.dirname, ".browser-host-"))
-    roots.push(root)
+    const root = await tempRoot(".browser-host-", import.meta.dirname)
     await writeFile(join(root, "server.ts"), "export default () => new Response('ok')\n")
     if (source === "config file") await writeFile(join(root, "nitro.config.ts"), "export default { preset: 'vercel' }\n")
     const plugin = hubBrowser()
@@ -185,8 +206,7 @@ describe("hubBrowser", () => {
   })
 
   it("rejects local Chromium in Nitro Miniflare dev before serving requests", async () => {
-    const root = await mkdtemp(join(import.meta.dirname, ".browser-host-"))
-    roots.push(root)
+    const root = await tempRoot(".browser-host-", import.meta.dirname)
     await writeFile(join(root, "server.ts"), "export default () => new Response('ok')\n")
     await expect(createServer({ configFile: false, root, plugins: [nitro({ preset: "cloudflare-module" }), hubBrowser()] }))
       .rejects.toMatchObject({ code: "BROWSER_MINIFLARE_REQUIRES_REMOTE", fix: expect.stringContaining("node-worker") })
@@ -230,22 +250,10 @@ describe("hubBrowser", () => {
   })
 
   it("generates the provider runtime and discovered Browser Definition registry", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-registry-"))
-    roots.push(root)
-    await mkdir(join(root, "server", "browsers"), { recursive: true })
-    await writeFile(
-      join(root, "server", "browsers", "code-image.ts"),
-      "export default defineBrowser({ run: async () => new Uint8Array() })\n",
-      "utf8",
-    )
+    const root = await tempRoot("vitehub-browser-registry-")
+    await writeBrowserFile(root, "code-image.ts", "export default defineBrowser({ run: async () => new Uint8Array() })\n")
     const plugin = hubBrowser({ binding: "CODE_BROWSER" })
-    const config = {
-      build: { outDir: "dist" },
-      command: "serve",
-      mode: "development",
-      nitro: { preset: "cloudflare-module" },
-      root,
-    }
+    const config = serveConfig(root)
 
     await runHook(plugin.config, config)
     await runHook(plugin.configResolved, config)
@@ -313,22 +321,10 @@ describe("hubBrowser", () => {
   })
 
   it("executes a generated registry with an own __proto__ Browser Definition", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-prototype-registry-"))
-    roots.push(root)
-    await mkdir(join(root, "server", "browsers"), { recursive: true })
-    await writeFile(
-      join(root, "server", "browsers", "__proto__.mjs"),
-      'export default { run: async () => "prototype-browser" }\n',
-      "utf8",
-    )
+    const root = await tempRoot("vitehub-browser-prototype-registry-")
+    await writeBrowserFile(root, "__proto__.mjs", 'export default { run: async () => "prototype-browser" }\n')
     const plugin = hubBrowser()
-    const config = {
-      build: { outDir: "dist" },
-      command: "serve",
-      mode: "development",
-      nitro: { preset: "cloudflare-module" },
-      root,
-    }
+    const config = serveConfig(root)
     await runHook(plugin.config, config)
     await runHook(plugin.configResolved, config)
     const registryId = await runHook(plugin.resolveId, "#vitehub/browser/registry")
@@ -354,24 +350,12 @@ describe("hubBrowser", () => {
   })
 
   it("discovers Browser Definitions from the project root when Vite runs from app", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-app-root-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-browser-app-root-")
     const appRoot = join(root, "app")
-    await mkdir(join(root, "server", "browsers"), { recursive: true })
     await mkdir(appRoot)
-    await writeFile(
-      join(root, "server", "browsers", "parent-definition.ts"),
-      "export default defineBrowser({ run: async () => undefined })\n",
-      "utf8",
-    )
+    await writeBrowserFile(root, "parent-definition.ts", "export default defineBrowser({ run: async () => undefined })\n")
     const plugin = hubBrowser({})
-    const config = {
-      build: { outDir: "dist" },
-      command: "serve",
-      mode: "development",
-      nitro: { preset: "cloudflare-module" },
-      root: appRoot,
-    }
+    const config = serveConfig(appRoot)
 
     await runHook(plugin.config, config)
     await runHook(plugin.configResolved, config)
@@ -382,22 +366,10 @@ describe("hubBrowser", () => {
   })
 
   it("generates an empty Browser registry when disabled", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-disabled-"))
-    roots.push(root)
-    await mkdir(join(root, "server", "browsers"), { recursive: true })
-    await writeFile(
-      join(root, "server", "browsers", "disabled-definition.ts"),
-      "export default defineBrowser({ run: async () => undefined })\n",
-      "utf8",
-    )
+    const root = await tempRoot("vitehub-browser-disabled-")
+    await writeBrowserFile(root, "disabled-definition.ts", "export default defineBrowser({ run: async () => undefined })\n")
     const plugin = hubBrowser(false)
-    const config = {
-      build: { outDir: "dist" },
-      command: "serve",
-      mode: "development",
-      nitro: { preset: "cloudflare-module" },
-      root,
-    }
+    const config = serveConfig(root)
 
     await runHook(plugin.config, config)
     await runHook(plugin.configResolved, config)
@@ -407,26 +379,18 @@ describe("hubBrowser", () => {
   })
 
   it("compiles generated useBrowser names, inputs, and results", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-types-"))
-    roots.push(root)
-    await mkdir(join(root, "server", "browsers"), { recursive: true })
-    await writeFile(
-      join(root, "server", "browsers", "code-image.ts"),
+    const root = await tempRoot("vitehub-browser-types-")
+    await writeBrowserFile(
+      root,
+      "code-image.ts",
       [
         `import { defineBrowser } from "@vite-hub/browser"`,
         `export default defineBrowser({ run: async (input: { code: string }) => ({ length: input.code.length }) })`,
         "",
       ].join("\n"),
-      "utf8",
     )
     const plugin = hubBrowser({})
-    const config = {
-      build: { outDir: "dist" },
-      command: "serve",
-      mode: "development",
-      nitro: { preset: "cloudflare-module" },
-      root,
-    }
+    const config = serveConfig(root)
 
     await runHook(plugin.config, config)
     await runHook(plugin.configResolved, config)
@@ -480,12 +444,11 @@ describe("hubBrowser", () => {
   })
 
   it("bundles discovered Browser Definitions without provider imports in application code", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-build-"))
-    roots.push(root)
-    await mkdir(join(root, "server", "browsers"), { recursive: true })
+    const root = await tempRoot("vitehub-browser-build-")
     await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }), "utf8")
-    await writeFile(
-      join(root, "server", "browsers", "code-image.ts"),
+    await writeBrowserFile(
+      root,
+      "code-image.ts",
       [
         `import { defineBrowser } from "@vite-hub/browser"`,
         `export default defineBrowser({`,
@@ -499,7 +462,6 @@ describe("hubBrowser", () => {
         `})`,
         "",
       ].join("\n"),
-      "utf8",
     )
     await writeFile(
       join(root, "server.ts"),
@@ -532,11 +494,7 @@ describe("hubBrowser", () => {
       root,
     })
 
-    const results = Array.isArray(buildResult) ? buildResult : [buildResult]
-    const output = results
-      .flatMap(result => "output" in result ? result.output : [])
-      .flatMap(chunk => chunk.type === "chunk" ? [chunk.code] : [])
-      .join("\n")
+    const output = bundledCode(buildResult)
     expect(output).toContain("code-image")
     expect(output).toContain("CODE_BROWSER")
     expect(output).toContain("Target.getTargets")
@@ -547,8 +505,7 @@ describe("hubBrowser", () => {
   it("bundles Browser Run actions without Playwright", async () => {
     vi.stubEnv("NITRO_PRESET", "cloudflare-module")
     onTestFinished(() => { vi.unstubAllEnvs() })
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-action-build-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-browser-action-build-")
     await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }), "utf8")
     await writeFile(
       join(root, "server.ts"),
@@ -576,11 +533,7 @@ describe("hubBrowser", () => {
       root,
     })
 
-    const results = Array.isArray(buildResult) ? buildResult : [buildResult]
-    const output = results
-      .flatMap(result => "output" in result ? result.output : [])
-      .flatMap(chunk => chunk.type === "chunk" ? [chunk.code] : [])
-      .join("\n")
+    const output = bundledCode(buildResult)
     expect(output).toContain("quickAction")
     expect(output).toContain("CODE_BROWSER")
     expect(output).not.toMatch(/from\s*["']@cloudflare\/playwright["']/)
@@ -588,23 +541,15 @@ describe("hubBrowser", () => {
   })
 
   it("writes and cleans owned standalone Provider Output", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-vite-"))
-    roots.push(root)
-    const outputDir = join(root, "dist", root.split("/").at(-1)!.toLowerCase())
-    const outputFile = join(outputDir, "wrangler.json")
-    await mkdir(outputDir, { recursive: true })
+    const root = await tempRoot("vitehub-browser-vite-")
+    const outputFile = wranglerOutputFile(root)
+    await mkdir(dirname(outputFile), { recursive: true })
     await writeFile(outputFile, JSON.stringify({
       compatibility_flags: ["custom"],
       queues: { producers: [{ binding: "JOBS", queue: "jobs" }] },
     }))
     const plugin = hubBrowser({ binding: "BROWSER", remote: true })
-    await runBrowserProviderOutput(plugin, {
-      build: { outDir: "dist" },
-      command: "build",
-      mode: "production",
-      nitro: { preset: "cloudflare-module" },
-      root,
-    })
+    await runBrowserProviderOutput(plugin, buildConfig(root))
 
     const enabledOutput = {
       compatibility_date: "2026-04-20",
@@ -615,13 +560,7 @@ describe("hubBrowser", () => {
     await expect(readFile(outputFile, "utf8")).resolves.toBe(`${JSON.stringify(enabledOutput, null, 2)}\n`)
 
     const disabledPlugin = hubBrowser(false)
-    await runBrowserProviderOutput(disabledPlugin, {
-      build: { outDir: "dist" },
-      command: "build",
-      mode: "production",
-      nitro: { preset: "cloudflare-module" },
-      root,
-    })
+    await runBrowserProviderOutput(disabledPlugin, buildConfig(root))
     const disabledOutput = {
       compatibility_date: "2026-04-20",
       queues: { producers: [{ binding: "JOBS", queue: "jobs" }] },
@@ -631,20 +570,12 @@ describe("hubBrowser", () => {
   })
 
   it("preserves an existing standalone compatibility date", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-date-"))
-    roots.push(root)
-    const outputDir = join(root, "dist", root.split("/").at(-1)!.toLowerCase())
-    const outputFile = join(outputDir, "wrangler.json")
-    await mkdir(outputDir, { recursive: true })
+    const root = await tempRoot("vitehub-browser-date-")
+    const outputFile = wranglerOutputFile(root)
+    await mkdir(dirname(outputFile), { recursive: true })
     await writeFile(outputFile, JSON.stringify({ compatibility_date: "2026-08-01" }))
     const plugin = hubBrowser()
-    await runBrowserProviderOutput(plugin, {
-      build: { outDir: "dist" },
-      command: "build",
-      mode: "production",
-      nitro: { preset: "cloudflare-module" },
-      root,
-    })
+    await runBrowserProviderOutput(plugin, buildConfig(root))
 
     await expect(readFile(outputFile, "utf8").then(JSON.parse)).resolves.toMatchObject({
       compatibility_date: "2026-08-01",
@@ -652,15 +583,8 @@ describe("hubBrowser", () => {
   })
 
   it("replaces Browser output after an interrupted build without closeBundle", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-repeat-"))
-    roots.push(root)
-    const config: BrowserBuildConfig = {
-      build: { outDir: "dist" },
-      command: "build",
-      mode: "production",
-      nitro: { preset: "cloudflare-module" },
-      root,
-    }
+    const root = await tempRoot("vitehub-browser-repeat-")
+    const config = buildConfig(root)
     const first = hubBrowser({ binding: "STALE_BROWSER" })
     const second = hubBrowser({ binding: "CURRENT_BROWSER", remote: true })
     await runHook(first.configResolved, config)
@@ -672,22 +596,15 @@ describe("hubBrowser", () => {
     await runHook(second.buildEnd)
     await runHook(second.closeBundle)
 
-    const outputFile = join(root, "dist", root.split("/").at(-1)!.toLowerCase(), "wrangler.json")
+    const outputFile = wranglerOutputFile(root)
     await expect(readFile(outputFile, "utf8").then(JSON.parse)).resolves.toMatchObject({
       browser: { binding: "CURRENT_BROWSER", remote: true },
     })
   })
 
   it("keeps a peer environment's output when another environment fails", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-environments-"))
-    roots.push(root)
-    const config: BrowserBuildConfig = {
-      build: { outDir: "dist" },
-      command: "build",
-      mode: "production",
-      nitro: { preset: "cloudflare-module" },
-      root,
-    }
+    const root = await tempRoot("vitehub-browser-environments-")
+    const config = buildConfig(root)
     const plugin = hubBrowser({ binding: "PEER_BROWSER" })
     const failed = { environment: {} }
     const peer = { environment: {} }
@@ -698,7 +615,7 @@ describe("hubBrowser", () => {
     await runHookWithContext(plugin.buildEnd, failed, new Error("failed environment"))
     await runHookWithContext(plugin.closeBundle, peer)
 
-    const outputFile = join(root, "dist", root.split("/").at(-1)!.toLowerCase(), "wrangler.json")
+    const outputFile = wranglerOutputFile(root)
     await expect(readFile(outputFile, "utf8").then(JSON.parse)).resolves.toMatchObject({
       browser: { binding: "PEER_BROWSER" },
     })
