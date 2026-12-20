@@ -1,22 +1,9 @@
 // @vitest-environment happy-dom
-import { Button, Icon, SidebarFooter, Tooltip } from "@vite-hub/ui"
 import { mount } from "@vue/test-utils"
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest"
 import * as vue from "vue"
 
-import * as primitiveRail from "../src/primitive-rail.ts"
-import { loadRuntimeComponent, NuxtLinkStub } from "./support/vue-vm.ts"
-
-function loadComponent(name: string, globals: Record<string, unknown> = {}) {
-  return loadRuntimeComponent(`components/${name}.vue`, {
-    "@vite-hub/ui": { Button, Icon, SidebarFooter, Tooltip },
-    "#components": { NuxtLink: NuxtLinkStub },
-    "#docs/primitive-rail": primitiveRail,
-    "#docs/navigation": { docsRailEntries: () => [], docsStartPage: () => null },
-    "../composables/headerActions": { docsFilesFooterKey: Symbol(), useDocsHeaderActionsTarget: () => vue.ref(null) },
-    "../utils/docs-search": { prefetchDocsSearch: () => {} },
-  }, globals)
-}
+import { loadComponent } from "./load-component.ts"
 
 function mountRail(badge?: { label: string, tooltip: string, to?: string }, labeled = false) {
   const DocsRail = loadComponent("DocsRail", {
@@ -58,14 +45,14 @@ afterEach(() => {
 })
 
 it("keeps the docs links and theme control when the sidebar collapses", async () => {
-  const DocsAsideFooter = loadComponent("DocsAsideFooter", {
-    useDocsConfig: () => ({
-      site: { name: "Docs" },
-      github: { url: "https://github.com/vite-hub/vitehub", stars: 1234 },
-      socials: [{ label: "Discord", icon: "i-simple-icons-discord", to: "https://chat.vitehub.dev" }],
-    }),
-  })
-  const view = mount(DocsAsideFooter, { global: { stubs: ["DocsColorModeButton"] } })
+  const DocsAsideFooter = loadComponent("DocsAsideFooter")
+  const config = {
+    site: { name: "Docs" },
+    github: { url: "https://github.com/vite-hub/vitehub", stars: 1234 },
+    socials: [{ label: "Discord", icon: "i-simple-icons-discord", to: "https://chat.vitehub.dev" }],
+  }
+  const DocsFooterLinks = loadComponent("DocsFooterLinks", { useDocsConfig: () => config })
+  const view = mount(DocsAsideFooter, { global: { components: { DocsFooterLinks }, stubs: ["DocsColorModeButton"] } })
   onTestFinished(() => { view.unmount() })
   expect(view.get("a").text()).toBe("1.2K")
   await view.setProps({ stacked: true })
