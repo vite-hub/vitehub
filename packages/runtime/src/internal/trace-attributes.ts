@@ -62,7 +62,6 @@ function metadataValue(value: unknown, seen: WeakSet<object>): unknown {
 
 function metadataAttributeValue(key: string, value: unknown, seen: WeakSet<object>): unknown {
   if (!errorMessageKeys.has(key) || typeof value !== "string") return metadataValue(value, seen)
-  // Drivers can pass a serialized stack in the message itself.
   const frame = value.search(/\r?\n[ \t]*at[ \t]+/)
   return value.slice(0, frame < 0 ? errorMessageLimit : Math.min(frame, errorMessageLimit))
 }
