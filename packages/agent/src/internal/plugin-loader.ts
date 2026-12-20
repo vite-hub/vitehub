@@ -199,7 +199,6 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
         let kind: PluginEntryKind | undefined
         let resolved: string | undefined
         if (directoryResolved && (entry.kind === "file" || entry.kind === "directory")) {
-          // A non-symlink direct child of a canonical directory inside `root` stays inside `root`.
           kind = entry.kind
           resolved = join(directoryResolved, entry.name)
         }
