@@ -283,6 +283,7 @@ function contributesCli(plugin: Plugin): plugin is Plugin & ViteHubCliContributi
 }
 
 afterEach(async () => {
+  vi.useRealTimers()
   generatedHandlerReadGate.path = undefined
   generatedHandlerReadGate.blockAtRead = 2
   generatedHandlerReadGate.error = undefined
@@ -294,6 +295,26 @@ afterEach(async () => {
   generatedTypeDirectoryReadGate.paths = []
   await Promise.all(tempDirectories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
 })
+
+function deferred() {
+  let resolve = () => {}
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+function watchHandlerRead() {
+  const { promise, resolve } = deferred()
+  generatedHandlerReadGate.started = resolve
+  return promise
+}
+
+function holdHandlerReads() {
+  const { promise, resolve } = deferred()
+  generatedHandlerReadGate.wait = promise
+  return resolve
+}
 
 describe("framework generated types", () => {
   it("defines the Collection client base URL for plain Vite", async () => {
@@ -1429,85 +1450,67 @@ export default defineContent(${options})
 
   it("retries when Vite fulfills a failed restart without replacing the server", async () => {
     vi.useFakeTimers()
-    try {
-      const { collection, plugin } = await createMealsProject()
-      const listeners = new Map<string, (file: string) => Promise<void> | void>()
-      const loggerError = vi.fn()
-      const restart = vi.fn()
-        .mockImplementationOnce(async () => loggerError("server restart failed"))
-        .mockResolvedValue(undefined)
+        const { collection, plugin } = await createMealsProject()
+    const listeners = new Map<string, (file: string) => Promise<void> | void>()
+    const loggerError = vi.fn()
+    const restart = vi.fn()
+      .mockImplementationOnce(async () => loggerError("server restart failed"))
+      .mockResolvedValue(undefined)
 
-      configureServer(plugin, { restartReplacesEnvironments: call => call > 1 })(watcherServer({ loggerError, listeners, restart }))
+    configureServer(plugin, { restartReplacesEnvironments: call => call > 1 })(watcherServer({ loggerError, listeners, restart }))
 
-      await rm(collection)
-      await listeners.get("unlink")?.(collection)
-      expect(restart).toHaveBeenCalledOnce()
-      expect(loggerError).toHaveBeenCalledWith("server restart failed")
+    await rm(collection)
+    await listeners.get("unlink")?.(collection)
+    expect(restart).toHaveBeenCalledOnce()
+    expect(loggerError).toHaveBeenCalledWith("server restart failed")
 
-      await vi.runAllTimersAsync()
-      await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(2))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await vi.runAllTimersAsync()
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(2))
   })
 
   it("keeps a generated topology retry after unrelated watcher events", async () => {
     vi.useFakeTimers()
-    try {
-      const { collection, plugin, root } = await createMealsProject()
-      const listeners = new Map<string, (file: string) => Promise<void> | void>()
-      const restartHost = vi.fn()
-        .mockRejectedValueOnce(new Error("host restart failed"))
-        .mockResolvedValue(undefined)
-      plugin.api.onGeneratedHandlersChanged(restartHost, { handlesHostRestart: true })
+        const { collection, plugin, root } = await createMealsProject()
+    const listeners = new Map<string, (file: string) => Promise<void> | void>()
+    const restartHost = vi.fn()
+      .mockRejectedValueOnce(new Error("host restart failed"))
+      .mockResolvedValue(undefined)
+    plugin.api.onGeneratedHandlersChanged(restartHost, { handlesHostRestart: true })
 
-      configureServer(plugin)(watcherServer({ listeners }))
+    configureServer(plugin)(watcherServer({ listeners }))
 
-      await rm(collection)
-      await listeners.get("unlink")?.(collection)
-      expect(restartHost).toHaveBeenCalledOnce()
+    await rm(collection)
+    await listeners.get("unlink")?.(collection)
+    expect(restartHost).toHaveBeenCalledOnce()
 
-      await listeners.get("change")?.(join(root, "README.md"))
-      await vi.runAllTimersAsync()
-      await vi.waitFor(() => expect(restartHost).toHaveBeenCalledTimes(2))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await listeners.get("change")?.(join(root, "README.md"))
+    await vi.runAllTimersAsync()
+    await vi.waitFor(() => expect(restartHost).toHaveBeenCalledTimes(2))
   })
 
   it("cancels generated topology retries when the Vite server closes", async () => {
     vi.useFakeTimers()
-    try {
-      const { collection, plugin } = await createMealsProject()
-      const restartHost = vi.fn().mockRejectedValue(new Error("host restart failed"))
-      plugin.api.onGeneratedHandlersChanged(restartHost, { handlesHostRestart: true })
-      const listeners = new Map<string, (file: string) => Promise<void> | void>()
-      const restart = vi.fn(async () => {})
+        const { collection, plugin } = await createMealsProject()
+    const restartHost = vi.fn().mockRejectedValue(new Error("host restart failed"))
+    plugin.api.onGeneratedHandlersChanged(restartHost, { handlesHostRestart: true })
+    const listeners = new Map<string, (file: string) => Promise<void> | void>()
+    const restart = vi.fn(async () => {})
 
-      const environment = configureServer(plugin)(watcherServer({ listeners, restart }))
+    const environment = configureServer(plugin)(watcherServer({ listeners, restart }))
 
-      await rm(collection)
-      await listeners.get("unlink")?.(collection)
-      expect(restartHost).toHaveBeenCalledOnce()
+    await rm(collection)
+    await listeners.get("unlink")?.(collection)
+    expect(restartHost).toHaveBeenCalledOnce()
 
-      await closeBundle(plugin, environment)()
-      await vi.runAllTimersAsync()
-      expect(restartHost).toHaveBeenCalledOnce()
-      expect(restart).not.toHaveBeenCalled()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await closeBundle(plugin, environment)()
+    await vi.runAllTimersAsync()
+    expect(restartHost).toHaveBeenCalledOnce()
+    expect(restart).not.toHaveBeenCalled()
   })
 
   it("stops in-flight and queued Source refreshes when the Vite server closes", async () => {
     const { collection, plugin } = await createMealsProject()
-    let finishObserver: (() => void) | undefined
-    const observerFinished = new Promise<void>((resolve) => {
-      finishObserver = resolve
-    })
+    const { promise: observerFinished, resolve: finishObserver } = deferred()
     const observer = vi.fn(() => observerFinished)
     plugin.api.onGeneratedHandlersChanged(observer, { handlesHostRestart: true })
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
@@ -1522,7 +1525,7 @@ export default defineContent(${options})
     await writeFile(collection, collectionModule("meals"))
     const queuedRefresh = listeners.get("add")?.(collection)
     await closeBundle(plugin, environment)()
-    finishObserver?.()
+    finishObserver()
     await Promise.all([inFlightRefresh, queuedRefresh])
 
     expect(observer).toHaveBeenCalledOnce()
@@ -1543,14 +1546,9 @@ export default defineContent(${options})
     const restart = vi.fn(async () => {})
     const environment = configureServer(plugin)(watcherServer({ listeners, restart }))
 
-    let releaseHandlerRead: (() => void) | undefined
     generatedHandlerReadGate.path = generatedHandler
-    generatedHandlerReadGate.wait = new Promise<void>((resolve) => {
-      releaseHandlerRead = resolve
-    })
-    const handlerReadStarted = new Promise<void>((resolve) => {
-      generatedHandlerReadGate.started = resolve
-    })
+    const releaseHandlerRead = holdHandlerReads()
+    const handlerReadStarted = watchHandlerRead()
 
     generatedHandlerReadGate.reads = 0
     await rename(collection, replacementCollection)
@@ -1558,7 +1556,7 @@ export default defineContent(${options})
     await handlerReadStarted
     expect(generatedHandlerReadGate.reads).toBe(2)
     await closeBundle(plugin, environment)()
-    releaseHandlerRead?.()
+    releaseHandlerRead()
     await refresh
 
     generatedHandlerReadGate.path = undefined
@@ -1572,10 +1570,7 @@ export default defineContent(${options})
 
   it("keeps replacement Source refreshes active when the old Vite server closes", async () => {
     const { collection, plugin } = await createMealsProject()
-    let finishObserver: (() => void) | undefined
-    const observerFinished = new Promise<void>((resolve) => {
-      finishObserver = resolve
-    })
+    const { promise: observerFinished, resolve: finishObserver } = deferred()
     const observer = vi.fn().mockImplementationOnce(() => observerFinished)
     plugin.api.onGeneratedHandlersChanged(observer, { handlesHostRestart: true })
     const oldListeners = new Map<string, (file: string) => Promise<void> | void>()
@@ -1596,7 +1591,7 @@ export default defineContent(${options})
     expect(replacementRestart).not.toHaveBeenCalled()
 
     await closeBundle(plugin, oldEnvironment)()
-    finishObserver?.()
+    finishObserver()
     await oldRefresh
 
     expect(oldRestart).not.toHaveBeenCalled()
@@ -1634,10 +1629,7 @@ export default defineContent(${options})
     const plugin = sourcePlugin()
     await config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["api"] })
     const oldListeners = new Map<string, (file: string) => Promise<void> | void>()
-    let finishOldRestart: (() => void) | undefined
-    const oldRestartFinished = new Promise<void>((resolve) => {
-      finishOldRestart = resolve
-    })
+    const { promise: oldRestartFinished, resolve: finishOldRestart } = deferred()
     const oldRestart = vi.fn(() => oldRestartFinished)
     configureServer(plugin, { restartReplacesEnvironments: () => false })(watcherServer({ listeners: oldListeners, restart: oldRestart }))
 
@@ -1647,7 +1639,7 @@ export default defineContent(${options})
 
     await config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["backend"] })
     configureServer(plugin)(watcherServer())
-    finishOldRestart?.()
+    finishOldRestart()
     await oldRefresh
 
     await expect(readGenerated(root, "source/routes/drinks.mjs")).resolves.toContain(toRuntimeModuleSpecifier(drinks))
@@ -1668,16 +1660,11 @@ export default defineContent(${options})
     const oldRestart = vi.fn(async () => {})
     configureServer(plugin)(watcherServer({ listeners: oldListeners, restart: oldRestart }))
 
-    let releaseOldPreparation: (() => void) | undefined
     generatedHandlerReadGate.path = generatedMealsHandler
     generatedHandlerReadGate.blockAtRead = 1
     generatedHandlerReadGate.error = new Error("preparation failed")
-    generatedHandlerReadGate.wait = new Promise<void>((resolve) => {
-      releaseOldPreparation = resolve
-    })
-    const oldPreparationStarted = new Promise<void>((resolve) => {
-      generatedHandlerReadGate.started = resolve
-    })
+    const releaseOldPreparation = holdHandlerReads()
+    const oldPreparationStarted = watchHandlerRead()
 
     const oldRefresh = oldListeners.get("change")?.(meals)
     await oldPreparationStarted
@@ -1685,7 +1672,7 @@ export default defineContent(${options})
       root,
       [VITEHUB_SERVER_DIRS]: ["backend"],
     })
-    releaseOldPreparation?.()
+    releaseOldPreparation()
     await expect(oldRefresh).rejects.toThrow("preparation failed")
     await replacementPreparation
 
@@ -1704,21 +1691,16 @@ export default defineContent(${options})
     const plugin = sourcePlugin()
     await config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["api"] })
 
-    let releaseOldPreparation: (() => void) | undefined
     generatedHandlerReadGate.path = generatedMealsHandler
     generatedHandlerReadGate.blockAtRead = 1
     generatedHandlerReadGate.error = new Error("preparation failed")
-    generatedHandlerReadGate.wait = new Promise<void>((resolve) => {
-      releaseOldPreparation = resolve
-    })
-    const oldPreparationStarted = new Promise<void>((resolve) => {
-      generatedHandlerReadGate.started = resolve
-    })
+    const releaseOldPreparation = holdHandlerReads()
+    const oldPreparationStarted = watchHandlerRead()
 
     const failedPreparation = plugin.api.prepareSources({ projectRoot: root, serverDirs: ["api"] })
     await oldPreparationStarted
     const replacementPreparation = config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["backend"] })
-    releaseOldPreparation?.()
+    releaseOldPreparation()
     await expect(failedPreparation).rejects.toThrow("preparation failed")
     await expect(replacementPreparation).resolves.toBeDefined()
 
@@ -1732,10 +1714,7 @@ export default defineContent(${options})
     await writeCollection(meals)
     const plugin = sourcePlugin()
     await config(plugin)({ root })
-    let finishOldRestart: (() => void) | undefined
-    const oldRestartFinished = new Promise<void>((resolve) => {
-      finishOldRestart = resolve
-    })
+    const { promise: oldRestartFinished, resolve: finishOldRestart } = deferred()
     const oldListeners = new Map<string, (file: string) => Promise<void> | void>()
     const oldRestart = vi.fn(() => oldRestartFinished)
     configureServer(plugin)(watcherServer({ listeners: oldListeners, restart: oldRestart }))
@@ -1750,7 +1729,7 @@ export default defineContent(${options})
     const replacementRestart = vi.fn(async () => {})
     configureServer(plugin)(watcherServer({ listeners: replacementListeners, restart: replacementRestart }))
 
-    finishOldRestart?.()
+    finishOldRestart()
     await oldRefresh
     await rm(drinks)
     await replacementListeners.get("unlink")?.(drinks)
@@ -1848,15 +1827,10 @@ export default defineContent(${options})
     await config(plugin)({ root })
     configureServer(plugin)(watcherServer())
 
-    let releaseFirstConfiguration: (() => void) | undefined
     generatedHandlerReadGate.path = generatedMeals
     generatedHandlerReadGate.blockAtRead = 1
-    generatedHandlerReadGate.wait = new Promise<void>((resolve) => {
-      releaseFirstConfiguration = resolve
-    })
-    const firstConfigurationStarted = new Promise<void>((resolve) => {
-      generatedHandlerReadGate.started = resolve
-    })
+    const releaseFirstConfiguration = holdHandlerReads()
+    const firstConfigurationStarted = watchHandlerRead()
     const firstConfiguration = config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["api"] })
     await firstConfigurationStarted
     const failedConfiguration = config(plugin)({
@@ -1864,7 +1838,7 @@ export default defineContent(${options})
       root,
       [VITEHUB_SERVER_DIRS]: ["backend"],
     })
-    releaseFirstConfiguration?.()
+    releaseFirstConfiguration()
 
     await expect(firstConfiguration).resolves.toBeDefined()
     await expect(failedConfiguration).rejects.toThrow(
@@ -1883,19 +1857,14 @@ export default defineContent(${options})
     await writeCollection(backendMeals)
     const plugin = sourcePlugin()
 
-    let releaseFirstResolution: (() => void) | undefined
     generatedHandlerReadGate.path = generatedMeals
     generatedHandlerReadGate.blockAtRead = 1
-    generatedHandlerReadGate.wait = new Promise<void>((resolve) => {
-      releaseFirstResolution = resolve
-    })
-    const firstResolutionStarted = new Promise<void>((resolve) => {
-      generatedHandlerReadGate.started = resolve
-    })
+    const releaseFirstResolution = holdHandlerReads()
+    const firstResolutionStarted = watchHandlerRead()
     const firstResolution = configResolved(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["api"] })
     await firstResolutionStarted
     const secondResolution = configResolved(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["backend"] })
-    releaseFirstResolution?.()
+    releaseFirstResolution()
     await Promise.all([firstResolution, secondResolution])
 
     const watcherAdd = vi.fn()
@@ -1906,94 +1875,73 @@ export default defineContent(${options})
 
   it("retries a Source refresh paused after preparation", async () => {
     vi.useFakeTimers()
-    try {
-      const { root } = await createNestedProject()
-      const drinks = join(root, "server/collections/drinks.ts")
-      const generatedDrinks = join(root, ".vitehub/source/routes/drinks.mjs")
-      await mkdir(dirname(drinks), { recursive: true })
-      const plugin = sourcePlugin()
-      await config(plugin)({ root })
-      const listeners = new Map<string, (file: string) => Promise<void> | void>()
-      const restartOwner = vi.fn(async () => {})
-      plugin.api.onGeneratedHandlersChanged(restartOwner, { handlesHostRestart: true })
-      configureServer(plugin)(watcherServer({ listeners }))
+        const { root } = await createNestedProject()
+    const drinks = join(root, "server/collections/drinks.ts")
+    const generatedDrinks = join(root, ".vitehub/source/routes/drinks.mjs")
+    await mkdir(dirname(drinks), { recursive: true })
+    const plugin = sourcePlugin()
+    await config(plugin)({ root })
+    const listeners = new Map<string, (file: string) => Promise<void> | void>()
+    const restartOwner = vi.fn(async () => {})
+    plugin.api.onGeneratedHandlersChanged(restartOwner, { handlesHostRestart: true })
+    configureServer(plugin)(watcherServer({ listeners }))
 
-      await writeFile(drinks, collectionModule("drinks"))
-      let releaseRefresh: (() => void) | undefined
-      generatedHandlerReadGate.path = generatedDrinks
-      generatedHandlerReadGate.blockAtRead = 1
-      generatedHandlerReadGate.wait = new Promise<void>((resolve) => {
-        releaseRefresh = resolve
-      })
-      const refreshPrepared = new Promise<void>((resolve) => {
-        generatedHandlerReadGate.started = resolve
-      })
-      const refresh = listeners.get("add")?.(drinks)
-      await refreshPrepared
-      const replacement = config(plugin)({
-        nitro: { handlers: [{ handler: "server/api/drinks.ts", method: "get", route: "/api/drinks" }] },
-        root,
-      })
-      releaseRefresh?.()
+    await writeFile(drinks, collectionModule("drinks"))
+    generatedHandlerReadGate.path = generatedDrinks
+    generatedHandlerReadGate.blockAtRead = 1
+    const releaseRefresh = holdHandlerReads()
+    const refreshPrepared = watchHandlerRead()
+    const refresh = listeners.get("add")?.(drinks)
+    await refreshPrepared
+    const replacement = config(plugin)({
+      nitro: { handlers: [{ handler: "server/api/drinks.ts", method: "get", route: "/api/drinks" }] },
+      root,
+    })
+    releaseRefresh()
 
-      await refresh
-      await expect(replacement).rejects.toThrow(
-        'Generated Collection route "/api/drinks" conflicts with an existing GET handler',
-      )
-      await vi.runAllTimersAsync()
-      await vi.waitFor(() => expect(restartOwner).toHaveBeenCalledOnce())
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await refresh
+    await expect(replacement).rejects.toThrow(
+      'Generated Collection route "/api/drinks" conflicts with an existing GET handler',
+    )
+    await vi.runAllTimersAsync()
+    await vi.waitFor(() => expect(restartOwner).toHaveBeenCalledOnce())
   })
 
   it("reschedules a topology retry when a watcher event arrives during failed replacement config", async () => {
     vi.useFakeTimers()
-    try {
-      const { root } = await createNestedProject()
-      const drinks = join(root, "server/collections/drinks.ts")
-      const generatedHandler = join(root, ".vitehub/source/routes/drinks.mjs")
-      await mkdir(dirname(drinks), { recursive: true })
-      const plugin = sourcePlugin()
-      await config(plugin)({ root })
-      const oldListeners = new Map<string, (file: string) => Promise<void> | void>()
-      const restartOwner = vi.fn()
-        .mockRejectedValueOnce(new Error("host restart failed"))
-        .mockResolvedValue(undefined)
-      plugin.api.onGeneratedHandlersChanged(restartOwner, { handlesHostRestart: true })
-      configureServer(plugin)(watcherServer({ listeners: oldListeners }))
+        const { root } = await createNestedProject()
+    const drinks = join(root, "server/collections/drinks.ts")
+    const generatedHandler = join(root, ".vitehub/source/routes/drinks.mjs")
+    await mkdir(dirname(drinks), { recursive: true })
+    const plugin = sourcePlugin()
+    await config(plugin)({ root })
+    const oldListeners = new Map<string, (file: string) => Promise<void> | void>()
+    const restartOwner = vi.fn()
+      .mockRejectedValueOnce(new Error("host restart failed"))
+      .mockResolvedValue(undefined)
+    plugin.api.onGeneratedHandlersChanged(restartOwner, { handlesHostRestart: true })
+    configureServer(plugin)(watcherServer({ listeners: oldListeners }))
 
-      await writeFile(drinks, collectionModule("drinks"))
-      await oldListeners.get("add")?.(drinks)
-      expect(restartOwner).toHaveBeenCalledOnce()
+    await writeFile(drinks, collectionModule("drinks"))
+    await oldListeners.get("add")?.(drinks)
+    expect(restartOwner).toHaveBeenCalledOnce()
 
-      let releaseHandlerRead: (() => void) | undefined
-      let handlerReadStarted: (() => void) | undefined
-      const handlerRead = new Promise<void>((resolve) => {
-        handlerReadStarted = resolve
-      })
-      generatedHandlerReadGate.path = generatedHandler
-      generatedHandlerReadGate.wait = new Promise<void>((resolve) => {
-        releaseHandlerRead = resolve
-      })
-      generatedHandlerReadGate.started = handlerReadStarted
-      const replacement = config(plugin)({
-        nitro: { handlers: [{ handler: "server/api/drinks.ts", method: "get", route: "/api/drinks" }] },
-        root,
-      })
-      await handlerRead
-      await oldListeners.get("change")?.(drinks)
-      releaseHandlerRead?.()
-      await expect(replacement).rejects.toThrow(
-        'Generated Collection route "/api/drinks" conflicts with an existing GET handler',
-      )
-      await vi.runAllTimersAsync()
-      await vi.waitFor(() => expect(restartOwner).toHaveBeenCalledTimes(2))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const { promise: handlerRead, resolve: handlerReadStarted } = deferred()
+    generatedHandlerReadGate.path = generatedHandler
+    const releaseHandlerRead = holdHandlerReads()
+    generatedHandlerReadGate.started = handlerReadStarted
+    const replacement = config(plugin)({
+      nitro: { handlers: [{ handler: "server/api/drinks.ts", method: "get", route: "/api/drinks" }] },
+      root,
+    })
+    await handlerRead
+    await oldListeners.get("change")?.(drinks)
+    releaseHandlerRead()
+    await expect(replacement).rejects.toThrow(
+      'Generated Collection route "/api/drinks" conflicts with an existing GET handler',
+    )
+    await vi.runAllTimersAsync()
+    await vi.waitFor(() => expect(restartOwner).toHaveBeenCalledTimes(2))
   })
 
   it("watches custom Source directories and recovers after refresh errors", async () => {
