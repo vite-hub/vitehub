@@ -4,6 +4,7 @@ import type { OpenTelemetrySpanView } from "@vite-hub/runtime"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { defineCapability } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
+import { agentTelemetryContentPolicy, type AgentTelemetryContentPolicy } from "../invocation/telemetry.ts"
 import { otlpTracesRequest } from "../telemetry.ts"
 import type { AgentCapabilityDefinition, AgentTelemetryContentOptions } from "../types.ts"
 
@@ -40,9 +41,83 @@ function operationOf(span: OpenTelemetrySpanView): string | undefined {
   return typeof operation === "string" && agentOperations.has(operation) ? operation : undefined
 }
 
-function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], identity: { agentId?: string, agentName?: string, conversationId?: string }): OpenTelemetrySpanView[] {
+function textMessage(role: string, content: string) {
+  return { role, parts: [{ type: "text", content }] }
+}
+
+function inputMessages(input: unknown) {
+  if (typeof input === "string") return [textMessage("user", input)]
+  if (!Array.isArray(input)) return input
+  return input.map((message: unknown) => {
+    if (!isRuntimeRecord(message)) return message
+    if (typeof message.role === "string" && typeof message.content === "string") return textMessage(message.role, message.content)
+    if (!Array.isArray(message.parts)) return message
+    const parts = message.parts.map((part: unknown) => isRuntimeRecord(part) && part.type === "text" ? { type: "text", content: part.text } : part)
+    return { role: message.role, parts }
+  })
+}
+
+function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[], policy: AgentTelemetryContentPolicy) {
+  const content = new Map<string, Record<string, string>>()
+  const first = chats[0]
+  if (!first) return content
+  const shared: Record<string, string> = {}
+  const outputs = new Map<string, Map<unknown, string>>()
+  let input: unknown
+  for (const event of run.events ?? []) {
+    const attributes = event.attributes ?? {}
+    const config = attributes["vitehub.agent.configuration"]
+    if (isRuntimeRecord(config)) {
+      if (policy.systemInstructions && Array.isArray(config.instructions)) {
+        shared["gen_ai.system_instructions"] = JSON.stringify(config.instructions.map(content => ({ type: "text", content })))
+      }
+      if (policy.tools && Array.isArray(config.tools)) {
+        shared["gen_ai.tool.definitions"] = JSON.stringify(config.tools.filter(isRuntimeRecord).map(tool => ({
+          type: "function", name: tool.name, description: tool.description, parameters: tool.inputSchema,
+        })))
+      }
+    }
+    input ??= attributes["input.messages"] ?? attributes["input.prompt"]
+    const text = attributes["message.content"]
+    if (typeof text !== "string") continue
+    if (attributes["message.role"] === "user") {
+      input ??= text
+      continue
+    }
+    if (!policy.messageOutputs || attributes["message.role"] !== "assistant" || attributes["message.phase"] === "reasoning") continue
+    const chat = chats.findLast(item => item.startTime <= event.time) ?? first
+    const messages = outputs.get(chat.spanId) ?? new Map<unknown, string>()
+    const id = attributes["message.id"]
+    messages.set(id, (messages.get(id) ?? "") + text)
+    outputs.set(chat.spanId, messages)
+  }
+  for (const chat of chats) {
+    const attributes = { ...shared }
+    if (chat === first && input !== undefined && policy.messageInputs) {
+      attributes["gen_ai.input.messages"] = JSON.stringify(inputMessages(input))
+    }
+    const messages = outputs.get(chat.spanId)
+    if (messages) attributes["gen_ai.output.messages"] = JSON.stringify(Array.from(messages.values(), content => textMessage("assistant", content)))
+    content.set(chat.spanId, attributes)
+  }
+  return content
+}
+
+function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentTelemetryContentPolicy, identity: { agentId?: string, agentName?: string, conversationId?: string }): OpenTelemetrySpanView[] {
   const byId = new Map(spans.map(span => [span.spanId, span]))
   const kept = new Set(spans.filter(span => operationOf(span)).map(span => span.spanId))
+  const tools = new Map<string, string>()
+  const chats = new Map<string, Record<string, string>>()
+  for (const span of spans) {
+    if (span.name === "vitehub.run") {
+      const calls = spans.filter(item => item.parentSpanId === span.spanId && operationOf(item) === "chat")
+      for (const [id, content] of chatContent(span, calls, policy)) chats.set(id, content)
+    }
+    const callId = span.attributes?.["gen_ai.tool.call.id"] ?? span.attributes?.["tool.id"]
+    if (operationOf(span) === "execute_tool" && !span.name.startsWith("agent.approval") && typeof callId === "string") {
+      tools.set(`${span.parentSpanId}:${callId}`, span.spanId)
+    }
+  }
   const keptParent = (span: OpenTelemetrySpanView): string | undefined => {
     for (let id = span.parentSpanId; id; id = byId.get(id)?.parentSpanId) {
       if (kept.has(id)) return id
@@ -54,6 +129,10 @@ function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], identity: { ag
     const source = span.attributes ?? {}
     const approval = span.name.startsWith("agent.approval")
     const attributes: Record<string, unknown> = Object.fromEntries(Object.entries(source).filter(([key]) => key.startsWith("gen_ai.")))
+    const parent = keptParent(span)
+    const callId = source["gen_ai.tool.call.id"]
+    const toolParent = approval && typeof callId === "string" ? tools.get(`${parent}:${callId}`) : undefined
+    Object.assign(attributes, chats.get(span.spanId))
     attributes["gen_ai.operation.name"] = operation
     if (source["tool.input"] !== undefined) attributes["gen_ai.tool.call.arguments"] = stringValue(source["tool.input"])
     if (source["tool.output"] !== undefined) attributes["gen_ai.tool.call.result"] = stringValue(source["tool.output"])
@@ -72,7 +151,7 @@ function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], identity: { ag
       ...rest,
       attributes: Object.fromEntries(Object.entries(attributes).filter(([, value]) => value !== undefined)),
       name,
-      parentSpanId: keptParent(span),
+      parentSpanId: toolParent ?? parent,
       status: span.status.message ? { ...span.status, message: span.status.message.slice(0, ERROR_MESSAGE_LIMIT) } : span.status,
     }]
   })
@@ -95,7 +174,7 @@ export function cloudflareTracing(options: CloudflareTracingOptions = {}): Agent
         const binding = (context.runtime.cloudflare?.env ?? getActiveCloudflareEnv())?.[bindingName]
         if (!isOtlpBinding(binding)) throw agentDiagnostics.AGENT_CLOUDFLARE_TRACING_BINDING({ binding: bindingName })
         const agentName = context.agent.name
-        const spans = cloudflareSpans(context.spans, {
+        const spans = cloudflareSpans(context.spans, agentTelemetryContentPolicy(options.content), {
           agentId: options.agentId ?? agentName,
           agentName,
           conversationId: options.conversationId ?? context.run?.threadId,

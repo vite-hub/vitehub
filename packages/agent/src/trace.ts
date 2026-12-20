@@ -185,6 +185,7 @@ function eventAttributes(event: StreamEvent): Record<string, unknown> {
       "approval.id": event.id,
       ...(event.input !== undefined ? { "approval.input": event.input } : {}),
       "approval.name": event.name,
+      ...(event.toolCallId ? { "gen_ai.tool.call.id": event.toolCallId } : {}),
       "approval.reason": event.reason,
       "approval.hasInput": event.input !== undefined,
       "approval.input": event.input,

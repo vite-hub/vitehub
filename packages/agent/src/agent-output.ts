@@ -766,7 +766,7 @@ export function toAgentStreamEvent(
     return result
   }
   if (type === "approval-request") {
-    return { id: String(value.id), input: value.input, ...optionalMessageId(messageId), name: String(value.name || "approval"), reason: typeof value.reason === "string" ? value.reason : undefined, type: "approval-request" }
+    return { id: String(value.id), input: value.input, ...optionalMessageId(messageId), name: String(value.name || "approval"), ...(typeof value.toolCallId === "string" ? { toolCallId: value.toolCallId } : {}), reason: typeof value.reason === "string" ? value.reason : undefined, type: "approval-request" }
   }
   if (type === "tool-approval-request") {
     const id = String(value.approvalId ?? value.id)

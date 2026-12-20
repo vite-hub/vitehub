@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
 
+import { createTraceEventLog } from "@vite-hub/runtime"
+import { traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
+import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import { traceAgentStreamEvent } from "../src/trace.ts"
 import { cloudflareTracing } from "../src/cloudflare/tracing.ts"
 import type { AgentTelemetryTracesExportContext } from "../src/types.ts"
 
@@ -37,7 +41,7 @@ function exporterOf(options?: Parameters<typeof cloudflareTracing>[0]) {
 
 function sentSpans(ingest: ReturnType<typeof vi.fn>) {
   const payload = ingest.mock.calls[0]![0]
-  return payload.resourceSpans[0].scopeSpans[0].spans as Array<{ attributes: Array<{ key: string, value: Record<string, string> }>, name: string, parentSpanId?: string }>
+  return payload.resourceSpans[0].scopeSpans[0].spans as Array<{ attributes: Array<{ key: string, value: Record<string, string> }>, name: string, parentSpanId?: string, spanId: string }>
 }
 
 function attributeValue(item: { attributes: Array<{ key: string, value: Record<string, string> }> }, key: string) {
@@ -82,6 +86,63 @@ describe("cloudflareTracing", () => {
     expect(attributeValue(run!, "gen_ai.agent.id")).toBe("booking-agent")
     expect(attributeValue(tool!, "gen_ai.tool.call.arguments")).toBe('{"query":"slots"}')
     expect(attributeValue(tool!, "gen_ai.tool.call.result")).toBe("3 slots")
+  })
+
+  it("parents approvals by call id when the same tool runs twice", async () => {
+    const ingest = vi.fn(async () => new Response(null))
+    const traceLog = createTraceEventLog()
+    const context = {
+      context: createAgentInvocationContextStore(),
+      input: {},
+      invoker: { id: "test" },
+      runtime: { ...tracesContext([], {}).runtime, traceLog },
+    }
+    for (const id of ["one", "two"]) {
+      await traceAgentStreamEvent(context, { id, name: "lookup", type: "tool-call" })
+    }
+    for (const toolCallId of ["two", "one"]) {
+      await traceAgentStreamEvent(context, { id: `approval-${toolCallId}`, name: "lookup", toolCallId, type: "approval-request" })
+    }
+    await exporterOf()(tracesContext(traceEventsToOpenTelemetrySpans(traceLog.entries()), { OTLP: { ingest } }))
+    const [, first, second, approveSecond, approveFirst] = sentSpans(ingest)
+    expect(approveSecond!.parentSpanId).toBe(second!.spanId)
+    expect(approveFirst!.parentSpanId).toBe(first!.spanId)
+  })
+
+  it.each([false, true, { messages: true }])("exports selected runtime chat content with content=%j", async (content) => {
+    const ingest = vi.fn(async () => new Response(null))
+    const traceLog = createTraceEventLog({ content: content ? "content" : "metadata" })
+    await traceLog.append({ name: "vitehub.agent.configured", type: "run", attributes: {
+      "vitehub.agent.configuration": { instructions: ["private rules"], tools: [{ name: "lookup", description: "private definition" }] },
+    } })
+    await traceLog.append({ name: "agent.invocation.start", type: "run", attributes: {
+      "input.messages": [{ role: "user", parts: [{ type: "text", text: "private question" }] }],
+    } })
+    await traceLog.append({ name: "agent.model.call.start", type: "run", attributes: { "model.call.id": "model:1", "gen_ai.operation.name": "chat" } })
+    for (const text of ["private ", "answer"]) {
+      await traceAgentStreamEvent({
+        context: createAgentInvocationContextStore(),
+        input: {},
+        invoker: { id: "test" },
+        runtime: { ...tracesContext([], {}).runtime, traceLog },
+      }, { id: "reply", text, type: "text-delta" })
+    }
+    await exporterOf({ content })(tracesContext(traceEventsToOpenTelemetrySpans(traceLog.entries()), { OTLP: { ingest } }))
+    const spans = sentSpans(ingest)
+    if (!content) {
+      expect(JSON.stringify(spans)).not.toContain("private")
+      return
+    }
+    const chat = spans[1]!
+    expect(attributeValue(chat, "gen_ai.input.messages")).toContain("private question")
+    expect(attributeValue(chat, "gen_ai.output.messages")).toContain("private answer")
+    if (content !== true) {
+      expect(attributeValue(chat, "gen_ai.system_instructions")).toBeUndefined()
+      expect(attributeValue(chat, "gen_ai.tool.definitions")).toBeUndefined()
+      return
+    }
+    expect(attributeValue(chat, "gen_ai.system_instructions")).toContain("private rules")
+    expect(attributeValue(chat, "gen_ai.tool.definitions")).toContain("private definition")
   })
 
   it("keeps content off unless the capability asks for it", () => {
