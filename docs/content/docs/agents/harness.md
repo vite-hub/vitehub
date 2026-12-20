@@ -32,8 +32,6 @@ A model only reads and writes text. The harness lets it open files, run commands
 - **The execution environment** decides where commands run and which files and credentials they reach.
 - **Records** show what the agent did, so a person can check results and debug failures.
 
-A good harness makes these parts explicit instead of hiding them in a prompt, so you can say what the agent was allowed to do.
-
 ## Agent harness vs agent framework
 
 The LangChain docs [separate frameworks, runtimes, and harnesses](https://docs.langchain.com/oss/python/concepts/products). A framework gives you building blocks. A runtime runs agents in production. A harness is an "opinionated, batteries-included" framework with built-in tools for long-running agents, such as their Deep Agents. With a framework, you write the loop. With a harness, you configure a working loop.
@@ -84,7 +82,7 @@ driver: codexDriver({
 }),
 ```
 
-Now Codex runs the loop, its own file and shell tools, and the session. It works in a temporary directory with the Workspace files, so `workspaceShell()` adds no second set of file tools. `permissions: 'ask'` is the default, so provider actions ask for approval. Codex needs the `@openai/codex` package, credentials, and a Node.js host, as [Use a provider-backed Driver](/docs/agents/agent-drivers#use-a-provider-backed-driver) explains.
+Now Codex runs the loop, its own file and shell tools, and the session, so `workspaceShell()` adds no second set of file tools. See [Use a provider-backed Driver](/docs/agents/agent-drivers#use-a-provider-backed-driver) for package, credential, and host setup.
 
 ## How ViteHub works as an agent harness
 
@@ -154,8 +152,4 @@ ViteHub builds Agents for Node, Docker, Cloudflare, Vercel, Netlify, and Deno. M
 
 Provider Drivers start local processes, so they need a Node.js host. Provider Workspaces and Sandboxes also need POSIX, not Windows. A Worker build that selects a provider Driver fails with `AGENT_B0019`. The [support matrix](/docs/hosts/support-matrix) lists what each host supports.
 
-## Start building
-
-- [First Agent](/docs/getting-started/first-agent) runs an Agent without a model or an API key.
-- [Build a chat app](/docs/agents/build-a-chat-app) connects a model, a streaming route, and a Vue chat UI.
-- [Learning path](/docs/agents/get-started) goes from the first run to a complete application.
+Start with [First Agent](/docs/getting-started/first-agent), [Build a chat app](/docs/agents/build-a-chat-app), or the [Learning path](/docs/agents/get-started).

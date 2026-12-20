@@ -14,9 +14,7 @@ final result to await.
 
 Use [`runAgent()`](/docs/agents/invocations) when you only need the result.
 `runAgent()` runs the child inline and returns `[error, result]` when it
-finishes. The controller
-from `startAgentInvocation()` does not return a final result that you can
-await. It gives control and inspection.
+finishes.
 
 ## Start and inspect a child
 

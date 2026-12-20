@@ -93,11 +93,7 @@ The Agent name `reviewer` comes from the file path. `runtime: false` runs the Ag
 
 ### Set the credential
 
-```sh [.env]
-OPENAI_API_KEY=sk-...
-```
-
-`openai()` reads `VITEHUB_OPENAI_API_KEY` first, then `OPENAI_API_KEY`. It is declared in Server Env as `env.server.openai.apiKey`, so an [Env provider](/docs/env/server-api#read-external-env-storage) can supply it and the Console shows it. Codex gets a generated `vitehub` model provider through `-c` overrides, with the key in `VITEHUB_GATEWAY_API_KEY`. The launch arguments hold only the variable name.
+Set `OPENAI_API_KEY` in `.env`. `openai()` reads `VITEHUB_OPENAI_API_KEY` first, then `OPENAI_API_KEY`. It is declared in Server Env as `env.server.openai.apiKey`, so an [Env provider](/docs/env/server-api#read-external-env-storage) can supply it and the Console shows it. Codex gets a generated `vitehub` model provider through `-c` overrides, with the key in `VITEHUB_GATEWAY_API_KEY`. The launch arguments hold only the variable name.
 
 ViteHub forwards no other process variables, so a server `OPENAI_API_KEY` reaches Codex only through the gateway or `driver.env`. Other ways to sign in:
 
@@ -145,40 +141,19 @@ curl -X POST http://localhost:3000/api/review \
 
 Each Invocation runs in a new temporary folder, deleted at the end. To give Codex files and keep its changes, add a [Workspace](/docs/agents/workspace-context), or set `cwd` to a folder your app prepares, such as a pull request checkout.
 
-### Talk to the Agent from the CLI
-
-While the dev server runs, inspect the Definition and send a prompt from another terminal:
-
-```bash [Terminal]
-pnpm vitehub agent get reviewer --dev --url http://localhost:3000
-pnpm vitehub agent dev --agent reviewer --url http://localhost:3000 -p "Which tools can you use?"
-```
-
-`agent get` shows the Driver, gateway name, execution authority, tools, and instructions, without running Codex. See [Talk to an Agent during development](/docs/cli/agents#talk-to-an-agent-during-development).
-
 ### Connect a Channel
 
-A Channel starts an Invocation from a message, such as a GitHub pull request comment or a Slack mention. Add it to the same Definition:
+A Channel starts an Invocation from a message, such as a GitHub pull request comment or a Slack mention. Install `@vite-hub/channels` (and `@vite-hub/forge` for `github()`), then add `channels` to the Agent Definition:
 
-```ts [server/agents/reviewer.ts]
-import { codexDriver, defineAgent } from 'vite-hub/agent'
+```ts [server/agents/reviewer.ts] fragment
 import { github } from 'vite-hub/channels/adapters'
-import { openai } from 'vite-hub/gateways'
 
-export default defineAgent({
-  runtime: false,
-  channels: {
-    github: github({ pullRequest: true }),
-  },
-  driver: codexDriver({
-    gateway: openai(),
-    model: 'gpt-5.5',
-    permissions: 'allow-edits-unattended',
-  }),
-})
+channels: {
+  github: github({ pullRequest: true }),
+}
 ```
 
-Install the Channels package, and Forge for `github()`, with `pnpm add @vite-hub/channels @vite-hub/forge`. Each Channel needs its own credentials and webhook. See [Agent Channels](/docs/channels/agent-channels).
+Each Channel needs its own credentials and webhook. See [Agent Channels](/docs/channels/agent-channels).
 
 ## Deploy Codex
 
@@ -201,6 +176,7 @@ For a long-lived server:
 
 Every run is an Invocation. Read it from code, the CLI, or the Console:
 
+- `vitehub agent get reviewer --dev` inspects the Driver, gateway name, execution authority, tools, and instructions without running Codex, and `vitehub agent dev --agent reviewer` sends a dev prompt. See [Talk to an Agent during development](/docs/cli/agents#talk-to-an-agent-during-development).
 - `agent.status()` checks that Codex is installed and signed in, and reads its quota if reported. It sends no prompt. See [Provider status](/docs/agents/provider-status).
 - `vitehub agent invocations list` and `vitehub agent invocations tail <id>` read the Invocation log, also on a deployed app with `--url`. See [the CLI reference](/docs/cli/agents#inspect-and-cancel-on-a-deployed-app).
 - The [Console](/docs/console) shows the trace, tool calls, and usage of each Invocation.
@@ -218,22 +194,8 @@ Every run is an Invocation. Read it from code, the CLI, or the Console:
 | Vercel Functions | Not tested. The build copies the build machine's provider packages into the function, but we have not run a provider Driver live on Vercel. |
 | Windows | Provider Workspaces and provisioned `credentials` do not work. Self-hosted builds package Codex for macOS and Linux only. |
 
-To run Codex on another machine or with a private Home, set `sandbox` on the Agent. Provider Drivers support two Sandbox runtimes: `trusted-host` and `crabbox`. Capability tools reach Codex through a loopback server, so they work only on `trusted-host`, or on `crabbox` with `network: 'direct'`. With `sandbox`, put the credentials in the Sandbox, such as a seeded `.codex/auth.json`, not the Driver. `chatgpt()` does not work with `sandbox`.
-
-::warning
-`trusted-host` does not isolate the filesystem, the network, or processes.
-::
-
-See [Run a provider Driver in a Sandbox](/docs/agents/agent-drivers#run-a-provider-driver-in-a-sandbox) and [Sandboxes](/docs/agents/sandboxes).
+To run Codex on another machine or with a private Home, set `sandbox` on the Agent and put credentials in the Sandbox (such as a seeded `.codex/auth.json`) instead of the Driver. `chatgpt()` does not work with `sandbox`. Provider Drivers support `trusted-host` (which does not isolate the filesystem, network, or processes) and `crabbox` (Capability tools need `network: 'direct'`). See [Run a provider Driver in a Sandbox](/docs/agents/agent-drivers#run-a-provider-driver-in-a-sandbox) and [Sandboxes](/docs/agents/sandboxes).
 
 On Cloudflare Workers, use a model-backed Driver instead, also with the ChatGPT plan: `driver: { model: 'gpt-5.5', gateway: chatgpt() }`. It runs the ViteHub tool loop, not Codex.
 
-## Related pages
-
-- [Agent Drivers](/docs/agents/agent-drivers): all provider Driver options.
-- [AI gateways](/docs/gateways): presets, variables, and custom gateways.
-- [ChatGPT Connection](/docs/connections/chatgpt): run Codex on a ChatGPT plan.
-- [Run the Claude Agent SDK with ViteHub](/docs/agents/claude-agent-sdk): the same setup for Claude Code.
-- [Sandboxes](/docs/agents/sandboxes) and [Compare AI sandbox providers](/docs/sandbox/providers).
-- [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel): a model-backed Agent on serverless hosts.
-- [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks).
+See also [Run the Claude Agent SDK with ViteHub](/docs/agents/claude-agent-sdk), [Compare AI sandbox providers](/docs/sandbox/providers), [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel), and [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks).

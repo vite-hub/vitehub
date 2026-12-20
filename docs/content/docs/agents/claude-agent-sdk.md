@@ -90,11 +90,7 @@ The Agent name `coder` comes from the file path. `runtime: false` runs the Agent
 
 ### Set the credential
 
-```sh [.env]
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-`anthropic()` reads `VITEHUB_ANTHROPIC_API_KEY` first, then `ANTHROPIC_API_KEY`. ViteHub declares it in Server Env as `env.server.anthropic.apiKey`, so an [Env provider](/docs/env/server-api#read-external-env-storage) can supply it and the Console shows it. Claude Code gets the key in `ANTHROPIC_API_KEY`, plus `ANTHROPIC_BASE_URL`.
+Set `ANTHROPIC_API_KEY` in `.env`. `anthropic()` reads `VITEHUB_ANTHROPIC_API_KEY` first, then `ANTHROPIC_API_KEY`. ViteHub declares it in Server Env as `env.server.anthropic.apiKey`, so an [Env provider](/docs/env/server-api#read-external-env-storage) can supply it and the Console shows it. Claude Code gets the key in `ANTHROPIC_API_KEY`, plus `ANTHROPIC_BASE_URL`.
 
 ViteHub forwards no other process variables, so a server `ANTHROPIC_API_KEY` reaches Claude Code only through the gateway or `driver.env`. With no gateway, Claude Code uses the host user's sign-in. Use an API key for an app that other people use: Anthropic does not allow third-party products to offer claude.ai sign-in (see the [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview)).
 
@@ -136,39 +132,19 @@ curl -X POST http://localhost:3000/api/code \
 
 Each Invocation runs in a new temporary folder, deleted at the end. To give Claude Code files and keep its changes, add a [Workspace](/docs/agents/workspace-context), or set `cwd` to a folder your app prepares.
 
-### Talk to the Agent from the CLI
-
-While the dev server runs, inspect the Definition and send a prompt from another terminal:
-
-```bash [Terminal]
-pnpm vitehub agent get coder --dev --url http://localhost:3000
-pnpm vitehub agent dev --agent coder --url http://localhost:3000 -p "Which tools can you use?"
-```
-
-`agent get` shows the Driver, its execution authority, tools, and instructions, without running Claude Code. See [Talk to an Agent during development](/docs/cli/agents#talk-to-an-agent-during-development).
-
 ### Connect a Channel
 
-A Channel starts an Invocation from a message, such as a GitHub pull request comment or a Slack mention. Add it to the same Definition:
+A Channel starts an Invocation from a message, such as a GitHub pull request comment or a Slack mention. Install `@vite-hub/channels` (and `@vite-hub/forge` for `github()`), then add `channels` to the Agent Definition:
 
-```ts [server/agents/coder.ts]
-import { claudeCodeDriver, defineAgent } from 'vite-hub/agent'
+```ts [server/agents/coder.ts] fragment
 import { github } from 'vite-hub/channels/adapters'
-import { anthropic } from 'vite-hub/gateways'
 
-export default defineAgent({
-  runtime: false,
-  channels: {
-    github: github({ pullRequest: true }),
-  },
-  driver: claudeCodeDriver({
-    gateway: anthropic(),
-    permissions: 'allow-edits-unattended',
-  }),
-})
+channels: {
+  github: github({ pullRequest: true }),
+}
 ```
 
-Install the Channels package, and Forge for `github()`, with `pnpm add @vite-hub/channels @vite-hub/forge`. Each Channel needs its own credentials and webhook. See [Agent Channels](/docs/channels/agent-channels).
+Each Channel needs its own credentials and webhook. See [Agent Channels](/docs/channels/agent-channels).
 
 ## Deploy the Claude Agent SDK
 
@@ -191,6 +167,7 @@ For a long-lived server:
 
 Every run is an Invocation. Read it from code, the CLI, or the Console:
 
+- `vitehub agent get coder --dev` inspects the Driver, execution authority, tools, and instructions without running Claude Code, and `vitehub agent dev --agent coder` sends a dev prompt. See [Talk to an Agent during development](/docs/cli/agents#talk-to-an-agent-during-development).
 - `agent.status()` checks that Claude Code is installed and signed in, and reads its quota if reported. It sends no prompt. See [Provider status](/docs/agents/provider-status).
 - `vitehub agent invocations list` and `vitehub agent invocations tail <id>` read the Invocation log, also on a deployed app with `--url`. See [the CLI reference](/docs/cli/agents#inspect-and-cancel-on-a-deployed-app).
 - The [Console](/docs/console) shows the trace, tool calls, and usage of each Invocation.
@@ -208,21 +185,8 @@ Every run is an Invocation. Read it from code, the CLI, or the Console:
 | Vercel Functions | Not tested. The build copies the build machine's provider packages into the function, but we have not run a provider Driver live on Vercel. |
 | Windows | Provider Workspaces do not work. Self-hosted builds package Claude Code for macOS and Linux only. |
 
-To run Claude Code on another machine or with a private Home, set `sandbox` on the Agent. Provider Drivers support two Sandbox runtimes: `trusted-host` and `crabbox`. Capability tools reach Claude Code through a loopback server, so they work only on `trusted-host`, or on `crabbox` with `network: 'direct'`. With `sandbox`, put the credentials in the Sandbox, not the Driver.
-
-::warning
-`trusted-host` does not isolate the filesystem, the network, or processes.
-::
-
-See [Run a provider Driver in a Sandbox](/docs/agents/agent-drivers#run-a-provider-driver-in-a-sandbox) and [Sandboxes](/docs/agents/sandboxes).
+To run Claude Code on another machine or with a private Home, set `sandbox` on the Agent and put credentials in the Sandbox instead of the Driver. Provider Drivers support `trusted-host` (which does not isolate the filesystem, network, or processes) and `crabbox` (Capability tools need `network: 'direct'`). See [Run a provider Driver in a Sandbox](/docs/agents/agent-drivers#run-a-provider-driver-in-a-sandbox) and [Sandboxes](/docs/agents/sandboxes).
 
 On Cloudflare Workers, use a model-backed Driver with an Anthropic model instead. It runs the ViteHub tool loop, not Claude Code.
 
-## Related pages
-
-- [Agent Drivers](/docs/agents/agent-drivers): all provider Driver options.
-- [AI gateways](/docs/gateways): presets, variables, and custom gateways.
-- [Run the Codex SDK with ViteHub](/docs/agents/codex-sdk): the same setup for OpenAI Codex.
-- [Sandboxes](/docs/agents/sandboxes) and [Compare AI sandbox providers](/docs/sandbox/providers).
-- [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel): a model-backed Agent on serverless hosts.
-- [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks).
+See also [Run the Codex SDK with ViteHub](/docs/agents/codex-sdk), [Compare AI sandbox providers](/docs/sandbox/providers), [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel), and [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks).

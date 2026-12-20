@@ -19,33 +19,7 @@ The tool descriptions follow ui-sdk, except that `page_query` is read-only and d
 
 ## Connect a page
 
-Turn on Agents and Realtime. This Node build keeps its rooms in memory, in one process:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { agent: true, realtime: { driver: 'memory' } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ agent: true, realtime: { driver: 'memory' } }),
-  ],
-})
-```
-:::
-::
-
-On Cloudflare, `realtime: true` keeps the rooms in a Durable Object.
+Turn on Agents and [Realtime](/docs/realtime/hosts) in your app config: `agent: true` with `realtime: { driver: 'memory' }` for one Node process, or `realtime: true` on Cloudflare Durable Objects.
 
 Give the Agent the Capability and a web chat. With [Auth](/docs/auth), `authenticated()` tells `page()` who the person is:
 
@@ -127,9 +101,9 @@ The page applies the rules. ui-sdk resolves each step to its component first, th
 2. A `requireApproval` match, or a step inside `data-agent-confirm`, goes to the page's own `allow` with `step.confirm` set to what the person is asked. Without an `allow`, the step fails with `AGENT_R1048`. When the person says no, it fails with `AGENT_R1049`.
 3. Any other step goes to the page's own `allow`, which can refuse it too, or runs.
 
-ui-sdk runs one call at a time, so while a step waits for the person, the Agent cannot press the approval itself. `page_act` waits up to 330 seconds for the answer. Each request carries the rules, and the page answers with the version of the rules it applied, so an old page client fails with `AGENT_R1050` instead of running steps unchecked.
+ui-sdk runs one call at a time, so while a step waits for the person, the Agent cannot press the approval itself. Each request carries the rules, and the page answers with the version of the rules it applied, so an old page client fails with `AGENT_R1050` instead of running steps unchecked.
 
-The rules stop changes. They do not hide values: `page_snapshot` still reads a denied field. Use `data-agent-hidden` to hide a component, and `data-agent-secret` to send `[redacted]` in place of its value.
+The Agent cannot run code in the page, read the DOM, or reach a component that ui-sdk does not register. The rules stop changes. They do not hide values: `page_snapshot` still reads a denied field. Use `data-agent-hidden` to hide a component, and `data-agent-secret` to send `[redacted]` in place of its value.
 
 ## Whose page it is
 
@@ -143,11 +117,7 @@ The Realtime room of a page belongs to the person who opened it. ViteHub keys th
 
 A tab joins its room when it loads. A tab that signs in without a reload stays in the anonymous scope until it reloads. The Capability metadata says `binding: "user"`, so `inspectAgentTools()` shows it.
 
-## How the person stops it
-
-- The chat's Stop button (`chat.stop()`) cancels the run, and with it the page call that waits.
-- `page.close()` leaves the room. Every later page call returns `REALTIME_ROOM_EMPTY`.
-- Closing the tab does the same.
+To stop the Agent, press Stop in chat (`chat.stop()`), call `page.close()`, or close the tab; later page calls return `REALTIME_ROOM_EMPTY`.
 
 ## Every change, and undo
 
@@ -179,17 +149,7 @@ The server records each change in the Invocation journal as `agent.page.change`,
 
 Each call is a tool call of the run. The Invocation journal records it as `agent.tool.start` and `agent.tool.finish` with `capability.id: "page"` and the tool name. A journal that keeps content also records the title ("Read the page", "Searched the page", "Changed the page"), the input, and the result. `inspectAgentTools()` lists the three tools, and the Capability metadata names the Realtime Definition, `agent-pages`, the rules, and the binding.
 
-## Security model
-
-- **What a server Agent may do:** read the page through ui-sdk, where `data-agent-hidden` stays hidden and secrets read `[redacted]`, and run steps through each component's api, with `source: "agent"`. It cannot run code in the page, read the DOM, or reach a component that ui-sdk does not register.
-- **Who decides:** the developer, with `page({ deny, requireApproval })` on the server. The page applies those rules to each resolved step. The page's own `allow` can only refuse more.
-- **Who approves:** the person on the page, through the page's `allow`.
-- **Whose page:** the signed-in person who opened it. Without Auth, whoever has the page id.
-- **How it stops:** Stop in the chat, `page.close()`, or closing the tab.
-- **What is recorded:** every change, with the Agent, the Invocation, the page, the person, the step, the values before and after, and the time, and every approval.
-
 ## Limits
 
 - One page is one tab: a duplicated tab gets its own id.
-- The Agent reaches pages through the Realtime driver. On Node with Redis or Postgres, the tab and the run must use the same instance.
 - An answer over 1 MiB fails with `REALTIME_ROOM_REFUSED`. ui-sdk stops a long `page_snapshot` at 100 components.

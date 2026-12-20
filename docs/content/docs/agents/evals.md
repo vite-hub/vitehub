@@ -161,31 +161,10 @@ History. The helpers check the latest observation:
 | `expect(scorer)` | A scorer passes. |
 | `observation` / `reply` | The latest normalized observation or response text. |
 
-## Compare model variants
+## Compare variants
 
-Variants run the same cases with another model or other instructions:
-
-```ts [server/agents/support.eval.ts] fragment
-export default defineEval({
-  agent: support,
-  scenarios,
-  variants: [
-    { name: 'baseline' },
-    {
-      name: 'strict',
-      instructions: 'Answer only from inspected evidence.',
-    },
-  ],
-})
-```
-
-A variant can replace the model or instructions of a model-backed, Codex, or
-Claude Code Driver. A provider Driver variant needs a string model id.
-
-## Compare setups
-
-A variant can also change the Capabilities and the reasoning effort. Use this
-to compare one Agent with and without an MCP server, or with added skills:
+Variants run the same cases with another model, instructions, Capabilities, or
+reasoning effort:
 
 ```ts [server/agents/support.eval.ts] fragment
 import { skills } from 'vite-hub/agent/capabilities'
@@ -195,6 +174,10 @@ export default defineEval({
   scenarios,
   variants: [
     { name: 'baseline' },
+    {
+      name: 'strict',
+      instructions: 'Answer only from inspected evidence.',
+    },
     {
       name: 'no-mcp',
       capabilities: base => base.filter(capability => capability.id !== 'mcp'),
@@ -208,6 +191,8 @@ export default defineEval({
 })
 ```
 
+A variant can replace the model or instructions of a model-backed, Codex, or
+Claude Code Driver. A provider Driver variant needs a string model id.
 `capabilities` gets the Capabilities of the Agent and returns the list for the
 variant. When the Agent resolves its Capabilities for each Invocation, the
 function gets the resolved list. `reasoningEffort` sets the AI SDK `reasoning`
@@ -395,12 +380,7 @@ export default defineConfig({
 For one run, use `--watch`, `--threshold <score>`, `--test-timeout <ms>`,
 `--output <path>`, `--hide-table`, or `--no-cache`. A flag overrides the default.
 
-## Score product behavior
-
-Score what matters to your product: grounded answers, expected tool use,
-refusal when evidence is missing, Capability finish effects, and changes in
-usage or latency. Read usage from `observation.usage` and the final trace from
-`observation.trace`.
+## Keep runtime setup in the Agent
 
 Keep provider credentials, model, permissions, and runtime in the Agent
 Definition. The Eval owns only scenarios and scores. If you copy runtime setup
@@ -412,6 +392,4 @@ has a `workspace/` folder, ViteHub uses it. Set `workspace.sourceRootDir` when
 an imported Agent needs Sources from elsewhere. A named Workspace keeps its
 registered configuration.
 
-## Next steps
-
-Use [Test an Agent](/docs/agents/testing) for input validation and custom Driver logic. Share tested configuration with [Agent presets and inheritance](/docs/presets/inheritance). Keep run records with [Invocation storage](/docs/agents/invocation-storage).
+See [Test an Agent](/docs/agents/testing), [Agent presets and inheritance](/docs/presets/inheritance), and [Invocation storage](/docs/agents/invocation-storage).
