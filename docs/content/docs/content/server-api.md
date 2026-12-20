@@ -465,6 +465,24 @@ await content.can({ user: authUser, actor, collection: 'posts', action: 'write',
 
 An unknown collection throws `CONTENT_COLLECTION_UNKNOWN`. A `user` that is not an object or `null`, or an `actor` without `id`, throws `CONTENT_CAN_INPUT_INVALID`.
 
+### Tenants
+
+```ts [server/utils/tenant-posts.ts]
+import content from '../content'
+
+export async function tenantPosts(site: string) {
+  const posts = content.tenant(site).collection('posts')
+  await posts.save('hello', { data: { title: 'Hello' }, body: '# Hello' })
+  return { posts: await posts.list(), tenants: await content.tenants.list() }
+}
+```
+
+`content.tenant(id)` returns the collections runtime of one tenant: `collection()`, `publish()`, `schedule()`, `revisions()`, `sessions`, `can()`, and the other methods of this section. It has no Sources or SEO routes. `content.base` is the runtime without a tenant. The methods on `content` use it, or, with `tenants.resolve`, the tenant of the current request. `tenant` is the id, or `null` on `content.base`.
+
+`content.tenants.list()` returns the ids of the tenants that have a save, sorted. `content.tenants.remove(id)` deletes a tenant and its history. A removed id cannot be used again: a later save in it throws `WORKSPACE_NOT_FOUND`. A bad id throws `CONTENT_TENANT_ID_INVALID`. See [Tenants](/docs/cms/configure#tenants) for the setup.
+
+`content.tenants.run(request, callback)` runs `callback` in the tenant that `tenants.resolve` gives `request`, for code that ViteHub does not serve, such as a test or a custom server. ViteHub already runs each request of the app this way. Without `resolve`, it only runs `callback`.
+
 ### Comark refs
 
 `content.getSource('posts')` is the collection's Comark Source over `published`. `getSource('posts').withRef('draft')` reads the draft. Only `draft` and `published` work.
