@@ -1,15 +1,14 @@
 <script setup lang="ts">
+import { AgentInvocationList } from "./invocation/agent-invocation-list";
 import {
-  AgentInvocation,
-  AgentInvocationList,
   agentInvocationContext,
   agentInvocationExternalUrl,
   agentInvocationProject,
   agentInvocationTitle,
-} from "./invocation";
+} from "./invocation/invocation-display";
 import { Button } from "@ui-sdk/vue/button";
 import { useAgentInvocation, useAgentInvocations } from "vite-hub/agent/vue";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   resolveConsoleAgentInvocation,
@@ -45,16 +44,14 @@ import ConsoleState from "./console-state.vue";
 import ConsoleInvocationComposer from "./console-invocation-composer.vue";
 import ConsoleMark from "./console-mark.vue";
 import ConsoleSessionLoading from "./console-session-loading.vue";
+import { inspectorView, sessionView } from "./invocation/session-views";
 import ConsoleSessionNavbar from "./console-session-navbar.vue";
 import { createConsoleInvocationDeletion } from "../client/invocation-deletion";
 import ConsoleSessionCancel from "./console-session-cancel.vue";
 import ConsoleSessionActions from "./console-session-actions.vue";
 import type { ConsoleSessionRerun } from "./console-session-actions.vue";
-import ConsoleSessionInspector from "./console-session-inspector.vue";
-import ConsoleAgentSession from "./console-agent-session.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSearch from "./console-search.vue";
-import ConsoleUsage from "./console-usage.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
@@ -68,6 +65,17 @@ import "./invocation/invocation.css";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
+
+const AgentInvocation = defineAsyncComponent({
+  ...sessionView,
+  loader: () => import("./invocation/agent-invocation").then(module => module.AgentInvocation),
+});
+const ConsoleAgentSession = defineAsyncComponent({
+  ...sessionView,
+  loader: () => import("./console-agent-session.vue"),
+});
+const ConsoleSessionInspector = defineAsyncComponent({ ...inspectorView, loader: () => import("./console-session-inspector.vue") });
+const ConsoleUsage = defineAsyncComponent(() => import("./console-usage.vue"));
 
 const route = useRoute();
 const router = useRouter();
