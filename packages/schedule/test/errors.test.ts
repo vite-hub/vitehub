@@ -75,7 +75,9 @@ describe("Schedule errors", () => {
       expect(error.fix, code).toMatch(/\S/)
       expect(error.docs, code).toBe(`https://vitehub.dev/docs/schedule/diagnostics/${code.toLowerCase()}`)
     }
-    expect(scheduleErrorDiagnostics.SCHEDULE_DEFINITION_EXPORT_INVALID({ name: "daily-report" }).fix).toContain("defineSchedule({ cron, run })")
+    const exportInvalid = scheduleErrorDiagnostics.SCHEDULE_DEFINITION_EXPORT_INVALID({ name: "daily-report" })
+    expect(exportInvalid.message).toBe("Schedule \"daily-report\" has no default export of defineSchedule() with a cron and a run function.")
+    expect(exportInvalid.fix).toContain("defineSchedule({ cron, run })")
     expect(scheduleErrorDiagnostics.SCHEDULE_CRON_UNSUPPORTED({ cron: "0 0 ? * *", reason: "bad", where: "`defineSchedule()`" }).fix).toContain("`L` and `?` are not supported")
   })
 
@@ -83,6 +85,7 @@ describe("Schedule errors", () => {
     expect(() => defineSchedule({ cron: "0 9 * *", run: () => {} })).toThrow(expect.objectContaining({
       code: "SCHEDULE_C0002",
       fix: expect.stringContaining("`cron` as five fields"),
+      message: "`defineSchedule()` cron must be a five-field cron expression.",
     }))
     expect(() => defineSchedule({ cron: "0 9 * * *", run: () => {}, retry: 3 } as never)).toThrow(expect.objectContaining({
       code: "SCHEDULE_C0004",
@@ -93,7 +96,11 @@ describe("Schedule errors", () => {
     await expect(createScheduleNitroConfig({ command: "build", root, runtime: { catchUp: 3_600_000 as never, driver: "process" } }))
       .rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining("\"1h\"") })
     await expect(createScheduleNitroConfig({ command: "build", retention: "30 minutes", root, runtime: { driver: "process" } }))
-      .rejects.toMatchObject({ code: "SCHEDULE_RETENTION_TOO_SHORT", fix: expect.stringContaining("`runtime.catchUp`") })
+      .rejects.toMatchObject({
+        code: "SCHEDULE_RETENTION_TOO_SHORT",
+        fix: expect.stringContaining("`runtime.catchUp`"),
+        message: "Schedule `retention` is \"30 minutes\", which is zero or shorter than the 1h that catch-up and restart recovery read back.",
+      })
     await expect(createScheduleNitroConfig({ command: "build", retention: "forever" as never, root, runtime: { driver: "process" } }))
       .rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
     await expect(createScheduleNitroConfig({ command: "build", root, runtime: { driver: "cron" } as never }))
