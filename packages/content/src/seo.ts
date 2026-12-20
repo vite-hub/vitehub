@@ -53,13 +53,9 @@ const contentSeoField: unique symbol = Symbol.for("vitehub.content.seo")
 
 const urlPattern = /^(?:https?:\/\/[^\s/?#]+[^\s]*|\/(?!\/)[^\s]*)$/i
 
-function isString(value: unknown): value is string {
-  return String(value) === value
-}
-
 /** Whether a value is an absolute http(s) URL or a root-relative path. */
 export function isContentUrl(value: unknown): value is string {
-  return isString(value) && urlPattern.test(value)
+  return typeof value === "string" && urlPattern.test(value)
 }
 
 const defaultImage: StandardSchemaV1<string, string> & StandardJSONSchemaV1 = {
@@ -106,7 +102,7 @@ export function seo<TImage extends StandardSchemaV1 | undefined = undefined>(opt
     for (const key of ["title", "description"] as const) {
       const text = value[key]
       if (text === undefined || text === "") continue
-      if (!isString(text)) issues.push({ message: `SEO ${key} must be text.`, path: [key] })
+      if (typeof text !== "string") issues.push({ message: `SEO ${key} must be text.`, path: [key] })
       else if (text.trim()) output[key] = text
     }
     if (value.canonical !== undefined && value.canonical !== "") {

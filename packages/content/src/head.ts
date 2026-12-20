@@ -114,7 +114,7 @@ const descriptionFields = ["description", "summary", "excerpt"]
 const titleFields = ["title", "name", "label", "heading"]
 
 function text(value: unknown): string | undefined {
-  return String(value) === value && value.trim() ? value.trim() : undefined
+  return typeof value === "string" ? value.trim() || undefined : undefined
 }
 
 function firstText(data: Record<string, unknown>, fields: readonly string[]): string | undefined {

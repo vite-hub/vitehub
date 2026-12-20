@@ -66,6 +66,16 @@ describe("seo()", () => {
     expect(await validate(field, { title: "x".repeat(200) })).toEqual({ value: { title: "x".repeat(200) } })
   })
 
+  it("reports invalid SEO fields and falls back to the document without coercing objects", async () => {
+    const value = { toString: "publisher" }
+    const fields = { title: value, canonical: value, image: value }
+    expect(await validate(seo(), fields)).toMatchObject({
+      issues: [{ path: ["title"] }, { path: ["canonical"] }, { path: ["image"] }],
+    })
+    const post = { url: "/post", data: { title: "Post", seo: fields } }
+    expect(contentHead(post)).toEqual(contentHead({ url: "/post", data: { title: "Post" } }))
+  })
+
   it("holds a Blob image() and reports its issues under image", async () => {
     const field = seo({ image: image() })
     const cover = { pathname: "og/hello.png", contentType: "image/png", size: 1024 }
