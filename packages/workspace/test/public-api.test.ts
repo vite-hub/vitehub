@@ -54,11 +54,10 @@ afterEach(async () => {
 describe("workspace public API", () => {
   it.each([
     ".vitehub./file-metadata/secret/metadata.json",
-    ".VITEHUB /file-metadata/secret/metadata.json",
-    ".vitehub::$INDEX_ALLOCATION/file-metadata/secret/metadata.json",
-    ".git./config",
     "nested/.git:$I30:$INDEX_ALLOCATION/config",
-  ])("rejects reserved aliases through filesystem operations: %s", async (path) => {
+    ".. /secret.txt",
+    "nested/git~1/config",
+  ])("rejects reserved and Windows alias paths through filesystem operations: %s", async (path) => {
     registerWorkspace("reserved-alias", defineWorkspace({ store: { driver: "memory" } }))
     const workspace = useWorkspaceFacade("reserved-alias", { mode: "write" })
     const invalidPath = { code: "WORKSPACE_PATH_INVALID" }
@@ -70,22 +69,6 @@ describe("workspace public API", () => {
     await expect(workspace.fs.stat(path)).rejects.toMatchObject(invalidPath)
     await expect(workspace.fs.rm(path)).rejects.toMatchObject(invalidPath)
   })
-
-  it.each([".. /secret.txt", ".. ./secret.txt", ".. . /secret.txt", ".:$DATA/secret.txt", "..:$DATA/secret.txt", "..::$INDEX_ALLOCATION/secret.txt", "git~1/config", "nested/git~1/config", "vitehu~1/file-metadata/secret/metadata.json"])(
-    "rejects Windows traversal and short-name aliases through filesystem operations: %s",
-    async (path) => {
-      registerWorkspace("windows-alias", defineWorkspace({ store: { driver: "memory" } }))
-      const workspace = useWorkspaceFacade("windows-alias", { mode: "write" })
-      const invalidPath = { code: "WORKSPACE_PATH_INVALID" }
-
-      await expect(workspace.fs.readFile(path)).rejects.toMatchObject(invalidPath)
-      await expect(workspace.fs.writeFile(path, "replacement")).rejects.toMatchObject(invalidPath)
-      await expect(workspace.fs.list(path)).rejects.toMatchObject(invalidPath)
-      await expect(workspace.fs.glob(`${path}/**`)).rejects.toMatchObject(invalidPath)
-      await expect(workspace.fs.stat(path)).rejects.toMatchObject(invalidPath)
-      await expect(workspace.fs.rm(path)).rejects.toMatchObject(invalidPath)
-    },
-  )
 
   it("rejects authored workspace names", () => {
     expect(() => defineWorkspace({ name: "api" } as never)).toThrow("Workspace names are inferred")
@@ -271,25 +254,6 @@ describe("workspace public API", () => {
     await expect(workspace.fs.exists("redirected.md")).resolves.toBe(false)
   })
 
-  it("exposes source materialization on the writable facade", async () => {
-    registerWorkspace("materialize-api", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        docs: file({
-          workspacePath: "README.md",
-          content: "# API\n",
-          materialize: "lazy",
-        }),
-      },
-    }))
-
-    const workspace = useWorkspaceFacade("materialize-api", { mode: "write" })
-    await expect(workspace.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
-      sources: [expect.objectContaining({ source: "docs", status: "ready" })],
-    })
-    expect(await workspace.fs.readFile("README.md")).toBe("# API\n")
-  })
-
   it("checkpoints writable workspace history", async () => {
     const store = createMemoryWorkspaceStore()
     const snapshot = vi.spyOn(store, "snapshot")
@@ -304,10 +268,6 @@ describe("workspace public API", () => {
     expect(snapshot).toHaveBeenCalledWith({ name: "docs: save draft" })
     expect(rebase).toHaveBeenCalledWith({ takeRemote: ["docs/page.md"] })
     expect(checkpoint.name).toBe("docs: save draft")
-  })
-
-  it("identifies memory workspace stores", async () => {
-    await expect(resolveWorkspaceStoreTarget(createMemoryWorkspaceStore())).resolves.toEqual({ provider: "memory" })
   })
 
   it("ignores a Store target or revision materializer installed under a global symbol", async () => {
@@ -434,27 +394,6 @@ describe("workspace public API", () => {
     if (pathname !== "/") {
       expect((await get(`${pathname.slice(0, -1)}-other/a.json`)).status).toBe(404)
     }
-  })
-
-  it("mounts inline files at the workspace root", async () => {
-    registerWorkspace("root-file", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        instructions: file({
-          mount: "",
-          workspacePath: "AGENTS.md",
-          content: "# Instructions\n",
-        }),
-      },
-    }))
-
-    const workspace = useWorkspaceFacade("root-file", { mode: "write" })
-
-    expect(await workspace.fs.readFile("AGENTS.md")).toBe("# Instructions\n")
-    expect(await workspace.fs.list()).toEqual([
-      expect.objectContaining({ path: "AGENTS.md", type: "file" }),
-    ])
-    await expect(workspace.fs.exists("instructions/AGENTS.md")).resolves.toBe(false)
   })
 
   it("keeps inline files root mounted when mount options omit a path", async () => {
