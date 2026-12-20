@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { defineAgent } from "@vite-hub/agent";
 import { babysitter } from "../src/babysitter.ts";
 import {
@@ -10,8 +10,9 @@ import {
   type BabysitterCounterparts,
 } from "../src/babysitter/counterpart.ts";
 import type { MainRepairGitHub } from "../src/babysitter/main-repair.ts";
-import { PullRequestInbox } from "../src/babysitter/inbox/store.ts";
+import type { PullRequestInbox } from "../src/babysitter/inbox/store.ts";
 import { createBabysitterPassResultSchema, type BabysitterResultDiagnostic } from "../src/babysitter/result.ts";
+import { openInbox } from "./support/inbox.ts";
 
 const host = "vite-hub[bot]";
 const source = "acme/core";
@@ -115,14 +116,11 @@ function page(items: unknown[], query: Record<string, string | number>) {
   return items.slice(offset, offset + perPage);
 }
 
-const inboxes: PullRequestInbox[] = [];
-afterEach(async () => { await Promise.all(inboxes.splice(0).map(inbox => inbox.close())); });
-
-function setup(input: { github?: FakeGitHub; inbox?: PullRequestInbox; writers?: string[]; served?: string[]; counterparts?: BabysitterCounterparts | false } = {}) {
+function setup(input: { github?: FakeGitHub; inbox?: PullRequestInbox; writers?: string[]; served?: string[]; counterparts?: BabysitterCounterparts | false; seedPull?: boolean } = {}) {
   const github = input.github ?? new FakeGitHub();
+  if (input.seedPull ?? !input.github) github.addPull(source, { number: 7 });
   const repositories = input.served ?? [source, target, other];
-  const inbox = input.inbox ?? new PullRequestInbox({ path: ":memory:", repositories, clock: () => github.clock });
-  if (!input.inbox) inboxes.push(inbox);
+  const inbox = input.inbox ?? openInbox({ repositories, clock: () => github.clock });
   const wakes: { repository: string; number: number; key: string }[] = [];
   const events: string[] = [];
   const writers = new Set(input.writers ?? ["carol"]);
@@ -151,7 +149,6 @@ const approve = (github: FakeGitHub, number: number, login: string, commit: stri
 describe("counterpart pull requests", () => {
   it("opens one seeded draft, links both pull requests, reserves it and wakes it", async () => {
     const { github, inbox, wakes, ask } = setup();
-    github.addPull(source, { number: 7 });
 
     const outcome = await ask();
 
@@ -176,7 +173,6 @@ describe("counterpart pull requests", () => {
 
   it("preserves a fix title and ampersands while neutralizing mentions and references", async () => {
     const { github, ask } = setup();
-    github.addPull(source, { number: 7 });
     const title = "fix(chart): align labels & legends for @team in #42";
     expect(await ask({ title })).toMatchObject({ state: "opened" });
     expect(github.pulls.get(target)![0]!.title).toBe("fix(chart): align labels & legends for @\u200bteam in #\u200b42");
@@ -184,7 +180,6 @@ describe("counterpart pull requests", () => {
 
   it("updates and wakes its own open draft on a repeated request without a second pull request", async () => {
     const { github, wakes, ask } = setup();
-    github.addPull(source, { number: 7 });
     await ask();
     github.writes.length = 0;
     github.clock += 60_000;
@@ -200,7 +195,6 @@ describe("counterpart pull requests", () => {
 
   it("keeps a closed counterpart closed", async () => {
     const { github, ask } = setup();
-    github.addPull(source, { number: 7 });
     await ask();
     github.pulls.get(target)![0]!.state = "closed";
     github.writes.length = 0;
@@ -218,7 +212,7 @@ describe("counterpart pull requests", () => {
     ["a counterpart branch", {}, { ref: "babysitter/counterpart-x" }, "cannot request a counterpart"],
     ["a main repair", {}, { ref: "repair-main-abcdef12" }, "main repair"],
   ])("refuses %s before any write", async (_name, overrides, headOverrides, reason) => {
-    const { github, inbox, ask } = setup();
+    const { github, inbox, ask } = setup({ seedPull: false });
     github.addPull(source, { number: 7, head: { ref: "feature", sha: head, repo: { full_name: source }, ...headOverrides } });
 
     expect(await ask(overrides)).toMatchObject({ state: "refused", reason: expect.stringContaining(reason), wait: true });
@@ -228,16 +222,14 @@ describe("counterpart pull requests", () => {
 
   it("refuses an unserved target, a disabled option and a host without identity", async () => {
     const unserved = setup({ served: [source, other] });
-    unserved.github.addPull(source, { number: 7 });
     expect(await unserved.ask()).toMatchObject({ state: "refused", reason: expect.stringContaining(`does not serve ${target}`) });
     const disabled = setup({ counterparts: false });
-    disabled.github.addPull(source, { number: 7 });
     expect(await disabled.ask()).toMatchObject({ state: "refused", reason: "counterparts are not enabled" });
     expect(unserved.github.writes.length + disabled.github.writes.length).toBe(0);
   });
 
   it("needs a configured maintainer's pull request or a writer's approval of the exact head", async () => {
-    const { github, ask } = setup();
+    const { github, ask } = setup({ seedPull: false });
     github.addPull(source, { number: 7, user: { login: "dave", type: "User" } });
     expect(await ask()).toMatchObject({ state: "refused", reason: expect.stringContaining("no reviewer with write access approved") });
     approve(github, 7, "eve", head);
@@ -251,7 +243,7 @@ describe("counterpart pull requests", () => {
   });
 
   it("refuses a writer's change request and a bot that spoofs a maintainer login", async () => {
-    const { github, ask } = setup();
+    const { github, ask } = setup({ seedPull: false });
     github.addPull(source, { number: 7, user: { login: "dave", type: "User" } });
     approve(github, 7, "carol", head, "CHANGES_REQUESTED");
     expect(await ask()).toMatchObject({ state: "refused", reason: "carol requested changes" });
@@ -262,7 +254,6 @@ describe("counterpart pull requests", () => {
 
   it("fails closed when GitHub reads fail", async () => {
     const { github, inbox, ask } = setup();
-    github.addPull(source, { number: 7 });
     github.failRead = /pulls\/7$/;
     expect(await ask()).toMatchObject({ state: "refused", reason: "the host could not verify the request: GitHub 502" });
     github.failRead = /ui\/pulls$/;
@@ -273,7 +264,6 @@ describe("counterpart pull requests", () => {
 
   it("allows one open counterpart per destination and one new counterpart a day across targets", async () => {
     const { github, ask } = setup();
-    github.addPull(source, { number: 7 });
     github.addPull(source, { number: 8 });
     await ask();
     github.writes.length = 0;
@@ -301,7 +291,6 @@ describe("counterpart pull requests", () => {
 
   it("opens one counterpart when requests race", async () => {
     const { github, ask } = setup();
-    github.addPull(source, { number: 7 });
     github.addPull(source, { number: 8 });
 
     const outcomes = await Promise.all([ask(), ask({ repository: other }, { number: 8 }), ask()]);
@@ -313,7 +302,6 @@ describe("counterpart pull requests", () => {
 
   it("recovers its orphan seed branch after a failed pull request creation", async () => {
     const { github, ask } = setup();
-    github.addPull(source, { number: 7 });
     github.failWrite = /\/pulls$/;
     expect(await ask()).toMatchObject({ state: "refused", reason: expect.stringContaining("GitHub failed") });
     github.failWrite = undefined;
@@ -326,7 +314,6 @@ describe("counterpart pull requests", () => {
 
   it("refuses a branch with the counterpart name that the host did not seed", async () => {
     const { github, ask } = setup();
-    github.addPull(source, { number: 7 });
     github.commits.set("9".repeat(40), { message: "feat: something else", tree: { sha: "u".repeat(40) }, parents: [{ sha: tip }] });
     github.refs.set(`${target}:${counterpartBranch(source, 7, target)}`, "9".repeat(40));
     expect(await ask()).toMatchObject({ state: "refused", reason: expect.stringContaining("is not this counterpart's seed") });
@@ -340,7 +327,6 @@ describe("counterpart merges and prompts", () => {
 
   it("merges a counterpart only after a writer approves its live head, never by fold or bypass", async () => {
     const { github, counterparts, ask } = setup();
-    github.addPull(source, { number: 7 });
     await ask({ wait: false });
     const live = github.pulls.get(target)![0]!;
     live.head.sha = "d".repeat(40);
@@ -359,7 +345,6 @@ describe("counterpart merges and prompts", () => {
 
   it("keeps the branch on hold after disabling routes, losing a reservation or changing the base of a child", async () => {
     const { github, inbox, ask, counterparts } = setup();
-    github.addPull(source, { number: 7 });
     await ask();
     const live = github.pulls.get(target)![0]!;
     const input = { repository: target, number: 100, live, reviews: [review("carol", live.head.sha)], head: live.head.sha, bypass: false, fold: false, signal };
@@ -376,7 +361,7 @@ describe("counterpart merges and prompts", () => {
   });
 
   it("does not accept an App review for either repository", async () => {
-    const { github, ask, counterparts } = setup({ writers: ["robot[bot]"] });
+    const { github, ask, counterparts } = setup({ writers: ["robot[bot]"], seedPull: false });
     const origin = github.addPull(source, { number: 7, user: { login: "contributor" } });
     approve(github, 7, "robot[bot]", head);
     expect(await ask()).toMatchObject({ state: "refused" });
@@ -389,7 +374,7 @@ describe("counterpart merges and prompts", () => {
 
   it("holds a waiting source until its counterpart merges", async () => {
     const { github, counterparts, ask } = setup();
-    const sourcePull = github.addPull(source, { number: 7 });
+    const sourcePull = github.pulls.get(source)![0]!;
     await ask();
     const gate = () => counterparts.mergeBlock({ repository: source, number: 7, live: sourcePull, reviews: [], head, bypass: false, fold: false, signal });
 
@@ -414,7 +399,7 @@ describe("counterpart merges and prompts", () => {
 
   it("tells a source pass how to ask and gives a verified destination its quoted brief", async () => {
     const { github, counterparts, ask } = setup();
-    const sourcePull = github.addPull(source, { number: 7 });
+    const sourcePull = github.pulls.get(source)![0]!;
     expect(await counterparts.workerContext(source, sourcePull, signal)).toContain(`Allowed repositories: ${target}, ${other}.`);
     expect(await counterparts.workerContext(target, github.addPull(target, { number: 5 }), signal)).toBe("");
 
