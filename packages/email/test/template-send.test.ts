@@ -1,28 +1,14 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
-
-import { build } from "esbuild"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { getEmailOutboxMessage, listEmailOutbox } from "../src/runtime/console.ts"
 import { hubEmail } from "../src/vite.ts"
+import { clearOutboxGlobals, createTempProject, stubGlobal } from "./support/env.ts"
+import { bundleDevEmailServer, configureEmailPlugin } from "./support/vite.ts"
 
 import type { EmailOptions } from "../src/vite.ts"
 import type { EmailClient, EmailSendMessage } from "../src/types.ts"
 
-type ConfigHook = (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-type ConfigResolvedHook = (config: { root: string }) => Promise<void>
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  Reflect.deleteProperty(globalThis, Symbol.for("vitehub.email.outbox"))
-  Reflect.deleteProperty(globalThis, Symbol.for("vitehub.email.devCapture"))
-  vi.unstubAllGlobals()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+afterEach(clearOutboxGlobals)
 
 type UntypedSend = (message: Record<string, unknown>) => ReturnType<EmailClient<EmailSendMessage>["send"]>
 
@@ -31,42 +17,21 @@ const untyped = (email: EmailClient<EmailSendMessage>) => email.send as UntypedS
 const envelope = { from: "hello@example.com", subject: "Welcome", to: "ada@example.com" }
 
 async function loadDevEmail(options: EmailOptions = { driver: "resend" }): Promise<{ email: EmailClient<EmailSendMessage>, emailOutboxRuntimeId: string }> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-email-template-send-"))
-  tempDirs.push(root)
-  await writeFile(join(root, "package.json"), JSON.stringify({ private: true }))
-  await mkdir(join(root, "server", "emails"), { recursive: true })
-  await writeFile(join(root, "server", "emails", "welcome.md"), [
-    "# Welcome {{ data.user.name }}",
-    "",
-    "::if{:condition=\"data.trial\"}",
-    "Your trial is active.",
-    "::",
-    "",
-  ].join("\n"))
-  await writeFile(join(root, "server", "emails", "invite.md"), "---\nsubject: Join {{ data.team }}\n---\n\nHi {{ data.name }}, join {{ data.team }}.\n")
-  await writeFile(join(root, "server", "emails", "_layout.md"), "Layout {{ data.name }}\n")
-  const plugin = hubEmail(options)
-  await (plugin.config as ConfigHook)({ root }, { command: "serve", mode: "development" })
-  await (plugin.configResolved as ConfigResolvedHook)({ root })
-  const definition = plugin.api.getDefinition()?.handler
-  expect(definition).toBeTypeOf("string")
-  await symlink(resolve("node_modules"), join(root, "node_modules"), "dir")
-  const file = join(root, "email-server.mjs")
-  await build({
-    bundle: true,
-    stdin: { contents: `export { email } from ${JSON.stringify(resolve("src/index.ts"))}\nexport { emailOutboxRuntimeId } from ${JSON.stringify(resolve("src/runtime/console.ts"))}`, loader: "ts", resolveDir: process.cwd() },
-    format: "esm",
-    outfile: file,
-    packages: "external",
-    platform: "node",
-    plugins: [{
-      name: "generated-email-definition",
-      setup(pluginBuild) {
-        pluginBuild.onResolve({ filter: /^#vitehub\/email\/definition$/ }, () => ({ path: definition! }))
-      },
-    }],
+  const root = await createTempProject("vitehub-email-template-send-", {
+    "server/emails/_layout.md": "Layout {{ data.name }}\n",
+    "server/emails/invite.md": "---\nsubject: Join {{ data.team }}\n---\n\nHi {{ data.name }}, join {{ data.team }}.\n",
+    "server/emails/welcome.md": [
+      "# Welcome {{ data.user.name }}",
+      "",
+      "::if{:condition=\"data.trial\"}",
+      "Your trial is active.",
+      "::",
+      "",
+    ].join("\n"),
   })
-  return await import(pathToFileURL(file).href)
+  const { definition } = await configureEmailPlugin(hubEmail(options), root, "serve")
+  expect(definition).toBeTypeOf("string")
+  return await bundleDevEmailServer(root, definition)
 }
 
 it("renders a template with its data and sends it through the dev outbox", async () => {
@@ -85,7 +50,7 @@ it("renders a template with its data and sends it through the dev outbox", async
 
 it("gives the name of the template to the driver, which PostHog uses as the template key", async () => {
   const fetchFake = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ message_id: "ph_1" }, { status: 202 }))
-  vi.stubGlobal("fetch", fetchFake)
+  stubGlobal("fetch", fetchFake)
   const { email } = await loadDevEmail({ driver: "posthog", options: { apiKey: "phs_test" }, remote: true })
 
   const [error, sent] = await email.send({ ...envelope, template: "welcome", data: { trial: true, user: { name: "Ada" } } })
