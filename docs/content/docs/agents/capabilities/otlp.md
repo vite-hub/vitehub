@@ -39,6 +39,8 @@ export default defineAgent({
 
 ViteHub always sends one completed trace with timing and `gen_ai.*` span attributes.
 
+The run is the root span. Each model call of a `model` Driver is a `chat <model>` child span with its token counts, including cache reads and writes, and its finish reason. Each tool call is an `execute_tool <name>` child span. An Agent that a tool starts sends its run as a child of that tool span.
+
 ### The configuration event
 
 Without `live`, the root span also has the run's Trace Events, including `vitehub.agent.configured`. It describes the Agent Definition, secrets removed: Agent identity, Capability metadata, known Driver and model identity, tool names, runtime, and Workspace name, mode, and Sources.
