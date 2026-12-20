@@ -26,26 +26,11 @@ A loader reads one kind of origin, such as a GitHub repository. Use a built-in o
 
 In `include` and `ignore`, `glob()` treats `/` and `\` as separators, also before wildcards: `"docs\\*.md"` means `"docs/*.md"`. Backslashes never escape. To match a literal character, use brackets: `[*]`, `[?]`, or `[[]`. For example, `"docs/file[[]1].md"` matches `docs/file[1].md`. The same patterns find and filter files.
 
-A server build bundles a `glob()` with literal patterns as `files()`. The bundled Source has no metadata, so `reader.capabilities` reports `meta: false` and `meta()` returns `SOURCE_OPERATION_UNSUPPORTED`.
-
 `glob()` caches its key list per reader. A new reader gets a new list without changing other readers. Content and metadata always come from the current disk. With `keyCache: false`, each listing refreshes the keys, and item reads refresh the list when the key is missing.
 
 ### Hosts without a file system
 
-Point `glob()` at your project files and deploy to any host:
-
-```ts [server/content.ts]
-import { defineContent } from 'vite-hub/content'
-import { glob } from 'vite-hub/source'
-
-export default defineContent({
-  sources: {
-    docs: glob('content/docs/**/*.md'),
-  },
-})
-```
-
-Under `vite dev`, `glob()` reads from disk, so edits show at once. A server build lists the files with the same `ignore`, `dot`, and symlink rules, and replaces the call with [`files()`](#source-loader-options) holding their bytes, gzipped. The server inflates them on the first read, so a large folder costs little at startup. Cloudflare Workers, Netlify, Vercel, Deno Deploy, and Node then serve the same content. New files appear after the next build.
+Under `vite dev`, `glob()` reads from disk, so edits show at once. A server build lists the files with the same `ignore`, `dot`, and symlink rules, and replaces the call with [`files()`](#source-loader-options) holding their bytes, gzipped. The bundled Source has no metadata (`reader.capabilities.meta` is `false` and `meta()` returns `SOURCE_OPERATION_UNSUPPORTED`). The server inflates bytes on the first read, so Cloudflare Workers, Netlify, Vercel, Deno Deploy, and Node serve the same content. New files appear after the next build.
 
 ::warning
 The build bundles a call only when its options are literals: a string, or an object of strings, booleans, and string arrays. With any other value, such as a variable, the call reads from disk at runtime and the build warns. Hosts without a file system will not find those files.
@@ -101,7 +86,6 @@ article.metadata.version
 
 - `resolveRevision()` and `prepare()` run at most once per `useSource()` reader, before its first operation.
 - The revision goes into the shared context, and loaders that support revisions use it for later calls. Other loaders can see origin changes. A new reader resolves a new revision.
-- `getItems()` loads all items in one call. `getMeta()` returns metadata without loading content.
 
 ### Source context
 

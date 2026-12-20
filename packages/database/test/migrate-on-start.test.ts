@@ -27,22 +27,39 @@ import { createLocalSqliteClient } from "../src/runtime/local-client.ts"
 import { ensureDatabaseMigrations, ensureLocalDatabaseMigrations, ensureStartDatabaseMigrations, migrateOnStart, migratePostgres, postgresMigrationLock, readMigrationStatus, readPostgresDatabaseKey } from "../src/runtime/migrate-on-start.ts"
 import { hubDatabase as hubDatabaseVite } from "../src/vite.ts"
 
+import type { Client } from "@libsql/client"
 import type { D1Query } from "../src/internal/d1-ledger.ts"
-import type { PostgresMigrationSql, ShippedMigrations } from "../src/runtime/migrate-on-start.ts"
+import type { PostgresMigrationSql, ShippedMigrations, StartMigration } from "../src/runtime/migrate-on-start.ts"
 import type { DatabaseNuxtIntegrationOptions, ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
 const execFileAsync = promisify(execFile)
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const roots: string[] = []
+const closers: Array<() => unknown> = []
+
+function openClient(url: string) {
+  const client = createClient({ url })
+  closers.push(() => client.close())
+  return client
+}
 
 afterEach(async () => {
   vi.unstubAllEnvs()
+  for (const close of closers.splice(0)) await close()
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 const init = { sql: "CREATE TABLE `users` (\n\t`id` integer PRIMARY KEY NOT NULL,\n\t`name` text NOT NULL\n);\n--> statement-breakpoint\nCREATE TABLE `legacy` (`id` integer);\n", tag: "20231114221320_init", when: 1_700_000_000_000 }
 const seed = { sql: "INSERT INTO `users` (`id`, `name`) VALUES (7, 'Ada');", tag: "20231114221321_seed", when: 1_700_000_001_000 }
 const dropLegacy = { sql: "DROP TABLE `legacy`;", tag: "20231114221322_drop_legacy", when: 1_700_000_002_000 }
+
+function startMigration(entry: { sql: string, tag: string, when: number }) {
+  return { dataLoss: [], hash: entry.tag, name: entry.tag, statements: entry.sql.split("--> statement-breakpoint"), when: entry.when }
+}
+
+function sqliteTarget(client: Client, name: string, migrations: StartMigration[]) {
+  return { db: drizzle({ client }), dialect: "sqlite" as const, migrations, name }
+}
 
 function cascadeMigrations() {
   const migration = (name: string, when: number, statements: string[]) => ({ dataLoss: findDataLoss(statements, new Map()), hash: name, name, statements, when })
@@ -137,13 +154,8 @@ async function runNitroModules(config: Record<string, unknown> & { plugins?: str
 }
 
 async function readLedger(url: string) {
-  const client = createClient({ url })
-  try {
-    return (await client.execute("SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at")).rows.map(row => Number(row[1]))
-  }
-  finally {
-    client.close()
-  }
+  const client = openClient(url)
+  return (await client.execute("SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at")).rows.map(row => Number(row[1]))
 }
 
 describe("database.migrateOnStart", () => {
@@ -154,13 +166,8 @@ describe("database.migrateOnStart", () => {
     const options = { connection: { url }, migrateOnStart }
     const prerender = await buildNodeServer(root, options, [], true)
     expect((await prerender.start()).stdout).toBe("prerendered\n")
-    const client = createClient({ url })
-    try {
-      expect((await client.execute("SELECT name FROM sqlite_master WHERE type = 'table'")).rows).toEqual([])
-    }
-    finally {
-      client.close()
-    }
+    const client = openClient(url)
+    expect((await client.execute("SELECT name FROM sqlite_master WHERE type = 'table'")).rows).toEqual([])
     await rm(join(root, "server/databases/default/migrations", dropLegacy.tag), { recursive: true })
     expect((await (await buildNodeServer(root, options)).start()).stdout).toContain('[{"id":7,"name":"Ada"}]')
 
@@ -192,14 +199,9 @@ describe("database.migrateOnStart", () => {
     const [error, plan] = await readMigrationPlan(database, { env: {}, projectRoot: root })
     expect(error).toBeUndefined()
     expect(plan?.pending).toEqual([])
-    const client = createClient({ url })
-    try {
-      await migrate(drizzle({ client }), { migrationsFolder: migrationsDir })
-      expect((await client.execute("SELECT count(*) FROM users")).rows[0]?.[0]).toBe(1)
-    }
-    finally {
-      client.close()
-    }
+    const client = openClient(url)
+    await migrate(drizzle({ client }), { migrationsFolder: migrationsDir })
+    expect((await client.execute("SELECT count(*) FROM users")).rows[0]?.[0]).toBe(1)
   })
 
   it("migrates the implicit default Database with contributed tables before serving requests", { timeout: 60_000 }, async () => {
@@ -225,170 +227,123 @@ describe("database.migrateOnStart", () => {
   it("does not replay migrations when Definitions share a local SQLite file", async () => {
     const root = await createProject()
     const url = `file:${join(root, "shared.sqlite")}`
-    const first = createClient({ url })
-    const second = createClient({ url })
-    const migrations = [init, seed].map(migration => ({
-      dataLoss: [], hash: migration.tag, name: migration.tag, statements: migration.sql.split("--> statement-breakpoint"), when: migration.when,
-    }))
+    const first = openClient(url)
+    const second = openClient(url)
+    const migrations = [init, seed].map(startMigration)
     const extra = { dataLoss: [], hash: "extra", name: "0002_extra", statements: ["INSERT INTO users (id, name) VALUES (8, 'Grace')"], when: dropLegacy.when }
     const databases = [
-      { db: drizzle({ client: first }), dialect: "sqlite" as const, migrations, name: "default" },
-      { db: drizzle({ client: second }), dialect: "sqlite" as const, migrations: [...migrations, extra], name: "shared" },
+      sqliteTarget(first, "default", migrations),
+      sqliteTarget(second, "shared", [...migrations, extra]),
     ]
     const applied: string[] = []
-    try {
-      await migrateOnStart(databases, { log: message => applied.push(message) })
-      expect(applied).toEqual([
-        '[vitehub] Database "default": applied 20231114221320_init.',
-        '[vitehub] Database "default": applied 20231114221321_seed.',
-        '[vitehub] Database "shared": applied 0002_extra.',
-      ])
-      expect((await second.execute("SELECT id, name FROM users ORDER BY id")).rows.map(row => [row[0], row[1]])).toEqual([[7, "Ada"], [8, "Grace"]])
-      expect(await readLedger(url)).toEqual([init.when, seed.when, extra.when])
-      await migrateOnStart(databases, { log: message => applied.push(message) })
-      expect(applied).toHaveLength(3)
-      expect(await readLedger(url)).toEqual([init.when, seed.when, extra.when])
-    }
-    finally {
-      first.close()
-      second.close()
-    }
+    await migrateOnStart(databases, { log: message => applied.push(message) })
+    expect(applied).toEqual([
+      '[vitehub] Database "default": applied 20231114221320_init.',
+      '[vitehub] Database "default": applied 20231114221321_seed.',
+      '[vitehub] Database "shared": applied 0002_extra.',
+    ])
+    expect((await second.execute("SELECT id, name FROM users ORDER BY id")).rows.map(row => [row[0], row[1]])).toEqual([[7, "Ada"], [8, "Grace"]])
+    expect(await readLedger(url)).toEqual([init.when, seed.when, extra.when])
+    await migrateOnStart(databases, { log: message => applied.push(message) })
+    expect(applied).toHaveLength(3)
+    expect(await readLedger(url)).toEqual([init.when, seed.when, extra.when])
   })
 
   it("refuses one migration name with different SQL in Definitions that share a file, and in the shared ledger", async () => {
     const root = await createProject()
     const url = `file:${join(root, "shared.sqlite")}`
-    const first = createClient({ url })
-    const second = createClient({ url })
+    const first = openClient(url)
+    const second = openClient(url)
     const users = { dataLoss: [], hash: "users", name: "20261109120000_init", statements: ["CREATE TABLE users (id integer PRIMARY KEY)"], when: 1_794_052_800_000 }
     const posts = { ...users, hash: "posts", statements: ["CREATE TABLE posts (id integer PRIMARY KEY)"] }
-    try {
-      await expect(migrateOnStart([
-        { db: drizzle({ client: first }), dialect: "sqlite" as const, migrations: [users], name: "default" },
-        { db: drizzle({ client: second }), dialect: "sqlite" as const, migrations: [posts], name: "blog" },
-      ], { log: () => {} })).rejects.toThrow("It and the Database \"default\" share one SQLite file, and both have the migration \"20261109120000_init\" with different SQL.")
-      expect((await first.execute("SELECT name FROM sqlite_master WHERE name IN ('users', 'posts')")).rows).toEqual([])
+    await expect(migrateOnStart([
+      sqliteTarget(first, "default", [users]),
+      sqliteTarget(second, "blog", [posts]),
+    ], { log: () => {} })).rejects.toThrow("It and the Database \"default\" share one SQLite file, and both have the migration \"20261109120000_init\" with different SQL.")
+    expect((await first.execute("SELECT name FROM sqlite_master WHERE name IN ('users', 'posts')")).rows).toEqual([])
 
-      await migrateOnStart([{ db: drizzle({ client: first }), dialect: "sqlite" as const, migrations: [users], name: "default" }], { log: () => {} })
-      await expect(migrateOnStart([
-        { db: drizzle({ client: first }), dialect: "sqlite" as const, migrations: [users], name: "default" },
-        { db: drizzle({ client: second }), dialect: "sqlite" as const, migrations: [{ ...posts, name: "20261109120000_init" }], name: "blog" },
-      ], { log: () => {} })).rejects.toThrow("It and the Database \"default\" share one SQLite file")
-      await expect(migrateOnStart([
-        { db: drizzle({ client: second }), dialect: "sqlite" as const, migrations: [posts], name: "blog" },
-        { db: drizzle({ client: first }), dialect: "sqlite" as const, migrations: [], name: "default" },
-      ], { log: () => {} })).rejects.toThrow("Its shared SQLite file has already applied a migration \"20261109120000_init\" with other SQL")
-      expect((await first.execute("SELECT name FROM sqlite_master WHERE name = 'posts'")).rows).toEqual([])
-    }
-    finally {
-      first.close()
-      second.close()
-    }
+    await migrateOnStart([sqliteTarget(first, "default", [users])], { log: () => {} })
+    await expect(migrateOnStart([
+      sqliteTarget(first, "default", [users]),
+      sqliteTarget(second, "blog", [{ ...posts, name: "20261109120000_init" }]),
+    ], { log: () => {} })).rejects.toThrow("It and the Database \"default\" share one SQLite file")
+    await expect(migrateOnStart([
+      sqliteTarget(second, "blog", [posts]),
+      sqliteTarget(first, "default", []),
+    ], { log: () => {} })).rejects.toThrow("Its shared SQLite file has already applied a migration \"20261109120000_init\" with other SQL")
+    expect((await first.execute("SELECT name FROM sqlite_master WHERE name = 'posts'")).rows).toEqual([])
   })
 
   it.each([false, true])("orders interleaved migrations of a shared file (reverse Definitions: %s)", async (reverse) => {
     const root = await createProject()
     const url = `file:${join(root, "shared.sqlite")}`
-    const first = createClient({ url })
-    const second = createClient({ url: new URL(url).href })
-    const migration = (entry: typeof init) => ({
-      dataLoss: [], hash: entry.tag, name: entry.tag, statements: entry.sql.split("--> statement-breakpoint"), when: entry.when,
-    })
+    const first = openClient(url)
+    const second = openClient(new URL(url).href)
     const late = {
       sql: "INSERT INTO users (id, name) SELECT id + 1, 'Grace' FROM users WHERE id = 7",
       tag: "0002_late", when: dropLegacy.when,
     }
     const databases = [
-      { db: drizzle({ client: first }), dialect: "sqlite" as const, migrations: [migration(init), migration(late)], name: "first" },
-      { db: drizzle({ client: second }), dialect: "sqlite" as const, migrations: [migration(init), migration(seed)], name: "second" },
+      sqliteTarget(first, "first", [startMigration(init), startMigration(late)]),
+      sqliteTarget(second, "second", [startMigration(init), startMigration(seed)]),
     ]
     if (reverse) databases.reverse()
     const applied: string[] = []
-    try {
-      await migrateOnStart(databases, { log: message => applied.push(message) })
-      expect((await second.execute("SELECT id, name FROM users ORDER BY id")).rows.map(row => [row[0], row[1]])).toEqual([[7, "Ada"], [8, "Grace"]])
-      expect(await readLedger(url)).toEqual([init.when, seed.when, late.when])
-      expect(applied).toEqual([
-        `[vitehub] Database "${reverse ? "second" : "first"}": applied 20231114221320_init.`,
-        '[vitehub] Database "second": applied 20231114221321_seed.',
-        '[vitehub] Database "first": applied 0002_late.',
-      ])
-      await migrateOnStart(databases, { log: message => applied.push(message) })
-      expect(applied).toHaveLength(3)
-      expect(await readLedger(url)).toEqual([init.when, seed.when, late.when])
-    }
-    finally {
-      first.close()
-      second.close()
-    }
+    await migrateOnStart(databases, { log: message => applied.push(message) })
+    expect((await second.execute("SELECT id, name FROM users ORDER BY id")).rows.map(row => [row[0], row[1]])).toEqual([[7, "Ada"], [8, "Grace"]])
+    expect(await readLedger(url)).toEqual([init.when, seed.when, late.when])
+    expect(applied).toEqual([
+      `[vitehub] Database "${reverse ? "second" : "first"}": applied 20231114221320_init.`,
+      '[vitehub] Database "second": applied 20231114221321_seed.',
+      '[vitehub] Database "first": applied 0002_late.',
+    ])
+    await migrateOnStart(databases, { log: message => applied.push(message) })
+    expect(applied).toHaveLength(3)
+    expect(await readLedger(url)).toEqual([init.when, seed.when, late.when])
   })
 
   it("upgrades a ledger of Drizzle Kit 0.x and applies only the migrations it lacks", async () => {
     const root = await createProject()
     const url = `file:${join(root, "app.sqlite")}`
-    const client = createClient({ url })
-    const migration = (entry: typeof init) => ({ dataLoss: [], hash: entry.tag, name: entry.tag, statements: entry.sql.split("--> statement-breakpoint"), when: entry.when })
-    try {
-      await client.migrate([
-        ...init.sql.split("--> statement-breakpoint"),
-        "CREATE TABLE \"__drizzle_migrations\" (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)",
-        { args: [init.tag, init.when + 417], sql: "INSERT INTO \"__drizzle_migrations\" (hash, created_at) VALUES (?, ?)" },
-      ])
-      const applied: string[] = []
-      await migrateOnStart([{ db: drizzle({ client }), dialect: "sqlite" as const, migrations: [migration(init), migration(seed)], name: "default" }], { log: message => applied.push(message) })
-      expect(applied).toEqual([`[vitehub] Database "default": applied ${seed.tag}.`])
-      expect((await client.execute("SELECT name FROM __drizzle_migrations ORDER BY id")).rows.map(row => row[0])).toEqual([init.tag, seed.tag])
-      await migrateOnStart([{ db: drizzle({ client }), dialect: "sqlite" as const, migrations: [migration(init), migration(seed)], name: "default" }], { log: message => applied.push(message) })
-      expect(applied).toHaveLength(1)
-    }
-    finally {
-      client.close()
-    }
+    const client = openClient(url)
+    await client.migrate([
+      ...init.sql.split("--> statement-breakpoint"),
+      "CREATE TABLE \"__drizzle_migrations\" (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)",
+      { args: [init.tag, init.when + 417], sql: "INSERT INTO \"__drizzle_migrations\" (hash, created_at) VALUES (?, ?)" },
+    ])
+    const applied: string[] = []
+    await migrateOnStart([sqliteTarget(client, "default", [startMigration(init), startMigration(seed)])], { log: message => applied.push(message) })
+    expect(applied).toEqual([`[vitehub] Database "default": applied ${seed.tag}.`])
+    expect((await client.execute("SELECT name FROM __drizzle_migrations ORDER BY id")).rows.map(row => row[0])).toEqual([init.tag, seed.tag])
+    await migrateOnStart([sqliteTarget(client, "default", [startMigration(init), startMigration(seed)])], { log: message => applied.push(message) })
+    expect(applied).toHaveLength(1)
   })
 
   it("refuses a ledger of Drizzle Kit 0.x with a row that matches no migration folder", async () => {
     const root = await createProject()
     const url = `file:${join(root, "app.sqlite")}`
-    const client = createClient({ url })
-    try {
-      await client.migrate([
-        "CREATE TABLE \"__drizzle_migrations\" (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)",
-        { args: ["gone", 1_600_000_000_000], sql: "INSERT INTO \"__drizzle_migrations\" (hash, created_at) VALUES (?, ?)" },
-      ])
-      const migrations = [{ dataLoss: [], hash: init.tag, name: init.tag, statements: init.sql.split("--> statement-breakpoint"), when: init.when }]
-      await expect(migrateOnStart([{ db: drizzle({ client }), dialect: "sqlite" as const, migrations, name: "default" }], { log: () => {} })).rejects.toMatchObject({
-        code: "DATABASE_MIGRATE_ON_START_UNSUPPORTED",
-        why: expect.stringContaining("match no migration folder"),
-      })
-      expect((await client.execute("SELECT name FROM sqlite_master WHERE name = 'users'")).rows).toEqual([])
-    }
-    finally {
-      client.close()
-    }
+    const client = openClient(url)
+    await client.migrate([
+      "CREATE TABLE \"__drizzle_migrations\" (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)",
+      { args: ["gone", 1_600_000_000_000], sql: "INSERT INTO \"__drizzle_migrations\" (hash, created_at) VALUES (?, ?)" },
+    ])
+    await expect(migrateOnStart([sqliteTarget(client, "default", [startMigration(init)])], { log: () => {} })).rejects.toMatchObject({
+      code: "DATABASE_MIGRATE_ON_START_UNSUPPORTED",
+      why: expect.stringContaining("match no migration folder"),
+    })
+    expect((await client.execute("SELECT name FROM sqlite_master WHERE name = 'users'")).rows).toEqual([])
   })
 
   it("rolls back every Definition sharing a file when a migration fails", async () => {
     const root = await createProject()
     const url = `file:${join(root, "shared.sqlite")}`
-    const first = createClient({ url })
-    const second = createClient({ url })
-    try {
-      await expect(migrateOnStart([
-        {
-          db: drizzle({ client: first }), dialect: "sqlite" as const, name: "first",
-          migrations: [{ dataLoss: [], hash: init.tag, name: init.tag, statements: init.sql.split("--> statement-breakpoint"), when: init.when }],
-        },
-        {
-          db: drizzle({ client: second }), dialect: "sqlite" as const, name: "second",
-          migrations: [{ dataLoss: [], hash: "bad", name: "bad", statements: ["INSERT INTO missing_table VALUES (1)"], when: seed.when }],
-        },
-      ], { log: () => {} })).rejects.toThrow(/missing_table/)
-      expect((await first.execute("SELECT name FROM sqlite_master WHERE name IN ('users', 'legacy', '__drizzle_migrations')")).rows).toEqual([])
-    }
-    finally {
-      first.close()
-      second.close()
-    }
+    const first = openClient(url)
+    const second = openClient(url)
+    await expect(migrateOnStart([
+      sqliteTarget(first, "first", [startMigration(init)]),
+      sqliteTarget(second, "second", [startMigration({ sql: "INSERT INTO missing_table VALUES (1)", tag: "bad", when: seed.when })]),
+    ], { log: () => {} })).rejects.toThrow(/missing_table/)
+    expect((await first.execute("SELECT name FROM sqlite_master WHERE name IN ('users', 'legacy', '__drizzle_migrations')")).rows).toEqual([])
   })
 
   it("refuses to start with a pending migration that loses data, unless allowDataLoss is set", { timeout: 60_000 }, async () => {
@@ -448,7 +403,7 @@ describe("database.migrateOnStart", () => {
   it("refuses to drop a table that a pending rebuild filled with older rows", async () => {
     const root = await createProject()
     const url = `file:${join(root, "app.sqlite")}`
-    const client = createClient({ url })
+    const client = openClient(url)
     const migration = (tag: string, when: number, statements: string[]) => ({ dataLoss: findDataLoss(statements, new Map([["legacy", ["id"]]])), hash: tag, name: tag, statements, when })
     const rebuildLegacy = migration("0001_rebuild_legacy", seed.when, [
       "CREATE TABLE `__new_legacy` (`id` integer PRIMARY KEY);",
@@ -457,36 +412,26 @@ describe("database.migrateOnStart", () => {
       "ALTER TABLE `__new_legacy` RENAME TO `legacy`;",
     ])
     const migrations = [migration(init.tag, init.when, init.sql.split("--> statement-breakpoint")), rebuildLegacy, migration(dropLegacy.tag, dropLegacy.when, [dropLegacy.sql])]
-    try {
-      await migrateOnStart([{ db: drizzle({ client }), dialect: "sqlite" as const, migrations: migrations.slice(0, 1), name: "default" }], { log: () => {} })
-      await expect(migrateOnStart([{ db: drizzle({ client }), dialect: "sqlite" as const, migrations, name: "default" }], { log: () => {} })).rejects.toMatchObject({
-        code: "DATABASE_MIGRATION_DATA_LOSS",
-        message: expect.stringContaining("20231114221322_drop_legacy: drops table \"legacy\""),
-      })
-      expect(await readLedger(url)).toEqual([init.when])
-    }
-    finally {
-      client.close()
-    }
+    await migrateOnStart([sqliteTarget(client, "default", migrations.slice(0, 1))], { log: () => {} })
+    await expect(migrateOnStart([sqliteTarget(client, "default", migrations)], { log: () => {} })).rejects.toMatchObject({
+      code: "DATABASE_MIGRATION_DATA_LOSS",
+      message: expect.stringContaining("20231114221322_drop_legacy: drops table \"legacy\""),
+    })
+    expect(await readLedger(url)).toEqual([init.when])
   })
 
   it("refuses to drop a new table whose foreign key cascades into older SQLite rows", async () => {
     const url = `file:${join(await createProject(), "app.sqlite")}`
-    const client = createClient({ url })
-    try {
-      await client.execute("PRAGMA foreign_keys = ON")
-      const migrations = cascadeMigrations()
-      await migrateOnStart([{ db: drizzle({ client }), dialect: "sqlite" as const, migrations: migrations.slice(0, 1), name: "default" }], { log: () => {} })
-      await client.execute("INSERT INTO accounts (id) VALUES (1)")
-      await expect(migrateOnStart([{ db: drizzle({ client }), dialect: "sqlite" as const, migrations, name: "default" }], { log: () => {} })).rejects.toMatchObject({
-        code: "DATABASE_MIGRATION_DATA_LOSS",
-        message: expect.stringContaining("0002_drop_parent: drops table \"parent\""),
-      })
-      expect((await client.execute("SELECT id FROM accounts")).rows.map(row => row.id)).toEqual([1])
-    }
-    finally {
-      client.close()
-    }
+    const client = openClient(url)
+    await client.execute("PRAGMA foreign_keys = ON")
+    const migrations = cascadeMigrations()
+    await migrateOnStart([sqliteTarget(client, "default", migrations.slice(0, 1))], { log: () => {} })
+    await client.execute("INSERT INTO accounts (id) VALUES (1)")
+    await expect(migrateOnStart([sqliteTarget(client, "default", migrations)], { log: () => {} })).rejects.toMatchObject({
+      code: "DATABASE_MIGRATION_DATA_LOSS",
+      message: expect.stringContaining("0002_drop_parent: drops table \"parent\""),
+    })
+    expect((await client.execute("SELECT id FROM accounts")).rows.map(row => row.id)).toEqual([1])
   })
 
   it("adds the plugin to Node builds and to the development server of the Vite integration", async () => {
@@ -599,7 +544,7 @@ describe("database.migrateOnStart", () => {
 })
 
 async function startD1Proxy(root: string, rowlessWrites = false) {
-  const client = createClient({ url: `file:${join(root, "d1.db")}` })
+  const client = openClient(`file:${join(root, "d1.db")}`)
   const requests: string[] = []
   const server = createServer((request, response) => {
     let body = ""
@@ -630,11 +575,13 @@ async function startD1Proxy(root: string, rowlessWrites = false) {
     const result = await client.execute(sql)
     return result.rows.map(row => result.columns.map((_, index) => row[index]))
   }
-  return { close: () => new Promise<void>(resolve => server.close(() => { client.close(); resolve() })), requests, rows, url }
+  const close = () => new Promise<void>(resolve => server.close(() => resolve()))
+  closers.push(close)
+  return { requests, rows, url }
 }
 
 function mockCloudflareD1Api(root: string, accountId: string, databaseId: string) {
-  const client = createClient({ url: `file:${join(root, "cloudflare-d1.db")}` })
+  const client = openClient(`file:${join(root, "cloudflare-d1.db")}`)
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}/query`
   const requests: Array<{ authorization: string | null, sql: string, url: string }> = []
   const reply = (status: number, payload: Record<string, unknown>) => Response.json({ errors: [], messages: [], ...payload }, { status })
@@ -661,7 +608,7 @@ function mockCloudflareD1Api(root: string, accountId: string, databaseId: string
     const result = await client.execute(sql)
     return result.rows.map(row => result.columns.map((_, index) => row[index]))
   }
-  return { close: () => client.close(), endpoint, request, requests, rows }
+  return { endpoint, request, requests, rows }
 }
 
 describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
@@ -683,64 +630,49 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
     const root = await createD1Project()
     const migrationsDir = await writeMigrations(root, [init, seed])
     const d1 = await startD1Proxy(root, true)
-    try {
-      const server = await buildNodeServer(root, { migrateOnStart: true })
-      expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
-      expect(JSON.parse(readFileSync(join(migrationsDir, "d1-migrations.json"), "utf8"))).toEqual({ [init.tag]: "0000_init.sql", [seed.tag]: "0001_seed.sql" })
-      const env = { D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url }
+    const server = await buildNodeServer(root, { migrateOnStart: true })
+    expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect(JSON.parse(readFileSync(join(migrationsDir, "d1-migrations.json"), "utf8"))).toEqual({ [init.tag]: "0000_init.sql", [seed.tag]: "0001_seed.sql" })
+    const env = { D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url }
 
-      expect((await server.start(env)).stdout.trim().split("\n")).toEqual([
-        '[vitehub] Database "default": applied 20231114221320_init.',
-        '[vitehub] Database "default": applied 20231114221321_seed.',
-        JSON.stringify([{ id: 7, name: "Ada" }]),
-      ])
-      expect((await server.start(env)).stdout.trim()).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
-      await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"]])
+    expect((await server.start(env)).stdout.trim().split("\n")).toEqual([
+      '[vitehub] Database "default": applied 20231114221320_init.',
+      '[vitehub] Database "default": applied 20231114221321_seed.',
+      JSON.stringify([{ id: 7, name: "Ada" }]),
+    ])
+    expect((await server.start(env)).stdout.trim()).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"]])
 
-      const database = { cloudflare: { databaseId: "drop-d1", http: { authToken: "proxy-token", url: d1.url }, migrationsDir }, dialect: "sqlite", generatedSchemaFile: "", migrationsDir, mode: "default", name: "default", orm: "drizzle" } as ResolvedDrizzleDatabaseConfig
-      const [error, plan] = await readMigrationPlan(database, { env: {}, projectRoot: root })
-      expect(error).toBeUndefined()
-      expect(plan?.pending).toEqual([])
-    }
-    finally {
-      await d1.close()
-    }
+    const database = { cloudflare: { databaseId: "drop-d1", http: { authToken: "proxy-token", url: d1.url }, migrationsDir }, dialect: "sqlite", generatedSchemaFile: "", migrationsDir, mode: "default", name: "default", orm: "drizzle" } as ResolvedDrizzleDatabaseConfig
+    const [error, plan] = await readMigrationPlan(database, { env: {}, projectRoot: root })
+    expect(error).toBeUndefined()
+    expect(plan?.pending).toEqual([])
   })
 
   it("uses the effective D1 config when the build cannot project it", { timeout: 60_000 }, async () => {
     const root = await createD1Project(true)
     await writeMigrations(root, [init, seed])
     const d1 = await startD1Proxy(root)
-    try {
-      await d1.rows(init.sql.split("--> statement-breakpoint")[0]!)
-      await d1.rows('CREATE TABLE "legacy" ("id" integer)')
-      await d1.rows('CREATE TABLE custom_history (id INTEGER PRIMARY KEY, name TEXT UNIQUE)')
-      await d1.rows("INSERT INTO custom_history (name) VALUES ('0000_init.sql')")
-      const server = await buildNodeServer(root, { migrateOnStart: true })
-      const { stdout } = await server.start({ D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url })
-      expect(stdout).toContain(JSON.stringify([{ id: 7, name: "Ada" }]))
-      await expect(d1.rows("SELECT name FROM custom_history ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"]])
-      await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = 'd1_migrations'")).resolves.toEqual([])
-    }
-    finally {
-      await d1.close()
-    }
+    await d1.rows(init.sql.split("--> statement-breakpoint")[0]!)
+    await d1.rows('CREATE TABLE "legacy" ("id" integer)')
+    await d1.rows('CREATE TABLE custom_history (id INTEGER PRIMARY KEY, name TEXT UNIQUE)')
+    await d1.rows("INSERT INTO custom_history (name) VALUES ('0000_init.sql')")
+    const server = await buildNodeServer(root, { migrateOnStart: true })
+    const { stdout } = await server.start({ D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url })
+    expect(stdout).toContain(JSON.stringify([{ id: 7, name: "Ada" }]))
+    await expect(d1.rows("SELECT name FROM custom_history ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"]])
+    await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = 'd1_migrations'")).resolves.toEqual([])
   })
 
   it("reads status from the live D1 HTTP client's custom ledger without writing", async () => {
     const root = await createD1Project(true)
     const api = mockCloudflareD1Api(root, "drop-account", "drop-d1")
-    try {
-      await api.rows('CREATE TABLE custom_history (id INTEGER PRIMARY KEY, name TEXT UNIQUE)')
-      await api.rows("INSERT INTO custom_history (name) VALUES ('0000_init.sql')")
-      const db = createCloudflareD1HttpResolver({ cloudflare: { databaseId: "drop-d1", http: { authToken: "proxy-token", url: api.endpoint }, migrationsTable: "custom_history" }, name: "default" }, defineRelations({}), api.request)()
-      const load = async (): Promise<ShippedMigrations> => ({ allowDataLoss: false, databases: { default: { dialect: "sqlite", migrations: [init, seed].map(({ sql, tag, when }) => ({ dataLoss: [], hash: tag, name: tag, statements: [sql], when })) } } })
-      await expect(readMigrationStatus({ databases: { default: { db } }, load })).resolves.toMatchObject([{ migrations: [{ name: init.tag, state: "applied" }, { name: seed.tag, state: "pending" }] }])
-      expect(api.requests.map(({ sql }) => sql)).toEqual([expect.stringMatching(/^SELECT name FROM sqlite_master/), 'SELECT name FROM "custom_history"'])
-    }
-    finally {
-      api.close()
-    }
+    await api.rows('CREATE TABLE custom_history (id INTEGER PRIMARY KEY, name TEXT UNIQUE)')
+    await api.rows("INSERT INTO custom_history (name) VALUES ('0000_init.sql')")
+    const db = createCloudflareD1HttpResolver({ cloudflare: { databaseId: "drop-d1", http: { authToken: "proxy-token", url: api.endpoint }, migrationsTable: "custom_history" }, name: "default" }, defineRelations({}), api.request)()
+    const load = async (): Promise<ShippedMigrations> => ({ allowDataLoss: false, databases: { default: { dialect: "sqlite", migrations: [init, seed].map(({ sql, tag, when }) => ({ dataLoss: [], hash: tag, name: tag, statements: [sql], when })) } } })
+    await expect(readMigrationStatus({ databases: { default: { db } }, load })).resolves.toMatchObject([{ migrations: [{ name: init.tag, state: "applied" }, { name: seed.tag, state: "pending" }] }])
+    expect(api.requests.map(({ sql }) => sql)).toEqual([expect.stringMatching(/^SELECT name FROM sqlite_master/), 'SELECT name FROM "custom_history"'])
   })
 
   it("rejects incomplete D1 history even when no migration has SQL", async () => {
@@ -776,151 +708,116 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
   it("starts when a _hub_migrations row matches more than one migration that d1_migrations already lists", { timeout: 60_000 }, async () => {
     const root = await createD1Project()
     const d1 = await startD1Proxy(root)
-    try {
-      await d1.rows("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)")
-      await d1.rows("INSERT INTO d1_migrations (name) VALUES ('0000_migration.sql'), ('0001_migration.sql')")
-      await d1.rows("CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE)")
-      await d1.rows("INSERT INTO _hub_migrations (name) VALUES ('0001_seed')")
-      const query = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
-      const migrations = [
-        { sql: "CREATE TABLE seed (id integer);", tag: "20260101000000_0001_seed.sqlite", when: init.when },
-        { sql: "INSERT INTO seed (id) VALUES (1);", tag: "20260102000000_0001_seed", when: seed.when },
-      ]
-      const log = vi.fn()
-      await migrateOnStart([d1Database("default", d1.url, migrations, query)], { log })
-      expect(log).not.toHaveBeenCalled()
-      expect(d1.requests.filter(sql => !/^\s*SELECT/i.test(sql))).toEqual([])
-      await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = 'seed'")).resolves.toEqual([])
-    }
-    finally {
-      await d1.close()
-    }
+    await d1.rows("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)")
+    await d1.rows("INSERT INTO d1_migrations (name) VALUES ('0000_migration.sql'), ('0001_migration.sql')")
+    await d1.rows("CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE)")
+    await d1.rows("INSERT INTO _hub_migrations (name) VALUES ('0001_seed')")
+    const query = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
+    const migrations = [
+      { sql: "CREATE TABLE seed (id integer);", tag: "20260101000000_0001_seed.sqlite", when: init.when },
+      { sql: "INSERT INTO seed (id) VALUES (1);", tag: "20260102000000_0001_seed", when: seed.when },
+    ]
+    const log = vi.fn()
+    await migrateOnStart([d1Database("default", d1.url, migrations, query)], { log })
+    expect(log).not.toHaveBeenCalled()
+    expect(d1.requests.filter(sql => !/^\s*SELECT/i.test(sql))).toEqual([])
+    await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = 'seed'")).resolves.toEqual([])
   })
 
   it("lets a fresh D1 database drop a table that an earlier pending file creates, in one request", { timeout: 60_000 }, async () => {
     const root = await createD1Project()
     await writeMigrations(root, [init, dropLegacy])
     const d1 = await startD1Proxy(root)
-    try {
-      const server = await buildNodeServer(root, { migrateOnStart: true })
-      const { stdout } = await server.start({ D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url })
-      expect(stdout).toContain('[vitehub] Database "default": applied 20231114221322_drop_legacy.')
-      await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_drop_legacy.sql"]])
-      await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = 'legacy'")).resolves.toEqual([])
-      expect(d1.requests.filter(sql => sql.includes("CREATE TABLE `legacy`"))).toEqual([expect.stringContaining("DROP TABLE `legacy`")])
-    }
-    finally {
-      await d1.close()
-    }
+    const server = await buildNodeServer(root, { migrateOnStart: true })
+    const { stdout } = await server.start({ D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url })
+    expect(stdout).toContain('[vitehub] Database "default": applied 20231114221322_drop_legacy.')
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_drop_legacy.sql"]])
+    await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = 'legacy'")).resolves.toEqual([])
+    expect(d1.requests.filter(sql => sql.includes("CREATE TABLE `legacy`"))).toEqual([expect.stringContaining("DROP TABLE `legacy`")])
   })
 
   it("refuses to drop a D1 table that an earlier start created", async () => {
     const root = await createD1Project()
     const d1 = await startD1Proxy(root)
-    try {
-      const query = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
-      await migrateOnStart([d1Database("default", d1.url, [init], query)], { log: () => {} })
-      await d1.rows("INSERT INTO legacy (id) VALUES (1)")
-      await expect(migrateOnStart([d1Database("default", d1.url, [init, dropLegacy], query)], { log: () => {} })).rejects.toMatchObject({ code: "DATABASE_MIGRATION_DATA_LOSS" })
-      await expect(d1.rows("SELECT id FROM legacy")).resolves.toEqual([[1]])
-    }
-    finally {
-      await d1.close()
-    }
+    const query = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
+    await migrateOnStart([d1Database("default", d1.url, [init], query)], { log: () => {} })
+    await d1.rows("INSERT INTO legacy (id) VALUES (1)")
+    await expect(migrateOnStart([d1Database("default", d1.url, [init, dropLegacy], query)], { log: () => {} })).rejects.toMatchObject({ code: "DATABASE_MIGRATION_DATA_LOSS" })
+    await expect(d1.rows("SELECT id FROM legacy")).resolves.toEqual([[1]])
   })
 
   it("refuses to drop a new D1 table whose foreign key cascades into older rows", async () => {
     const root = await createD1Project()
     const d1 = await startD1Proxy(root)
-    try {
-      await d1.rows("PRAGMA foreign_keys = ON")
-      const query = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
-      const files = cascadeMigrations().map(migration => ({ sql: migration.statements.join("\n"), tag: migration.name, when: migration.when }))
-      await migrateOnStart([d1Database("default", d1.url, files.slice(0, 1), query)], { log: () => {} })
-      await d1.rows("INSERT INTO accounts (id) VALUES (1)")
-      await expect(migrateOnStart([d1Database("default", d1.url, files, query)], { log: () => {} })).rejects.toMatchObject({ code: "DATABASE_MIGRATION_DATA_LOSS" })
-      await expect(d1.rows("SELECT id FROM accounts")).resolves.toEqual([[1]])
-      await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0000_migration.sql"]])
-    }
-    finally {
-      await d1.close()
-    }
+    await d1.rows("PRAGMA foreign_keys = ON")
+    const query = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
+    const files = cascadeMigrations().map(migration => ({ sql: migration.statements.join("\n"), tag: migration.name, when: migration.when }))
+    await migrateOnStart([d1Database("default", d1.url, files.slice(0, 1), query)], { log: () => {} })
+    await d1.rows("INSERT INTO accounts (id) VALUES (1)")
+    await expect(migrateOnStart([d1Database("default", d1.url, files, query)], { log: () => {} })).rejects.toMatchObject({ code: "DATABASE_MIGRATION_DATA_LOSS" })
+    await expect(d1.rows("SELECT id FROM accounts")).resolves.toEqual([[1]])
+    await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0000_migration.sql"]])
   })
 
   it("refuses a full delete from a new D1 table when its trigger can remove older rows", async () => {
     const root = await createD1Project()
     const d1 = await startD1Proxy(root)
-    try {
-      const query = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
-      const createAccounts = { ...init, sql: "CREATE TABLE accounts (id integer PRIMARY KEY);" }
-      const files = [
-        createAccounts,
-        {
-          sql: [
-            "CREATE TABLE scratch (id integer PRIMARY KEY);",
-            "CREATE TRIGGER remove_account AFTER DELETE ON scratch BEGIN DELETE FROM accounts WHERE id = OLD.id; END;",
-            "INSERT INTO scratch VALUES (1);",
-          ].join("\n"),
-          tag: "create_scratch",
-          when: init.when,
-        },
-        { sql: "DELETE FROM scratch;", tag: "clear_scratch", when: init.when },
-      ]
-      await migrateOnStart([d1Database("default", d1.url, [createAccounts], query)], { log: () => {} })
-      await d1.rows("INSERT INTO accounts (id) VALUES (1)")
-      await expect(migrateOnStart([d1Database("default", d1.url, files, query)], { log: () => {} })).rejects.toMatchObject({ code: "DATABASE_MIGRATION_DATA_LOSS" })
-      await expect(d1.rows("SELECT id FROM accounts")).resolves.toEqual([[1]])
-      await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0000_migration.sql"]])
-    }
-    finally {
-      await d1.close()
-    }
+    const query = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
+    const createAccounts = { ...init, sql: "CREATE TABLE accounts (id integer PRIMARY KEY);" }
+    const files = [
+      createAccounts,
+      {
+        sql: [
+          "CREATE TABLE scratch (id integer PRIMARY KEY);",
+          "CREATE TRIGGER remove_account AFTER DELETE ON scratch BEGIN DELETE FROM accounts WHERE id = OLD.id; END;",
+          "INSERT INTO scratch VALUES (1);",
+        ].join("\n"),
+        tag: "create_scratch",
+        when: init.when,
+      },
+      { sql: "DELETE FROM scratch;", tag: "clear_scratch", when: init.when },
+    ]
+    await migrateOnStart([d1Database("default", d1.url, [createAccounts], query)], { log: () => {} })
+    await d1.rows("INSERT INTO accounts (id) VALUES (1)")
+    await expect(migrateOnStart([d1Database("default", d1.url, files, query)], { log: () => {} })).rejects.toMatchObject({ code: "DATABASE_MIGRATION_DATA_LOSS" })
+    await expect(d1.rows("SELECT id FROM accounts")).resolves.toEqual([[1]])
+    await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0000_migration.sql"]])
   })
 
   it("goes on when another server applied a batch of more than 100 files first", async () => {
     const root = await createD1Project()
     const d1 = await startD1Proxy(root)
-    try {
-      const fillers = Array.from({ length: 100 }, (_, index) => ({ sql: `CREATE TABLE filler_${index} (id integer);`, tag: `filler_${index}`, when: init.when }))
-      const database = d1Database("default", d1.url, [init, ...fillers, dropLegacy], async () => [])
-      const direct = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
-      let olderServerApplied = false
-      const olderServerAppliesAllFirst: D1Query = async (sql, params = [], mode) => {
-        if (params.length > 100) throw new Error("D1 allows 100 bound parameters")
-        if (!olderServerApplied && sql.includes("DROP TABLE `legacy`")) {
-          olderServerApplied = true
-          await direct(sql, undefined, "write")
-        }
-        return direct(sql, params, mode)
+    const fillers = Array.from({ length: 100 }, (_, index) => ({ sql: `CREATE TABLE filler_${index} (id integer);`, tag: `filler_${index}`, when: init.when }))
+    const database = d1Database("default", d1.url, [init, ...fillers, dropLegacy], async () => [])
+    const direct = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
+    let olderServerApplied = false
+    const olderServerAppliesAllFirst: D1Query = async (sql, params = [], mode) => {
+      if (params.length > 100) throw new Error("D1 allows 100 bound parameters")
+      if (!olderServerApplied && sql.includes("DROP TABLE `legacy`")) {
+        olderServerApplied = true
+        await direct(sql, undefined, "write")
       }
-      const log: string[] = []
-      await migrateOnStart([{ ...database, db: { $client: { ...database.db.$client, query: olderServerAppliesAllFirst } } }], { log: message => log.push(message) })
-      expect(log).toEqual([])
-      await expect(d1.rows("SELECT count(*) FROM d1_migrations")).resolves.toEqual([[102]])
+      return direct(sql, params, mode)
     }
-    finally {
-      await d1.close()
-    }
+    const log: string[] = []
+    await migrateOnStart([{ ...database, db: { $client: { ...database.db.$client, query: olderServerAppliesAllFirst } } }], { log: message => log.push(message) })
+    expect(log).toEqual([])
+    await expect(d1.rows("SELECT count(*) FROM d1_migrations")).resolves.toEqual([[102]])
   })
 
   it("keeps the rows of a D1 table that another server creates after the plan", async () => {
     const root = await createD1Project()
     const d1 = await startD1Proxy(root)
-    try {
-      const direct = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
-      const olderServerAppliesInitFirst: D1Query = async (sql, params, mode) => {
-        if (sql.includes("DROP TABLE `legacy`")) {
-          await direct(`${init.sql.replaceAll("--> statement-breakpoint", "")}\n;\nINSERT INTO d1_migrations (name) VALUES ('0000_migration.sql');\nINSERT INTO legacy (id) VALUES (1);`, undefined, "write")
-        }
-        return direct(sql, params, mode)
+    const direct = createD1QueryAt(d1.url, "proxy-token", problem => new Error(problem))
+    const olderServerAppliesInitFirst: D1Query = async (sql, params, mode) => {
+      if (sql.includes("DROP TABLE `legacy`")) {
+        await direct(`${init.sql.replaceAll("--> statement-breakpoint", "")}\n;\nINSERT INTO d1_migrations (name) VALUES ('0000_migration.sql');\nINSERT INTO legacy (id) VALUES (1);`, undefined, "write")
       }
-      await expect(migrateOnStart([d1Database("default", d1.url, [init, dropLegacy], olderServerAppliesInitFirst)], { log: () => {} })).rejects.toThrow()
-      await expect(d1.rows("SELECT id FROM legacy")).resolves.toEqual([[1]])
-      await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0000_migration.sql"]])
+      return direct(sql, params, mode)
     }
-    finally {
-      await d1.close()
-    }
+    await expect(migrateOnStart([d1Database("default", d1.url, [init, dropLegacy], olderServerAppliesInitFirst)], { log: () => {} })).rejects.toThrow()
+    await expect(d1.rows("SELECT id FROM legacy")).resolves.toEqual([[1]])
+    await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0000_migration.sql"]])
   })
 
   it("refuses a pending migration that loses data before it changes D1, unless allowDataLoss is set", { timeout: 60_000 }, async () => {
@@ -928,55 +825,45 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
     await writeMigrations(root, [init, seed])
     const d1 = await startD1Proxy(root)
     const env = { D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url }
-    try {
-      await (await buildNodeServer(root, { migrateOnStart: true })).start(env)
-      await writeMigrations(root, [init, seed, dropLegacy])
-      await expect((await buildNodeServer(root, { migrateOnStart: true })).start(env)).rejects.toThrow(/DATABASE_MIGRATION_DATA_LOSS/)
-      await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"]])
+    await (await buildNodeServer(root, { migrateOnStart: true })).start(env)
+    await writeMigrations(root, [init, seed, dropLegacy])
+    await expect((await buildNodeServer(root, { migrateOnStart: true })).start(env)).rejects.toThrow(/DATABASE_MIGRATION_DATA_LOSS/)
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"]])
 
-      expect((await (await buildNodeServer(root, { migrateOnStart: { allowDataLoss: true } })).start(env)).stdout).toContain('[vitehub] Database "default": applied 20231114221322_drop_legacy.')
-      await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"], ["0002_drop_legacy.sql"]])
-    }
-    finally {
-      await d1.close()
-    }
+    expect((await (await buildNodeServer(root, { migrateOnStart: { allowDataLoss: true } })).start(env)).stdout).toContain('[vitehub] Database "default": applied 20231114221322_drop_legacy.')
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"], ["0002_drop_legacy.sql"]])
   })
 
   it("goes on when another server applied the same migration first", async () => {
     const root = await createD1Project()
     const d1 = await startD1Proxy(root)
-    try {
-      const file = { dataLoss: [], name: "0000_init.sql", sql: init.sql, statements: init.sql.split("--> statement-breakpoint"), tag: init.tag }
-      const startMigration = { dataLoss: [], hash: init.tag, name: init.tag, statements: file.statements, when: init.when }
-      const query = async (sql: string, params: unknown[] = []) => {
-        const response = await fetch(d1.url, { body: JSON.stringify({ params, sql }), headers: { authorization: "Bearer proxy-token" }, method: "POST" })
-        const payload = await response.json() as { result: Array<{ results: { rows: unknown[][] } }> }
-        if (!response.ok) throw new Error(JSON.stringify(payload))
-        return payload.result.at(-1)!.results.rows
-      }
-      let release!: () => void
-      const bothRead = new Promise<void>(resolve => release = resolve)
-      let reads = 0
-      const racing = async (sql: string, params?: unknown[]) => {
-        const rows = await query(sql, params)
-        if (sql.startsWith("SELECT name FROM sqlite_master") && ++reads === 2) release()
-        if (sql.startsWith("SELECT name FROM sqlite_master")) await bothRead
-        return rows
-      }
-      const database = { d1: { files: [file] }, db: { $client: { migrationsTable: "d1_migrations", protocol: "d1-http", query: racing, target: d1.url } }, dialect: "sqlite" as const, migrations: [startMigration], name: "default" }
-      const first: string[] = []
-      const second: string[] = []
-      await Promise.all([
-        migrateOnStart([database], { log: message => first.push(message) }),
-        migrateOnStart([database], { log: message => second.push(message) }),
-      ])
-      expect(d1.requests.filter(sql => sql.includes("CREATE TABLE `users`"))).toHaveLength(2)
-      await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0000_init.sql"]])
-      expect([...first, ...second]).toEqual(['[vitehub] Database "default": applied 20231114221320_init.'])
+    const file = { dataLoss: [], name: "0000_init.sql", sql: init.sql, statements: init.sql.split("--> statement-breakpoint"), tag: init.tag }
+    const startMigration = { dataLoss: [], hash: init.tag, name: init.tag, statements: file.statements, when: init.when }
+    const query = async (sql: string, params: unknown[] = []) => {
+      const response = await fetch(d1.url, { body: JSON.stringify({ params, sql }), headers: { authorization: "Bearer proxy-token" }, method: "POST" })
+      const payload = await response.json() as { result: Array<{ results: { rows: unknown[][] } }> }
+      if (!response.ok) throw new Error(JSON.stringify(payload))
+      return payload.result.at(-1)!.results.rows
     }
-    finally {
-      await d1.close()
+    let release!: () => void
+    const bothRead = new Promise<void>(resolve => release = resolve)
+    let reads = 0
+    const racing = async (sql: string, params?: unknown[]) => {
+      const rows = await query(sql, params)
+      if (sql.startsWith("SELECT name FROM sqlite_master") && ++reads === 2) release()
+      if (sql.startsWith("SELECT name FROM sqlite_master")) await bothRead
+      return rows
     }
+    const database = { d1: { files: [file] }, db: { $client: { migrationsTable: "d1_migrations", protocol: "d1-http", query: racing, target: d1.url } }, dialect: "sqlite" as const, migrations: [startMigration], name: "default" }
+    const first: string[] = []
+    const second: string[] = []
+    await Promise.all([
+      migrateOnStart([database], { log: message => first.push(message) }),
+      migrateOnStart([database], { log: message => second.push(message) }),
+    ])
+    expect(d1.requests.filter(sql => sql.includes("CREATE TABLE `users`"))).toHaveLength(2)
+    await expect(d1.rows("SELECT name FROM d1_migrations")).resolves.toEqual([["0000_init.sql"]])
+    expect([...first, ...second]).toEqual(['[vitehub] Database "default": applied 20231114221320_init.'])
   })
 
   it("applies each migration once through Cloudflare's D1 API when two servers start together on a fresh database", async () => {
@@ -1005,26 +892,21 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
       const db = createCloudflareD1HttpResolver({ cloudflare: { databaseId: "drop-d1", http: true }, name: "default" }, relations, racing)()
       return migrateOnStart([{ d1: { files }, db, dialect: "sqlite", migrations, name: "default" }], { log: message => log.push(message) })
     }
-    try {
-      const first: string[] = []
-      const second: string[] = []
-      await Promise.all([start(first), start(second)])
-      expect([...first, ...second].sort()).toEqual([
-        '[vitehub] Database "default": applied 20231114221320_init.',
-        '[vitehub] Database "default": applied 20231114221321_seed.',
-      ])
-      expect(api.requests.filter(request => request.sql.includes("INSERT INTO `users`"))).toHaveLength(2)
-      await expect(api.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"]])
-      await expect(api.rows("SELECT name FROM users")).resolves.toEqual([["Grace"]])
+    const first: string[] = []
+    const second: string[] = []
+    await Promise.all([start(first), start(second)])
+    expect([...first, ...second].sort()).toEqual([
+      '[vitehub] Database "default": applied 20231114221320_init.',
+      '[vitehub] Database "default": applied 20231114221321_seed.',
+    ])
+    expect(api.requests.filter(request => request.sql.includes("INSERT INTO `users`"))).toHaveLength(2)
+    await expect(api.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_seed.sql"]])
+    await expect(api.rows("SELECT name FROM users")).resolves.toEqual([["Grace"]])
 
-      const sent = api.requests.length
-      await start([])
-      expect(api.requests.slice(sent).map(request => request.sql).filter(sql => !sql.startsWith("SELECT "))).toEqual([])
-      expect(api.requests.every(request => request.url === api.endpoint && request.authorization === "Bearer cloudflare-token")).toBe(true)
-    }
-    finally {
-      api.close()
-    }
+    const sent = api.requests.length
+    await start([])
+    expect(api.requests.slice(sent).map(request => request.sql).filter(sql => !sql.startsWith("SELECT "))).toEqual([])
+    expect(api.requests.every(request => request.url === api.endpoint && request.authorization === "Bearer cloudflare-token")).toBe(true)
   })
 
   it("adopts the ledger of Drop's own D1 migrator, and numbers a new folder that d1-migrations.json does not list", { timeout: 60_000 }, async () => {
@@ -1032,22 +914,17 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
     const migrationsDir = await writeMigrations(root, [init, seed])
     await writeFile(join(migrationsDir, "d1-migrations.json"), `${JSON.stringify({ [init.tag]: "0004_init.sql" })}\n`)
     const d1 = await startD1Proxy(root)
-    try {
-      for (const statement of init.sql.split("--> statement-breakpoint")) await d1.rows(statement)
-      await d1.rows("CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)")
-      await d1.rows("INSERT INTO d1_migrations (name) VALUES ('0004_init.sql')")
+    for (const statement of init.sql.split("--> statement-breakpoint")) await d1.rows(statement)
+    await d1.rows("CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)")
+    await d1.rows("INSERT INTO d1_migrations (name) VALUES ('0004_init.sql')")
 
-      const server = await buildNodeServer(root, { migrateOnStart: true })
-      expect(JSON.parse(readFileSync(join(migrationsDir, "d1-migrations.json"), "utf8"))).toEqual({ [init.tag]: "0004_init.sql", [seed.tag]: "0005_seed.sql" })
-      expect((await server.start({ D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url })).stdout.trim().split("\n")).toEqual([
-        '[vitehub] Database "default": applied 20231114221321_seed.',
-        JSON.stringify([{ id: 7, name: "Ada" }]),
-      ])
-      await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0004_init.sql"], ["0005_seed.sql"]])
-    }
-    finally {
-      await d1.close()
-    }
+    const server = await buildNodeServer(root, { migrateOnStart: true })
+    expect(JSON.parse(readFileSync(join(migrationsDir, "d1-migrations.json"), "utf8"))).toEqual({ [init.tag]: "0004_init.sql", [seed.tag]: "0005_seed.sql" })
+    expect((await server.start({ D1_HTTP_TOKEN: "proxy-token", D1_HTTP_URL: d1.url })).stdout.trim().split("\n")).toEqual([
+      '[vitehub] Database "default": applied 20231114221321_seed.',
+      JSON.stringify([{ id: 7, name: "Ada" }]),
+    ])
+    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0004_init.sql"], ["0005_seed.sql"]])
   })
 
   it("ships the Wrangler names of the migrations in a Vite Node build, and adds the start plugin", async () => {
@@ -1075,19 +952,13 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
 describe("migrateOnStart backup", () => {
   const grace = { sql: "INSERT INTO `users` (`id`, `name`) VALUES (8, 'Grace');", tag: "20231114221323_grace", when: 1_700_000_003_000 }
   const linus = { sql: "INSERT INTO `users` (`id`, `name`) VALUES (9, 'Linus');", tag: "20231114221324_linus", when: 1_700_000_004_000 }
-  const startMigration = (entry: { sql: string, tag: string, when: number }) => ({ dataLoss: [], hash: entry.tag, name: entry.tag, statements: entry.sql.split("--> statement-breakpoint"), when: entry.when })
   const copyName = /^app-(?:[a-f0-9]{64}-)?\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-before-(.+)\.sqlite$/
 
   async function start(file: string, entries: Array<{ sql: string, tag: string, when: number }>, backup: { dir?: string, keep: number }) {
-    const client = createClient({ url: `file:${file}` })
+    const client = openClient(`file:${file}`)
     const logs: string[] = []
-    try {
-      await migrateOnStart([{ db: drizzle({ client }), dialect: "sqlite" as const, migrations: entries.map(startMigration), name: "default" }], { backup, log: message => logs.push(message) })
-      return logs
-    }
-    finally {
-      client.close()
-    }
+    await migrateOnStart([sqliteTarget(client, "default", entries.map(startMigration))], { backup, log: message => logs.push(message) })
+    return logs
   }
 
   async function sqliteFile() {
@@ -1177,16 +1048,11 @@ describe("migrateOnStart backup", () => {
       }))
     }
 
-    const memory = createClient({ url: ":memory:" })
-    try {
-      await expect(migrateOnStart([{ db: drizzle({ client: memory }), dialect: "sqlite" as const, migrations: [startMigration(init)], name: "default" }], { backup: { keep: 3 } })).rejects.toMatchObject({
-        code: "DATABASE_MIGRATION_BACKUP_UNSUPPORTED",
-        why: expect.stringContaining("It is in memory."),
-      })
-    }
-    finally {
-      memory.close()
-    }
+    const memory = openClient(":memory:")
+    await expect(migrateOnStart([sqliteTarget(memory, "default", [startMigration(init)])], { backup: { keep: 3 } })).rejects.toMatchObject({
+      code: "DATABASE_MIGRATION_BACKUP_UNSUPPORTED",
+      why: expect.stringContaining("It is in memory."),
+    })
     await expect(migrateOnStart([{ db: {}, dialect: "postgresql" as const, migrations: [], name: "analytics" }], { backup: { keep: 3 } })).rejects.toMatchObject({
       code: "DATABASE_MIGRATION_BACKUP_UNSUPPORTED",
       why: expect.stringContaining("It is a Postgres database."),
@@ -1256,56 +1122,46 @@ describe("ensureMigrations", () => {
 
   it("forgets a failed run, so the next call applies the migrations", async () => {
     const root = await createProject()
-    const client = createClient({ url: `file:${join(root, "retry.sqlite")}` })
-    try {
-      const gated = { dataLoss: [], hash: "gated", name: "20231114221320_gated", statements: ["INSERT INTO `gate` (`id`) VALUES (1)"], when: init.when }
-      let loads = 0
-      const context = {
-        databases: { sqliteRetry: { db: drizzle({ client }) } },
-        load: async () => {
-          loads++
-          return { allowDataLoss: false, databases: { sqliteRetry: { dialect: "sqlite" as const, migrations: [gated] } } }
-        },
-      }
-      await expect(ensureDatabaseMigrations(context)).rejects.toThrow("no such table: gate")
-      expect((await client.execute("SELECT name FROM sqlite_master WHERE name = '__drizzle_migrations'")).rows).toEqual([])
+    const client = openClient(`file:${join(root, "retry.sqlite")}`)
+    const gated = { dataLoss: [], hash: "gated", name: "20231114221320_gated", statements: ["INSERT INTO `gate` (`id`) VALUES (1)"], when: init.when }
+    let loads = 0
+    const context = {
+      databases: { sqliteRetry: { db: drizzle({ client }) } },
+      load: async () => {
+        loads++
+        return { allowDataLoss: false, databases: { sqliteRetry: { dialect: "sqlite" as const, migrations: [gated] } } }
+      },
+    }
+    await expect(ensureDatabaseMigrations(context)).rejects.toThrow("no such table: gate")
+    expect((await client.execute("SELECT name FROM sqlite_master WHERE name = '__drizzle_migrations'")).rows).toEqual([])
 
-      await client.execute("CREATE TABLE `gate` (`id` integer)")
-      await ensureDatabaseMigrations(context, ["sqliteRetry"])
-      await ensureDatabaseMigrations(context, ["sqliteRetry"])
-      expect(loads).toBe(2)
-      expect((await client.execute("SELECT count(*) FROM gate")).rows[0]?.[0]).toBe(1)
-    }
-    finally {
-      client.close()
-    }
+    await client.execute("CREATE TABLE `gate` (`id` integer)")
+    await ensureDatabaseMigrations(context, ["sqliteRetry"])
+    await ensureDatabaseMigrations(context, ["sqliteRetry"])
+    expect(loads).toBe(2)
+    expect((await client.execute("SELECT count(*) FROM gate")).rows[0]?.[0]).toBe(1)
   })
 
   it("applies a migration once when calls for Definitions on one SQLite file overlap", async () => {
     const root = await createProject()
     const url = `file:${join(root, "shared.sqlite")}`
-    const clients = Array.from({ length: 4 }, () => createClient({ url }))
-    try {
-      await clients[0]!.execute("CREATE TABLE `events` (`message` text)")
-      const once = { dataLoss: [], hash: "once", name: "20231114221320_once", statements: ["INSERT INTO `events` (`message`) VALUES ('once')"], when: init.when }
-      const later = { dataLoss: [], hash: "later", name: "20231114221321_later", statements: ["INSERT INTO `events` (`message`) VALUES ('later')"], when: seed.when }
-      const names = ["sharedFirst", "sharedSecond", "sharedThird", "sharedFourth"] as const
-      const context = {
-        databases: Object.fromEntries(names.map((name, index) => [name, { db: drizzle({ client: clients[index]! }) }])),
-        load: async () => ({
-          allowDataLoss: false,
-          databases: Object.fromEntries(names.map(name => [name, { dialect: "sqlite" as const, migrations: name === "sharedFourth" ? [once, later] : [once] }])),
-        }),
-      }
-      await Promise.all([ensureDatabaseMigrations(context, ["sharedFirst"]), ensureDatabaseMigrations(context, ["sharedSecond"])])
-      await Promise.all([ensureDatabaseMigrations(context, ["sharedThird"]), ensureDatabaseMigrations(context)])
+    const clients = Array.from({ length: 4 }, () => openClient(url))
+    await clients[0]!.execute("CREATE TABLE `events` (`message` text)")
+    const once = { dataLoss: [], hash: "once", name: "20231114221320_once", statements: ["INSERT INTO `events` (`message`) VALUES ('once')"], when: init.when }
+    const later = { dataLoss: [], hash: "later", name: "20231114221321_later", statements: ["INSERT INTO `events` (`message`) VALUES ('later')"], when: seed.when }
+    const names = ["sharedFirst", "sharedSecond", "sharedThird", "sharedFourth"] as const
+    const context = {
+      databases: Object.fromEntries(names.map((name, index) => [name, { db: drizzle({ client: clients[index]! }) }])),
+      load: async () => ({
+        allowDataLoss: false,
+        databases: Object.fromEntries(names.map(name => [name, { dialect: "sqlite" as const, migrations: name === "sharedFourth" ? [once, later] : [once] }])),
+      }),
+    }
+    await Promise.all([ensureDatabaseMigrations(context, ["sharedFirst"]), ensureDatabaseMigrations(context, ["sharedSecond"])])
+    await Promise.all([ensureDatabaseMigrations(context, ["sharedThird"]), ensureDatabaseMigrations(context)])
 
-      expect((await clients[0]!.execute("SELECT message FROM events ORDER BY rowid")).rows.map(row => row[0])).toEqual(["once", "later"])
-      expect((await clients[0]!.execute("SELECT name FROM __drizzle_migrations ORDER BY id")).rows.map(row => row[0])).toEqual([once.name, later.name])
-    }
-    finally {
-      for (const client of clients) client.close()
-    }
+    expect((await clients[0]!.execute("SELECT message FROM events ORDER BY rowid")).rows.map(row => row[0])).toEqual(["once", "later"])
+    expect((await clients[0]!.execute("SELECT name FROM __drizzle_migrations ORDER BY id")).rows.map(row => row[0])).toEqual([once.name, later.name])
   })
 
   it("ships the main Vite registry's migrations to hosted builds for status, not applying", async () => {
@@ -1323,17 +1179,12 @@ describe("ensureMigrations", () => {
     expect(node).toMatchObject({ allowDataLoss: true, databases: { default: { dialect: "sqlite", migrations: [{ name: init.tag, when: init.when }, { name: seed.tag, when: seed.when }] } } })
     const cloudflare = await load({ command: "build", nitro: { preset: "cloudflare-module" } })
     expect(cloudflare).toMatchObject({ databases: { default: { sqliteHistory: { table: "custom_history" } } }, unsupported: "The build targets cloudflare." })
-    const client = createClient({ url: ":memory:" })
-    try {
-      await client.executeMultiple("CREATE TABLE custom_history (name text); INSERT INTO custom_history VALUES ('0000_init.sql'); CREATE TABLE d1_migrations (name text); INSERT INTO d1_migrations VALUES ('0001_seed.sql');")
-      const db = drizzle({ client })
-      const context = { databases: { default: { db: { all: db.all.bind(db) } } }, load: async () => cloudflare }
-      await expect(readMigrationStatus(context)).resolves.toMatchObject([{ migrations: [{ name: init.tag, state: "applied" }, { name: seed.tag, state: "pending" }] }])
-      await expect(ensureDatabaseMigrations(context)).rejects.toMatchObject({ code: "DATABASE_MIGRATE_ON_START_UNSUPPORTED" })
-    }
-    finally {
-      client.close()
-    }
+    const client = openClient(":memory:")
+    await client.executeMultiple("CREATE TABLE custom_history (name text); INSERT INTO custom_history VALUES ('0000_init.sql'); CREATE TABLE d1_migrations (name text); INSERT INTO d1_migrations VALUES ('0001_seed.sql');")
+    const db = drizzle({ client })
+    const context = { databases: { default: { db: { all: db.all.bind(db) } } }, load: async () => cloudflare }
+    await expect(readMigrationStatus(context)).resolves.toMatchObject([{ migrations: [{ name: init.tag, state: "applied" }, { name: seed.tag, state: "pending" }] }])
+    await expect(ensureDatabaseMigrations(context)).rejects.toMatchObject({ code: "DATABASE_MIGRATE_ON_START_UNSUPPORTED" })
   })
 
   it("rejects a Database that is not configured, and a build that cannot migrate", async () => {
@@ -1479,30 +1330,25 @@ describe("migrate on start defaults", () => {
     const trim = { sql: "UPDATE users SET name = substr(name, 5);", tag: "20261128000000_trim_prefix", when: 1_795_824_000_000 }
     await writeMigrations(root, [trim])
     const options = { connection: { url: `file:${join(root, "app.db")}` } }
-    const client = createClient(options.connection)
-    try {
-      await client.batch([
-        "CREATE TABLE users (id integer PRIMARY KEY, name text)",
-        "INSERT INTO users VALUES (7, 'Note')",
-        "CREATE TABLE _hub_migrations (name text)",
-        "INSERT INTO _hub_migrations VALUES ('0000_trim_prefix')",
-      ])
-      const server = await buildNodeServer(root, options, [], false, [
-        ...selectUsers.slice(0, -1),
-        "export const users = await db.select().from(schema.users)",
-      ])
-      expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
-      expect((await import(server.output)).users).toEqual([{ id: 7, name: "Note" }])
-      await client.execute("DROP TABLE __drizzle_migrations")
-      await ensureLocalDatabaseMigrations({
-        databases: { replay: { db: { $client: client } } },
-        load: async () => ({ allowDataLoss: false, databases: { replay: { dialect: "sqlite", migrations: [{ dataLoss: [], hash: "trim", name: trim.tag, statements: [trim.sql], when: trim.when }] } } }),
-      }, ["replay"])
-      expect((await client.execute("SELECT name FROM users")).rows[0]?.name).toBe("Note")
-    }
-    finally {
-      client.close()
-    }
+    const client = openClient(options.connection.url)
+    await client.batch([
+      "CREATE TABLE users (id integer PRIMARY KEY, name text)",
+      "INSERT INTO users VALUES (7, 'Note')",
+      "CREATE TABLE _hub_migrations (name text)",
+      "INSERT INTO _hub_migrations VALUES ('0000_trim_prefix')",
+    ])
+    const server = await buildNodeServer(root, options, [], false, [
+      ...selectUsers.slice(0, -1),
+      "export const users = await db.select().from(schema.users)",
+    ])
+    expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect((await import(server.output)).users).toEqual([{ id: 7, name: "Note" }])
+    await client.execute("DROP TABLE __drizzle_migrations")
+    await ensureLocalDatabaseMigrations({
+      databases: { replay: { db: { $client: client } } },
+      load: async () => ({ allowDataLoss: false, databases: { replay: { dialect: "sqlite", migrations: [{ dataLoss: [], hash: "trim", name: trim.tag, statements: [trim.sql], when: trim.when }] } } }),
+    }, ["replay"])
+    expect((await client.execute("SELECT name FROM users")).rows[0]?.name).toBe("Note")
   })
 
   it("migrates a runtime Definition URL on a Node start only when it opens a local file", { timeout: 60_000 }, async () => {
@@ -1530,13 +1376,8 @@ describe("migrate on start defaults", () => {
     const start = async (url: string) => {
       const client = createLocalSqliteClient({ url })
       const execute = vi.spyOn(client, "execute")
-      try {
-        await ensureStartDatabaseMigrations({ databases: { default: { db: { $client: client } } }, load }, [], ["default"])
-        return execute.mock.calls.length
-      }
-      finally {
-        client.close()
-      }
+      await ensureStartDatabaseMigrations({ databases: { default: { db: { $client: client } } }, load }, [], ["default"])
+      return execute.mock.calls.length
     }
     expect(await start("http://127.0.0.1:9")).toBe(0)
     await expect(start(`file:${root}`)).resolves.toBe(1)
@@ -1667,18 +1508,13 @@ describe("migrate on start in development", () => {
     const root = await createProject()
     const client = new PGlite(join(root, "pglite"))
     const logs: string[] = []
-    try {
-      await ensureLocalDatabaseMigrations({
-        databases: { pglite: { db: { $client: client } } },
-        load: shipped({ pglite: { dialect: "postgresql", migrations: [{ ...migration(), statements: ["CREATE SCHEMA app", "CREATE TABLE app.notes (id integer)"] }], migrationsSchema: "app" } }),
-      }, ["pglite"], { log: message => logs.push(message) })
-      expect(logs).toEqual([])
-      expect((await client.query("SELECT name FROM app.__drizzle_migrations")).rows).toEqual([{ name: migration().name }])
-      expect((await client.query("SELECT id FROM app.notes")).rows).toEqual([])
-    }
-    finally {
-      await client.close()
-    }
+    await ensureLocalDatabaseMigrations({
+      databases: { pglite: { db: { $client: client } } },
+      load: shipped({ pglite: { dialect: "postgresql", migrations: [{ ...migration(), statements: ["CREATE SCHEMA app", "CREATE TABLE app.notes (id integer)"] }], migrationsSchema: "app" } }),
+    }, ["pglite"], { log: message => logs.push(message) })
+    expect(logs).toEqual([])
+    expect((await client.query("SELECT name FROM app.__drizzle_migrations")).rows).toEqual([{ name: migration().name }])
+    expect((await client.query("SELECT id FROM app.notes")).rows).toEqual([])
   })
 })
 

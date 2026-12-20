@@ -30,28 +30,7 @@ Older Invocations can have no `vitehub.channel.key`. To join them, add `history.
 - The journal keeps no raw trigger input or `input.context`. Return `undefined` when observations and annotations cannot identify the item.
 - A hook that throws also leaves the record unjoined.
 
-Here the Channel reads and labels mail through two app helpers:
-
-```ts [server/lib/mailbox.ts]
-const api = 'https://mail.example.com/api'
-
-export interface Email { id: string, subject: string }
-
-export async function listEmails(query: { after?: string, folder: 'archive' | 'inbox', limit: number }): Promise<Email[]> {
-  const url = new URL(`${api}/messages`)
-  url.searchParams.set('folder', query.folder)
-  url.searchParams.set('limit', String(query.limit))
-  if (query.after) url.searchParams.set('after', query.after)
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`The mail API answered ${response.status}`)
-  return await response.json() as Email[]
-}
-
-export async function applyLabels(id: string, labels: string[]) {
-  const response = await fetch(`${api}/messages/${id}/labels`, { method: 'POST', body: JSON.stringify(labels) })
-  if (!response.ok) throw new Error(`The mail API answered ${response.status}`)
-}
-```
+Here the Channel adds a history Collection to the mail labeller (see [Act on the Channel message in hooks](/docs/channels/hooks#act-on-the-channel-message-in-hooks) for its `message` methods and `agent:finish` hook):
 
 ```ts [server/agents/labeller.ts]
 import { defineAgent } from 'vite-hub/agent'
@@ -59,13 +38,19 @@ import { channelAdapter } from 'vite-hub/agent/channels'
 import { defineChannelTrigger } from 'vite-hub/channels'
 import { defineCollection } from 'vite-hub/source'
 import * as v from 'valibot'
-import { applyLabels, listEmails } from '../lib/mailbox'
 
 const email = v.object({ id: v.string(), subject: v.string() })
+type Email = v.InferOutput<typeof email>
 
 // `route: false` keeps this history Collection server-only.
 const inbox = defineCollection(async ({ cursor, limit, query }) => {
-  return await listEmails({ after: cursor, folder: query.folder, limit })
+  const url = new URL('https://mail.example.com/api/messages')
+  url.searchParams.set('folder', query.folder)
+  url.searchParams.set('limit', String(limit))
+  if (cursor) url.searchParams.set('after', cursor)
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`The mail API answered ${response.status}`)
+  return await response.json() as Email[]
 }, {
   route: false,
   cursor: message => message.id,
@@ -75,17 +60,11 @@ const inbox = defineCollection(async ({ cursor, limit, query }) => {
 
 const mailbox = channelAdapter('mailbox', {
   history: { collection: inbox, key: message => message.id },
-  message: {
-    data: v.object({ id: v.string() }),
-    methods: {
-      label: (context, labels: string[]) => applyLabels(context.message.id, labels),
-    },
-  },
   messages: false,
   triggers: {
     received: defineChannelTrigger({
       input: email,
-      invoke: (context, message) => ({
+      invoke: (_context, message) => ({
         input: { prompt: `Choose one label for: ${message.subject}` },
         message: { id: message.id },
       }),
@@ -96,11 +75,6 @@ const mailbox = channelAdapter('mailbox', {
 export default defineAgent({
   channels: { mailbox },
   driver: { model: 'openai/gpt-5.1-mini' },
-  hooks: {
-    async 'agent:finish'(event) {
-      if (event.message?.channel === 'mailbox' && event.text) await event.message.label([event.text.trim()])
-    },
-  },
 })
 ```
 
@@ -130,14 +104,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-- `--label <label>` groups replayed Invocations by the `triggeredBy` annotation. The label must not be empty and has at most 512 characters. In code, use `replayChannel(agent, channel, { label })`.
-- `--label` is not a query field. To filter a `label` field, use `--query label=value`.
-- Repeatable `--query key=value` is an alias for `--filter key=value`.
-- Forced rounds get separate Invocation IDs and labels. A replay without a label works as before.
-
-With the Console on, the Vite dev loop uses the Invocation journal of the Console, which holds the stored Invocation records. This is also true for `@vite-hub/agent` definitions. Local dry-run replays need no Invocation config.
-
-An authenticated replay uses the saved item, so it needs no provider signature. Live webhooks still verify signatures, and replayed input still passes the trigger schema.
+Pass `label` in `replayChannel(agent, channel, { label })` to group replayed Invocations by `triggeredBy`; forced rounds get separate Invocation IDs and labels. See [CLI channel replay](/docs/cli/agents#replay-channel-history) for `--label`, `--query`, Console journal handling, and signature checks.
 
 `replayChannel()` validates `query` with the schema of the Collection and reads pages until `limit` or the end. It returns:
 
@@ -176,18 +143,4 @@ A trigger error, such as invalid input, marks that item `failed`, and replay con
 
 For these providers, define a custom Channel with a history Collection.
 
-## Next steps
-
-::card-group
-:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/channels/hooks"}
-Act on messages and dispatch Invocations.
-:::
-
-:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/channels/webhooks"}
-Serve, verify, and answer Channel webhooks.
-:::
-
-:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/channels/conversations"}
-See and export a conversation, and keep transcripts.
-:::
-::
+See [Webhook routes](/docs/channels/webhooks) and [Conversations](/docs/channels/conversations).

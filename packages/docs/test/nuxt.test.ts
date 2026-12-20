@@ -168,11 +168,27 @@ describe("docs in an existing app", () => {
     expect(pages).toMatchObject([{ name: "docs-page", path: "/:slug(.*)*" }])
   })
 
+  it.each([
+    [{}, { header: false, rail: false, search: "host" }],
+    [{ embed: { header: true, rail: true, search: "own" as const } }, { header: true, rail: true, search: "own" }],
+    [{ embed: { rail: true } }, { header: false, rail: true, search: "host" }],
+  ])("resolves embed options %j for an app with its own app.vue", async (embedOptions, expected) => {
+    const app = appWithDocs({ "docs/guide/index.md": "Guide" }, true)
+    await setupDocs({ dir: app.dir, ...embedOptions }, "/", false, [{ config: { srcDir: app.srcDir } }])
+    expect(templates.get("docs/shell.mjs")?.()).toContain(`export const embed = ${JSON.stringify(expected)}\n`)
+    expect(templates.get("docs/shell.d.mts")?.()).toContain("export declare const embed: { header: boolean, rail: boolean, search: \"own\" | \"host\" }\n")
+  })
+
+  it("keeps the whole shell when the docs own the app, whatever embed says", async () => {
+    await setupDocs({ embed: { header: false, rail: false, search: "host" } })
+    expect(templates.get("docs/shell.mjs")?.()).toContain(`export const embed = {"header":true,"rail":true,"search":"own"}\n`)
+  })
+
   it("keeps the app's head, layouts, and home page when the app has its own app.vue", async () => {
     const app = appWithDocs({ "docs/guide/index.md": "Guide" }, true)
     const options = await setupDocs({ dir: app.dir }, "/", false, [{ config: { srcDir: app.srcDir } }]) as Awaited<ReturnType<typeof setupDocs>> & { app: { head: Record<string, unknown> } }
     expect(options.app.head).toEqual({})
-    expect(templates.get("docs/shell.mjs")?.()).toBe("export const ownsApp = false\nexport const articleLayout = \"docs-article\"\n")
+    expect(templates.get("docs/shell.mjs")?.()).toBe("export const ownsApp = false\nexport const articleLayout = \"docs-article\"\nexport const embed = {\"header\":false,\"rail\":false,\"search\":\"host\"}\n")
     expect(templates.get("docs/shell.d.mts")?.()).toContain("export declare const articleLayout: \"docs-article\"\n")
     expect(options.appConfig).toEqual({})
     expect(templates.has("docs/theme.mjs")).toBe(false)
@@ -201,7 +217,7 @@ describe("docs in an existing app", () => {
     expect(options.appConfig).toEqual({})
     expect(templates.has("docs/theme.mjs")).toBe(false)
     expect(templates.has("docs/theme.css")).toBe(false)
-    expect(templates.get("docs/shell.mjs")?.()).toBe("export const ownsApp = true\nexport const articleLayout = \"default\"\n")
+    expect(templates.get("docs/shell.mjs")?.()).toBe("export const ownsApp = true\nexport const articleLayout = \"default\"\nexport const embed = {\"header\":true,\"rail\":true,\"search\":\"own\"}\n")
     expect(templates.get("docs/shell.d.mts")?.()).toContain("export declare const articleLayout: \"default\"\n")
     const layouts: Record<string, { file: string }> = {}
     await callHook("app:templates", { layouts, templates: [] })
