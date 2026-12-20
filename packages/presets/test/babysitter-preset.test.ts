@@ -1556,6 +1556,31 @@ describe("Babysitter preset runtime", () => {
     } finally { await child.runtime.inbox.close(); }
   });
 
+  it("leaves an idle child untouched between dependency probes", async () => {
+    const child = await fixture(false, false, { merge: "direct" });
+    await child.runtime.inbox.setMeta("stack-dependency:acme/app#12", 7);
+    const command = child.command.getMockImplementation()!;
+    child.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/pulls/7")) return { stdout: JSON.stringify({ number: 7, state: "open" }), stderr: "" };
+      return command(args, request);
+    });
+    try {
+      await child.reconcile();
+      await child.reconcile();
+      expect(await child.runtime.inbox.metaNumber("dependency-next:acme/app#12")).toBeGreaterThan(Date.now());
+      const acknowledge = vi.spyOn(child.runtime.inbox, "acknowledgeWait");
+      child.command.mockClear();
+      await child.reconcile();
+      expect(child.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/7"))).toBe(false);
+      expect(acknowledge).not.toHaveBeenCalled();
+      await child.runtime.inbox.setMeta("dependency-next:acme/app#12", 0);
+      await child.reconcile();
+      expect(child.command.mock.calls.some(([args]) => args.includes("repos/acme/app/pulls/7"))).toBe(true);
+      expect(acknowledge).not.toHaveBeenCalled();
+      expect(child.passes).toHaveLength(0);
+    } finally { await child.runtime.inbox.close(); }
+  });
+
   it.each([false, true])("requires confirmed parent landing for a child already targeting main (merged=%s)", async merged => {
     const child = await fixture(false, false, { merge: "direct" });
     await child.runtime.inbox.setMeta("stack-dependency:acme/app#12", 7);
@@ -5115,6 +5140,7 @@ describe("Babysitter preset runtime", () => {
       try {
         await f.reconcile();
         expect(place).toHaveBeenCalledOnce();
+        expect(f.install).not.toHaveBeenCalled();
         expect(vi.mocked(prepareGitHubRepairBase).mock.invocationCallOrder[0]).toBeLessThan(place.mock.invocationCallOrder[0]!);
         expect(vi.mocked(prepareGitHubRepairBase).mock.calls.at(-1)?.[0]).toBe(f.checkout);
         expect(sandboxDefinitions).toHaveBeenCalled();
@@ -5478,9 +5504,9 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
-  it("keeps direct merges available under webhook pressure with no remote slots", async () => {
+  it.each([false, true])("keeps direct merges available with no worker slots (local paused: %s)", async paused => {
     const place = vi.fn(() => ({ release() {} }));
-    const f = await fixture(false, false, { merge: "direct", localPaused: () => true, placement: { place, admitted: () => 0 } });
+    const f = await fixture(false, false, { merge: "direct", localPaused: () => paused, placement: { place, admitted: () => 0 } });
     try {
       await f.reconcile();
       expect(merged(f)).toBe(true);
