@@ -23,6 +23,4 @@ Read patches from the Agent's Workspace changes or Git. Get the trace run from [
 
 ## Components used
 
-- [File tree](/docs/ui/file-tree)
-- [Diff](/docs/ui/diff)
-- [Trace](/docs/ui/trace)
+Uses [File tree](/docs/ui/file-tree), [Diff](/docs/ui/diff), and [Trace](/docs/ui/trace).

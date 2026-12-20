@@ -12,14 +12,7 @@ Integration Options are the options you pass to `vitehub()` or a package's Vite 
 
 `vitehub()` builds for exactly one built-in `host`: `cloudflare`, `netlify`, `vercel`, `deno`, or `node`. Set `host` to select it explicitly, or omit it to detect the host from the environment and fall back to `node`. The host sets the runtime, Nitro output, packaging, and built-in Blob, Queue, Rate Limit, and Sandbox adapters. A `VITEHUB_HOST` that names another host fails the config. A `nitro.preset`, `NITRO_PRESET`, or `SERVER_PRESET` that names another host fails the build. A host build variable, such as `VERCEL`, `NETLIFY`, `WORKERS_CI`, or `DENO_DEPLOYMENT_ID`, that names another host fails the production build, and dev prints a warning once. Set `VITEHUB_HOST` to build for another host on purpose.
 
-`name` is the deployment name. On Cloudflare it resolves in this order:
-
-1. An explicit `name`.
-2. `WRANGLER_CI_OVERRIDE_NAME`, which Cloudflare Workers Builds sets to the connected Worker. An explicit `name` that differs from it fails, because the connected Worker is still the deploy target.
-3. The nearest `package.json` name.
-4. The Vite root folder name.
-
-Cloudflare uses this name for the default Worker, Blob bucket, Queue prefix, Rate Limit namespace, Sandbox, and Container names. Outside Workers Builds, an explicit Wrangler Worker name wins. Explicit Blob bucket, driver, or store options also win. These names are stable, but ViteHub does not create the R2 bucket or Queue for them. The generated deployment manifest records the name and where it came from.
+`name` is the deployment name. On Cloudflare it resolves from explicit `name`, `WRANGLER_CI_OVERRIDE_NAME`, the nearest `package.json` name, then the Vite root folder name. An explicit `name` that differs from `WRANGLER_CI_OVERRIDE_NAME` fails. It names default Worker, Blob, Queue, Rate Limit, Sandbox, and Container resources without creating them. Explicit Wrangler or driver names win, and the deployment manifest records the name and its source. See [Cloudflare](/docs/hosts/cloudflare).
 
 | Import | Public type | Placement | Defaults |
 | --- | --- | --- | --- |
@@ -30,7 +23,7 @@ Cloudflare uses this name for the default Worker, Blob bucket, Queue prefix, Rat
 - The `deno` host rejects Schedule and `agent.runtime: "deno"`, because its deployed Nitro entrypoint does not include those generated servers. Deno output stages runtime packages, validates a deployment manifest, and adds a non-interactive create-or-update runner.
 - The `@vite-hub/*/vite` packages export the plugins that `vitehub()` composes, for library authors. An app that adds one to `plugins` gets Doctor rule [VHUB0040](/docs/reference/doctor-rules#vhub0040), and `npx @vite-hub/codemods owner-plugins` moves it into `vitehub()`.
 
-A Definition file turns its feature on, so these features need no key: Agent (`server/agents/`), Auth (`server/auth.ts`), Browser (`server/browsers/`), Channels (`server/channels/`; a Channel that receives webhooks also turns on Agent, which serves its route), Connections (`server/connections/`), Queue (`server/queues/`), Realtime (`server/realtime/`), Schedule (`server/schedules/`), Workflow (`server/workflows/`), and Workspace (`server/workspaces/`). `vitehub()` turns on Blob, Database, KV, Observability, Rate Limit, and Sandbox Task with `true`. Email accepts `true` with the Cloudflare host, where it selects the Cloudflare Email driver; other hosts reject that boolean default and require explicit provider options.
+A Definition file in its [directory convention](/docs/reference/file-conventions) turns its feature on without a config key (a Channel that receives webhooks also turns on Agent). `vitehub()` turns on Blob, Database, KV, Observability, Rate Limit, and Sandbox Task with `true`, and accepts `email: true` only on Cloudflare (other hosts require explicit provider options).
 
 `vitehub()` is the main config place. The optional [`vitehub.config.ts`](/docs/reference/config-file) is the other one. Call it with no argument for the defaults. Each feature has one key, `<feature>?: boolean | <Feature>Options`, and `vite-hub` exports each option type with that name, such as `KVOptions` and `ObservabilityOptions`. Vite does not read top-level feature keys such as `kv` or `env`. A key that is not a ViteHub option, such as `rate-limit`, fails the build with `VITE_HUB_UNKNOWN_OPTION`, and the fix names the closest option. The shared option check reports `VITE_HUB_INVALID_OPTION` for wrong types such as `blob: 1` or `docker: "yes"` and names the accepted forms. Options such as `console` and `dataDir` have their own validators and can report different errors.
 
@@ -95,9 +88,7 @@ Prove a miss, a hit, expiry or invalidation, and the selected host output. Never
 | Invocation Options | Runtime Helper call | Sandbox Identity, Agent input options, schedule creation input. |
 | Runtime Env | Server Env | Provider tokens, app secrets, request-time runtime values. |
 
-Integration Options can also live in an optional [`vitehub.config.ts`](/docs/reference/config-file). Inline options win over the file.
-
-This page only summarizes provider driver fields. For deep provider setup, read the exported package types. Keep provider choices in Integration Options, unless the package documents an invocation-time option.
+This page summarizes provider driver fields; read the exported package types for full provider setup. Keep provider choices in Integration Options unless a package documents an invocation-time option.
 
 ## Agent eval options
 
@@ -198,9 +189,4 @@ export default defineConfig({
 :::
 ::
 
-## Related
-
-- [Vite](/docs/hosts)
-- [Runtime and host support](/docs/hosts/support-matrix)
-- [Provisioning](/docs/development/provisioning)
-- [Provider output](/docs/reference/provider-output)
+See [Hosts](/docs/hosts), [Runtime and host support](/docs/hosts/support-matrix), [Provisioning](/docs/development/provisioning), and [Provider output](/docs/reference/provider-output).

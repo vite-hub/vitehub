@@ -1,20 +1,14 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { discoverScheduleDefinitions } from "../src/discovery.ts"
 
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true })))
-})
-
 async function fixture(source: string, server: boolean, extension = ".ts") {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-schedule-options-"))
-  directories.push(rootDir)
+  const rootDir = await tempRoot("vitehub-schedule-options-", tmpdir())
   const directory = server ? join(rootDir, "server", "schedules") : rootDir
   await mkdir(directory, { recursive: true })
   const file = join(directory, `${server ? "daily" : "daily.schedule"}${extension}`)

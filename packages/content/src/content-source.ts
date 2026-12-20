@@ -103,7 +103,15 @@ export interface ContentSourceReader {
 export const parsedContentCacheVersion = 5
 
 function versionedContentCache(driver: CacheDriver): CacheDriver {
-  const prefix = `vitehub-content-v${parsedContentCacheVersion}:`
+  return prefixedCacheDriver(driver, `vitehub-content-v${parsedContentCacheVersion}:`)
+}
+
+/** The cache options of a tenant's collection instance: a configured driver keeps the tenant's keys under `tenant:<id>:`. */
+export function tenantContentCache(cache: ContentOptions["cache"], tenant: string): ContentOptions["cache"] {
+  return cache && cache.driver ? { ...cache, driver: prefixedCacheDriver(cache.driver, `tenant:${tenant}:`) } : cache
+}
+
+function prefixedCacheDriver(driver: CacheDriver, prefix: string): CacheDriver {
   return {
     getItem: (key, opts) => driver.getItem(`${prefix}${key}`, opts),
     setItem: (key, value, opts) => driver.setItem?.(`${prefix}${key}`, value, opts),

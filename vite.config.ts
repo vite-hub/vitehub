@@ -11,6 +11,7 @@ function providerOutputTask(provider: "cloudflare" | "vercel") {
 
 export default defineConfig({
   lint: {
+    ignorePatterns: ["test/fixtures/agent-plugins/**"],
     jsPlugins: ["./scripts/lint/comments.mjs", "./scripts/lint/ratchets.mjs"],
     rules: {
       "vitehub/catch-reason": "error",

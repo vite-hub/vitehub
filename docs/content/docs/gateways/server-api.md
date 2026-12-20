@@ -99,23 +99,7 @@ export async function readReceipt(text: string) {
 
 `error` is [`GATEWAYS_ASK_MODEL_FAILED`](/docs/gateways/diagnostics/gateways_ask_model_failed) when the request fails, and [`GATEWAYS_ASK_OUTPUT_INVALID`](/docs/gateways/diagnostics/gateways_ask_output_invalid) when the answer is not JSON that the schema accepts, or has no text. A setup error, such as a missing key or a schema without JSON Schema, throws. The AI SDK retries a failed request two times.
 
-Leave out `schema` to get text, such as a summary:
-
-```ts [server/utils/summarize-run.ts]
-import { ask, cliproxy } from 'vite-hub/gateways'
-import { languageModel } from 'vite-hub/gateways/ai-sdk'
-
-export async function summarizeRun(log: string) {
-  const [error, summary] = await ask(log, {
-    instructions: 'Summarize this eval run in three sentences.',
-    model: languageModel(cliproxy(), 'claude-opus-5-5'),
-  })
-  if (error) throw error
-  return summary // string
-}
-```
-
-`ask()` sends one request and calls no tools. Use an [Agent](/docs/agents) when the model must call tools, keep a conversation, or run in the background.
+Leave out `schema` to get the answer text as a string (for example, `await ask(log, { instructions: 'Summarize this eval run in three sentences.', model })`). `ask()` sends one request and calls no tools. Use an [Agent](/docs/agents) when the model must call tools, keep a conversation, or run in the background.
 
 ## Ask questions
 
@@ -132,27 +116,7 @@ Pick the builder by the answer that you want. The answer types come from the que
 | A rating on an ordered scale | `ask.score(instructions, levels)` | `{ score, ratio, confidence, legend, probabilities }`, for 2 to 10 levels. |
 | The same question for each item of a list | `ask.each(items, { key, question })` | One question for each item, under the key that `key(item)` returns. Pass the map to `gateway.ask()`, or spread it into your questions. |
 
-For `ask.switch()` and `ask.choice()`, `criteria` maps labels to descriptions, or is a list of 2 to 255 labels.
-
-```ts [label.ts]
-import { ask, typesafe } from 'vite-hub/gateways'
-
-// Reads TYPESAFE_API_KEY.
-const gateway = typesafe()
-
-const [error, answers] = await gateway.ask('MERCADONA 23.10 -34.90 EUR', {
-  category: ask.choice('Which category fits this bank transaction?', {
-    groceries: 'Food and household shopping.',
-    eatingOut: 'Restaurants and cafes.',
-  }),
-  recurring: ask.if('Is it a recurring payment?'),
-})
-if (error) throw error
-
-answers.category.choice // 'groceries' | 'eatingOut'
-answers.category.confidence // 0 to 1
-answers.recurring // boolean
-```
+For `ask.switch()` and `ask.choice()`, `criteria` maps labels to descriptions, or is a list of 2 to 255 labels. See [Ask your first question](/docs/gateways/get-started#ask-your-first-question) for a complete `typesafe()` `gateway.ask()` example.
 
 `gateway.ask()` returns `[error, answers]`. A rejected key returns [`GATEWAYS_R0008`](/docs/gateways/limits-and-errors#gateways_r0008), and a provider that still fails after the retries returns [`GATEWAYS_R0009`](/docs/gateways/limits-and-errors#gateways_r0009). In a route, `return toResponse(error)` from `vite-hub/runtime` answers 503 or 502. A missing key or a question that the `ask` builders did not make throws.
 

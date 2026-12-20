@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 
 import { embedChangedEvent, embedConnectType } from "../src/embed/protocol.ts"
 
@@ -34,25 +34,23 @@ it("keeps listening for changes to the latest page when a prior session answer a
     subject: { kind: "page", id: page },
   } })
 
-  try {
-    await import("../src/embed/frame.ts")
-    dispatchEvent(new MessageEvent("message", { source: parentWindow, origin, data: { type: embedConnectType }, ports: [channel.port2] }))
-    channel.port1.postMessage({ id: 1, method: "session", input: "/previous" })
-    channel.port1.postMessage({ id: 2, method: "session", input: "/current" })
-    await vi.waitFor(() => expect(fetchSession).toHaveBeenCalledTimes(2))
-
-    current.resolve(session("/current"))
-    await vi.waitFor(() => expect(onNotice).toHaveBeenCalledOnce())
-    previous.resolve(session("/previous"))
-    await vi.waitFor(() => expect(messages).toHaveBeenCalledWith(expect.objectContaining({ id: 1, ok: true })))
-
-    const notice = onNotice.mock.calls[0]![0]
-    notice({ type: "comments", subject: { kind: "page", id: "/current" } })
-    await vi.waitFor(() => expect(messages).toHaveBeenCalledWith({ event: embedChangedEvent }))
-  }
-  finally {
+  onTestFinished(() => {
     channel.port1.close()
     channel.port2.close()
     vi.unstubAllGlobals()
-  }
+  })
+  await import("../src/embed/frame.ts")
+  dispatchEvent(new MessageEvent("message", { source: parentWindow, origin, data: { type: embedConnectType }, ports: [channel.port2] }))
+  channel.port1.postMessage({ id: 1, method: "session", input: "/previous" })
+  channel.port1.postMessage({ id: 2, method: "session", input: "/current" })
+  await vi.waitFor(() => expect(fetchSession).toHaveBeenCalledTimes(2))
+
+  current.resolve(session("/current"))
+  await vi.waitFor(() => expect(onNotice).toHaveBeenCalledOnce())
+  previous.resolve(session("/previous"))
+  await vi.waitFor(() => expect(messages).toHaveBeenCalledWith(expect.objectContaining({ id: 1, ok: true })))
+
+  const notice = onNotice.mock.calls[0]![0]
+  notice({ type: "comments", subject: { kind: "page", id: "/current" } })
+  await vi.waitFor(() => expect(messages).toHaveBeenCalledWith({ event: embedChangedEvent }))
 })

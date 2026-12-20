@@ -1,22 +1,15 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { redactInspectionValue } from "@vite-hub/internal/inspect"
 
 import { hubRealtime, inspectRealtimeDefinitions } from "../src/vite.ts"
-
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
+import { tempRoot } from "./support/temp.ts"
 
 async function project(files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-inspect-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-realtime-inspect-")
   for (const [file, source] of Object.entries(files)) {
     await mkdir(join(root, file, ".."), { recursive: true })
     await writeFile(join(root, file), source)

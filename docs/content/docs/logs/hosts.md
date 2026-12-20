@@ -14,8 +14,4 @@ ViteHub turns on native Worker observability in the generated Cloudflare config.
 
 ## Vercel and other hosts
 
-Keep the host's logging and Evlog export. Connect a `LogSource` to its query API for Console and CLI access. That backend sets retention, permissions, and what you can query.
-
-Production builds reject local `logs: true` capture. Use a source module in production, or turn Logs off for the build. The playground turns off local capture in builds and sets up no backend.
-
-An Evlog drain can send to a platform that ViteHub still cannot read. This is also true for OpenTelemetry collectors and PostHog.
+Keep the host's logging and Evlog export, and connect a `LogSource` to its query API for Console and CLI access (that backend sets retention, permissions, and queryable fields). Production builds reject local `logs: true` capture; use a source module or disable Logs for the build. See [Read an existing backend](/docs/logs/configure#read-an-existing-backend).

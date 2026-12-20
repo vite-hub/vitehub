@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises"
+import { mkdir, realpath, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { osScheduleErrors } from "../src/os/errors.ts"
 import { createNodeHost, generatedHeader } from "../src/os/host.ts"
 import { createOsSchedules } from "../src/os/schedules.ts"
@@ -757,15 +758,10 @@ describe.skipIf(process.platform === "win32")("node host", () => {
   })
 
   it("resolves symbolic links, also in a path that does not exist yet", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-os-host-"))
-    try {
-      await mkdir(join(dir, "real"))
-      await symlink(join(dir, "real"), join(dir, "link"), "dir")
-      const real = join(await realpath(dir), "real", "Library", "skync.plist")
-      expect(await createNodeHost().fs.realpath(join(dir, "link", "Library", "skync.plist"))).toBe(real)
-    }
-    finally {
-      await rm(dir, { recursive: true, force: true })
-    }
+    const dir = await tempRoot("vitehub-os-host-", tmpdir())
+    await mkdir(join(dir, "real"))
+    await symlink(join(dir, "real"), join(dir, "link"), "dir")
+    const real = join(await realpath(dir), "real", "Library", "skync.plist")
+    expect(await createNodeHost().fs.realpath(join(dir, "link", "Library", "skync.plist"))).toBe(real)
   })
 })
