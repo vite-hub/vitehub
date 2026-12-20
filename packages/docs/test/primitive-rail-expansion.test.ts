@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { h, nextTick } from "vue";
 import { PrimitiveRail, PrimitiveRailItem, type PrimitiveRailSlotProps } from "../src/primitive-rail.ts";
 
 function mountRail() {
-  return mount(PrimitiveRail, {
+  const rail = mount(PrimitiveRail, {
     attachTo: document.body,
     props: { label: "Sections" },
     slots: {
@@ -17,6 +17,8 @@ function mountRail() {
       footer: ({ expanded }: PrimitiveRailSlotProps) => h("output", { "data-open": String(expanded) }),
     },
   });
+  onTestFinished(() => { rail.unmount(); });
+  return rail;
 }
 
 beforeEach(() => {
@@ -47,7 +49,6 @@ describe("primitive rail expansion", () => {
     expect(rail.findAll("output").map((slot) => slot.attributes("data-open"))).toEqual(["true", "true"]);
     await rail.trigger("pointerleave");
     expect(rail.attributes("data-expanded")).toBeUndefined();
-    rail.unmount();
   });
 
   it("keeps touch taps and pointers without hover compact", async () => {
@@ -59,7 +60,6 @@ describe("primitive rail expansion", () => {
     await rail.trigger("pointerenter", { pointerType: "mouse" });
     await vi.advanceTimersByTimeAsync(200);
     expect(rail.attributes("data-expanded")).toBeUndefined();
-    rail.unmount();
   });
 
   it("reveals labels immediately for keyboard focus and stays open while focus moves between items", async () => {
@@ -75,7 +75,6 @@ describe("primitive rail expansion", () => {
     items[1]!.element.blur();
     await nextTick();
     expect(rail.attributes("data-expanded")).toBeUndefined();
-    rail.unmount();
   });
 
   it("does not retain pointer-opened labels because a click focused an item", async () => {
@@ -88,7 +87,6 @@ describe("primitive rail expansion", () => {
     await nextTick();
     await rail.trigger("pointerleave");
     expect(rail.attributes("data-expanded")).toBeUndefined();
-    rail.unmount();
   });
 
   it("closes after a click on an item until the pointer leaves the rail", async () => {
@@ -107,7 +105,6 @@ describe("primitive rail expansion", () => {
     await rail.trigger("pointerenter", { pointerType: "mouse" });
     await vi.advanceTimersByTimeAsync(200);
     expect(rail.attributes("data-expanded")).toBe("");
-    rail.unmount();
   });
 
   it("closes after Enter on a focused item and opens again when keyboard focus moves on", async () => {
@@ -122,7 +119,6 @@ describe("primitive rail expansion", () => {
     items[1]!.element.focus();
     await nextTick();
     expect(rail.attributes("data-expanded")).toBe("");
-    rail.unmount();
   });
 
   it("waits 200 ms before a hover opens the rail", async () => {
@@ -132,7 +128,6 @@ describe("primitive rail expansion", () => {
     expect(rail.attributes("data-expanded")).toBeUndefined();
     await vi.advanceTimersByTimeAsync(10);
     expect(rail.attributes("data-expanded")).toBe("");
-    rail.unmount();
   });
 
   it("lets Escape dismiss a hover overlay while focus remains outside the rail", async () => {
@@ -148,6 +143,5 @@ describe("primitive rail expansion", () => {
     await rail.trigger("pointerenter", { pointerType: "mouse" });
     await vi.advanceTimersByTimeAsync(200);
     expect(rail.attributes("data-expanded")).toBe("");
-    rail.unmount();
   });
 });

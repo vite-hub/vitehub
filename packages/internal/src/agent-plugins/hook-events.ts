@@ -8,18 +8,17 @@
  * apply the precedence of each event to the results of all handlers. A handler that failed gives no decision and no
  * context. This module starts no process.
  */
-import { win32 } from "node:path"
-
 import * as v from "valibot"
 
 import { isPlainRecord } from "../object.ts"
+import { isAbsoluteHostPath } from "./lexical.ts"
 import { issueReports, jsonObjectSchema, ownSchema, parsePluginJson } from "./shared.ts"
 
 import type { PluginHookEvent } from "./hooks.ts"
 import type { PluginParseResult, PluginReport } from "./shared.ts"
 
 const nonEmpty = v.pipe(v.string(), v.minLength(1))
-const absolutePath = v.pipe(v.string(), v.check(path => win32.isAbsolute(path), "Expected an absolute path."))
+const absolutePath = v.pipe(v.string(), v.check(isAbsoluteHostPath, "Expected an absolute path."))
 const present = v.custom<unknown>(value => value !== undefined, "Expected a JSON value.")
 
 const textContent = v.strictObject({ type: v.literal("text"), text: v.string() })
