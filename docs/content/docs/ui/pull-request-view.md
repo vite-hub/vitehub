@@ -40,16 +40,7 @@ const emit = defineEmits<{ review: [review: { event: "approve" | "request_change
 </template>
 ```
 
-The payload of `submit` has the fields of a `forges` `ReviewInput`. Pass it to `threads.createReview()`.
-
-## Features
-
-- The review box shows only with `can-review`. Comment and Request changes need a summary, or a `pending` count of comments that the review sends.
-- The summary works on its own, or you control it with `v-model:summary`. An uncontrolled summary clears after `submit`.
-- The check summary opens the list of checks. A list longer than `max-checks` folds behind a "Show more" button.
-- A part with no data does not show: no reviewers, no labels, no checks, no branches, no counts.
-- `loading` shows a skeleton in place of the pull request.
-- The file counts are a button that emits `open` with `{ target: "diff" }`.
+The payload of `submit` has the fields of a `forges` `ReviewInput`; pass it to `threads.createReview()`. The review box shows only with `can-review`, and Comment or Request changes requires a summary or a `pending` count; an uncontrolled summary clears after `submit`. Empty sections (reviewers, labels, checks, branches, counts) hide, the check summary toggles the full list, and the file counts button emits `open` with `{ target: "diff" }`.
 
 ## Accessibility
 
@@ -92,6 +83,4 @@ Renders a `section` with `data-slot="pull-request-view"`. Slots: `review-note` b
 
 ## Related
 
-- [Review Diff](/docs/ui/review-diff) shows the changed files.
-- [Ticket View](/docs/ui/ticket-view) shows the ticket that the pull request implements.
-- [Activity Timeline](/docs/ui/activity-timeline) shows what happened to both.
+See [Review Diff](/docs/ui/review-diff), [Ticket View](/docs/ui/ticket-view), and [Activity Timeline](/docs/ui/activity-timeline).

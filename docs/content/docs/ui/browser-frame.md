@@ -17,11 +17,7 @@ icon: i-lucide-app-window
 import { BrowserFrame } from "vite-hub/ui";
 ```
 
-To own the source, add the item with shadcn-vue. It installs to `components/vitehub/browser-frame/`:
-
-```bash
-npx shadcn-vue@latest add https://vitehub.dev/r/browser-frame.json
-```
+To own the source, run `npx shadcn-vue@latest add https://vitehub.dev/r/browser-frame.json`. It installs to `components/vitehub/browser-frame/`.
 
 ## Usage
 

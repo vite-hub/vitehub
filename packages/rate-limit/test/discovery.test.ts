@@ -88,6 +88,16 @@ describe("Rate Limit declarations", () => {
     expect(declaration?.policy).toEqual({ algorithm: "sliding-window", enforcement: "best-effort", failure: "deny", limit: 20, window: "1m" })
   })
 
+  it("ignores the limit of the call", () => {
+    const [declaration] = extractRateLimitDeclarations("server/api/hooks/[id].post.ts", [
+      'import { requireRateLimit } from "vite-hub/rate-limit"',
+      "export default async (event) => {",
+      '  await requireRateLimit(event, "webhook", { key: event.context.hook.id, keyLimit: event.context.hook.maxPerHour, limit: 60, window: "1h" })',
+      "}",
+    ].join("\n"))
+    expect(declaration?.policy).toEqual({ enforcement: "best-effort", failure: "deny", limit: 60, window: "1h" })
+  })
+
   it("collects checkRateLimit() calls like requireRateLimit() calls", () => {
     expect(extractRateLimitDeclarations("server/api/og.ts", [
       'import { checkRateLimit as check } from "vite-hub/rate-limit"',

@@ -1,7 +1,8 @@
 import { createServer } from "node:http"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { stubBrowser, useFakeTimers } from "./support/browser.ts"
 import { connectRealtimeNotices } from "../src/client/notices.ts"
 import { encodeRealtimeRequestFrame, encodeWorkspaceChange, realtimeKeepalivePing, realtimeKeepalivePong } from "../src/protocol.ts"
 
@@ -55,15 +56,12 @@ class FakeNoticeSocket {
 }
 
 afterEach(() => {
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
   FakeNoticeSocket.sockets = []
 })
 
 describe("connectRealtimeNotices", () => {
   it("connects to the realtime room route and delivers JSON notice frames", async () => {
-    vi.stubGlobal("window", { location: { protocol: "https:", host: "site.example" } })
-    vi.stubGlobal("WebSocket", FakeNoticeSocket)
+    stubBrowser({ protocol: "https:", host: "site.example" }, FakeNoticeSocket)
 
     const statuses: string[] = []
     const received: unknown[] = []
@@ -75,34 +73,30 @@ describe("connectRealtimeNotices", () => {
     room.onStatus(status => statuses.push(status))
     room.onNotice(body => received.push(body))
 
-    try {
-      const socket = FakeNoticeSocket.sockets[0]!
-      expect(socket.url).toBe("wss://app.example/console/_vitehub/realtime/hosted-comments/projects/p%201?token=tok-1&notices=1")
-      expect(socket.binaryType).toBe("arraybuffer")
-      expect(room.status()).toBe("connecting")
+    onTestFinished(() => room.destroy())
+    const socket = FakeNoticeSocket.sockets[0]!
+    expect(socket.url).toBe("wss://app.example/console/_vitehub/realtime/hosted-comments/projects/p%201?token=tok-1&notices=1")
+    expect(socket.binaryType).toBe("arraybuffer")
+    expect(room.status()).toBe("connecting")
 
-      socket.open()
-      expect(room.status()).toBe("connected")
-      expect(statuses).toEqual(["connected"])
+    socket.open()
+    expect(room.status()).toBe("connected")
+    expect(statuses).toEqual(["connected"])
 
-      socket.receive(new Uint8Array([0, 0, 1, 0]).buffer)
-      socket.receive(encodeWorkspaceChange({ operation: "update", path: "docs/a.md" }).slice().buffer)
-      socket.receive(encodeRealtimeRequestFrame({ kind: "request", id: "r1", body: { ok: true } }).slice().buffer)
-      socket.receive(realtimeKeepalivePong)
-      expect(received).toEqual([])
+    socket.receive(new Uint8Array([0, 0, 1, 0]).buffer)
+    socket.receive(encodeWorkspaceChange({ operation: "update", path: "docs/a.md" }).slice().buffer)
+    socket.receive(encodeRealtimeRequestFrame({ kind: "request", id: "r1", body: { ok: true } }).slice().buffer)
+    socket.receive(realtimeKeepalivePong)
+    expect(received).toEqual([])
 
-      const largeNotice = { type: "comments", subject: { kind: "page", id: "/guide" }, detail: "x".repeat(200) }
-      socket.receive(encodeRealtimeRequestFrame({ kind: "notice", body: largeNotice }).slice().buffer)
-      expect(received).toEqual([largeNotice])
+    const largeNotice = { type: "comments", subject: { kind: "page", id: "/guide" }, detail: "x".repeat(200) }
+    socket.receive(encodeRealtimeRequestFrame({ kind: "notice", body: largeNotice }).slice().buffer)
+    expect(received).toEqual([largeNotice])
 
-      const blobNotice = { type: "ended", emoji: "ok" }
-      const blobFrame = encodeRealtimeRequestFrame({ kind: "notice", body: blobNotice })
-      socket.receive(new Blob([blobFrame.slice()]))
-      await vi.waitFor(() => expect(received).toEqual([largeNotice, blobNotice]))
-    }
-    finally {
-      room.destroy()
-    }
+    const blobNotice = { type: "ended", emoji: "ok" }
+    const blobFrame = encodeRealtimeRequestFrame({ kind: "notice", body: blobNotice })
+    socket.receive(new Blob([blobFrame.slice()]))
+    await vi.waitFor(() => expect(received).toEqual([largeNotice, blobNotice]))
   })
 
   it("sends handshake headers from Node, where there is no window", async () => {
@@ -120,56 +114,49 @@ describe("connectRealtimeNotices", () => {
       params: { id: "machine-1" },
       headers: { authorization: "Bearer token-1" },
     })
-    try {
-      await vi.waitFor(() => expect(handshakes.length).toBeGreaterThan(0))
-      expect(handshakes[0]).toEqual({ url: "/_vitehub/realtime/agent/owner-1?id=machine-1&notices=1", authorization: "Bearer token-1" })
-    }
-    finally {
+    onTestFinished(() => {
       room.destroy()
       server.close()
-    }
+    })
+    await vi.waitFor(() => expect(handshakes.length).toBeGreaterThan(0))
+    expect(handshakes[0]).toEqual({ url: "/_vitehub/realtime/agent/owner-1?id=machine-1&notices=1", authorization: "Bearer token-1" })
   })
 
   it("sends keepalive pings, reconnects after silence, and stops cleanly on destroy", () => {
-    vi.useFakeTimers()
-    vi.stubGlobal("window", { location: { protocol: "http:", host: "localhost:3000" } })
-    vi.stubGlobal("WebSocket", FakeNoticeSocket)
+    useFakeTimers()
+    stubBrowser({ protocol: "http:", host: "localhost:3000" }, FakeNoticeSocket)
 
     const room = connectRealtimeNotices("hosted-comments", "p-1")
-    try {
-      const first = FakeNoticeSocket.sockets[0]!
-      first.deferClose = true
-      expect(first.url).toBe("ws://localhost:3000/_vitehub/realtime/hosted-comments/p-1?notices=1")
-      first.open()
+    onTestFinished(() => room.destroy())
+    const first = FakeNoticeSocket.sockets[0]!
+    first.deferClose = true
+    expect(first.url).toBe("ws://localhost:3000/_vitehub/realtime/hosted-comments/p-1?notices=1")
+    first.open()
 
-      vi.advanceTimersByTime(15_000)
-      expect(first.sent).toEqual([realtimeKeepalivePing])
-      first.receive(realtimeKeepalivePong)
+    vi.advanceTimersByTime(15_000)
+    expect(first.sent).toEqual([realtimeKeepalivePing])
+    first.receive(realtimeKeepalivePong)
 
-      vi.advanceTimersByTime(15_000)
-      expect(first.sent).toEqual([realtimeKeepalivePing, realtimeKeepalivePing])
-      expect(first.closed).toBe(false)
+    vi.advanceTimersByTime(15_000)
+    expect(first.sent).toEqual([realtimeKeepalivePing, realtimeKeepalivePing])
+    expect(first.closed).toBe(false)
 
-      vi.advanceTimersByTime(30_000)
-      expect(first.closed).toBe(true)
-      expect(room.status()).toBe("disconnected")
+    vi.advanceTimersByTime(30_000)
+    expect(first.closed).toBe(true)
+    expect(room.status()).toBe("disconnected")
 
-      vi.advanceTimersByTime(100)
-      expect(FakeNoticeSocket.sockets).toHaveLength(2)
-      const second = FakeNoticeSocket.sockets[1]!
-      second.open()
-      first.finishClose()
-      expect(room.status()).toBe("connected")
+    vi.advanceTimersByTime(100)
+    expect(FakeNoticeSocket.sockets).toHaveLength(2)
+    const second = FakeNoticeSocket.sockets[1]!
+    second.open()
+    first.finishClose()
+    expect(room.status()).toBe("connected")
 
-      room.destroy()
-      expect(second.closed).toBe(true)
-      expect(room.status()).toBe("disconnected")
+    room.destroy()
+    expect(second.closed).toBe(true)
+    expect(room.status()).toBe("disconnected")
 
-      vi.advanceTimersByTime(10_000)
-      expect(FakeNoticeSocket.sockets).toHaveLength(2)
-    }
-    finally {
-      room.destroy()
-    }
+    vi.advanceTimersByTime(10_000)
+    expect(FakeNoticeSocket.sockets).toHaveLength(2)
   })
 })

@@ -518,12 +518,24 @@ describe("Rate Limit core", () => {
       algorithms: ["fixed-window", "sliding-window", "token-bucket"],
       enforcement: "strict",
       exactCost: true,
+      keyLimit: true,
       peek: true,
       refund: true,
       rejectedAttempts: "not-counted",
       reset: true,
       scope: "process",
     })
+  })
+
+  it("passes the limit of the call to the driver and reads the counter with it", async () => {
+    const driver = memoryRateLimitDriver()
+    const consume = vi.spyOn(driver, "consume")
+    const limiter = createRateLimiter({ driver, limit: 1, name: "hooks", window: "1h" })
+
+    await expect(limiter.consume({ key: "hook", limit: 5 })).resolves.toMatchObject([undefined, { limit: 5, remaining: 4 }])
+    expect(consume).toHaveBeenCalledWith(expect.objectContaining({ key: "hook", limit: 5 }))
+    await expect(limiter.peek({ key: "hook", limit: 5 })).resolves.toEqual([undefined, expect.objectContaining({ limit: 5, remaining: 4, used: 1 })])
+    await expect(limiter.consume({ cost: 6, key: "hook", limit: 5 })).resolves.toMatchObject([{ code: "RATE_LIMIT_LIMITED", data: { limit: 5 } }, undefined])
   })
 
   it("does not classify arbitrary driver defects as unavailability", async () => {

@@ -45,6 +45,26 @@ describe("managed Rate Limit guard", () => {
     await expect(checkRateLimit(event, "weighted", { ...options, algorithm: "leaky" as never })).rejects.toMatchObject({ code: "RATE_LIMIT_ALGORITHM_INVALID" })
   })
 
+  it("counts each key with the limit of the call", async () => {
+    const event = requestEvent("192.0.2.6")
+    const options = { limit: 60, window: "1h" } as const
+
+    await expect(requireRateLimit(event, "webhook", { ...options, key: "hook-a", keyLimit: 1 })).resolves.toMatchObject({ limit: 1, remaining: 0 })
+    await expect(requireRateLimit(event, "webhook", { ...options, key: "hook-a", keyLimit: 1 })).rejects.toMatchObject({ status: 429 })
+    await expect(checkRateLimit(event, "webhook", { ...options, key: "hook-b", keyLimit: 2 })).resolves.toMatchObject([undefined, { limit: 2, remaining: 1 }])
+    await expect(checkRateLimit(event, "webhook", { ...options, key: "hook-c" })).resolves.toMatchObject([undefined, { limit: 60, remaining: 59 }])
+    await expect(checkRateLimit(event, "webhook", { ...options, key: "hook-c", keyLimit: 0 })).rejects.toMatchObject({ code: "RATE_LIMIT_KEY_LIMIT_INVALID" })
+  })
+
+  it("refuses the limit of a call on the Cloudflare binding", async () => {
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
+    const limit = vi.fn(async () => ({ success: true }))
+    const event = cloudflareEvent("binding-webhook", { limit })
+
+    await expect(checkRateLimit(event, "binding-webhook", { key: "hook", keyLimit: 5, limit: 10, window: "1m" })).rejects.toMatchObject({ code: "RATE_LIMIT_KEY_LIMIT_UNSUPPORTED" })
+    expect(limit).not.toHaveBeenCalled()
+  })
+
   it("allows prerender requests without a key or a shared counter", async () => {
     const event = requestEvent()
     const options = { enforcement: "strict", limit: 1, window: "1m" } as const
