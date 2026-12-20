@@ -1446,4 +1446,56 @@ describe("shell timeout policy", () => {
     await rejected
     expect(startSignal?.aborted).toBe(true)
   })
+
+  it("snapshots own policy properties without inheriting prototype limits", async () => {
+    const driver: ShellDriver = {
+      boundary: {
+        cwd: true,
+        env: true,
+        filesystem: { writable: false },
+        network: false,
+        processes: { background: false, interactive: false },
+        streaming: false,
+        timeout: { enforcedBy: "provider", supported: true },
+      },
+      async exec(command) {
+        return { command, event: "command_finished", exitCode: 0, stderr: "", stdout: "ok" }
+      },
+    }
+    const inherited = Object.create({ maxShellCalls: 0 }) as ShellPolicy
+    await expect(unwrap(useShell({ driver, policy: inherited }).exec("echo ok"))).resolves.toMatchObject({ event: "command_finished", stdout: "ok" })
+
+    const mutable: ShellPolicy = { maxShellCalls: 1 }
+    const runtime = useShell({ driver, policy: mutable })
+    mutable.maxShellCalls = 0
+    await expect(unwrap(runtime.exec("echo ok"))).resolves.toMatchObject({ event: "command_finished", stdout: "ok" })
+  })
+
+  it("handles empty and missing controlled curl request bodies", async () => {
+    const createCurlRuntime = () => {
+      const executeSourceRequest = vi.fn(async () => ({ content: "ok" }))
+      const runtime = useShell({
+        driver: createJustBashDriver({
+          commands: ["curl"],
+          fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
+          networkGrants: { executeSourceRequest },
+        }),
+      })
+      return { runtime, executeSourceRequest }
+    }
+    for (const option of ["-d ''", '--data ""', "--data-raw ''", '--data-binary ""', "--data=", "--data-raw=", "--data-binary="]) {
+      const { runtime, executeSourceRequest } = createCurlRuntime()
+      await expect(unwrap(runtime.exec(`curl ${option} https://example.com/action`))).resolves.toMatchObject({ event: "command_finished", exitCode: 0, stdout: "ok" })
+      expect(executeSourceRequest).toHaveBeenCalledExactlyOnceWith({ body: "", method: "POST", url: "https://example.com/action" })
+    }
+    for (const option of ["-d", "--data", "--data-raw", "--data-binary"]) {
+      const { runtime, executeSourceRequest } = createCurlRuntime()
+      await expect(unwrap(runtime.exec(`curl https://example.com/action ${option}`))).resolves.toMatchObject({
+        event: "policy_denied",
+        exitCode: 126,
+        stderr: expect.stringContaining("requires a body"),
+      })
+      expect(executeSourceRequest).not.toHaveBeenCalled()
+    }
+  })
 })
