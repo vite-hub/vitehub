@@ -1,76 +1,68 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { deferred } from "./fixtures/deferred.ts";
 import { createNodeSqliteInboxStorage } from "../src/babysitter/inbox/storage.ts";
-import { PullRequestInbox } from "../src/babysitter/inbox/store.ts";
 import { createGitHubInstallSlots } from "../src/github/install.ts";
 import { localPassAdmission } from "../src/babysitter/placement.ts";
 import { createWebhookIntake, createWebhookMonitor } from "../src/babysitter/webhooks.ts";
+import { tempDir } from "./support/git.ts";
+import { openInbox, samplePullRequest } from "./support/inbox.ts";
 
 const repository = "acme/app";
 const delivery = (number: number) => ({
   deliveryId: "delivery-" + number, event: "pull_request",
-  payload: { repository: { full_name: repository }, action: "opened", pull_request: {
-    number, state: "open", user: { login: "author" }, head: { sha: "a", ref: "fix" }, base: { sha: "b", ref: "main" },
-  } },
+  payload: {
+    repository: { full_name: repository },
+    action: "opened",
+    pull_request: samplePullRequest(number, { user: { login: "author" }, head: { sha: "a", ref: "fix" }, base: { sha: "b", ref: "main" } }),
+  },
 });
 
 test("a failed commit rolls back the PR, retry commits before 202 and a concurrent replay stays deduplicated after restart", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "babysitter-webhooks-"));
-  const path = join(directory, "inbox.sqlite");
+  const path = join(await tempDir("babysitter-webhooks-"), "inbox.sqlite");
   const storage = createNodeSqliteInboxStorage(path);
   const monitor = createWebhookMonitor();
   const afterCommit = vi.fn(async () => {});
-  const inbox = new PullRequestInbox({ storage, repositories: [repository] });
+  const inbox = openInbox({ storage, repositories: [repository] });
   const intake = createWebhookIntake({ inbox, monitor, observe: () => false, afterCommit });
   const entered = deferred<void>();
   const commit = deferred<void>();
-  let closed = false;
-  try {
-    await inbox.get(repository, 1);
-    const transaction = storage.transaction;
-    storage.transaction = run => transaction(async tx => {
-      await run(tx);
-      throw new Error("failed commit");
-    });
-    await expect(intake(delivery(1))).rejects.toThrow("failed commit");
-    expect(afterCommit).not.toHaveBeenCalled();
-    storage.transaction = transaction;
-    expect(await inbox.get(repository, 1)).toBeUndefined();
-    storage.transaction = run => transaction(async tx => {
-      const result = await run(tx);
-      entered.resolve();
-      await commit.promise;
-      return result;
-    });
-    const replied = vi.fn();
-    const response = intake({ ...delivery(1), routeStartedAt: performance.now() - 230 }).then(res => { replied(); return res; });
-    await entered.promise;
-    expect(replied).not.toHaveBeenCalled();
-    expect(afterCommit).not.toHaveBeenCalled();
-    commit.resolve();
-    expect((await response).status).toBe(202);
-    const burst = await Promise.all(Array.from({ length: 64 }, (_, n) => intake(delivery(n % 32 + 1))));
-    expect(burst.every(response => response.status === 202)).toBe(true);
-    expect(await inbox.summary()).toHaveLength(32);
-    expect(monitor.health()).toMatchObject({ accepted: 65, duplicates: 33, failures: 1, routeSamples: 1 });
-    expect(monitor.health().p99Ms.route).toBeGreaterThanOrEqual(230);
-    expect(JSON.stringify(monitor.health())).not.toMatch(/acme|delivery-|author|failed commit/);
-    await storage.close?.();
-    closed = true;
-    const restarted = new PullRequestInbox({ path, repositories: [repository] });
-    try {
-      const replay = createWebhookIntake({ inbox: restarted, monitor, observe: () => false, afterCommit });
-      expect(await (await replay(delivery(1))).json()).toMatchObject({ duplicate: true });
-      expect((await restarted.get(repository, 1))?.generation).toBe(1);
-    } finally { await restarted.close(); }
-  } finally {
-    commit.resolve();
-    if (!closed) await storage.close?.();
-    await rm(directory, { recursive: true, force: true });
-  }
+  onTestFinished(() => { commit.resolve(); });
+
+  await inbox.get(repository, 1);
+  const transaction = storage.transaction;
+  storage.transaction = run => transaction(async tx => {
+    await run(tx);
+    throw new Error("failed commit");
+  });
+  await expect(intake(delivery(1))).rejects.toThrow("failed commit");
+  expect(afterCommit).not.toHaveBeenCalled();
+  storage.transaction = transaction;
+  expect(await inbox.get(repository, 1)).toBeUndefined();
+  storage.transaction = run => transaction(async tx => {
+    const result = await run(tx);
+    entered.resolve();
+    await commit.promise;
+    return result;
+  });
+  const replied = vi.fn();
+  const response = intake({ ...delivery(1), routeStartedAt: performance.now() - 230 }).then(res => { replied(); return res; });
+  await entered.promise;
+  expect(replied).not.toHaveBeenCalled();
+  expect(afterCommit).not.toHaveBeenCalled();
+  commit.resolve();
+  expect((await response).status).toBe(202);
+  const burst = await Promise.all(Array.from({ length: 64 }, (_, n) => intake(delivery(n % 32 + 1))));
+  expect(burst.every(response => response.status === 202)).toBe(true);
+  expect(await inbox.summary()).toHaveLength(32);
+  expect(monitor.health()).toMatchObject({ accepted: 65, duplicates: 33, failures: 1, routeSamples: 1 });
+  expect(monitor.health().p99Ms.route).toBeGreaterThanOrEqual(230);
+  expect(JSON.stringify(monitor.health())).not.toMatch(/acme|delivery-|author|failed commit/);
+  await storage.close?.();
+  const restarted = openInbox({ path, repositories: [repository] });
+  const replay = createWebhookIntake({ inbox: restarted, monitor, observe: () => false, afterCommit });
+  expect(await (await replay(delivery(1))).json()).toMatchObject({ duplicate: true });
+  expect((await restarted.get(repository, 1))?.generation).toBe(1);
 });
 
 const timing = { route: 10, prepare: 1, transactionWait: 10, update: 30, persist: 5, afterCommit: 1, total: 57 };
@@ -116,7 +108,7 @@ test("a burst commits during an install without waiting for I/O sampling, then t
   const sample = vi.fn(() => io.promise);
   let now = 0;
   const monitor = createWebhookMonitor(sample, () => now);
-  const inbox = new PullRequestInbox({ path: ":memory:", repositories: [repository] });
+  const inbox = openInbox({ repositories: [repository] });
   const intake = createWebhookIntake({ inbox, monitor, observe: () => false, afterCommit: async () => {} });
   const slots = createGitHubInstallSlots({ concurrency: 1 });
   const admission = localPassAdmission(slots, monitor.localPaused);
@@ -131,7 +123,6 @@ test("a burst commits during an install without waiting for I/O sampling, then t
     await vi.waitFor(() => expect(monitor.localPaused()).toBe(true));
   } finally {
     release();
-    await inbox.close();
   }
   await expect(waiting).rejects.toMatchObject({ name: "BabysitterPlacementCapacityError" });
   const active = await slots.acquire();
