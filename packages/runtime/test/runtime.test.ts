@@ -694,6 +694,14 @@ describe("@vite-hub/runtime", () => {
     ])
   })
 
+  it("drops stack frames embedded in short trace error messages", async () => {
+    const log = createTraceEventLog()
+    const error = "failed\nmore details\n    at privateFrame (/srv/app.ts:1:1)"
+    await log.append({ attributes: { "error.message": error, "tool.error": error }, name: "agent.tool.error", type: "run" })
+
+    expect(log.entries()[0]?.attributes).toEqual({ "error.message": "failed\nmore details", "tool.error": "failed\nmore details" })
+  })
+
   it("marks accessor-backed content as omitted without invoking it", async () => {
     const log = createTraceEventLog()
     const getter = vi.fn(() => "secret")
