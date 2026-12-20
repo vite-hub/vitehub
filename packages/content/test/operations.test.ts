@@ -237,7 +237,7 @@ async function tenantSetup(authorize: ContentAuthorize = () => true) {
     workspace: await historyWorkspace(cleanup),
     tenants: { resolve: ({ request }) => request.headers.get("x-site") },
     authorize,
-    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+    collections: { posts: documents({ path: "posts/*.md", url: "/blog/:id", fields: { title: z.string() } }) },
     logger: false,
   })
   cleanup.push(() => content.dispose())
@@ -309,11 +309,24 @@ it("lists the tenants that the caller may read, with content.tenants", async () 
   expect(await run("tenants", { tenant: "a" })).toMatchObject({ ok: false })
 })
 
+it("uses the explicit tenant for sitemap pages even inside another tenant's request", async () => {
+  const { content, run } = await tenantSetup()
+  const tenant = content.tenant("a")
+  await tenant.collection("posts").save("hello", { data: { title: "Hello" } })
+  await tenant.publish()
+  const request = new Request("https://example.com", { headers: { "x-site": "b" } })
+  const result = await content.tenants.run(request, () => run("sitemap", { tenant: "a", site: "https://example.com" }, request))
+  expect(result).toMatchObject({ ok: true, output: { entries: [{ id: "hello" }] } })
+})
+
 async function trashSetup(authorize: ContentAuthorize = () => true) {
   const content = defineContent({
     workspace: await historyWorkspace(cleanup),
     authorize,
-    collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+    collections: {
+      posts: documents({ path: "posts/*.md", fields: { title: z.string() } }),
+      docs: documents({ path: "docs/{locale}/*.md", locales: ["en", "es"], fields: { title: z.string() } }),
+    },
     logger: false,
   })
   cleanup.push(() => content.dispose())
@@ -333,6 +346,25 @@ it("restores the last trashed version when content.restore has no revision", asy
   expect(await posts.get("hello", { ref: "draft" })).toMatchObject({ data: { title: "Hello" } })
   expect(await run("trash", {})).toMatchObject({ ok: true, output: { entries: [] } })
   expect(await run("restore", { collection: "posts", id: "hello" })).toMatchObject({ failure: { code: "CONTENT_NOT_IN_TRASH" }, ok: false })
+})
+
+it("restores the selected translation from the trash", async () => {
+  const { content, run } = await trashSetup()
+  const docs = content.collection("docs")
+  await docs.save("intro", { data: { title: "Intro" }, body: "" })
+  await docs.save("intro", { data: { title: "Hola" }, body: "" }, { locale: "es" })
+  await docs.remove("intro", { locale: "es" })
+  expect(await run("restore", { collection: "docs", id: "intro", locale: "es" })).toMatchObject({ ok: true })
+  expect(await docs.trash()).toEqual([])
+})
+
+it("checks document permissions before a bulk purge", async () => {
+  const { content, run } = await trashSetup(({ action, id }) => action !== "publish" || id !== "private")
+  const posts = content.collection("posts")
+  await posts.save("private", { data: { title: "Private" }, body: "" })
+  await posts.remove("private")
+  expect(await run("purge", { olderThan: "0s" })).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" }, ok: false })
+  expect(await posts.trash()).toHaveLength(1)
 })
 
 it("refuses content.purge for a caller who may not publish", async () => {

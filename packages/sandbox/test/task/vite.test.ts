@@ -11,6 +11,12 @@ import { VITEHUB_FEATURES, VITEHUB_PREPARE } from "@vite-hub/internal/build/vite
 import { build as viteBuild, resolveConfig, type AliasOptions } from "vite"
 
 import type { SandboxTaskRegistryEntry } from "../../src/task/runtime/state.ts"
+import { build, createNitro } from "nitro/builder"
+import { configureCloudflareSandbox } from "../../src/task/cloudflare.ts"
+import { createSandboxTaskFeaturePlan, resolveSandboxTaskFeatureConfig } from "../../src/task/feature.ts"
+import { finalizeCloudflareWranglerConfig } from "../../src/task/internal/shared/cloudflare-wrangler.ts"
+import { hubSandboxTask } from "../../src/task/vite.ts"
+import { rolldown } from "vite/rolldown"
 
 const tempDirs: string[] = []
 
@@ -134,7 +140,6 @@ afterEach(async () => {
 describe("hubSandboxTask", () => {
   it("omits Sandbox Task Definitions when the plugin is disabled", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask(false)
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<unknown>
     await configHook({ root: rootDir }, { command: "build", mode: "production" })
@@ -145,7 +150,6 @@ describe("hubSandboxTask", () => {
 
   it("lists the Cloudflare Durable Object and Container as host resources", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare", name: "image-optimizer" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<unknown>
     await configHook({ root: rootDir, plugins: [{ name: "nitro:main" }], nitro: { preset: "cloudflare-module" } }, { command: "build", mode: "production" })
@@ -158,7 +162,6 @@ describe("hubSandboxTask", () => {
 
   it("lists no host resources for the Vercel provider", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<unknown>
     await configHook({ root: rootDir }, { command: "build", mode: "production" })
@@ -168,7 +171,6 @@ describe("hubSandboxTask", () => {
 
   it("reports the chosen size in the Container resource", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare", cpu: 1, memory: 8192, maxInstances: 30 })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<unknown>
     const userConfig = { root: rootDir, plugins: [{ name: "nitro:main" }], nitro: { preset: "cloudflare-module" } as Record<string, any> }
@@ -183,7 +185,6 @@ describe("hubSandboxTask", () => {
 
   it("exposes Vite Sandbox state", async () => {
     const rootDir = await createViteRoot(process.cwd())
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const providerImportAliases: Record<string, string> = {}
     const plugin = hubSandboxTask({
       driver: "vercel",
@@ -275,7 +276,6 @@ describe("hubSandboxTask", () => {
       `export default defineSandboxTask({ timeout: "5s", run: async () => ({ message: "prototype sandbox" }) })`,
       ``,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -300,7 +300,6 @@ describe("hubSandboxTask", () => {
       `export default defineSandboxTask({ run: async () => ({ unrelated: true }) })`,
       ``,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -328,7 +327,6 @@ describe("hubSandboxTask", () => {
 
   it("accepts direct integration options", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const resolveId = idHook(plugin.resolveId)
@@ -351,7 +349,6 @@ describe("hubSandboxTask", () => {
     const rootDir = await createViteRoot()
     const appDir = join(rootDir, "src/client")
     await mkdir(appDir, { recursive: true })
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -370,7 +367,6 @@ describe("hubSandboxTask", () => {
       `export default async function run() { return { ok: true } }`,
       ``,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask(false)
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
 
@@ -380,7 +376,6 @@ describe("hubSandboxTask", () => {
   it("keeps default Sandbox inert when the Vite root has no package manifest", async () => {
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-sandbox-task-vite-"))
     tempDirs.push(rootDir)
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask()
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
 
@@ -389,7 +384,6 @@ describe("hubSandboxTask", () => {
 
   it("exposes hosting inference and normalized runtime config through sandbox state", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask()
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const resolveId = idHook(plugin.resolveId)
@@ -417,7 +411,6 @@ describe("hubSandboxTask", () => {
       `export default defineSandboxTask({ run: async () => ({ message }) })`,
       ``,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: AliasOptions } }) => unknown | Promise<unknown>
@@ -459,7 +452,6 @@ describe("hubSandboxTask", () => {
       `export default defineSandboxTask({ run: async () => ({ message, name: basename("/tmp/value") }) })`,
       ``,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: provider })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -511,7 +503,6 @@ describe("hubSandboxTask", () => {
       `})`,
       `export default definition`,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: provider })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -559,7 +550,6 @@ describe("hubSandboxTask", () => {
       `import kleur from "kleur"`,
       `export default defineSandboxTask({ run: async () => ({ message: kleur.green("ready") }) })`,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: AliasOptions } }) => unknown | Promise<unknown>
@@ -591,7 +581,6 @@ describe("hubSandboxTask", () => {
       `export default defineSandboxTask({ run: async () => ({ processAlias, version, node: execFileSync(process.execPath, ["--version"]).toString() }) })`,
       ``,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: AliasOptions } }) => unknown | Promise<unknown>
@@ -636,7 +625,6 @@ describe("hubSandboxTask", () => {
       `}`,
       ``,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     let resolvedNitro: any
 
     await viteBuild({
@@ -679,7 +667,6 @@ describe("hubSandboxTask", () => {
   it("keeps Cloudflare output inert without Sandbox Task Definitions", async () => {
     const rootDir = await createViteRoot()
     await rm(join(rootDir, "src/tools/release-notes.sandbox-task.ts"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask()
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: Record<string, any>) => unknown | Promise<unknown>
@@ -704,7 +691,6 @@ describe("hubSandboxTask", () => {
   it("keeps unsupported hosting inert without Sandbox Task Definitions", async () => {
     const rootDir = await createViteRoot()
     await rm(join(rootDir, "src/tools/release-notes.sandbox-task.ts"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask()
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
 
@@ -719,7 +705,6 @@ describe("hubSandboxTask", () => {
     const previousPreset = process.env.NITRO_PRESET
     process.env.NITRO_PRESET = "cloudflare-module"
     try {
-      const { hubSandboxTask } = await import("../../src/task/vite.ts")
       const plugin = hubSandboxTask()
       const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
       const userConfig = { root: rootDir, plugins: [{ name: "nitro:main" }], nitro: {} as Record<string, any> }
@@ -736,7 +721,6 @@ describe("hubSandboxTask", () => {
 
   it("composes Cloudflare Sandbox into Nitro output", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({
       driver: "cloudflare",
       name: "image-optimizer",
@@ -823,7 +807,6 @@ describe("hubSandboxTask", () => {
 
   it("preserves an application-owned Cloudflare Sandbox container", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare", name: "generated-name" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: Record<string, any>) => unknown | Promise<unknown>
@@ -874,7 +857,6 @@ describe("hubSandboxTask", () => {
   })
 
   it("rejects conflicting Cloudflare container build contexts", async () => {
-    const { finalizeCloudflareWranglerConfig } = await import("../../src/task/internal/shared/cloudflare-wrangler.ts")
     const target = {
       cloudflare: {
         wrangler: {
@@ -892,7 +874,6 @@ describe("hubSandboxTask", () => {
 
   it("completes only the required image fields on a partial Cloudflare Sandbox container", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare", name: "generated-name" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: Record<string, any>) => unknown | Promise<unknown>
@@ -927,7 +908,6 @@ describe("hubSandboxTask", () => {
   })
 
   it("completes partial containers configured without Nitro", async () => {
-    const { configureCloudflareSandbox } = await import("../../src/task/cloudflare.ts")
     const container = { class_name: "Sandbox", instance_type: "standard-1" }
     const target = { cloudflare: { wrangler: { containers: [container] } } }
 
@@ -943,7 +923,6 @@ describe("hubSandboxTask", () => {
 
   it("rejects an existing Cloudflare migration tag without changing it", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const migrations = [{ tag: "v1", new_sqlite_classes: ["Existing"] }]
@@ -965,7 +944,6 @@ describe("hubSandboxTask", () => {
 
   it("preserves existing Cloudflare migration fields and order", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const userConfig = {
@@ -991,7 +969,6 @@ describe("hubSandboxTask", () => {
 
   it("defers migration validation until Vite config composition completes", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: Record<string, any>) => unknown | Promise<unknown>
@@ -1025,7 +1002,6 @@ describe("hubSandboxTask", () => {
   })
 
   it("merges every operation from duplicate Cloudflare migration tags", async () => {
-    const { finalizeCloudflareWranglerConfig } = await import("../../src/task/internal/shared/cloudflare-wrangler.ts")
     const target = { cloudflare: { wrangler: { migrations: [
       { tag: "v1", new_classes: ["Legacy"], new_sqlite_classes: ["Existing"] },
       {
@@ -1051,7 +1027,6 @@ describe("hubSandboxTask", () => {
   })
 
   it("validates Durable Object bindings against replayed migration state", async () => {
-    const { finalizeCloudflareWranglerConfig } = await import("../../src/task/internal/shared/cloudflare-wrangler.ts")
     const migrations = [
       { tag: "v1", new_sqlite_classes: ["Legacy", "Removed"] },
       {
@@ -1071,7 +1046,6 @@ describe("hubSandboxTask", () => {
   })
 
   it("does not require local migrations for external Durable Object bindings", async () => {
-    const { finalizeCloudflareWranglerConfig } = await import("../../src/task/internal/shared/cloudflare-wrangler.ts")
     const target = { cloudflare: { wrangler: { durable_objects: { bindings: [
       { name: "REMOTE", class_name: "RemoteObject", script_name: "other-worker" },
     ] } } } }
@@ -1081,7 +1055,6 @@ describe("hubSandboxTask", () => {
 
   it("rejects Wrangler exports before adding legacy migrations", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const wrangler = { exports: { Existing: "Existing" } }
@@ -1098,7 +1071,6 @@ describe("hubSandboxTask", () => {
 
   it("rejects a colliding Cloudflare Durable Object binding before mutation", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const wrangler = {
@@ -1120,7 +1092,6 @@ describe("hubSandboxTask", () => {
 
   it("does not compose Cloudflare output for a non-Cloudflare Nitro host", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const userConfig = {
@@ -1139,7 +1110,6 @@ describe("hubSandboxTask", () => {
 
   it("keeps a late-resolved non-Cloudflare Nitro preset authoritative", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: Record<string, any>) => unknown | Promise<unknown>
@@ -1164,7 +1134,6 @@ describe("hubSandboxTask", () => {
     ["vercel", "vercel", "@vercel", "cloudflare"],
   ])("bundles only the %s Sandbox provider into Nitro", async (preset, provider, sdkScope, otherProvider) => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: provider as "cloudflare" | "vercel" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const userConfig = {
@@ -1193,7 +1162,6 @@ describe("hubSandboxTask", () => {
 
   it("points the framework import at the stable Sandbox entry in Nitro, which bundles without Vite in Nuxt 4.7", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel", providerImportAliases: {}, providerImportSpecifier: "vite-hub/sandbox/task" } as never)
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     await configHook({ root: rootDir, plugins: [{ name: "nitro:main" }], nitro: {} }, { command: "build", mode: "production" })
@@ -1205,9 +1173,6 @@ describe("hubSandboxTask", () => {
 
   it.skipIf(process.platform === "win32")("rebuilds a Nitro dev route after the initial Sandbox generation is pruned", async () => {
     const rootDir = await createViteRoot()
-    const { build, createNitro } = await import("nitro/builder")
-    const { rolldown } = await import("vite/rolldown")
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const options = { driver: "vercel" as const, unsafeHostProcess: true, providerImportAliases: {}, providerImportSpecifier: "vite-hub/sandbox/task" }
     const plugin = hubSandboxTask(options)
     const refresh = () => resolveConfig({ root: rootDir, plugins: [plugin] }, "serve")
@@ -1263,7 +1228,6 @@ describe("hubSandboxTask", () => {
 
   it("does not contribute Nitro Sandbox externals when Sandbox is disabled", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask(false)
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const userConfig = { root: rootDir, nitro: {} }
@@ -1280,7 +1244,6 @@ describe("hubSandboxTask", () => {
     const previousPreset = process.env.NITRO_PRESET
     process.env.NITRO_PRESET = "cloudflare-module"
     try {
-      const { hubSandboxTask } = await import("../../src/task/vite.ts")
       const plugin = hubSandboxTask({ driver: "cloudflare" })
       const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
       const configResolved = plugin.configResolved as unknown as (config: Record<string, any>) => unknown | Promise<unknown>
@@ -1306,7 +1269,6 @@ describe("hubSandboxTask", () => {
   it("does not reuse an application Dockerfile for the generated Sandbox image", async () => {
     const rootDir = await createViteRoot()
     await writeFile(join(rootDir, "Dockerfile"), "FROM node:24\n")
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare" })
     const configHook = plugin.config as (config: Record<string, any>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const userConfig = {
@@ -1332,7 +1294,6 @@ describe("hubSandboxTask", () => {
       `export default defineSandboxTask({ run: async () => ({ message }) })`,
       ``,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: AliasOptions } }) => unknown | Promise<unknown>
@@ -1360,7 +1321,6 @@ describe("hubSandboxTask", () => {
 
   it("lets Vite config override direct integration options", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "cloudflare" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const resolveId = idHook(plugin.resolveId)
@@ -1384,7 +1344,6 @@ describe("hubSandboxTask", () => {
 
   it("preserves explicit disabled sandbox config in feature state", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask(false)
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const resolveId = idHook(plugin.resolveId)
@@ -1405,7 +1364,6 @@ describe("hubSandboxTask", () => {
   })
 
   it("adds server-environment markers through the Environment API", async () => {
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask()
     const configEnvironment = plugin.configEnvironment as (name: string, environment: { consumer: "client" | "server" }) => unknown
 
@@ -1427,17 +1385,14 @@ describe("hubSandboxTask", () => {
   })
 
   it.each(["deno-deploy", "netlify"])("rejects implicit Sandbox providers for %s hosting", async (hosting) => {
-    const { resolveSandboxTaskFeatureConfig } = await import("../../src/task/feature.ts")
     expect(() => resolveSandboxTaskFeatureConfig({}, hosting)).toThrow("does not support " + (hosting === "deno-deploy" ? "deno" : "netlify"))
   })
 
   it("selects the container driver for node-server hosting", async () => {
-    const { resolveSandboxTaskFeatureConfig } = await import("../../src/task/feature.ts")
     expect(resolveSandboxTaskFeatureConfig({}, "node-server")).toMatchObject({ driver: "container" })
   })
 
   it("keeps the runtime provider loader available when provider is inferred later", async () => {
-    const { createSandboxTaskFeaturePlan } = await import("../../src/task/feature.ts")
     const plan = await createSandboxTaskFeaturePlan({}, [], {
       aliasPath: "/tmp/vitehub-sandbox-task/index.js",
     }, {})
@@ -1449,7 +1404,6 @@ describe("hubSandboxTask", () => {
   })
 
   it("emits a vercel-only provider loader when only the vercel sdk is installed", async () => {
-    const { createSandboxTaskFeaturePlan } = await import("../../src/task/feature.ts")
     const plan = await createSandboxTaskFeaturePlan({}, [], {
       aliasPath: "/tmp/vitehub-sandbox-task/index.js",
     }, {
@@ -1466,7 +1420,6 @@ describe("hubSandboxTask", () => {
   })
 
   it("emits a cloudflare-only provider loader when only the cloudflare sdk is installed", async () => {
-    const { createSandboxTaskFeaturePlan } = await import("../../src/task/feature.ts")
     const plan = await createSandboxTaskFeaturePlan({}, [], {
       aliasPath: "/tmp/vitehub-sandbox-task/index.js",
     }, {
@@ -1483,7 +1436,6 @@ describe("hubSandboxTask", () => {
   })
 
   it("rejects generated sandbox artifact path collisions", async () => {
-    const { createSandboxTaskFeaturePlan } = await import("../../src/task/feature.ts")
 
     await expect(createSandboxTaskFeaturePlan({}, [
       { handler: "/tmp/tools/release-notes.ts", kind: "definition", name: "tools/release-notes", source: "vite-suffix", _meta: { filename: "tools/release-notes", sourcePath: "/tmp/tools/release-notes.ts" } },
@@ -1494,7 +1446,6 @@ describe("hubSandboxTask", () => {
   })
 
   it("emits explicit Cloudflare targets without definitions", async () => {
-    const { createSandboxTaskFeaturePlan } = await import("../../src/task/feature.ts")
     const plan = await createSandboxTaskFeaturePlan({ driver: "cloudflare", name: "custom-sandbox" }, [], {
       aliasPath: "/tmp/vitehub-sandbox-task/index.js",
     }, {})
@@ -1509,7 +1460,6 @@ describe("hubSandboxTask", () => {
 
   it("keeps the active runtime intact across independent concurrent writers", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugins = Array.from({ length: 4 }, () => hubSandboxTask({ driver: "vercel" }))
     const resolvedConfig = { root: rootDir, resolve: { alias: [] as [] } }
 
@@ -1532,7 +1482,6 @@ describe("hubSandboxTask", () => {
 
   it("refreshes generated artifacts during sandbox definition hot updates", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -1627,7 +1576,6 @@ describe("hubSandboxTask", () => {
 
   it("invalidates each generated runtime before starting the next hot refresh", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -1690,7 +1638,6 @@ describe("hubSandboxTask", () => {
 
   it.each(["native", "Windows"])("reloads server environments that still import a previous runtime generation with %s realpath separators", async (separators) => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -1749,7 +1696,6 @@ describe("hubSandboxTask", () => {
 
   it.each(["cloudflare", "vercel"] as const)("bundles the generated %s runtime through stable paths with provider aliases", async (provider) => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const providerImportAliases: Record<string, string> = {}
     const plugin = hubSandboxTask({
       driver: provider,
@@ -1800,7 +1746,6 @@ describe("hubSandboxTask", () => {
 
   it("removes generated bundles for definitions that no longer exist", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -1917,7 +1862,6 @@ describe("hubSandboxTask", () => {
 
   it("keeps the provider loader that Nitro resolved at startup after a dev restart and later edits", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const startDevServer = async () => {
       const plugin = hubSandboxTask({ driver: "vercel" })
       const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
@@ -1940,7 +1884,6 @@ describe("hubSandboxTask", () => {
 
   it("keeps the last valid generated bundles when regeneration fails", async () => {
     const rootDir = await createViteRoot()
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -1972,7 +1915,6 @@ describe("hubSandboxTask", () => {
     await writeFile(definition, "export default async function run() { return { ok: true } }\n")
     await writeFile(join(projectDir, "prompt.md"), "initial prompt")
 
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -2065,7 +2007,6 @@ describe("hubSandboxTask", () => {
       ``,
     ].join("\n"))
 
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -2097,7 +2038,6 @@ describe("hubSandboxTask", () => {
     await mkdir(projectDir, { recursive: true })
     await writeFile(join(projectDir, "index.ts"), "export default async function run() { return { ok: true } }\n")
 
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -2132,7 +2072,6 @@ describe("hubSandboxTask", () => {
       `export default defineSandboxTask({ run: async () => ({ message }) })`,
       ``,
     ].join("\n"))
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -2193,7 +2132,6 @@ describe("hubSandboxTask", () => {
       ``,
     ].join("\n"))
 
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve" | "build", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -2225,7 +2163,6 @@ describe("hubSandboxTask", () => {
       ``,
     ].join("\n"))
 
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>
@@ -2281,7 +2218,6 @@ describe("hubSandboxTask", () => {
     }))
     await writeFile(join(dependencyRoot, "index.js"), `export const ready = true\n`)
 
-    const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel" })
     const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "serve", mode: string }) => unknown | Promise<unknown>
     const configResolved = plugin.configResolved as unknown as (config: { root: string, resolve: { alias: [] } }) => unknown | Promise<unknown>

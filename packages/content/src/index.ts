@@ -41,7 +41,7 @@ import { assertContentReferenceTargets } from "./reference.ts"
 import { contentExtendsRemovedError, contentStoreDefaults, contentStoreTypeOf } from "./store-options.ts"
 import { contentDocumentOperations, contentPublishDueSweep, createContentTenants } from "./tenants.ts"
 import type { ContentTenants } from "./tenants.ts"
-import { contentRequestOperations, contentTenantErrorResponse, createContentTenantRequests } from "./tenant-request.ts"
+import { contentRequestOperations, contentTenantErrorResponse, createContentTenantRequests, operationTenant } from "./tenant-request.ts"
 import type { ContentTenantsOptions } from "./tenant-request.ts"
 import { createCollectionHubs } from "./collection-hubs.ts"
 import type { CollectionHubs } from "./collection-hubs.ts"
@@ -1050,7 +1050,8 @@ export function defineContent<
         disallow: robots !== null && Object(robots) === robots ? (robots as { disallow?: readonly string[] }).disallow : undefined,
       })
     },
-    ...tenantRequests.resolves ? contentRequestOperations(tenantRequests, base, id => tenantRuntimes.tenant(id).api) : base,
+    [operationTenant]: tenantRequests.runTenant,
+    ...tenants !== undefined ? contentRequestOperations(tenantRequests, base, id => tenantRuntimes.tenant(id).api) : base,
     ...tenants === undefined ? {} : { publishDue: contentPublishDueSweep(base, id => tenantRuntimes.tenant(id).api, () => requireDocuments().partitions) },
     base,
     tenant: (id: string) => tenantRuntimes.tenant(id).api,

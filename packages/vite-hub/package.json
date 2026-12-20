@@ -58,6 +58,11 @@
       "import": "./dist/agent.js",
       "default": "./dist/agent.js"
     },
+    "./agent-plugins": {
+      "types": "./dist/agent-plugins.d.ts",
+      "import": "./dist/agent-plugins.js",
+      "default": "./dist/agent-plugins.js"
+    },
     "./agent/capabilities": {
       "types": "./dist/agent/capabilities.d.ts",
       "import": "./dist/agent/capabilities.js",
@@ -951,6 +956,11 @@
       "types": "./dist/ui.d.ts",
       "import": "./dist/ui.js",
       "default": "./dist/ui.js"
+    },
+    "./ui/editor-preview": {
+      "types": "./dist/ui/editor-preview.d.ts",
+      "import": "./dist/ui/editor-preview.js",
+      "default": "./dist/ui/editor-preview.js"
     },
     "./ui/headless": {
       "types": "./dist/ui/headless.d.ts",

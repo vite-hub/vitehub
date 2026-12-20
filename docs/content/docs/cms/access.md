@@ -159,13 +159,7 @@ Set `console: { authorize: './server/console-authorize.ts' }` in `vitehub()`. Th
 
 ## Inspect the roles
 
-`vitehub cms roles` prints each role with its Content and Comments actions. Add `--json` for JSON.
-
-```bash
-pnpm vitehub cms roles
-```
-
-`vitehub inspect definitions --kind cms` shows whether access uses the CMS roles, the app's `authorize`, or no policy, and how the app picks [tenants](/docs/cms/tenants).
+Run `pnpm vitehub cms roles` (add `--json` for JSON) to print each role with its Content and Comments actions. `vitehub inspect definitions --kind cms` shows whether access uses the CMS roles, the app's `authorize`, or no policy, and how the app picks [tenants](/docs/cms/tenants).
 
 ## Later
 

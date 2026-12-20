@@ -25,8 +25,4 @@ Connections runs on every Nitro host (`cloudflare`, `vercel`, `netlify`, `deno`,
 - ChatGPT credential export and import require HTTPS outside loopback origins (`CONNECTIONS_FORBIDDEN` over plain HTTP).
 - When using a Vite `base` path, all connect, callback, management, and return URLs keep that base automatically.
 
-## Related pages
-
-- [Connections configuration](/docs/connections/configure)
-- [Connections limits and errors](/docs/connections/limits-and-errors)
-- [Database hosts](/docs/database/hosts)
+See also [Connections configuration](/docs/connections/configure), [Connections limits and errors](/docs/connections/limits-and-errors), and [Database hosts](/docs/database/hosts).

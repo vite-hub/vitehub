@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useDocumentVisibility, useIntervalFn } from "@vueuse/core";
 import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from "vue-router";
 import { consoleDiagnostic } from "../diagnostics";
 import { isConsoleEmbed, tellConsoleEmbedParent } from "../client/embed";
 
@@ -68,10 +68,15 @@ const setup = shallowRef<ConsoleDocumentSetup>();
 const tenants = shallowRef<readonly string[]>([]);
 const defaultTenant = "";
 const tenantItems = computed(() => [{ label: "Default", value: defaultTenant }, ...tenants.value.map(tenant => ({ label: tenant, value: tenant }))]);
-const tenant = computed({
-  get: () => consoleTenant(section.value) ?? defaultTenant,
-  set: (value: unknown) => pickConsoleTenant(section.value, value === defaultTenant || typeof value !== "string" ? undefined : value),
-});
+const tenant = computed(() => consoleTenant(section.value) ?? defaultTenant);
+async function changeTenant(value: unknown): Promise<void> {
+  if (typeof value !== "string" || value === tenant.value) return;
+  const current = section.value;
+  const failure = await router.replace({ name: mainRouteName(), params: { collection: "", document: [] }, query: {} });
+  if (current !== section.value || (failure && !isNavigationFailure(failure, NavigationFailureType.duplicated))) return;
+  pickConsoleTenant(current, value === defaultTenant ? undefined : value);
+  reload();
+}
 const loading = ref(true);
 const error = ref<unknown>();
 const sidebarOpen = ref(false);
@@ -317,11 +322,6 @@ watch(section, () => {
   void reload();
 });
 watch(changes, () => void loadOverview());
-watch(() => consoleTenant(section.value), async () => {
-  await router.replace({ name: mainRouteName(), params: { collection: "", document: [] }, query: {} });
-  reload();
-});
-
 const visibility = useDocumentVisibility();
 watch(visibility, (state) => {
   if (state !== "visible") return;
@@ -354,7 +354,7 @@ onBeforeUnmount(() => {
       <template #header="{ collapsed }">
         <div v-if="!collapsed" class="vitehub-console__panel-title flex-1">
           <span class="min-w-0 flex-1 truncate">{{ details.label }}</span>
-          <ConsoleSelect v-if="tenants.length" v-model="tenant" :items="tenantItems" class="max-w-32" aria-label="Tenant" />
+          <ConsoleSelect v-if="tenants.length" :model-value="tenant" :items="tenantItems" class="max-w-32" aria-label="Tenant" @update:model-value="changeTenant" />
           <ConsoleTooltip text="Collapse sidebar">
             <ConsoleDashboardCollapse class="hidden lg:inline-flex" size="xs" aria-label="Collapse sidebar" />
           </ConsoleTooltip>

@@ -54,7 +54,7 @@ async function run(entry: ConsoleDocumentTrashEntry, work: () => Promise<unknown
   }
 }
 
-const restore = (entry: ConsoleDocumentTrashEntry) => run(entry, () => props.client.restoreFromTrash(entry.collection, entry.id));
+const restore = (entry: ConsoleDocumentTrashEntry) => run(entry, () => props.client.restoreFromTrash(entry.collection, entry.id, entry.locale));
 const purge = (entry: ConsoleDocumentTrashEntry) => run(entry, () => props.client.purge(entry.collection, entry.id));
 
 onMounted(load);
@@ -88,7 +88,7 @@ watch(() => props.client, load);
               </span>
             </span>
             <ConsoleActionButton :action="{ label: 'Restore', icon: 'i-lucide-undo-2', variant: 'outline', color: 'neutral', size: 'xs', disabled: busy === keyOf(entry), onClick: () => restore(entry) }" />
-            <ConsoleActionButton v-if="canPublish(entry)" :action="{ label: 'Delete forever', icon: 'i-lucide-trash-2', variant: 'ghost', color: 'error', size: 'xs', disabled: busy === keyOf(entry), onClick: () => purge(entry) }" />
+            <ConsoleActionButton v-if="canPublish(entry)" :action="{ label: entry.locale ? 'Delete all locales forever' : 'Delete forever', icon: 'i-lucide-trash-2', variant: 'ghost', color: 'error', size: 'xs', disabled: busy === keyOf(entry), onClick: () => purge(entry) }" />
           </li>
         </ul>
       </ConsoleSection>

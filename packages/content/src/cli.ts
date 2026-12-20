@@ -60,7 +60,7 @@ export interface ContentCliOptions {
 }
 
 type ContentCliOption =
-  | "at" | "collection" | "cursor" | "dir" | "dry-run" | "file" | "id" | "if-digest" | "ignore" | "limit" | "max-age" | "media"
+  | "at" | "collection" | "cursor" | "dir" | "dry-run" | "file" | "id" | "if-digest" | "ignore" | "limit" | "locale" | "max-age" | "media"
   | "message" | "older-than" | "override-lease" | "page-url" | "post" | "pr" | "publish" | "ref" | "revision" | "schema" | "search" | "sha" | "site"
   | "status" | "title-template" | "xml" | "yes"
 
@@ -92,6 +92,7 @@ interface ParsedContentArgs {
   media?: string[]
   json: boolean
   limit?: number
+  locale?: string
   maxAge?: number
   message?: string
   olderThan?: string
@@ -153,7 +154,7 @@ const contentCommands: readonly ContentCliCommand[] = [
   { description: "Move one document and its translations to a new id on the draft, pinned to the draft you read. The site keeps the old URL until the next publish. Fails when the new id exists or a schedule for the old id is pending.", name: "rename", options: ["message", "override-lease"], positionals: ["collection", "id", "to"] },
   { description: "List the documents deleted from the draft and not restored, sorted by path. A published document stays on the site until its deletion is published.", name: "trash", options: [], positionals: ["collection?"] },
   { description: "Drop the trash record of one document, or with --older-than of every document deleted longer ago than that, such as 30d. The revisions keep the text. Needs the permission to publish.", name: "purge", options: ["older-than"], positionals: ["collection?", "id?"] },
-  { description: "Save the version of one document from an earlier revision as its draft, or without --revision the last version of a deleted document in the trash. Publishes nothing. Fails while someone else holds the edit lease, unless --override-lease.", name: "restore", options: ["revision", "message", "override-lease"], positionals: ["collection", "id?"] },
+  { description: "Save the version of one document from an earlier revision as its draft, or without --revision the last version of a deleted document in the trash. Publishes nothing. Fails while someone else holds the edit lease, unless --override-lease.", name: "restore", options: ["locale", "revision", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Publish the listed draft documents in one revision, pinned to the digests shown. Asks for confirmation unless --yes. A draft saved after the list fails the publish.", name: "publish", options: ["collection", "id", "message", "dry-run", "yes"], positionals: [] },
   { description: "Publish the listed source-locale drafts at a later time, pinned to the digests shown. A Schedule Definition that calls content.publishDue() runs it.", name: "schedule", options: ["at", "collection", "id", "message", "dry-run", "yes"], positionals: [] },
   { description: "List pending, overdue, and failed schedules, earliest first.", name: "scheduled", options: ["status"], positionals: ["collection?", "id?"] },
@@ -183,6 +184,7 @@ const optionUsage: Record<ContentCliOption, string> = {
   "media": "[--media <store:path>...]",
   "ignore": "[--ignore <path>...]",
   "limit": "[--limit <n>]",
+  "locale": "[--locale <locale>]",
   "max-age": "[--max-age <seconds>]",
   "message": "[--message <text>]",
   "older-than": "--older-than <duration>",
@@ -214,6 +216,7 @@ const optionHelp: Record<ContentCliOption, string> = {
   "if-digest": "  --if-digest <digest> Save only if the draft still has this digest, as `get --json` prints it.",
   "media": "  --media <store:path> Allow a referenced Blob file or folder (trailing /), such as default:covers/. Repeatable.",
   "ignore": "  --ignore <path>      With --dir: a link target that another route serves, such as /docs/*/diagnostics/**. Repeatable.",
+  "locale": "  --locale <locale>   Restore this translation from the trash.",
   "limit": "  --limit <n>          Show at most n entries. Defaults to 20 for revisions and 50 for list. Maximum 100.",
   "max-age": "  --max-age <seconds>  How long signed links work: 3600 (one hour) by default, 86400 at most.",
   "message": "  --message <text>     Revision message.",
@@ -236,7 +239,7 @@ const optionHelp: Record<ContentCliOption, string> = {
 }
 
 const booleanOptions = Object.entries({ "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "publish": "publish", "xml": "xml", "yes": "yes" } as const)
-const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "media", "message", "older-than", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
+const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "locale", "max-age", "media", "message", "older-than", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
 
 const takesTenant = (command: ContentCliCommand) => command.name !== "tenants" && command.name !== "infer"
 
@@ -1003,6 +1006,7 @@ async function runRestore(parsed: ParsedContentArgs, context: ContentCliContext,
   const document = shown?.result ? `${shown.result.collection}/${shown.result.id}` : `${target.collection}/${target.id ?? ""}`
   const restored = await call("restore", {
     ...target,
+    ...(parsed.locale === undefined ? {} : { locale: parsed.locale }),
     ...(shown?.result ? { ifDigest: shown.result.digest } : {}),
     ...(parsed.revision === undefined ? {} : { revision: parsed.revision }),
     ...(parsed.message === undefined ? {} : { message: parsed.message }),

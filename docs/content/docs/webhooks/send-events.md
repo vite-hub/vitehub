@@ -44,7 +44,7 @@ export default defineWebhook({
 })
 ```
 
-The webhook has no `debounce`, so the receiver gets each event. A debounce keeps only the last body of the window. Use it when the receiver needs the last state, not when each event matters.
+The webhook has no [`debounce`](/docs/webhooks/configure#debounce), so the receiver gets each event.
 
 ## Comments: a new comment
 

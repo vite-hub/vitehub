@@ -1,6 +1,6 @@
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
-import { expect, it } from "vitest"
+import { expect, it, onTestFinished } from "vitest"
 import { createSandboxTaskFeaturePlan } from "../../src/task/feature.ts"
 
 it("loads the generated Cloudflare provider loader during a Workers request", async () => {
@@ -33,11 +33,7 @@ it("loads the generated Cloudflare provider loader during a Workers request", as
       { type: "ESModule", path: "loader.mjs", contents: bundle.outputFiles![0]!.text },
     ],
   })
-  try {
-    const response = await worker.dispatchFetch("https://example.com/")
-    await expect(response.text()).resolves.toBe("[vitehub] Unsupported sandbox provider for this hosted build: vercel")
-  }
-  finally {
-    await worker.dispose()
-  }
+  onTestFinished(() => worker.dispose())
+  const response = await worker.dispatchFetch("https://example.com/")
+  await expect(response.text()).resolves.toBe("[vitehub] Unsupported sandbox provider for this hosted build: vercel")
 }, 30_000)

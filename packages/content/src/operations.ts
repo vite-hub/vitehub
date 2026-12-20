@@ -609,6 +609,7 @@ const restore = defineContentOperation({
     id: optionalText,
     ifDigest: v.optional(digest),
     lease: v.optional(v.literal("override")),
+    locale: optionalText,
     message: optionalText,
     revision: optionalText,
   }),
@@ -626,6 +627,10 @@ const restore = defineContentOperation({
     if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
     if (input.message !== undefined) options.message = input.message
     options.canReadDocument = (name, id) => access.can("read-draft", name, id)
+    if (input.locale !== undefined) {
+      if (input.revision !== undefined) throw invalid("Pass locale only when restoring from the trash.")
+      options.locale = input.locale
+    }
     return saveResult(input.revision === undefined ? await collection.restore(id, options) : await collection.restore(id, input.revision, options))
   }),
   section: "content",
@@ -668,8 +673,10 @@ const purge = defineContentOperation({
     const access = guard(content, ctx)
     if (input.olderThan !== undefined) {
       if (input.collection !== undefined || input.id !== undefined) throw invalid("olderThan purges every collection, so it takes no collection or id.", "Pass a collection and an id, or only olderThan.")
-      for (const name of new Set((await content.trash()).map(entry => entry.collection))) await access.allow("publish", name)
-      return { purged: await content.purgeTrash({ olderThan: input.olderThan }) }
+      return { purged: await content.purgeTrash({
+        olderThan: input.olderThan,
+        authorize: (name, id) => access.allow("publish", name, id),
+      }) }
     }
     if (input.collection === undefined) throw invalid("Purge needs a collection and an id, or olderThan.", "Pass a collection and an id, or --older-than.")
     const collection = content.collection(input.collection)

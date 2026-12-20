@@ -330,15 +330,9 @@ This example gives `usePublicEnv().appName`, `useServerEnv().retries`, `useServe
 
 It reads the [`env-spec-v1` profile](/docs/env/env-spec) of the [@env-spec comment syntax](https://varlock.dev/env-spec/reference/). ViteHub uses its own reader and parsers. It does not load your `.env` files, fetch secrets, run Varlock, or evaluate dynamic expressions. To move an app from the `nuxt-safe-runtime-config` module, run the [`nuxt-safe-runtime-config` codemod](/docs/codemods/nuxt-modules#nuxt-safe-runtime-config).
 
-The [schema lab](https://github.com/vite-hub/vitehub/tree/main/packages/env/examples/schema-lab) builds a browser bundle and a Node server from one schema. Its production test checks types, startup failures, redaction, browser output, and server values that change between restarts. Public Env values are fixed at build.
+The [schema lab](https://github.com/vite-hub/vitehub/tree/main/packages/env/examples/schema-lab) builds a browser bundle and a Node server from one schema.
 
-### Review defaults before opting in
-
-Unlike a usual example file, a value after `=` becomes a real default. `KEY=` has no default. Put sample values in `@example="sample"`, which never becomes a default. Every field is required and sensitive unless an annotation changes that. The [`env-spec-v1` profile](/docs/env/env-spec) lists each annotation, type, and default rule.
-
-### Control names and exposure
-
-The default prefix is `VITEHUB_`. Only non-sensitive keys that start with `VITEHUB_PUBLIC_` go to Public Env. `@public` on another key clears sensitivity but keeps it on the server, so an annotation alone never moves a value to the browser.
+Pass `prefix` and `paths` to change the prefix or group Server Env keys. Generated types describe `usePublicEnv()` and `useServerEnv()`; `process.env` stays raw strings. See [`env-spec-v1` defaults](/docs/env/env-spec#defaults) and [names and sections](/docs/env/env-spec#names-and-sections) for all rules.
 
 ```ts
 import { envSchema } from 'vite-hub/env/vite'
@@ -349,61 +343,12 @@ env: envSchema(new URL('./.env.example', import.meta.url), {
 })
 ```
 
-With `prefix: 'APP_'`, only `APP_PUBLIC_` names go to Public Env. With `prefix: ''`, `PUBLIC_` marks public names. Keys without the prefix stay private. Output names drop the prefix and use camel case. Only `paths` mappings create groups. Public paths must be flat. Unsafe, duplicate, or overlapping paths fail.
-
-Each field reads only its exact schema key, with no canonical name. If you map `DATABASE_URL` to `database.url`, it still reads `DATABASE_URL`, and `VITEHUB_DATABASE_URL` cannot override it. Code declarations work differently.
-
-The profile accepts only supported static annotations and type limits. It rejects dynamic expansion, secret-provider functions, duplicate declarations or decorators, and unknown arguments. Generated types describe the validated `usePublicEnv()` and `useServerEnv()`. `process.env` stays raw strings.
-
 ## Variable names
 
 Each env-backed declaration reads two kinds of name, in this order:
 
-1. The canonical name: `VITEHUB_` and the declaration path in upper snake case. `env.server.cliproxy.apiKey` reads `VITEHUB_CLIPROXY_API_KEY`, and `env.public.appName` reads `VITEHUB_PUBLIC_APP_NAME`.
-2. The conventional names: the names in `env.source()`, or the path name without a prefix, such as `CLIPROXY_API_KEY`.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    env: {
-      server: {
-        // Reads VITEHUB_GITHUB_TOKEN, then GITHUB_TOKEN.
-        github: { token: env({ secret: true, source: env.source('GITHUB_TOKEN') }) },
-        // Reads VITEHUB_LOG_LEVEL, then LOG_LEVEL.
-        logLevel: env({ default: 'info' }),
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        // Reads VITEHUB_GITHUB_TOKEN, then GITHUB_TOKEN.
-        github: { token: env({ secret: true, source: env.source('GITHUB_TOKEN') }) },
-        // Reads VITEHUB_LOG_LEVEL, then LOG_LEVEL.
-        logLevel: env({ default: 'info' }),
-      },
-    },
-  })],
-})
-```
-:::
-::
+1. The canonical name: `VITEHUB_` and the declaration path in upper snake case. `env.server.cliproxy.apiKey` reads `VITEHUB_CLIPROXY_API_KEY`, `env.server.github.token` reads `VITEHUB_GITHUB_TOKEN`, and `env.public.appName` reads `VITEHUB_PUBLIC_APP_NAME`.
+2. The conventional names: the names in `env.source()`, or the path name without a prefix, such as `CLIPROXY_API_KEY` or `LOG_LEVEL`.
 
 Use the conventional name for values that a vendor documents, such as `OPENAI_API_KEY`. Use the canonical name when the conventional one is taken, such as `GITHUB_TOKEN` in CI, or to set any value without reading the config. The canonical name always wins.
 
@@ -448,5 +393,3 @@ Add the type directory to `tsconfig.json` to type each field.
   ]
 }
 ```
-
-Array and object defaults are quoted JSON, such as `VITEHUB_TAGS='["one"]'`. Types can nest, for example `array(object(name=string))`. Bare `array` and `object` accept JSON of any shape. JSON members are not coerced. Exact object shapes reject unknown or missing properties. Sensitive declarations cannot hold nested enums, because the choices appear in metadata. For dynamic expressions and transforms, use code declarations.

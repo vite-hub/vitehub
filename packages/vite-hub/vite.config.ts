@@ -144,6 +144,7 @@ const runtimeEntries = [
   "src/console/runtime/client/schema-form.ts",
   "src/console/runtime/client/site-access.ts",
   "src/console/runtime/client/stored.ts",
+  "src/console/runtime/client/tenant.ts",
   "src/console/runtime/client/toast.ts",
   "src/console/runtime/client/workflow.ts",
   "src/console/runtime/auth-operations.ts",

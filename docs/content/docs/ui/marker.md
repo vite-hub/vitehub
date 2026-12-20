@@ -21,10 +21,6 @@ import { Marker, MarkerContent, MarkerIcon, MarkerSeparator } from "vite-hub/ui"
 
 ## Usage
 
-```ts
-import { Marker, MarkerContent, MarkerIcon } from "vite-hub/ui";
-```
-
 ```vue
 <template>
   <Marker>
@@ -34,6 +30,8 @@ import { Marker, MarkerContent, MarkerIcon } from "vite-hub/ui";
 </template>
 ```
 
+Text and lines use your app's Nuxt UI tokens, and default styles sit in the `components` layer of `vite-hub/ui/styles.css` so utility classes override them.
+
 ## Composition
 
 ```text
@@ -42,27 +40,12 @@ Marker or MarkerSeparator
 └── MarkerContent
 ```
 
-## Features
-
-- Two variants, ghost and outline, and `MarkerSeparator` for a labeled separator.
-- `MarkerIcon` is hidden from assistive technology.
-- The `#render` slot renders a link or button.
-- Text and lines use your app's Nuxt UI tokens.
-- Default styles sit in the `components` layer of `vite-hub/ui/styles.css`, so utility classes override them.
-
 ## Variants
 
-Use `variant` to pick a style.
+Use `variant` (`"ghost"` inline, or `"outline"` with a border under the row) to pick a style. `MarkerSeparator` is a centered label with a line on each side.
 
 ::example{name="MarkerVariantsExample" height=9}
 ::
-
-| Variant   | Description                             |
-| --------- | --------------------------------------- |
-| `ghost`   | Inline, for status, notes, and actions. |
-| `outline` | Inline, with a border under the row.    |
-
-`MarkerSeparator` is a centered label with a line on each side.
 
 ## Status
 
@@ -106,13 +89,9 @@ Use the `#render` slot to render the marker as a link or button. Bind `props` to
   </template>
   <MarkerContent>Jump to the latest message</MarkerContent>
 </Marker>
-<Marker>
-  <template #render="{ props, children }">
-    <NuxtLink v-bind="props" to="/runs/42"><component :is="children" /></NuxtLink>
-  </template>
-  <MarkerContent>Open run 42</MarkerContent>
-</Marker>
 ```
+
+Use `NuxtLink` the same way for a route in your app.
 
 ## Accessibility
 
@@ -120,14 +99,7 @@ Use the `#render` slot to render the marker as a link or button. Bind `props` to
 
 ### Status and Progress
 
-For work in progress, such as "Thinking" or a running tool, set `role="status"` so assistive technology reads the update. `Marker` passes `role` to its element.
-
-```vue
-<Marker role="status">
-  <MarkerIcon><UIcon name="i-lucide-circle-dashed" /></MarkerIcon>
-  <MarkerContent>Compacting the conversation</MarkerContent>
-</Marker>
-```
+For work in progress, such as "Thinking" or a running tool, pass `role="status"` to `Marker` so assistive technology reads the update. See [Status](#status).
 
 ### Labeled Separators
 
@@ -137,13 +109,7 @@ Do not add `role="separator"` to a labeled divider. A separator takes its name f
 
 ### Decorative Icons
 
-`MarkerIcon` sets `aria-hidden="true"`, so put the meaning in `MarkerContent`. For an icon-only marker, give `Marker` an `aria-label`.
-
-```vue
-<Marker aria-label="Synced">
-  <MarkerIcon><UIcon name="i-lucide-check" /></MarkerIcon>
-</Marker>
-```
+`MarkerIcon` sets `aria-hidden="true"`, so put the meaning in `MarkerContent`. For an icon-only marker, give `Marker` an `aria-label` (for example `<Marker aria-label="Synced">`).
 
 ### Interactive Markers
 
@@ -175,5 +141,4 @@ The marker text. No props. Renders a `span` with `data-slot="marker-content"`.
 
 ## Related
 
-- [Trace](/docs/ui/trace) shows the steps of an Agent turn.
-- [Message](/docs/ui/message) lays out each turn.
+See [Trace](/docs/ui/trace) and [Message](/docs/ui/message).

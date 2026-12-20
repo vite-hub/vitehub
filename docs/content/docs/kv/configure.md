@@ -77,10 +77,7 @@ A store takes only the keys in its row. Another key fails with `KV_UNKNOWN_STORE
 
 ### Node picks a shared store
 
-Several Node processes share KV keys only through a shared store. Without a `driver`, a Node build picks the store in this order:
-
-1. `database` when the app has a Default Database on Postgres. The build reads the Database integration's resolved configuration, without running the Database.
-2. `fs-lite` in `.vitehub/data/kv`, which only one host can read.
+Several Node processes share KV keys only through a shared store. Without a `driver`, a Node build picks `database` when the app has a Postgres Default Database (reading the Database integration's resolved configuration without running it), else `fs-lite` in `.vitehub/data/kv` (one host only).
 
 ViteHub selects the driver at build time. To use Redis, set `kv: { driver: 'redis' }` and provide the same `REDIS_URL` on every process. A missing URL fails instead of falling back to another store. Setting `REDIS_URL` for another service does not move KV keys or change the driver. When a Node or Vercel build has no `driver` and sees `REDIS_URL` or a `rediss://` `KV_URL`, the build prints [`KV_REDIS_URL_UNUSED`](/docs/kv/diagnostics/kv_redis_url_unused) and writes it to `.vitehub/hints.json` with the fix: `kv: { driver: 'redis' }`, or `kv: { driver: 'redis', url: 'env:KV_URL' }`. Apps migrating from NuxtHub need this line if they kept KV in Redis.
 

@@ -116,10 +116,6 @@ The commands above use the docs address. To let the agent work on your apps too,
 | `https://vitehub.dev/mcp` | None | `list-pages` and `get-page`, for the docs. |
 | `https://console.vitehub.dev/mcp/account` | Your Console account | The docs tools, and [project tools](#project-tools) for the apps your team linked. |
 
-```bash [Terminal]
-claude mcp add --transport http vitehub https://console.vitehub.dev/mcp/account
-```
-
 The account address answers `401` with OAuth metadata, so your client opens the Console in your browser once. Sign in with GitHub or a passkey and allow the client. `https://console.vitehub.dev/mcp` serves the same docs tools as the docs address, without sign-in.
 
 ::note
@@ -128,13 +124,7 @@ Your app serves no MCP server for the Console. To give your own users one, see [
 
 ## Check the connection
 
-Ask the agent to use both docs tools:
-
-```txt [Prompt]
-Use the vitehub MCP server to list the pages about Queue, then read the Queue page and summarize how to send a message.
-```
-
-The agent calls `list-pages`, then `get-page` with `/docs/queue`. Without an MCP client, ask for the tool list:
+Ask the agent to list and read a docs page, or query the tool list directly:
 
 ```bash [Terminal]
 curl -s https://vitehub.dev/mcp \
@@ -287,13 +277,9 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 | Content | `documents.action`, `documents.preview` |
 | Blob | `media.action`, `media.crop` |
 
-**Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes` in a script. The CLI ignores `--yes` from a coding agent. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply`, `comments.resolve`, and `content.save`, which use `run_operation` without confirmation. `content.save` writes only the draft and needs `ifDigest` on MCP, so a stale write fails. Visitors keep the published version until `content.publish`, which still needs confirmation, like `content.remove`.
+**Confirmation.** The CLI prompts for `destructive` operations (or takes `--yes` in a script, never from a coding agent) and runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true` (including `write` operations); the tool rejects a missing or false `confirm` before contacting the app. The exceptions are `comments.reply`, `comments.resolve`, and `content.save`, which use `run_operation` without confirmation (`content.save` writes only the draft and needs `ifDigest` on MCP; visitors keep the published version until `content.publish`). The Console sends each call as a [signed request](/docs/console/signed-requests) with `via: "console"` and your Console user, so `console.authorize` decides what the agent may do; the agent's sign-in and link key never reach your app or the agent. The agent must ask before passing `confirm: true`: it is the caller's assertion, not proof of consent, and the app refuses other changes from signed MCP callers without signed confirmation.
 
-The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation with `exclude.mcp` is [hidden from the MCP](#where-the-mcp-and-the-cli-differ). Clients that prompt only for tools marked destructive let agents reply to and resolve comments, and save Content drafts, through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
-
-### Comments that an agent handles
-
-`comments.threads` lists the open comment threads of an app. After the agent makes the change that a thread asks for, it resolves the thread with `comments.resolve` and a reply that says what changed, such as the commit or a link. Resolved threads leave the page, and open ones stay on it. The agent resolves all the threads that it handled in one `run_operation` call, with `{ threads: [{ threadId, reply }] }`. See [Resolve what you handled](/docs/comments/operations/server-api#resolve-what-you-handled).
+For open comment threads, read them with `comments.threads` and resolve handled threads in one `run_operation` call to `comments.resolve` (`{ threads: [{ threadId, reply }] }`); see [Resolve what you handled](/docs/comments/operations/server-api#resolve-what-you-handled).
 
 ### Scopes of the account MCP
 
@@ -304,10 +290,8 @@ The account address asks for OAuth scopes only for tools that change teams or ke
 | `teams:write` | Creating, updating, archiving, or leaving a team, managing members and invitations, moving an app to another team, and restoring a team from Trash |
 | `keys:write` | Creating and revoking an API key, and revoking an MCP connection |
 
-The consent screen lists the scopes that the agent asks for. A grant from before a scope existed lacks it, so the person approves the agent again before it can call those tools.
-
-The MCP client hides a tool when the grant lacks its scope, so an agent with an old grant does not see these tools. The server instructions name the scopes. The `whoami` tool answers `scopes.granted` and `scopes.missing`: each missing scope comes with the tools that it unlocks. To get a missing scope, connect the client again and approve the scopes.
+The consent screen lists the requested scopes, and the MCP client hides tools whose scope is missing from an older grant. `whoami` returns `scopes.granted` and `scopes.missing` (with the tools each unlocks); reconnect the client and approve the scopes to add them.
 
 ### A Console older than the CLI
 
-The CLI sends each account operation to `POST /api/operations/<name>`. For a self-hosted Console, follow the [server-first upgrade order](/docs/console/self-host#upgrade) before switching to a CLI that uses this endpoint. If the route is missing, the CLI prints `CLI_CONSOLE_OUTDATED` and does not retry through a legacy endpoint. Older CLIs keep working because the Console keeps its older routes, such as `/api/whoami` and `/api/projects`.
+For a self-hosted Console, follow the [server-first upgrade order](/docs/console/self-host#upgrade) before upgrading `@vite-hub/cli`. Without `POST /api/operations/<name>`, the CLI stops with [`CLI_CONSOLE_OUTDATED`](/docs/cli/project#cli_console_outdated) and does not retry legacy routes.
