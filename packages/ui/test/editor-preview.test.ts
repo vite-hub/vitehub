@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import type { Editor } from "@tiptap/vue-3";
-import { defineComponent, h } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { h } from "vue";
+import { describe, expect, it, vi } from "vitest";
 import { EditorPreview, focusSourceBlock, markSourceBlock, sourceBlock, sourceElement, sourcePathAt, sourcePathOfText, type EditorPreviewExposed } from "../src/editor-preview.ts";
+import { mountTest } from "./support/dom.ts";
+import { editorGlobal } from "./support/stubs.ts";
 
-const Stub = defineComponent({ props: { editor: Object, items: Array, layout: String }, setup: () => () => null });
-const global = { stubs: { EditorDragHandle: Stub, EditorSuggestionMenu: Stub, EditorToolbar: Stub } };
+const global = editorGlobal();
 const markdown = "# Title\n\nFirst paragraph.\n\n> A quote.\n\nLast paragraph.\n";
 const render = () => [
   h("h1", { "data-source-path": "0", tabindex: 0 }, "Title"),
@@ -18,10 +19,9 @@ const render = () => [
 
 let wrapper: VueWrapper;
 let editor: Editor;
-afterEach(() => wrapper?.unmount());
 
 async function mounted(props: Record<string, unknown> = {}, slots: Record<string, unknown> = { default: render }) {
-  wrapper = mount(EditorPreview, {
+  wrapper = mountTest(EditorPreview, {
     attachTo: document.body,
     global,
     props: { modelValue: markdown, ...props },
