@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule, useSchedule } from "../src/index.ts"
 import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
+import { deferred } from "./support/setup.ts"
 
 const handler = vi.hoisted(() => vi.fn())
 
@@ -23,11 +24,11 @@ afterEach(() => {
 
 describe("useSchedule(name).run()", () => {
   it("waits for the first Process Runtime before running a handler", async () => {
-    let finishInstall!: () => void
-    setProcessScheduleRuntimeInstallation(new Promise<void>(resolve => { finishInstall = resolve }))
+    const install = deferred()
+    setProcessScheduleRuntimeInstallation(install.promise)
     const run = useSchedule("report").run()
     await new Promise<void>(resolve => setImmediate(resolve))
-    finishInstall()
+    install.resolve()
 
     expect(handler).not.toHaveBeenCalled()
     expect(await run).toMatchObject([undefined, { status: "completed" }])
