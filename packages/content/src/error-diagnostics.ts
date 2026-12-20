@@ -526,6 +526,22 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Remove `workspace` from `defineContent()` to use a store, and name its Workspace with `store: { workspace }`. Or remove `store` to use your own Workspace.",
       why: () => "[vitehub] defineContent({ store, workspace }) sets both. `store` adds a Workspace, and `workspace` names your own.",
     },
+    CONTENT_TENANTS_STORE_UNSUPPORTED: {
+      fix: "Use the Blob + Database store, which keeps each tenant in its own Workspace partition. Or remove `tenants` from `defineContent()`.",
+      why: () => "[vitehub] defineContent({ tenants }) needs a store with Workspace partitions. The GitHub store keeps all content in one repository.",
+    },
+    CONTENT_TENANT_ID_INVALID: {
+      fix: "Pass a tenant id of 1 to 63 lower-case letters, digits, dots, and dashes that starts and ends with a letter or digit, such as `acme` or `acme.example-1`.",
+      why: ({ id }: { id: unknown }) => `[vitehub] Content tenant id ${typeof id === "string" ? JSON.stringify(id) : `of type ${typeof id}`} is not valid.`,
+    },
+    CONTENT_TENANT_MISMATCH: {
+      fix: "Open the preview or the link again on the site of the tenant it is for. Each tenant signs its own preview grants, preview frames, and share links.",
+      why: ({ grant, request }: { grant: string | null, request: string | null }) => `[vitehub] A Content preview grant or link of ${grant === null ? "the base content" : `tenant ${JSON.stringify(grant)}`} was used on ${request === null ? "the base content" : `tenant ${JSON.stringify(request)}`}.`,
+    },
+    CONTENT_TENANT_REQUIRED: {
+      fix: "Call it inside a request, which `tenants.resolve` gives a tenant, or wrap it in `content.tenants.run(request, callback)`. Outside a request, such as in a Schedule or a Queue job, use `content.tenant(id)` or `content.base`.",
+      why: () => "[vitehub] A top-level Content document call ran outside a request, so Content has no tenant for it. With defineContent({ tenants: { resolve } }), top-level document calls use the tenant of the request.",
+    },
     CONTENT_TRASH_UNSUPPORTED: {
       fix: "Use the Blob + Database Store for the Workspace that the message names. On the GitHub store, find a removed document in `revisions()` and restore it with `restore(id, revision)`.",
       why: ({ workspace }: { workspace: string }) => `[vitehub] Workspace ${JSON.stringify(workspace)} uses the GitHub store, which keeps no trash.`,

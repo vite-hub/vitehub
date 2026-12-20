@@ -1,6 +1,11 @@
 import { channelDeliveryHandlers } from "../src/internal/channel-delivery-handlers.ts"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { adapterDefinition } from "./adapter-definition.ts"
+import { agentWorkflow, defineAgent, defineCapability } from "../src/index.ts"
+import { channelAdapter } from "../src/channels.ts"
+import { createAgentRuntimeContext, createAgentTestRunner, runAgentForTest } from "../src/test.ts"
+import { defineAgentRunEvents } from "../src/server.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 
 const readFile = vi.fn()
 const list = vi.fn()
@@ -74,7 +79,6 @@ describe("agent test runner", () => {
   })
 
   it("creates reusable runtime contexts with a default memo cache", async () => {
-    const { createAgentRuntimeContext } = await import("../src/test.ts")
     const context = createAgentRuntimeContext({
       runtime: "unknown",
       runtimeConfig: {},
@@ -87,7 +91,6 @@ describe("agent test runner", () => {
   })
 
   it("normalizes run output from resolved adapters", async () => {
-    const { runAgentForTest } = await import("../src/test.ts")
     const agent = {
       generate: vi.fn(async () => ({ finishReason: "stop", text: "done", usage: { outputTokens: 2 } })),
       stream: vi.fn(),
@@ -111,9 +114,6 @@ describe("agent test runner", () => {
   })
 
   it("keeps Agent Run Event store resolvers out of workflow payloads", async () => {
-    const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { defineAgentRunEvents } = await import("../src/server.ts")
     const resolveStore = vi.fn()
     const agent = defineAgent({
       driver: { run: () => "done" },
@@ -142,7 +142,6 @@ describe("agent test runner", () => {
   })
 
   it("captures a terminal trace after reading Response output", async () => {
-    const { runAgentForTest } = await import("../src/test.ts")
     const agent = {
       generate: vi.fn(async () => new Response("done", { status: 202 })),
       stream: vi.fn(),
@@ -164,8 +163,6 @@ describe("agent test runner", () => {
   })
 
   it("captures capability finish extensions", async () => {
-    const { defineAgent, defineCapability } = await import("../src/index.ts")
-    const { runAgentForTest } = await import("../src/test.ts")
     const agent = defineAgent({
       capabilities: [
         defineCapability({
@@ -200,9 +197,6 @@ describe("agent test runner", () => {
   })
 
   it("preserves finish hook delivery effects while capturing test results", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { createAgentTestRunner } = await import("../src/test.ts")
     const reply = vi.fn()
     const runner = createAgentTestRunner(defineAgent({
       channels: {
@@ -227,9 +221,6 @@ describe("agent test runner", () => {
   })
 
   it("preserves error hook delivery effects while capturing failed test runs", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { channelAdapter } = await import("../src/channels.ts")
-    const { createAgentTestRunner } = await import("../src/test.ts")
     const failure = new Error("failed")
     const agentError = vi.fn(event => event.reply(event.errorMessage))
     const reply = vi.fn()
@@ -267,8 +258,6 @@ describe("agent test runner", () => {
       await this.settings.tools.shell.execute({ command: "rg glossary.md" })
       return { finishReason: "stop", text: "answer" }
     })
-    const { defineAgent } = await import("../src/index.ts")
-    const { createAgentTestRunner } = await import("../src/test.ts")
 
     const runner = createAgentTestRunner(defineAgent({
       workspace: {},
@@ -296,9 +285,6 @@ describe("agent test runner", () => {
   })
 
   it("defaults workspace test runs to the Vite runtime", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { createAgentTestRunner } = await import("../src/test.ts")
-
     const runner = createAgentTestRunner(defineAgent({
       workspace: {},
       driver: { run: ({ runtime }) => runtime },
@@ -311,9 +297,6 @@ describe("agent test runner", () => {
   })
 
   it("defaults workspace Agent Definition test runs to the Vite runtime", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { createAgentTestRunner } = await import("../src/test.ts")
-
     const runner = createAgentTestRunner(defineAgent({
       workspace: {},
       driver: { run: ({ runtime }) => runtime },
@@ -325,9 +308,6 @@ describe("agent test runner", () => {
   })
 
   it("runs workflow-backed Agent Definitions inline only in tests", async () => {
-    const { defineAgent, agentWorkflow } = await import("../src/index.ts")
-    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
-    const { createAgentRuntimeContext, createAgentTestRunner } = await import("../src/test.ts")
     const agent = defineAgent({
       driver: { run: () => "inline" },
       runtime: agentWorkflow("support"),
@@ -359,8 +339,6 @@ describe("agent test runner", () => {
       }
       return { finishReason: "stop", text: "answer" }
     })
-    const { defineAgent } = await import("../src/index.ts")
-    const { createAgentTestRunner } = await import("../src/test.ts")
 
     const runner = createAgentTestRunner(defineAgent({
       workspace: {},
@@ -396,8 +374,6 @@ describe("agent test runner", () => {
       await this.settings.tools.shell.execute({ command: "rg customer ." })
       return { finishReason: "stop", text: "answer" }
     })
-    const { defineAgent } = await import("../src/index.ts")
-    const { createAgentTestRunner } = await import("../src/test.ts")
 
     const runner = createAgentTestRunner(defineAgent({
       workspace: {},
@@ -429,8 +405,6 @@ describe("agent test runner", () => {
       }
       return { finishReason: "stop", text: "answer" }
     })
-    const { defineAgent } = await import("../src/index.ts")
-    const { createAgentTestRunner } = await import("../src/test.ts")
 
     const runner = createAgentTestRunner(defineAgent({
       workspace: {},
@@ -463,7 +437,6 @@ describe("agent test runner", () => {
       }
       return { finishReason: "stop", text: "done" }
     })
-    const { createAgentTestRunner } = await import("../src/test.ts")
 
     const runner = createAgentTestRunner(adapterDefinition(agent), {
       runtimeConfig: {},
@@ -490,7 +463,6 @@ describe("agent test runner", () => {
       }
       return { finishReason: "stop", text: "done" }
     })
-    const { createAgentTestRunner } = await import("../src/test.ts")
 
     const runner = createAgentTestRunner(adapterDefinition(agent), {
       runtimeConfig: {},
@@ -516,8 +488,6 @@ describe("agent test runner", () => {
       await this.settings.tools.shell.execute({ command: "circular" })
       return { finishReason: "stop", text: "answer" }
     })
-    const { defineAgent } = await import("../src/index.ts")
-    const { createAgentTestRunner } = await import("../src/test.ts")
 
     try {
       const runner = createAgentTestRunner(defineAgent({
@@ -541,8 +511,6 @@ describe("agent test runner", () => {
   })
 
   it("composes workspace agent model instrumentation", async () => {
-    const { defineAgent } = await import("../src/index.ts")
-    const { createAgentTestRunner } = await import("../src/test.ts")
     const baseModel = { id: "base" }
     const agentWrappedModel = { id: "agent-wrapped" }
     const testWrappedModel = { id: "test-wrapped" }

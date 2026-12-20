@@ -41,6 +41,8 @@ const workspace = useWorkspace('docs', { refresh: false })
 
 This reuses the saved snapshots of Sources with `materialize: 'startup'` when they are ready and match the current Source config, even if the upstream content changed. Missing or outdated snapshots still materialize. Without `refresh`, or with `true`, startup Sources refresh as normal. Custom Stores without `getMeta` or `setMeta` keep ownership and Source snapshots only while the Store instance lives.
 
+To open one part of a Workspace, such as one tenant, pass `partition`: `useWorkspace('content', { mode: 'write', partition: 'acme' })`. Only the Blob + Database Store has partitions. See [Open a Workspace under a partition](/docs/workspace/stores#open-a-workspace-under-a-partition).
+
 ### Check a Workspace name
 
 When a name comes from a request or a database row, check it with `isWorkspaceName()` first. It narrows a `string` to `ValidatedWorkspaceName`, which `useWorkspace()` accepts alongside generated names. The check confirms runtime registration, not membership in the generated `WorkspaceName` union:
@@ -361,6 +363,8 @@ In a history commit, each hook also gets `input.commit`, which is read-only:
 | `message` | The message of the commit. |
 | `metadata` | The revision metadata that the caller passed to `history.commit()`, such as `{ lease: 'override' }` from `vitehub push --override-lease`. |
 | `paths` | Every path that the commit adds, changes, or deletes, sorted. Check them together to name every problem in one error. |
+
+In a Workspace opened with a `partition`, each hook also gets `input.partition`.
 
 `input.commit` is the same object for every path of one commit, so a hook can keep one check per commit in a `WeakMap`. Writes to the working tree have no `input.commit`. A hook error with a `status` from 400 to 499, such as `Object.assign(error, { status: 409, fix })`, reaches `workspace.commit` callers with that status, its `fix`, and its `details`.
 

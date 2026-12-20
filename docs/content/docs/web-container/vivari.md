@@ -14,8 +14,6 @@ icon: i-lucide-box
 - Use it to run a built Node server, such as the `.output/server` of a Nuxt or Nitro app, or any server that listens on `PORT`.
 - Keep StackBlitz for `install`, `dev`, and `build` in the container. ViteHub tests Vivari with built servers only.
 
-`bootWebContainer()` does not choose a runtime for you. Pass `runtime: vivari()` where you want it.
-
 ## Set it up
 
 Install `@vivari/core` at the version range that `@vite-hub/web-container` lists as its peer dependency:
@@ -47,16 +45,12 @@ const file = byPath.get(pathname)
 if (file) return new Response(file.contents, { headers: file.headers })
 ```
 
-Then boot the container with the runtime:
+Then pass `runtime: vivari()` when booting the archive ([Run a built server from an archive](/docs/web-container/configure#run-a-built-server-from-an-archive)):
 
 ```ts [src/playground.ts] fragment
-import { bootWebContainer, unpackArchive } from "@vite-hub/web-container"
 import { vivari } from "@vite-hub/web-container/vivari"
 
-const files = await unpackArchive(await fetch("/app.tar.gz"))
 const container = await bootWebContainer({ files, runtime: vivari() })
-const server = await container.run(["node", "server/index.mjs"], { preview: true })
-iframe.src = (await server.previewReady).url
 ```
 
 Use the same `base` in `vivari({ base })` and `prepareVivariAssets({ base })` if you move the files from `/__vitehub/vivari/`.

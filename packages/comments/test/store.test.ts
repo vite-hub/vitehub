@@ -1,6 +1,6 @@
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { countCommentThreads, createCommentsStore } from "../src/operations-core/store.ts"
 import { ada, anchor, commentsMigration, createD1LimitedDatabase, grace } from "./harness.ts"
@@ -73,25 +73,21 @@ it("loads messages only for the threads inside the limit", async () => {
 
 it("removes threads before messages in transactions so an interleaved reply cannot survive", async () => {
   const client = createClient({ url: ":memory:" })
-  try {
-    await client.executeMultiple(commentsMigration)
-    const db = new Proxy(drizzle({ client }), { get: (target, key, receiver) => key === "batch" ? undefined : Reflect.get(target, key, receiver) })
-    const store = createCommentsStore(db)
-    const first = await store.createThread(thread("Delete this"))
-    const other = await store.createThread({ ...thread("Keep this"), scope: "other" })
-    await client.execute(`CREATE TRIGGER interleaved_reply AFTER DELETE ON vitehub_comment_messages BEGIN
+  onTestFinished(() => client.close())
+  await client.executeMultiple(commentsMigration)
+  const db = new Proxy(drizzle({ client }), { get: (target, key, receiver) => key === "batch" ? undefined : Reflect.get(target, key, receiver) })
+  const store = createCommentsStore(db)
+  const first = await store.createThread(thread("Delete this"))
+  const other = await store.createThread({ ...thread("Keep this"), scope: "other" })
+  await client.execute(`CREATE TRIGGER interleaved_reply AFTER DELETE ON vitehub_comment_messages BEGIN
       INSERT INTO vitehub_comment_messages (id, thread_id, body, author_id, mentions, attachments, created_at)
       SELECT 'racing-reply', OLD.thread_id, 'Concurrent reply', 'grace', '[]', '[]', 1
       FROM vitehub_comment_threads WHERE id = OLD.thread_id;
     END`)
-    expect(await store.deleteScope("site")).toEqual([first.id])
-    expect((await client.execute({ sql: "SELECT id FROM vitehub_comment_messages WHERE thread_id = ?", args: [first.id] })).rows).toEqual([])
-    expect((await store.getById(other.id))?.messages).toHaveLength(1)
-    expect((await store.createThread(thread("Next"))).n).toBe(2)
-  }
-  finally {
-    client.close()
-  }
+  expect(await store.deleteScope("site")).toEqual([first.id])
+  expect((await client.execute({ sql: "SELECT id FROM vitehub_comment_messages WHERE thread_id = ?", args: [first.id] })).rows).toEqual([])
+  expect((await store.getById(other.id))?.messages).toHaveLength(1)
+  expect((await store.createThread(thread("Next"))).n).toBe(2)
 })
 
 it("inserts one thread when two creates with the same requestId race", async () => {
@@ -198,23 +194,19 @@ describe("on a Database with the D1 limit of 50 bytes per LIKE pattern", () => {
 
 it("checks for surviving replies and the current resolver after locking the thread", async () => {
   const client = createClient({ url: ":memory:" })
-  try {
-    await client.executeMultiple(commentsMigration)
-    const store = createCommentsStore(drizzle({ client }))
-    const opened = await store.createThread(thread("Ada asks"))
-    await store.setStatus(opened.id, "resolved", ada, Date.now())
-    await client.execute(`CREATE TRIGGER reply_before_thread_lock BEFORE UPDATE OF id ON vitehub_comment_threads BEGIN
+  onTestFinished(() => client.close())
+  await client.executeMultiple(commentsMigration)
+  const store = createCommentsStore(drizzle({ client }))
+  const opened = await store.createThread(thread("Ada asks"))
+  await store.setStatus(opened.id, "resolved", ada, Date.now())
+  await client.execute(`CREATE TRIGGER reply_before_thread_lock BEFORE UPDATE OF id ON vitehub_comment_threads BEGIN
       INSERT INTO vitehub_comment_messages (id, thread_id, body, author_id, mentions, attachments, created_at)
       VALUES ('racing-reply', OLD.id, 'Grace answers', 'grace', '[]', '[]', 1);
       UPDATE vitehub_comment_threads SET resolved_by = '{"id":"grace"}' WHERE id = OLD.id;
     END`)
 
-    await expect(store.deleteUser("ada")).resolves.toEqual([opened.id])
-    expect(await store.getById(opened.id)).toMatchObject({ resolvedBy: { id: "grace" }, messages: [{ body: "Grace answers" }] })
-  }
-  finally {
-    client.close()
-  }
+  await expect(store.deleteUser("ada")).resolves.toEqual([opened.id])
+  expect(await store.getById(opened.id)).toMatchObject({ resolvedBy: { id: "grace" }, messages: [{ body: "Grace answers" }] })
 })
 
 describe.each(["batch", "statements"] as const)("people search with %s reads", (driver) => {
@@ -260,94 +252,74 @@ describe.each(["batch", "statements"] as const)("people search with %s reads", (
 
   it("finds the newest readable name of each person, checks a denied thread once, and reads candidate threads together", async () => {
     const { calls, client, ids, store } = await peopleStore()
-    try {
-      const checked: string[] = []
-      const evenThreads = async (found: { id: string }) => {
-        checked.push(found.id)
-        return ids.indexOf(found.id) % 2 === 0
-      }
-      const checkedAgain = () => checked.filter((id, index) => checked.indexOf(id) !== index)
-      calls.count = 0
-      expect(await store.knownUsers("", 16, evenThreads)).toEqual([{ id: "ada", name: "Ada 58" }, { id: "grace", name: "Grace" }])
-      expect(checkedAgain().every(id => ids.indexOf(id) % 2 === 0 && checked.filter(other => other === id).length === 2)).toBe(true)
-      expect(calls.count).toBeLessThanOrEqual(driver === "batch" ? 9 : 16)
+    onTestFinished(() => client.close())
+    const checked: string[] = []
+    const evenThreads = async (found: { id: string }) => {
+      checked.push(found.id)
+      return ids.indexOf(found.id) % 2 === 0
+    }
+    const checkedAgain = () => checked.filter((id, index) => checked.indexOf(id) !== index)
+    calls.count = 0
+    expect(await store.knownUsers("", 16, evenThreads)).toEqual([{ id: "ada", name: "Ada 58" }, { id: "grace", name: "Grace" }])
+    expect(checkedAgain().every(id => ids.indexOf(id) % 2 === 0 && checked.filter(other => other === id).length === 2)).toBe(true)
+    expect(calls.count).toBeLessThanOrEqual(driver === "batch" ? 9 : 16)
 
-      checked.length = 0
-      calls.count = 0
-      expect(await store.knownUsersByIds(["lin", "grace", "ada"], evenThreads)).toEqual([{ id: "ada", name: "Ada 58" }, { id: "grace", name: "Grace" }])
-      expect(checkedAgain().every(id => ids.indexOf(id) % 2 === 0 && checked.filter(other => other === id).length === 2)).toBe(true)
-      expect(calls.count).toBeLessThanOrEqual(driver === "batch" ? 8 : 15)
-    }
-    finally {
-      client.close()
-    }
+    checked.length = 0
+    calls.count = 0
+    expect(await store.knownUsersByIds(["lin", "grace", "ada"], evenThreads)).toEqual([{ id: "ada", name: "Ada 58" }, { id: "grace", name: "Grace" }])
+    expect(checkedAgain().every(id => ids.indexOf(id) % 2 === 0 && checked.filter(other => other === id).length === 2)).toBe(true)
+    expect(calls.count).toBeLessThanOrEqual(driver === "batch" ? 8 : 15)
   })
 
   it("reads one thread when the newest candidate is readable", async () => {
     const { calls, client, store } = await peopleStore()
-    try {
-      calls.count = 0
-      expect(await store.knownUsers("ada", 1, async () => true)).toEqual([{ id: "ada", name: "Ada 59" }])
-      expect(calls.count).toBe(driver === "batch" ? 2 : 3)
-    }
-    finally {
-      client.close()
-    }
+    onTestFinished(() => client.close())
+    calls.count = 0
+    expect(await store.knownUsers("ada", 1, async () => true)).toEqual([{ id: "ada", name: "Ada 59" }])
+    expect(calls.count).toBe(driver === "batch" ? 2 : 3)
   })
 
   it("skips a candidate thread that is deleted during the search", async () => {
     const { client, ids, store } = await peopleStore()
-    try {
-      const deleted = ids[58]!
-      const readable = async (found: { id: string }) => {
-        if (found.id === ids[59]) {
-          await deleteThread(client, deleted)
-          return false
-        }
-        return true
+    onTestFinished(() => client.close())
+    const deleted = ids[58]!
+    const readable = async (found: { id: string }) => {
+      if (found.id === ids[59]) {
+        await deleteThread(client, deleted)
+        return false
       }
-      expect(await store.knownUsers("ada", 1, readable)).toEqual([{ id: "ada", name: "Ada 57" }])
+      return true
     }
-    finally {
-      client.close()
-    }
+    expect(await store.knownUsers("ada", 1, readable)).toEqual([{ id: "ada", name: "Ada 57" }])
   })
 
   it.each(["knownUsers", "knownUsersByIds"] as const)("%s skips a thread that was read with an earlier one and deleted before its check ends", async (lookup) => {
     const { client, ids, store } = await peopleStore()
-    try {
-      const readable = async (found: { id: string }) => {
-        if (found.id === ids[59]) return false
-        if (found.id === ids[58]) {
-          await deleteThread(client, ids[57]!)
-          return false
-        }
-        return true
+    onTestFinished(() => client.close())
+    const readable = async (found: { id: string }) => {
+      if (found.id === ids[59]) return false
+      if (found.id === ids[58]) {
+        await deleteThread(client, ids[57]!)
+        return false
       }
-      const found = lookup === "knownUsers" ? await store.knownUsers("ada", 1, readable) : await store.knownUsersByIds(["ada"], readable)
-      expect(found).toEqual([{ id: "ada", name: "Ada 56" }])
+      return true
     }
-    finally {
-      client.close()
-    }
+    const found = lookup === "knownUsers" ? await store.knownUsers("ada", 1, readable) : await store.knownUsersByIds(["ada"], readable)
+    expect(found).toEqual([{ id: "ada", name: "Ada 56" }])
   })
 
   it.each(["knownUsers", "knownUsersByIds"] as const)("%s reads one thread at a time when a read of several threads is too large", async (lookup) => {
     const { client, ids, limits, store } = await peopleStore()
-    try {
-      limits.threadsPerMessageRead = 1
-      const checked: string[] = []
-      const readable = async (found: { id: string }) => {
-        checked.push(found.id)
-        return found.id !== ids[59] && found.id !== ids[58]
-      }
-      const found = lookup === "knownUsers" ? await store.knownUsers("ada", 1, readable) : await store.knownUsersByIds(["ada"], readable)
-      expect(found).toEqual([{ id: "ada", name: "Ada 57" }])
-      expect(checked.slice(0, 3)).toEqual([ids[59], ids[58], ids[57]])
+    onTestFinished(() => client.close())
+    limits.threadsPerMessageRead = 1
+    const checked: string[] = []
+    const readable = async (found: { id: string }) => {
+      checked.push(found.id)
+      return found.id !== ids[59] && found.id !== ids[58]
     }
-    finally {
-      client.close()
-    }
+    const found = lookup === "knownUsers" ? await store.knownUsers("ada", 1, readable) : await store.knownUsersByIds(["ada"], readable)
+    expect(found).toEqual([{ id: "ada", name: "Ada 57" }])
+    expect(checked.slice(0, 3)).toEqual([ids[59], ids[58], ids[57]])
   })
 })
 
