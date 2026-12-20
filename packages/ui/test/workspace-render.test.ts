@@ -1,61 +1,23 @@
 // @vitest-environment happy-dom
 
-import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, type PropType } from "vue";
+import { flushPromises } from "@vue/test-utils";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "../src/workspace/runners/render.ts";
 import type { WorkspaceExample } from "../src/workspace/workspace-examples.ts";
 import { WorkspaceEditorHead } from "../src/workspace/workspace-editor-head.ts";
-import { Workspace, type WorkspaceSlotProps } from "../src/workspace/workspace.ts";
+import { Workspace } from "../src/workspace/workspace.ts";
+import { fakeTimers, mountTest, stubViewport, useBodyCleanup } from "./support/dom.ts";
+import { captureWorkspaceSlot, workspaceGlobal } from "./support/stubs.ts";
 
-const ButtonStub = defineComponent({
-  props: { label: { default: undefined, type: String } },
-  setup: (props, { attrs, slots }) => () => h("button", { "aria-label": attrs["aria-label"], type: "button", onClick: attrs.onClick }, slots.default?.() ?? props.label),
-});
-type Item = { label: string, type?: string, onSelect?: () => void };
-const DropdownMenuStub = defineComponent({
-  props: { items: { required: true, type: Array as PropType<Item[][]> } },
-  setup: (props, { slots }) => () => h("div", { class: "menu" }, [
-    slots.default?.(),
-    ...props.items.flat().filter(item => item.type !== "label").map(item => h("button", { "data-item": item.label, onClick: item.onSelect }, item.label)),
-  ]),
-});
-type Tab = { label: string, value: string, badge?: string | number };
-const TabsStub = defineComponent({
-  props: { items: { required: true, type: Array as PropType<Tab[]> }, modelValue: { default: undefined, type: String } },
-  setup: props => () => h("div", { role: "tablist" }, props.items.map(item => h("button", { role: "tab", type: "button" }, [item.label, item.badge === undefined ? null : ` ${item.badge}`]))),
-});
-const ModalStub = defineComponent({
-  props: { open: Boolean, title: { default: undefined, type: String } },
-  setup: (props, { slots }) => () => props.open ? h("div", { role: "dialog" }, [h("h2", props.title), slots.footer?.()]) : null,
-});
-const IconStub = defineComponent(() => () => h("i"));
-const global = { stubs: { ViteHubButton: ButtonStub, ViteHubDropdownMenu: DropdownMenuStub, ViteHubIcon: IconStub, ViteHubModal: ModalStub, ViteHubTabs: TabsStub, WorkspaceEditor: true, WorkspaceFileTree: true } };
+const global = workspaceGlobal();
 
 const plurals: WorkspaceExample = { id: "plurals", label: "Plurals", files: { "messages.json": "{\"one\":\"1 item\"}" } };
 const fallbacks: WorkspaceExample = { id: "fallbacks", label: "Fallbacks", files: { "messages.json": "{\"fallback\":\"en\"}" } };
 
-function viewport(width: number) {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: width >= Number(/([\d.]+)rem/.exec(query)![1]) * 16,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  }));
-}
-
-function spy() {
-  const box: { context?: WorkspaceSlotProps } = {};
-  return { box, slot: (props: WorkspaceSlotProps) => { box.context = props; return []; } };
-}
-
 beforeEach(() => {
   history.replaceState(null, "", "/render");
-  viewport(1440);
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  document.body.innerHTML = "";
+  stubViewport(1440);
+  useBodyCleanup();
 });
 
 describe("Workspace with render()", () => {
@@ -64,7 +26,7 @@ describe("Workspace with render()", () => {
       html: `<p>${files["messages.json"]}</p>`,
       issues: [{ message: "The file has one key.", line: 1 }],
     }));
-    const wrapper = mount(Workspace, { global, props: { examples: [plurals, fallbacks], runner: render(fn, { document: html => `<main>${html}</main>` }) } });
+    const wrapper = mountTest(Workspace, { global, props: { examples: [plurals, fallbacks], runner: render(fn, { document: html => `<main>${html}</main>` }) } });
     await flushPromises();
     expect(fn).toHaveBeenCalledWith(plurals.files, { example: plurals });
     const frame = wrapper.get("iframe.vh-workspace-frame");
@@ -76,7 +38,6 @@ describe("Workspace with render()", () => {
     expect(wrapper.get(".vh-workspace-run-state").text()).toBe("1 issue");
     expect(wrapper.find("[aria-label='More actions']").exists()).toBe(true);
     expect(wrapper.get("[data-item='Copy link']").text()).toBe("Copy link");
-    wrapper.unmount();
   });
 
   it("renders 200 ms after the last edit, and drops a result for older files", async () => {
@@ -84,11 +45,11 @@ describe("Workspace with render()", () => {
     const fn = vi.fn((_files: Record<string, string>) => new Promise<{ html: string }>((resolve) => {
       resolvers.push(html => resolve({ html }));
     }));
-    const { box, slot } = spy();
-    const wrapper = mount(Workspace, { global, props: { examples: [plurals], runner: render(fn) }, slots: { "bar-lead": slot } });
+    const { box, slot } = captureWorkspaceSlot();
+    const wrapper = mountTest(Workspace, { global, props: { examples: [plurals], runner: render(fn) }, slots: { "bar-lead": slot } });
     await flushPromises();
     expect(fn).toHaveBeenCalledTimes(1);
-    vi.useFakeTimers();
+    fakeTimers();
     await box.context!.setFile("messages.json", "a");
     await box.context!.setFile("messages.json", "ab");
     vi.advanceTimersByTime(199);
@@ -102,21 +63,19 @@ describe("Workspace with render()", () => {
     await flushPromises();
     expect(wrapper.get("iframe").attributes("srcdoc")).toContain("<body>new");
     expect(box.context!.edited).toEqual(["messages.json"]);
-    wrapper.unmount();
   });
 
   it("shows a thrown error as an issue", async () => {
-    const wrapper = mount(Workspace, { global, props: { examples: [plurals], runner: render(async () => { throw new Error("Unexpected token"); }) } });
+    const wrapper = mountTest(Workspace, { global, props: { examples: [plurals], runner: render(async () => { throw new Error("Unexpected token"); }) } });
     await flushPromises();
     expect(wrapper.get("[data-tab='issues']").text()).toContain("Unexpected token");
     expect(wrapper.get(".vh-workspace-run-state").text()).toBe("1 issue");
-    wrapper.unmount();
   });
 
   it("opens another example in place and runs on a phone", async () => {
-    viewport(390);
+    stubViewport(390);
     const fn = vi.fn(async (files: Record<string, string>) => ({ html: files["messages.json"]! }));
-    const wrapper = mount(Workspace, { global, props: { examples: [plurals, fallbacks], runner: render(fn) } });
+    const wrapper = mountTest(Workspace, { global, props: { examples: [plurals, fallbacks], runner: render(fn) } });
     await flushPromises();
     expect(wrapper.find(".vh-workspace-gate").exists()).toBe(false);
     await wrapper.get("[data-item='Fallbacks']").trigger("click");
@@ -124,7 +83,6 @@ describe("Workspace with render()", () => {
     expect(fn).toHaveBeenLastCalledWith(fallbacks.files, { example: fallbacks });
     expect(wrapper.emitted("update:example")).toEqual([["fallbacks"]]);
     expect(wrapper.get("iframe").attributes("srcdoc")).toContain("fallback");
-    wrapper.unmount();
   });
 
   it("locks read-only files, gives the assets to the function, and opens the file of an issue", async () => {
@@ -142,8 +100,8 @@ describe("Workspace with render()", () => {
       seen.push(example.assets!["pixel.bin"]!);
       return { html: files["index.html"]!, issues: [{ message: "Fix the footer.", file: "footer.html", line: 1 }, { message: "Gone.", file: "missing.html" }] };
     });
-    const { box, slot } = spy();
-    const wrapper = mount(Workspace, { global, props: { examples: [page], runner: render(fn) }, slots: { "bar-lead": slot } });
+    const { box, slot } = captureWorkspaceSlot();
+    const wrapper = mountTest(Workspace, { global, props: { examples: [page], runner: render(fn) }, slots: { "bar-lead": slot } });
     await flushPromises();
     expect(seen[0]).toBe(pixel);
     expect([...seen[0]!]).toEqual([0x89, 0x50, 0x00, 0xff]);
@@ -165,6 +123,5 @@ describe("Workspace with render()", () => {
     await box.context!.setFile("footer.html", "<footer>Changed</footer>");
     expect(box.context!.files["footer.html"]).toBe("<footer>Changed</footer>");
     expect(box.context!.edited).toEqual(["footer.html"]);
-    wrapper.unmount();
   });
 });

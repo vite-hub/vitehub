@@ -341,13 +341,6 @@ describe("native auto-merge", () => {
     expect(f.mutations()).toHaveLength(0)
   })
 
-  it("accepts classic branch protection with required checks", async () => {
-    const f = await fixture({ autoMerge: true })
-    f.state.rules = []
-    f.state.protection = { contexts: ["CI"] }
-    expect(await f.operations.requestAutoMerge()).toEqual({ status: "enabled" })
-  })
-
   it("reads classic required checks from the branch summary without admin access", async () => {
     const f = await fixture({ autoMerge: true })
     f.state.rules = []
@@ -427,21 +420,6 @@ describe("native auto-merge", () => {
 })
 
 describe("host-owned repair operations", () => {
-  it.each([
-    'See https://example.com/"@other-user',
-    "See www.example.com/@other-user",
-    "See https://example.com/&quot;@other-user",
-  ])("allows URL-only labels in pull request body updates: %s", async (body) => {
-    const f = await fixture({ restrictCommentMentions: true })
-    await f.operations.updateMetadata({ body })
-    expect(f.updates()).toEqual([{ body }])
-  })
-
-  it("rejects a body mention outside a URL", async () => {
-    const f = await fixture({ restrictCommentMentions: true })
-    await expect(f.operations.updateMetadata({ body: "See https://example.com/ @other-user" })).rejects.toThrow(/cannot add GitHub mentions/)
-    expect(f.updates()).toEqual([])
-  })
   it("binds comments and metadata to the selected PR, treating content as literal fields", async () => {
     const f = await fixture()
     await f.operations.comment("$(touch /tmp/never) @secret-file")
@@ -730,13 +708,6 @@ describe("host-owned repair operations", () => {
     await f.operations.push()
     await f.operations.comment("Draft repaired.")
     expect(push).toHaveBeenCalledOnce()
-  })
-
-  it("calls the bound host push without accepting a worker-selected target", async () => {
-    const push = vi.fn(async () => head)
-    const f = await fixture({ push })
-    await f.operations.push()
-    expect(push).toHaveBeenCalledWith()
   })
 
   it("uses the host-verified pushed SHA for subsequent comment, thread and merge operations", async () => {

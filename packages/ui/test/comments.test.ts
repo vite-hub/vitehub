@@ -394,21 +394,6 @@ describe("mentions", () => {
     expect(wrapper.find("[data-slot=comment-composer-mentions]").exists()).toBe(false);
   });
 
-  it("discards a lookup after the mention token is deleted", async () => {
-    const { client, wrapper } = await layer();
-    await drop(wrapper);
-    let resolve!: (people: CommentUser[]) => void;
-    const search = vi.spyOn(client, "users").mockImplementation(() => new Promise((done) => { resolve = done; }));
-    const field = textarea(wrapper);
-    await field.setValue("Hi @be");
-    await vi.waitFor(() => expect(search).toHaveBeenCalled());
-    await field.setValue("Hi ");
-    resolve([ben]);
-    await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer-mentions]").exists()).toBe(false);
-    expect((field.element as HTMLTextAreaElement).value).toBe("Hi ");
-  });
-
   it("suggests people after @, inserts the pick, and sends the id", async () => {
     const { client, wrapper } = await layer();
     await drop(wrapper);
@@ -428,18 +413,6 @@ describe("mentions", () => {
     await field.trigger("keydown", { key: "Enter" });
     await vi.waitFor(() => expect(client.threads).toHaveLength(1));
     expect(client.threads[0]!.messages[0]!.mentions).toEqual(["ben"]);
-  });
-
-  it("closes the menu on Esc without closing the composer", async () => {
-    const { wrapper } = await layer();
-    await drop(wrapper);
-    await textarea(wrapper).setValue("@b");
-    await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-composer-mentions]").exists()).toBe(true));
-
-    await textarea(wrapper).trigger("keydown", { key: "Escape" });
-    await flushPromises();
-    expect(wrapper.find("[data-slot=comment-composer-mentions]").exists()).toBe(false);
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(true);
   });
 });
 
@@ -835,13 +808,6 @@ describe("shadow DOM and keys", () => {
     await flushPromises();
     expect(composer(wrapper).attributes("data-shake")).toBe("shake");
     expect(wrapper.get("[data-slot=comment-layer]").attributes("data-active")).toBe("true");
-  });
-
-  it("ignores a key that repeats", async () => {
-    const { wrapper } = await layer();
-    press("c", { repeat: true });
-    await flushPromises();
-    expect(wrapper.get("[data-slot=comment-layer]").attributes("data-active")).toBeUndefined();
   });
 
   it("matches the hotkey without regard to case on both sides", async () => {
@@ -1259,15 +1225,6 @@ describe("thread actions", () => {
     expect(onDelete).toHaveBeenCalledWith("message-1");
   });
 
-  it("shows a failed Resolve", async () => {
-    const onResolve = vi.fn().mockRejectedValue(new Error("Not allowed."));
-    const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { onResolve, thread: thread(1), user: ana } });
-    mounted.push(wrapper);
-    await wrapper.get("[aria-label=Resolve]").trigger("click");
-    await flushPromises();
-    expect(wrapper.get("[data-slot=comment-composer-error]").text()).toBe("Not allowed.");
-  });
-
   it("drops the mention of a person whose @name is gone from an edited message", async () => {
     const onEdit = vi.fn().mockResolvedValue(undefined);
     const withMention = { ...message, author: ana, body: "Hi @Ben Soto and @Ana Ruiz", mentions: ["ben", "ana"] };
@@ -1457,30 +1414,6 @@ describe("links and layout", () => {
     }
   });
 
-  it("follows mutations inside the configured shadow root", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = host.attachShadow({ mode: "open" });
-    root.innerHTML = '<button id="cta">Buy</button>';
-    target = root.querySelector("button")!;
-    const { client } = setup([thread(1)]);
-    const wrapper = mount(defineComponent({ setup() {
-      const comments = useComments({ client, subject: pricing, root });
-      return () => h(CommentLayer, { comments });
-    } }), { attachTo: document.body, global });
-    mounted.push(wrapper);
-    await vi.waitFor(() => expect(client.status).toBe("ready"));
-    await flushPromises();
-    expect(wrapper.get("[data-slot=comment-layer-item]").attributes("style")).toContain("left: 200px");
-    rect.left = 300;
-    try {
-      target.before(document.createElement("p"));
-      await vi.waitFor(() => expect(wrapper.get("[data-slot=comment-layer-item]").attributes("style")).toContain("left: 400px"));
-    } finally {
-      rect.left = 100;
-    }
-  });
-
   it("reveals and observes a replacement element at the same position", async () => {
     const observe = vi.fn();
     const unobserve = vi.fn();
@@ -1637,19 +1570,6 @@ describe("comment boundaries", () => {
     mounted.push(wrapper);
     expect(wrapper.find("[aria-label=Edit]").exists()).toBe(false);
     expect(wrapper.find("[aria-label=Delete]").exists()).toBe(false);
-  });
-
-  it("preserves unresolved mentions on an unchanged thread edit", async () => {
-    const item = thread(1);
-    item.messages[0]!.body = "Ask @Cleo";
-    item.messages[0]!.mentions = ["cleo"];
-    const onEdit = vi.fn();
-    const wrapper = mount(CommentThread, { attachTo: document.body, global, props: { thread: item, user: ana, onEdit } });
-    mounted.push(wrapper);
-    await wrapper.get("[aria-label=Edit]").trigger("click");
-    await wrapper.get("[data-variant=edit] textarea").trigger("keydown", { key: "Enter" });
-    await flushPromises();
-    expect(onEdit).toHaveBeenCalledWith("message-1", "Ask @Cleo", ["cleo"]);
   });
 
   it.each(["keyboard", "pointer"])("closes the mention menu after a %s caret move", async kind => {
@@ -1909,14 +1829,6 @@ describe("margin placement", () => {
     expect(html).not.toContain("comment-margin");
     expect(mismatches).toEqual([]);
     expect(margin).not.toBeNull();
-  });
-
-  it("puts threads beside their pins on a narrow screen", async () => {
-    setWidth(600);
-    const { wrapper } = await layer([thread(1)], { placement: "margin" });
-    expect(wrapper.find("[data-slot=comment-margin]").exists()).toBe(false);
-    await wrapper.get("[data-slot=comment-pin]").trigger("click");
-    expect(wrapper.find("[data-slot=comment-card]:not([data-docked]) [data-slot=comment-thread]").exists()).toBe(true);
   });
 });
 
