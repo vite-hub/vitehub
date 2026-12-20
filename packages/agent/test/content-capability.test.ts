@@ -628,9 +628,9 @@ describe("content capability", () => {
     await run(editorTools.content_status, { collection: "posts", id: "hello" })
     await run(editorTools.content_status, { collection: "pages" })
     expect(decisions).toEqual([
-      { action: "read-draft", actor: editor, collection: "posts", id: "hello", user: authUsers.user_1 },
-      { action: "read-draft", actor: editor, collection: "pages", user: authUsers.user_1 },
-      { action: "read-draft", actor: editor, collection: "pages", id: "about", user: authUsers.user_1 },
+      { action: "read-draft", actor: editor, collection: "posts", id: "hello", tenant: null, user: authUsers.user_1 },
+      { action: "read-draft", actor: editor, collection: "pages", tenant: null, user: authUsers.user_1 },
+      { action: "read-draft", actor: editor, collection: "pages", id: "about", tenant: null, user: authUsers.user_1 },
     ])
   })
 
