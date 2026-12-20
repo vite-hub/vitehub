@@ -1,6 +1,8 @@
 import { runInNewContext } from "node:vm"
 
+import { toStandardJsonSchema } from "@valibot/to-json-schema"
 import { HTTPError } from "h3"
+import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
@@ -945,6 +947,179 @@ describe("in-process calls", () => {
     expect(answer.result.content[0]!.text).toBe("Hello Ada from the team")
     expect(resolveCaller).toHaveBeenCalledWith(expect.objectContaining({ caller: expect.objectContaining({ clientName: "support", user: { id: "u1", name: "Ada" } }) }))
     expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({ name: "whoami" }))
+  })
+})
+
+describe("tool schema caching", () => {
+  function spiedValibotSchema<TSchema extends v.BaseSchema<unknown, unknown, v.BaseIssue<unknown>>>(schema: TSchema) {
+    const standard = toStandardJsonSchema(schema)
+    const input = vi.fn(standard["~standard"].jsonSchema.input)
+    const output = vi.fn(standard["~standard"].jsonSchema.output)
+    return {
+      input,
+      output,
+      schema: {
+        ...standard,
+        "~standard": {
+          ...standard["~standard"],
+          jsonSchema: { input, output },
+        },
+      },
+    }
+  }
+
+  const callRpc = async (handler: ReturnType<typeof createMcpHandler>, method: string, params?: unknown) => {
+    const response = await handler(event({ id: 1, jsonrpc: "2.0", method, ...(params ? { params } : {}) }, { "mcp-protocol-version": "2025-11-25" }))
+    return await response.json() as Answer
+  }
+
+  it("converts schemas once when resolveTools reuses tool definitions or shared schema objects", async () => {
+    const input = spiedValibotSchema(v.object({ query: v.string() }))
+    const output = spiedValibotSchema(v.object({ count: v.number() }))
+    const search = defineMcpTool({
+      title: "Search",
+      description: "Search items.",
+      input: input.schema,
+      output: output.schema,
+      handler: () => ({ count: 1 }),
+    })
+
+    let request = 0
+    const reused = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      tools: { search },
+      hooks: { resolveTools: ({ tools: all }) => ({ ...all }) },
+    })
+    for (let i = 0; i < 3; i++) {
+      const body = await callRpc(reused, "tools/list")
+      expect(body.result.tools).toEqual([expect.objectContaining({
+        name: "search",
+        title: "Search",
+        description: "Search items.",
+        inputSchema: expect.objectContaining({ properties: { query: { type: "string" } }, required: ["query"], type: "object" }),
+        outputSchema: expect.objectContaining({ properties: { count: { type: "number" } }, required: ["count"], type: "object" }),
+      })])
+    }
+    expect(input.input).toHaveBeenCalledTimes(1)
+    expect(output.output).toHaveBeenCalledTimes(1)
+
+    const wrapped = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      tools: { search },
+      hooks: {
+        resolveTools: ({ tools: all }) => ({
+          search: { ...all.search!, description: `Search #${++request}`, title: `Search ${request}` },
+        }),
+      },
+    })
+    for (let i = 1; i <= 3; i++) {
+      const body = await callRpc(wrapped, "tools/list")
+      expect(body.result.tools).toEqual([expect.objectContaining({
+        name: "search",
+        title: `Search ${i}`,
+        description: `Search #${i}`,
+        inputSchema: expect.objectContaining({ properties: { query: { type: "string" } }, type: "object" }),
+      })])
+    }
+    expect(input.input).toHaveBeenCalledTimes(1)
+    expect(output.output).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not generate JSON Schemas on tools/call for static or resolved tools", async () => {
+    const input = spiedValibotSchema(v.object({ query: v.string() }))
+    const output = spiedValibotSchema(v.object({ query: v.string() }))
+    const search = defineMcpTool({
+      description: "Search items.",
+      input: input.schema,
+      output: output.schema,
+      handler: ({ query }) => ({ query }),
+    })
+
+    const staticHandler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { search } })
+    const staticCall = await callRpc(staticHandler, "tools/call", { name: "search", arguments: { query: "abc" } })
+    expect(staticCall.result).toEqual({ content: [{ text: "{\"query\":\"abc\"}", type: "text" }], isError: false, structuredContent: { query: "abc" } })
+
+    const resolvedHandler = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      tools: { search },
+      hooks: { resolveTools: ({ tools: all }) => ({ search: { ...all.search! } }) },
+    })
+    const resolvedCall = await callRpc(resolvedHandler, "tools/call", { name: "search", arguments: { query: "xyz" } })
+    expect(resolvedCall.result).toEqual({ content: [{ text: "{\"query\":\"xyz\"}", type: "text" }], isError: false, structuredContent: { query: "xyz" } })
+
+    const invalidCall = await callRpc(resolvedHandler, "tools/call", { name: "search", arguments: { query: 42 } })
+    expect(invalidCall.result.isError).toBe(true)
+    expect(input.input).not.toHaveBeenCalled()
+    expect(output.output).not.toHaveBeenCalled()
+  })
+
+  it("reflects changes to description, title, metadata, schema, and auth mode immediately", async () => {
+    const firstInput = spiedValibotSchema(v.object({ a: v.string() }))
+    const secondInput = spiedValibotSchema(v.object({ b: v.number() }))
+    const mutable: McpToolDefinition = {
+      title: "V1",
+      description: "First version.",
+      input: firstInput.schema,
+      annotations: { readOnlyHint: true },
+      _meta: { version: 1 },
+      access: "public",
+      scopes: ["items:read"],
+      handler: () => "ok",
+    }
+
+    const signedIn: McpToolCaller = { clientId: "client", clientName: "Test", scopes: ["items:read", "items:write"], user: { id: "u1" } }
+    const verify = async (): Promise<McpVerifyResult> => [undefined, signedIn]
+    const optionalHandler = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      optional: true,
+      verify,
+      tools: { item: mutable },
+      hooks: { resolveTools: ({ tools: all }) => all },
+    })
+
+    const before = await callRpc(optionalHandler, "tools/list")
+    expect(before.result.tools).toEqual([expect.objectContaining({
+      name: "item",
+      title: "V1",
+      description: "First version.",
+      annotations: { readOnlyHint: true },
+      _meta: { version: 1, securitySchemes: [{ type: "noauth" }, { type: "oauth2", scopes: ["items:read"] }] },
+      securitySchemes: [{ type: "noauth" }, { type: "oauth2", scopes: ["items:read"] }],
+      inputSchema: expect.objectContaining({ properties: { a: { type: "string" } }, type: "object" }),
+    })])
+
+    mutable.title = "V2"
+    mutable.description = "Second version."
+    mutable.input = secondInput.schema
+    mutable.annotations = { destructiveHint: true }
+    mutable._meta = { version: 2 }
+    mutable.access = undefined
+    mutable.scopes = ["items:write"]
+
+    const after = await callRpc(optionalHandler, "tools/list")
+    expect(after.result.tools).toEqual([expect.objectContaining({
+      name: "item",
+      title: "V2",
+      description: "Second version.",
+      annotations: { destructiveHint: true },
+      _meta: { version: 2, securitySchemes: [{ type: "oauth2", scopes: ["items:write"] }] },
+      securitySchemes: [{ type: "oauth2", scopes: ["items:write"] }],
+      inputSchema: expect.objectContaining({ properties: { b: { type: "number" } }, type: "object" }),
+    })])
+
+    const openHandler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { item: mutable } })
+    const openListed = await callRpc(openHandler, "tools/list")
+    expect(openListed.result.tools).toEqual([expect.objectContaining({
+      name: "item",
+      _meta: { version: 2 },
+    })])
+    expect(openListed.result.tools[0]).not.toHaveProperty("securitySchemes")
+    expect(firstInput.input).toHaveBeenCalledTimes(1)
+    expect(secondInput.input).toHaveBeenCalledTimes(1)
   })
 })
 
