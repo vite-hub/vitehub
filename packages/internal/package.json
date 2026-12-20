@@ -13,6 +13,11 @@
       "import": "./dist/abort.js",
       "default": "./dist/abort.js"
     },
+    "./agent-plugins": {
+      "types": "./dist/agent-plugins/index.d.ts",
+      "import": "./dist/agent-plugins/index.js",
+      "default": "./dist/agent-plugins/index.js"
+    },
     "./browser-environment": {
       "types": "./dist/browser-environment.d.ts",
       "import": "./dist/browser-environment.js",
@@ -613,6 +618,7 @@
   },
   "devDependencies": {
     "@babel/types": "^8.1.3",
+    "@cfworker/json-schema": "4.1.6",
     "@cloudflare/vitest-plugin": "catalog:",
     "@types/semver": "^7.8.0",
     "@valibot/to-json-schema": "catalog:runtime",

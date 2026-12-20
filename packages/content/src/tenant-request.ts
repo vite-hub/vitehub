@@ -21,7 +21,7 @@ export interface ContentTenantsOptions {
   resolve?: (context: { request: Request }) => string | null | Promise<string | null>
 }
 
-export const operationTenant = Symbol.for("vitehub.content.operationTenant")
+export const operationTenant: unique symbol = Symbol.for("vitehub.content.operationTenant")
 
 export interface ContentTenantRequests {
   runTenant<T>(tenant: string, callback: () => Promise<T>): Promise<T>

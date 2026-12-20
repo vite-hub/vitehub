@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 
 import { createProcessWakeDriver } from "../src/internal/process-wake-runtime.ts"
 
@@ -12,17 +12,13 @@ it.each([
   const wake = vi.fn(async () => {})
   const reportError = vi.fn()
   const driver = createProcessWakeDriver({ catchUp: "0s", now: () => now }, { reportError, wake })
-  try {
-    await driver.reconcile([{ id: "every-minute", cron: "* * * * *" }])
-    await vi.waitFor(() => expect(wake).toHaveBeenCalledOnce())
-    expect(wake).toHaveBeenCalledWith({
-      scheduleId: "every-minute",
-      scheduledAt: new Date(timestamp.replace(/:\d{2}\.\d{3}Z$/, ":00.000Z")),
-    })
-    expect(reportError).not.toHaveBeenCalled()
-    expect(now.toISOString()).toBe(timestamp)
-  }
-  finally {
-    await driver.close()
-  }
+  onTestFinished(() => driver.close())
+  await driver.reconcile([{ id: "every-minute", cron: "* * * * *" }])
+  await vi.waitFor(() => expect(wake).toHaveBeenCalledOnce())
+  expect(wake).toHaveBeenCalledWith({
+    scheduleId: "every-minute",
+    scheduledAt: new Date(timestamp.replace(/:\d{2}\.\d{3}Z$/, ":00.000Z")),
+  })
+  expect(reportError).not.toHaveBeenCalled()
+  expect(now.toISOString()).toBe(timestamp)
 })

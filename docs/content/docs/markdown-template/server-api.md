@@ -10,11 +10,7 @@ Use `@vite-hub/markdown-template` directly from TypeScript or import `*.template
 
 ## Install
 
-You need Node.js 24.15 or newer.
-
-```bash [Terminal]
-pnpm add @vite-hub/markdown-template
-```
+Install `@vite-hub/markdown-template` (`pnpm add @vite-hub/markdown-template`) on Node.js 24.15 or newer.
 
 ## Import a template file
 
@@ -59,39 +55,13 @@ To reuse a shared section, render it in TypeScript first and pass the string as 
 
 ## Render a template string
 
-Pass a template string and a `data` object to `renderMarkdownTemplate()`. It returns Markdown. Inside the template, read values with Comark bindings like `{{ data.title }}`.
-
-```ts
-import { renderMarkdownTemplate } from 'vite-hub/markdown-template'
-
-const template = `# Review {{ data.number }}
-
-::if{:value="data.status" eq="ready"}
-Review {{ data.title }}.
-::else
-Wait for the author.
-::
-::
-
-:insert{:markdown="data.files"}`
-
-const markdown = await renderMarkdownTemplate(template, {
-  data: {
-    number: 42,
-    status: 'ready',
-    title: '*Draft*',
-    files: '- README.md\n- package.json',
-  },
-})
-```
-
-Here, `data.title` renders as literal text with escaped asterisks. `Insert` adds the file list as real Markdown.
+Pass a template string and `{ data }` to `renderMarkdownTemplate()` from `vite-hub/markdown-template`. It returns `Promise<string>`, escaping `{{ data.* }}` bindings as literal text and rendering `:insert{:markdown="..."}` as Markdown; see [Get started](/docs/markdown-template/get-started#render-a-document) for a runnable example and [Template syntax](/docs/markdown-template/syntax) for `::if`, `::each`, and dynamic attributes.
 
 ## Rendering behavior
 
 Comark parses, escapes, renders components, and formats the output. It may change whitespace, quote style, or component syntax, so the output is not byte-for-byte identical to your source. Bindings and components inside code spans and code blocks stay literal.
 
-The renderer does no file or network I/O. It has no JavaScript evaluation or public syntax-tree hooks. Compute compound conditions in TypeScript.
+The renderer does no file or network I/O and has no public syntax-tree hooks. Compute compound conditions in TypeScript.
 
 ## Render options
 
