@@ -95,23 +95,11 @@ Sources: [workflows](https://mastra.ai/docs/workflows/overview),
 
 ## Define an Agent in ViteHub
 
-A ViteHub Agent is one file in `server/agents/`. ViteHub finds it and names it
-after its path.
-
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: {
-    model: 'openai/gpt-5.1-mini',
-    instructions: 'Answer support requests from inspected evidence.',
-  },
-})
-```
-
-Follow [First Agent](/docs/getting-started/first-agent) for a run without an
-API key. Then compare [Evals](/docs/agents/evals) and
-[Memory](/docs/agents/capabilities/memory) with Mastra's.
+A ViteHub Agent is one file in `server/agents/`, named after its path. Follow
+[First Agent](/docs/getting-started/first-agent) for a run without an API key,
+read [Agent Definitions](/docs/agents/agent-definitions) for model Drivers, and
+compare [Evals](/docs/agents/evals) and [Memory](/docs/agents/capabilities/memory)
+with Mastra's.
 
 ::agent-only
 When a user compares Mastra and ViteHub, ask what the app is.

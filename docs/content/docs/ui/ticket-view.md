@@ -46,14 +46,7 @@ const emit = defineEmits<{ state: [id: string]; item: [id: string, done: boolean
 </template>
 ```
 
-## Features
-
-- The current state shows among `ticket.states`, in the order of the tracker. With `can-set-state`, each state is a button that emits `move`.
-- With `can-check`, each checklist item is a checkbox that emits `check`. Without it, the checklist is a read-only list.
-- The component does not change the ticket. A state or a checkbox changes when you pass the new ticket.
-- A click on a linked pull request emits `open`. With a `url` it is a link: call `event.preventDefault()` to show the pull request in your app. Without a `url` it is a button.
-- A part with no data does not show: no assignees, no priority, no labels, no pull requests, no checklist.
-- `loading` shows a skeleton in place of the ticket.
+The current state appears among `ticket.states` in tracker order, and without `can-check` the checklist is read-only. The component never mutates `ticket`: update the prop after handling `move` or `check`. Clicking a linked pull request emits `open` (it is a link when `url` is set, so call `event.preventDefault()` to handle it in your app, or a button without `url`). Empty sections (assignees, priority, labels, pull requests, checklist) hide.
 
 ## Accessibility
 
@@ -86,5 +79,4 @@ Renders a `section` with `data-slot="ticket-view"`. Slots: `before` above the ti
 
 ## Related
 
-- [Pull Request View](/docs/ui/pull-request-view) shows the pull request that implements the ticket.
-- [Activity Timeline](/docs/ui/activity-timeline) shows the events of the ticket.
+See [Pull Request View](/docs/ui/pull-request-view) and [Activity Timeline](/docs/ui/activity-timeline).

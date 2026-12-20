@@ -1,12 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
 import * as awarenessProtocol from "y-protocols/awareness"
-import * as encoding from "lib0/encoding"
 import * as Y from "yjs"
 
 import type { RealtimeDocumentDefinition, RealtimeDocumentAdapter, RealtimeDocumentContext, RealtimeDocumentSnapshot, RealtimeSaveOptions } from "../src/types.ts"
-import { messageAwareness } from "../src/protocol.ts"
 import { realtimeRoomKey } from "../src/internal/server.ts"
-import { appendParagraph, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, settle } from "./harness.ts"
+import { appendParagraph, awarenessFrame, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, settle } from "./harness.ts"
 
 import type { RealtimeBusMessage } from "../src/bus-protocol.ts"
 import type { MemoryBus } from "./harness.ts"
@@ -148,11 +146,9 @@ describe("rooms shared across instances", () => {
     const ada = createClientAwareness(onA)
     ada.set({ user: { name: "Ada" }, cursor: 1 })
     await flush()
-    const encoder = encoding.createEncoder()
-    encoding.writeVarUint(encoder, messageAwareness)
-    encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(ada.awareness, [onA.doc.clientID]))
+    const frame = awarenessFrame(ada.awareness, onA.doc.clientID)
     ;(onB.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } })
-      .crossws.message(onB.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+      .crossws.message(onB.peer, { uint8Array: () => frame })
     await flush()
     ada.set({ user: { name: "Ada" }, cursor: 2 })
     await flush()
@@ -282,11 +278,9 @@ describe("rooms shared across instances", () => {
     const awareness = new awarenessProtocol.Awareness(onA.doc)
     awareness.setLocalState({ user: { name: "Ada" } })
     awareness.setLocalState({ user: { name: "Ada", moved: true } })
-    const encoder = encoding.createEncoder()
-    encoding.writeVarUint(encoder, messageAwareness)
-    encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, [onA.doc.clientID]))
+    const frame = awarenessFrame(awareness, onA.doc.clientID)
     ;(moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } })
-      .crossws.message(moved.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+      .crossws.message(moved.peer, { uint8Array: () => frame })
     awareness.destroy()
     await flush()
     expect(moved.closed).toBeUndefined()
@@ -316,10 +310,8 @@ describe("rooms shared across instances", () => {
     const hooks = (moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
     for (const n of [2, 3]) {
       ada.awareness.setLocalState({ user: { name: "Ada" }, n })
-      const encoder = encoding.createEncoder()
-      encoding.writeVarUint(encoder, messageAwareness)
-      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(ada.awareness, [onA.doc.clientID]))
-      hooks.message(moved.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+      const frame = awarenessFrame(ada.awareness, onA.doc.clientID)
+      hooks.message(moved.peer, { uint8Array: () => frame })
     }
     await flush()
     expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" }, n: 3 })
@@ -381,10 +373,8 @@ describe("rooms shared across instances", () => {
     const hooks = (moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
     for (const n of [2, 3]) {
       ada.awareness.setLocalState({ user: { name: "Ada" }, n })
-      const encoder = encoding.createEncoder()
-      encoding.writeVarUint(encoder, messageAwareness)
-      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(ada.awareness, [onA.doc.clientID]))
-      hooks.message(moved.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+      const frame = awarenessFrame(ada.awareness, onA.doc.clientID)
+      hooks.message(moved.peer, { uint8Array: () => frame })
     }
     await flush()
     expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" }, n: 3 })
@@ -401,11 +391,9 @@ describe("rooms shared across instances", () => {
     ada.set({ user: { name: "Ada" }, cursor: 1 })
     await flush()
     const moved = await b.connect("page", { doc: onA.doc, clientId: true })
-    const encoder = encoding.createEncoder()
-    encoding.writeVarUint(encoder, messageAwareness)
-    encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(ada.awareness, [onA.doc.clientID]))
+    const frame = awarenessFrame(ada.awareness, onA.doc.clientID)
     ;(moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } })
-      .crossws.message(moved.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+      .crossws.message(moved.peer, { uint8Array: () => frame })
     await flush()
     ada.set(null)
     await flush()
@@ -817,11 +805,9 @@ describe("awareness clocks", () => {
     await flush()
 
     const awareness = new awarenessProtocol.Awareness(client.doc)
-    const encoder = encoding.createEncoder()
-    encoding.writeVarUint(encoder, messageAwareness)
-    encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, [client.doc.clientID]))
+    const frame = awarenessFrame(awareness, client.doc.clientID)
     const hooks = (client.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
-    expect(() => hooks.message(client.peer, { uint8Array: () => encoding.toUint8Array(encoder) })).not.toThrow()
+    expect(() => hooks.message(client.peer, { uint8Array: () => frame })).not.toThrow()
     awareness.destroy()
     expect(client.closed).toBeUndefined()
 
