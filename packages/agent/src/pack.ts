@@ -10,6 +10,7 @@
  */
 import { Validator } from "@cfworker/json-schema"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
+import { isPlainRecord } from "@vite-hub/internal/object"
 import * as v from "valibot"
 
 import { packDiagnostics as agentDiagnostics } from "./pack-diagnostics.ts"
@@ -106,9 +107,7 @@ function isJson(value: unknown): value is PackJson {
 }
 
 function isJsonObject(value: unknown): value is PackJsonObject {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const prototype = Reflect.getPrototypeOf(value)
-  return (prototype === Object.prototype || prototype === null) && Object.values(value).every(isJson)
+  return isPlainRecord(value) && Object.values(value).every(isJson)
 }
 
 const packSchema = v.strictObject({

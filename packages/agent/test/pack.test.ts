@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
@@ -38,6 +39,13 @@ describe("agent pack", () => {
     expect(second.hash).not.toBe(first.hash)
     expect(second.setupHash).toBe(first.setupHash)
     expect(third.setupHash).not.toBe(first.setupHash)
+  })
+
+  it("loads a pack parsed in another realm", async () => {
+    const pack = await definePack(reviewer)
+    const parsed: unknown = runInNewContext("JSON.parse(json)", { json: JSON.stringify(pack) })
+    const loaded = await loadPack(parsed, { expectedHash: pack.hash, host: "vercel" })
+    expect(loaded.pack).toEqual(pack)
   })
 
   it("loads a pack with the pinned hash and rebuilds the Agent", async () => {
