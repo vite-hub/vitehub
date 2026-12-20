@@ -13,31 +13,7 @@ Your app code uses the package's documented server API, not generated internals.
 
 ## Configure the integration
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { agent: true, kv: true },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ agent: true, kv: true }),
-  ],
-})
-```
-:::
-::
-
-Options that affect discovery, generated files, provider bindings, or deployment go in the ViteHub options in `nuxt.config.ts` or `vite.config.ts`. Options for one named item go in its Definition.
+Options that affect discovery, generated files, provider bindings, or deployment go in the ViteHub options in `nuxt.config.ts` or `vite.config.ts`. Options for one named item go in its Definition. See [Frameworks](/docs/frameworks) for how to register ViteHub in Nuxt, Vite, or Nitro.
 
 ## Use Provider Output as build evidence
 
@@ -138,35 +114,7 @@ export default defineConfig({
 :::
 ::
 
-Use a function when one build serves Agents from different origins. ViteHub calls it once per Agent at build time, with the name from its file. An explicit definition name gets the same origin at runtime. A shared definition found under several names gets no implicit alias:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    publicUrl: agent => agent === "bot" ? "https://agent.example.com" : "https://agent-dev.example.com",
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      publicUrl: agent => agent === "bot" ? "https://agent.example.com" : "https://agent-dev.example.com",
-    }),
-  ],
-})
-```
-:::
-::
+Use a function when one build serves Agents from different origins, such as `publicUrl: agent => agent === "bot" ? "https://agent.example.com" : "https://agent-dev.example.com"`. ViteHub calls it once per Agent at build time, with the name from its file. An explicit definition name gets the same origin at runtime. A shared definition found under several names gets no implicit alias.
 
 Standalone provider bundles get the origin and app base from their own build configuration. Concurrent builds do not share URL constants.
 
@@ -205,37 +153,7 @@ When `publicUrl` is a string, `vitehub channels sync` and `vitehub channels hist
 
 ### Serve a Cloudflare Worker on its custom domain
 
-On the `cloudflare` host, a string `publicUrl` with an HTTPS DNS hostname outside `workers.dev` and no port also writes the custom domain into the generated `wrangler.json`. IP addresses, `localhost`, and invalid hostnames leave routing alone:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: "cloudflare",
-    publicUrl: process.env.APP_URL, // https://calories.example.com
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: "cloudflare",
-      publicUrl: process.env.APP_URL, // https://calories.example.com
-    }),
-  ],
-})
-```
-:::
-::
+On the `cloudflare` host, a string `publicUrl` (for example `publicUrl: process.env.APP_URL` set to `https://calories.example.com`) with an HTTPS DNS hostname outside `workers.dev` and no port also writes the custom domain into the generated `wrangler.json`. IP addresses, `localhost`, and invalid hostnames leave routing alone:
 
 ```json [.output/server/wrangler.json]
 {
@@ -245,6 +163,3 @@ export default defineConfig({
 ```
 
 ViteHub leaves routing to you when `nitro.cloudflare.wrangler` or the project `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml` sets `route`, `routes`, or `workers_dev`. Nitro merges these keys from both places, so keep all routing in one place. Without `publicUrl`, or with a `workers.dev` origin, the Worker keeps its `workers.dev` host.
-
-
-Use `agent.providers.state.url`, `agent.invocations.databaseUrl`, or each store's path option to preserve an existing location. Existing runtime database URL overrides still take precedence. Changing the directory does not migrate stored data.

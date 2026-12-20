@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
 import { equalityDeep } from "lib0/function"
@@ -200,27 +200,25 @@ describe("sync update checks", () => {
     const first = new Y.Doc()
     const second = new Y.Doc()
     const room = new Y.Doc()
-    try {
-      first.clientID = 1
-      second.clientID = 2
-      room.getText("body")
-      first.getText("body").insert(0, "first")
-      second.getText("body").insert(0, "second")
-      const merged = Y.mergeUpdates([Y.encodeStateAsUpdate(first), Y.encodeStateAsUpdate(second)])
-      expect(planRealtimeSyncUpdate(merged, room, "status")?.changes).toBe(true)
-
-      const sectionCount = 1
-      const structCount = 0
-      const startClock = 0
-      const deleteClientCount = 0
-      const emptySection = Uint8Array.of(sectionCount, structCount, first.clientID, startClock, deleteClientCount)
-      expect(planRealtimeSyncUpdate(emptySection, room, "status")).toBeUndefined()
-    }
-    finally {
+    onTestFinished(() => {
       first.destroy()
       second.destroy()
       room.destroy()
-    }
+    })
+    first.clientID = 1
+    second.clientID = 2
+    room.getText("body")
+    first.getText("body").insert(0, "first")
+    second.getText("body").insert(0, "second")
+    const merged = Y.mergeUpdates([Y.encodeStateAsUpdate(first), Y.encodeStateAsUpdate(second)])
+    expect(planRealtimeSyncUpdate(merged, room, "status")?.changes).toBe(true)
+
+    const sectionCount = 1
+    const structCount = 0
+    const startClock = 0
+    const deleteClientCount = 0
+    const emptySection = Uint8Array.of(sectionCount, structCount, first.clientID, startClock, deleteClientCount)
+    expect(planRealtimeSyncUpdate(emptySection, room, "status")).toBeUndefined()
   })
 
   it("rejects a struct that extends a known status write into another map", () => {

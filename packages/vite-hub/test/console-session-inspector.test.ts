@@ -1,6 +1,8 @@
-import { createRenderer, createSSRApp, defineComponent, h, nextTick, ref, ssrContextKey, type Component } from "vue"
+import { createSSRApp, defineComponent, h, nextTick, ref, type Component } from "vue"
 import { renderToString } from "vue/server-renderer"
 import { describe, expect, it, vi } from "vitest"
+
+import { mountHeadless } from "./support/console-harness.ts"
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), menuItems: [] as Record<string, unknown>[] }))
 vi.mock("../src/console/runtime/client/request", () => ({ requestConsole: mocks.request }))
@@ -30,19 +32,6 @@ vi.mock("../src/console/runtime/components/console-menu.vue", async () => {
 })
 
 import Inspector from "../src/console/runtime/components/console-session-inspector.vue"
-
-const renderer = createRenderer({
-  createComment: () => ({}),
-  createElement: () => ({}),
-  createText: () => ({}),
-  insert() {},
-  nextSibling: () => null,
-  parentNode: () => null,
-  patchProp() {},
-  remove() {},
-  setElementText() {},
-  setText() {},
-})
 
 describe("Console inspector initialization", () => {
   it("keeps recorded sources in Details before a Workspace descriptor is available", async () => {
@@ -83,7 +72,7 @@ describe("Console inspector initialization", () => {
     let resolveResponse: (value: unknown) => void = () => {}
     const response = new Promise<unknown>(resolve => { resolveResponse = resolve })
     mocks.request.mockReturnValue(response)
-    const app = renderer.createApp({ ...Inspector, render: () => null }, {
+    mountHeadless(Inspector, {
       invocation: { id: "run" },
       workspaceBase: "/api/invocations",
       tab: "workspace",
@@ -91,20 +80,14 @@ describe("Console inspector initialization", () => {
       selectedPath: path,
       openPaths: [path],
     })
-    app.provide(ssrContextKey, {})
-    try {
-      app.mount({})
-      expect(mocks.request).toHaveBeenCalledExactlyOnceWith(
-        `/api/invocations/run/workspace?path=${encodeURIComponent(path)}`,
-        { signal: expect.any(AbortSignal) },
-      )
-      resolveResponse({ path, content: "Skill instructions", revision: "current", size: 18 })
-      await response
-      await nextTick()
-      expect(mocks.request).toHaveBeenCalledTimes(1)
-    } finally {
-      app.unmount()
-    }
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith(
+      `/api/invocations/run/workspace?path=${encodeURIComponent(path)}`,
+      { signal: expect.any(AbortSignal) },
+    )
+    resolveResponse({ path, content: "Skill instructions", revision: "current", size: 18 })
+    await response
+    await nextTick()
+    expect(mocks.request).toHaveBeenCalledTimes(1)
   })
 
   it("keeps the restored view active when the retained file changes", async () => {
@@ -113,7 +96,7 @@ describe("Console inspector initialization", () => {
     const selectedPath = ref("first.md")
     const activeSurface = ref("file:first.md")
     const HeadlessInspector: Component = { ...Inspector, render: () => null }
-    const app = renderer.createApp({
+    mountHeadless({
       setup: () => () => h(HeadlessInspector, {
         invocation: { id: "run" },
         workspaceBase: "/api/invocations",
@@ -126,24 +109,18 @@ describe("Console inspector initialization", () => {
         openViews: ["workspace", "trace", "details"],
         openPaths: ["first.md", "second.md"],
       }),
-    })
-    app.provide(ssrContextKey, {})
-    try {
-      app.mount({})
-      tab.value = "trace"
-      selectedPath.value = "second.md"
-      activeSurface.value = "view:trace"
-      await nextTick()
-      expect(tab.value).toBe("trace")
-      expect(activeSurface.value).toBe("view:trace")
-      tab.value = "details"
-      selectedPath.value = "first.md"
-      activeSurface.value = "view:details"
-      await nextTick()
-      expect(tab.value).toBe("details")
-      expect(activeSurface.value).toBe("view:details")
-    } finally {
-      app.unmount()
-    }
+    }, undefined, { render: false })
+    tab.value = "trace"
+    selectedPath.value = "second.md"
+    activeSurface.value = "view:trace"
+    await nextTick()
+    expect(tab.value).toBe("trace")
+    expect(activeSurface.value).toBe("view:trace")
+    tab.value = "details"
+    selectedPath.value = "first.md"
+    activeSurface.value = "view:details"
+    await nextTick()
+    expect(tab.value).toBe("details")
+    expect(activeSurface.value).toBe("view:details")
   })
 })
