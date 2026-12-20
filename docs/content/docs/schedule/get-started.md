@@ -23,7 +23,7 @@ Install the Schedule and KV packages:
 pnpm add @vite-hub/schedule @vite-hub/kv
 ```
 
-Add `kv: true` to your ViteHub options, keeping your other app options. Without KV, the server keeps the runs in memory, and they are gone after a restart. With KV, the runs that you read in the last step stay.
+Add `kv: true` to your ViteHub options, keeping your other app options. On Node, runs stay across restarts in KV, or in the Default Database when KV is off. Without either, the server keeps runs in memory and loses them on restart. See [Run history](/docs/schedule/limits-and-errors#run-history).
 
 :::tabs{sync="framework"}
 ::::tabs-item{label="Nuxt"}
@@ -139,7 +139,7 @@ srun_manual_daily-report_2026-11-07T12:33:04.174Z_manual_mw6dwazy_ug9q6smg  dail
 srun_manual_daily-report_2026-01-31T08:00:00.000Z_manual_mw6dwbtr_3xkimura  daily-report  completed  2026-01-31T08:00:00.000Z  1         -
 ```
 
-A saved run that throws shows `failed` and its error. Provider cron executions do not create saved runs.
+A saved run that throws shows `failed` and its error. On Cloudflare and Vercel, Nitro cron wakes also save runs when the app has a Default Database. See [Run history](/docs/schedule/limits-and-errors#run-history).
 
 You can also see the same runs and start the schedule from the [Console](/docs/console).
 
