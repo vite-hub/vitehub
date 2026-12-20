@@ -1,5 +1,5 @@
 import { effectScope, nextTick, ref } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { useAgentInvocation, useAgentInvocations } from "../src/invocations-vue.ts";
 
@@ -8,6 +8,8 @@ import type { AgentInvocationListResult, AgentInvocationRecord } from "../src/in
 import type {
   AgentInvocationDetailResult,
   AgentInvocationRequester,
+  UseAgentInvocationOptions,
+  UseAgentInvocationsOptions,
 } from "../src/invocations-vue.ts";
 
 interface RequestCall {
@@ -29,6 +31,31 @@ function controlledRequester() {
       calls.push({ options, path, reject, resolve });
     });
   return { calls, request };
+}
+
+function mountList(options: Omit<UseAgentInvocationsOptions, "request"> = {}) {
+  const { calls, request } = controlledRequester();
+  const scope = effectScope();
+  onTestFinished(() => scope.stop());
+  const resource = scope.run(() => useAgentInvocations({ ...options, request }))!;
+  return { calls, resource, scope };
+}
+
+function mountDetail(
+  id: Parameters<typeof useAgentInvocation>[0],
+  options: Omit<UseAgentInvocationOptions, "request"> = {},
+) {
+  const { calls, request } = controlledRequester();
+  const scope = effectScope();
+  onTestFinished(() => scope.stop());
+  const resource = scope.run(() => useAgentInvocation(id, { ...options, request }))!;
+  return { calls, resource, scope };
+}
+
+function runInScope<T>(create: () => T) {
+  const scope = effectScope();
+  onTestFinished(() => scope.stop());
+  return scope.run(create)!;
 }
 
 function record(id: string): AgentInvocationRecord {
@@ -160,10 +187,8 @@ describe("Agent Invocation Vue composables", () => {
   });
 
   it("loads invocation observations with a reactive encoded id", async () => {
-    const { calls, request } = controlledRequester();
     const id = ref<string | undefined>("team/invocation 1");
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocation(id, { request }))!;
+    const { calls, resource, scope } = mountDetail(id);
 
     expect(calls[0]!.path).toBe("/api/invocations/team%2Finvocation%201");
     calls[0]!.resolve({
@@ -220,10 +245,8 @@ describe("Agent Invocation Vue composables", () => {
   });
 
   it("loads a full detail when the invocation endpoint changes", async () => {
-    const { calls, request } = controlledRequester();
     const baseURL = ref("/first/invocations");
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocation("inv-1", { baseURL, request }))!;
+    const { calls, resource } = mountDetail("inv-1", { baseURL });
 
     calls[0]!.resolve({
       invocation: record("inv-1"),
@@ -241,13 +264,10 @@ describe("Agent Invocation Vue composables", () => {
     await settle();
 
     expect(resource.observations.value).toEqual([observation(10)]);
-    scope.stop();
   });
 
   it("does not paginate while refreshing the first page", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request }))!;
+    const { calls, resource } = mountList();
 
     calls[0]!.resolve({
       cursor: "next",
@@ -263,13 +283,10 @@ describe("Agent Invocation Vue composables", () => {
     calls[1]!.resolve({ invocations: [record("inv-2")] } satisfies AgentInvocationListResult);
     await refresh;
     expect(resource.invocations.value.map(invocation => invocation.id)).toEqual(["inv-2", "inv-1"]);
-    scope.stop();
   });
 
   it("keeps lazy-loaded pages and refreshes their pagination frontier when polling", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request }))!;
+    const { calls, resource } = mountList();
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-2"), record("inv-1")] });
     await settle();
@@ -299,14 +316,11 @@ describe("Agent Invocation Vue composables", () => {
       "inv-0",
       "inv-transitioned",
     ]);
-    scope.stop();
   });
 
   it("lets pagination finish across repeated poll intervals", async () => {
     vi.useFakeTimers();
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ pollInterval: 100, request }))!;
+    const { calls, resource, scope } = mountList({ pollInterval: 100 });
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-2"), record("inv-1")] });
     await settle();
@@ -334,9 +348,7 @@ describe("Agent Invocation Vue composables", () => {
   });
 
   it("refreshes duplicate summaries while replaying pagination", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request }))!;
+    const { calls, resource } = mountList();
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-1")] });
     await settle();
@@ -359,13 +371,10 @@ describe("Agent Invocation Vue composables", () => {
       expect.objectContaining({ id: "inv-1", status: "completed" }),
       record("inv-0"),
     ]);
-    scope.stop();
   });
 
   it("bounds duplicate-page replay per load-more request", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request }))!;
+    const { calls, resource } = mountList();
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-1")] });
     await settle();
@@ -384,13 +393,10 @@ describe("Agent Invocation Vue composables", () => {
     calls[3]!.resolve({ invocations: [record("inv-0")] });
     await next;
     expect(resource.invocations.value.map(invocation => invocation.id)).toEqual(["inv-1", "inv-0"]);
-    scope.stop();
   });
 
   it("reports a pagination cycle instead of silently keeping a repeated cursor", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request }))!;
+    const { calls, resource } = mountList();
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-1")] });
     await settle();
@@ -404,13 +410,10 @@ describe("Agent Invocation Vue composables", () => {
       message: "[vitehub] Agent Invocation listing returned a repeated pagination cursor.",
     });
     expect(resource.cursor.value).toBe("page-2");
-    scope.stop();
   });
 
   it("preserves the advanced pagination frontier across polls", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request }))!;
+    const { calls, resource } = mountList();
 
     calls[0]!.resolve({
       cursor: "page-2",
@@ -448,13 +451,10 @@ describe("Agent Invocation Vue composables", () => {
     calls[4]!.resolve({ invocations: [record("inv-0")] });
     await next;
     expect(resource.invocations.value.map(invocation => invocation.id)).toEqual(["inv-1", "inv-0"]);
-    scope.stop();
   });
 
   it("keeps pagination failures separate from first-page refreshes", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request }))!;
+    const { calls, resource } = mountList();
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-2")] });
     await settle();
@@ -475,13 +475,10 @@ describe("Agent Invocation Vue composables", () => {
     calls[3]!.resolve({ invocations: [record("inv-1")] });
     await retriedPage;
     expect(resource.loadMoreError.value).toBeNull();
-    scope.stop();
   });
 
   it("makes pagination interrupted by a first-page refresh retryable", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request }))!;
+    const { calls, resource } = mountList();
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-2")] });
     await settle();
@@ -497,14 +494,11 @@ describe("Agent Invocation Vue composables", () => {
     calls[2]!.resolve({ cursor: "page-2", invocations: [record("inv-3"), record("inv-2")] });
     await refresh;
     expect(resource.loadMoreError.value).toBeInstanceOf(Error);
-    scope.stop();
   });
 
   it("discards interrupted pagination errors when the source changes", async () => {
-    const { calls, request } = controlledRequester();
     const query = ref({ status: ["running"] });
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ query, request }))!;
+    const { calls, resource } = mountList({ query });
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-2")] });
     await settle();
@@ -518,16 +512,12 @@ describe("Agent Invocation Vue composables", () => {
     calls[2]!.resolve({ invocations: [record("inv-3")] });
     await settle();
     expect(resource.loadMoreError.value).toBeNull();
-    scope.stop();
   });
 
   it("reconciles retained pages while filters are active", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({
+    const { calls, resource } = mountList({
       query: { status: "running" },
-      request,
-    }))!;
+      });
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-2"), record("inv-1")] });
     await settle();
@@ -548,7 +538,6 @@ describe("Agent Invocation Vue composables", () => {
 
     expect(resource.invocations.value.map(invocation => invocation.id)).toEqual(["inv-3", "inv-2", "inv-1"]);
     expect(calls).toHaveLength(5);
-    scope.stop();
   });
 
   it.each(["summaries", "details", "combined"])("reconciles triggering-person changes using %s", async (mode) => {
@@ -593,8 +582,7 @@ describe("Agent Invocation Vue composables", () => {
 
   it("refreshes retained summaries without a filter", async () => {
     const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request, requestSummaries: request }))!;
+    const resource = runInScope(() => useAgentInvocations({ request, requestSummaries: request }));
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-2")] });
     await settle();
@@ -623,15 +611,13 @@ describe("Agent Invocation Vue composables", () => {
       { id: "inv-2", status: "completed", updatedAt: "2026-08-22T12:01:00.000Z" },
       { id: "inv-1", status: "running", updatedAt: "2026-08-22T12:00:00.000Z" },
     ]);
-    scope.stop();
   });
 
   it("bounds retained reconciliation work across polls", async () => {
     const request = vi.fn<AgentInvocationRequester>();
     const retained = Array.from({ length: 25 }, (_, index) => record(`inv-${index}`));
     request.mockResolvedValueOnce({ invocations: retained });
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ query: { status: "running" }, request }))!;
+    const resource = runInScope(() => useAgentInvocations({ query: { status: "running" }, request }));
     await settle();
 
     request.mockResolvedValueOnce({ invocations: [record("new")] });
@@ -647,15 +633,13 @@ describe("Agent Invocation Vue composables", () => {
     }
     await resource.refresh();
     expect(request).toHaveBeenCalledTimes(43);
-    scope.stop();
   });
 
   it("rotates retained reconciliation after a full batch fails", async () => {
     const request = vi.fn<AgentInvocationRequester>();
     const retained = Array.from({ length: 25 }, (_, index) => record(`inv-${index}`));
     request.mockResolvedValueOnce({ invocations: retained });
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ query: { status: "running" }, request }))!;
+    const resource = runInScope(() => useAgentInvocations({ query: { status: "running" }, request }));
     await settle();
 
     request.mockResolvedValueOnce({ invocations: [record("new")] });
@@ -672,13 +656,10 @@ describe("Agent Invocation Vue composables", () => {
     expect(secondBatchPaths.slice(1, 6)).toEqual(
       retained.slice(19, 24).map(invocation => `/api/invocations/${invocation.id}`),
     );
-    scope.stop();
   });
 
   it("refreshes retained summaries during filtered reconciliation", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ query: { search: "inv" }, request }))!;
+    const { calls, resource } = mountList({ query: { search: "inv" } });
 
     calls[0]!.resolve({ invocations: [record("inv-1")] });
     await settle();
@@ -700,13 +681,11 @@ describe("Agent Invocation Vue composables", () => {
       record("inv-2"),
       expect.objectContaining({ id: "inv-1", status: "completed", updatedAt: "2026-08-22T12:01:00.000Z" }),
     ]);
-    scope.stop();
   });
 
   it("refreshes retained summaries for unfiltered loaded pages", async () => {
     const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request, requestSummaries: request }))!;
+    const resource = runInScope(() => useAgentInvocations({ request, requestSummaries: request }));
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-2")] });
     await settle();
@@ -733,7 +712,6 @@ describe("Agent Invocation Vue composables", () => {
       record("inv-2"),
       expect.objectContaining({ id: "inv-1", status: "completed" }),
     ]);
-    scope.stop();
   });
 
   it("ignores retained-summary reconciliation from a superseded refresh", async () => {
@@ -743,8 +721,7 @@ describe("Agent Invocation Vue composables", () => {
       new Promise<unknown>((resolve, reject) => {
         summaryCalls.push({ options, path, reject, resolve });
       });
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ request, requestSummaries }))!;
+    const resource = runInScope(() => useAgentInvocations({ request, requestSummaries }));
 
     calls[0]!.resolve({ cursor: "page-2", invocations: [record("inv-2")] });
     await settle();
@@ -771,13 +748,10 @@ describe("Agent Invocation Vue composables", () => {
       "inv-2",
       "inv-1",
     ]);
-    scope.stop();
   });
 
   it("removes first-page records that leave a search filter", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ query: { search: "running" }, request }))!;
+    const { calls, resource } = mountList({ query: { search: "running" } });
 
     calls[0]!.resolve({ invocations: [record("inv-1")] });
     await settle();
@@ -791,13 +765,10 @@ describe("Agent Invocation Vue composables", () => {
     await refresh;
 
     expect(resource.invocations.value).toEqual([]);
-    scope.stop();
   });
 
   it("excludes observations when reconciling search departures", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ query: { search: "running" }, request }))!;
+    const { calls, resource } = mountList({ query: { search: "running" } });
 
     calls[0]!.resolve({ invocations: [record("inv-1")] });
     await settle();
@@ -816,13 +787,10 @@ describe("Agent Invocation Vue composables", () => {
     await refresh;
 
     expect(resource.invocations.value).toEqual([]);
-    scope.stop();
   });
 
   it("retries failed filtered departure checks", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ query: { status: "running" }, request }))!;
+    const { calls, resource } = mountList({ query: { status: "running" } });
 
     calls[0]!.resolve({ invocations: [record("inv-1")] });
     await settle();
@@ -844,13 +812,10 @@ describe("Agent Invocation Vue composables", () => {
 
     expect(resource.invocations.value).toEqual([]);
     expect(calls).toHaveLength(5);
-    scope.stop();
   });
 
   it("removes displaced records that no longer match the status filter", async () => {
-    const { calls, request } = controlledRequester();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ query: { status: "running" }, request }))!;
+    const { calls, resource } = mountList({ query: { status: "running" } });
 
     calls[0]!.resolve({ invocations: [record("inv-1")] });
     await settle();
@@ -864,7 +829,6 @@ describe("Agent Invocation Vue composables", () => {
     await refresh;
 
     expect(resource.invocations.value).toEqual([]);
-    scope.stop();
   });
 
   it("polls after completion and stop cancels future work", async () => {
@@ -874,8 +838,7 @@ describe("Agent Invocation Vue composables", () => {
       invocations: [record("inv-1")],
     }) as AgentInvocationListResult);
     const request: AgentInvocationRequester = (_path, _options) => requestMock();
-    const scope = effectScope();
-    const resource = scope.run(() => useAgentInvocations({ pollInterval: 100, request }))!;
+    const resource = runInScope(() => useAgentInvocations({ pollInterval: 100, request }));
 
     await settle();
     expect(requestMock).toHaveBeenCalledOnce();
@@ -891,7 +854,6 @@ describe("Agent Invocation Vue composables", () => {
     resource.cursor.value = "next";
     await expect(resource.loadMore()).resolves.toBeUndefined();
     expect(requestMock).toHaveBeenCalledTimes(2);
-    scope.stop();
   });
 
   it("supports manual loading without watching reactive inputs", async () => {
