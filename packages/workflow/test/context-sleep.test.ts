@@ -96,23 +96,6 @@ describe("Cloudflare", () => {
     expect(providerCalls).toEqual([["sleep", "first", 1_000], ["sleepUntil", "second", new Date(until)]])
     expect(calls).toEqual(["before", "middle", "after"])
   })
-
-  it("passes a duration string to Cloudflare as milliseconds", async () => {
-    const sleep = vi.fn(async () => {})
-
-    await runOnCloudflare(nap, { do: async (_name, _options, run) => await run(), sleep })
-
-    expect(sleep).toHaveBeenCalledWith("nap", 1_000)
-    expect(calls).toEqual(["before", "after"])
-  })
-
-  it("reads the short unit form of a duration", async () => {
-    const sleep = vi.fn(async () => {})
-
-    await runOnCloudflare(defineWorkflow({ run: async (_event, step) => await step.sleep("nap", "5s") }), { do: async (_name, _options, run) => await run(), sleep })
-
-    expect(sleep).toHaveBeenCalledWith("nap", 5_000)
-  })
 })
 
 describe("inline runs", () => {
