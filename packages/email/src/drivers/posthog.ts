@@ -6,12 +6,12 @@
  */
 import { posthogCapabilities } from "../capabilities.ts"
 import { emailProviderError, isEmailProviderError } from "../provider.ts"
-import { isString, parseRecord, REQUEST_TIMEOUT_MS, requestText } from "./http.ts"
-import { addresses, addressValue, applyUnsubscribe, formatAddress, requiredOption, validateAddresses, validateAttachments } from "./shared.ts"
+import { httpStatusErrorCode, isString, ownOption, parseRecord, readHttpEndpoint, REQUEST_TIMEOUT_MS, requestText, validateHttpFetch } from "./http.ts"
+import { addressList, addresses, addressValue, applyUnsubscribe, formatAddress, requiredOption, validateAddresses, validateAttachments } from "./shared.ts"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 import { parseDelay } from "@vite-hub/runtime/duration"
 
-import type { EmailAttachment, EmailDriver, EmailDriverContext, EmailMessage, EmailProviderError, EmailProviderErrorCode } from "../types.ts"
+import type { EmailAttachment, EmailDriver, EmailDriverContext, EmailMessage, EmailProviderError } from "../types.ts"
 
 export interface PosthogEmailDriverOptions {
   /** A project secret API key with the Transactional email scope set to Write. It starts with `phs_`. */
@@ -43,15 +43,7 @@ const UPLOAD_BYTES_PER_SECOND = 64 * 1024
 function responseError(response: Response, body: Record<string, unknown>, retryable: boolean, cause: unknown = body): EmailProviderError {
   const { status } = response
   const quota = body.code === "quota_limited" ? "monthly" : body.code === "upload_quota_exceeded" ? "daily" : undefined
-  const code: EmailProviderErrorCode = status === 401 || status === 403
-    ? "AUTH"
-    : status === 408
-      ? "TIMEOUT"
-      : status === 429
-        ? "RATE_LIMIT"
-        : status >= 500
-          ? "NETWORK"
-          : "PROVIDER"
+  const code = httpStatusErrorCode(status)
   return emailProviderError("posthog", code, isString(body.detail) && body.detail.trim() ? body.detail : isString(body.code) && body.code.trim() ? body.code : `HTTP ${status}`, {
     cause,
     quota,
@@ -146,12 +138,12 @@ function payload(message: EmailMessage, templateKey: string): Record<string, unk
   if (delay !== undefined && delay > MAX_DELAY_MS) {
     throw emailProviderError("posthog", "INVALID_OPTIONS", "PostHog sends a message later by 7 days at most. Use a shorter delay.")
   }
-  const replyTo = message.replyTo === undefined ? [] : addresses(message.replyTo).map(formatAddress)
+  const replyTo = addressList(message.replyTo)
   return {
     from: formatAddress(from),
     ...(message.headers && Object.keys(message.headers).length > 0 ? { headers: message.headers } : {}),
     ...(message.html !== undefined ? { html: message.html } : {}),
-    ...(replyTo.length > 0 ? { reply_to: replyTo } : {}),
+    ...(replyTo?.length ? { reply_to: replyTo } : {}),
     ...(delay !== undefined ? { scheduled_at: new Date(Date.now() + delay).toISOString() } : {}),
     subject: message.subject,
     ...(message.tags?.length ? { tags: Object.fromEntries(message.tags.map(tag => [tag.name, tag.value])) } : {}),
@@ -161,20 +153,11 @@ function payload(message: EmailMessage, templateKey: string): Record<string, unk
   }
 }
 
-function readEndpoint(value: unknown = "https://us.posthog.com"): string {
-  const url = isString(value) && URL.canParse(value) ? new URL(value) : undefined
-  if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) {
-    throw emailProviderError("posthog", "NOT_CONFIGURED", "endpoint must be a valid HTTP or HTTPS URL, such as \"https://eu.posthog.com\".")
-  }
-  return url.href.replace(/\/+$/, "")
-}
-
 export { posthogCapabilities as capabilities } from "../capabilities.ts"
 
 export default function posthogEmailDriver(options: PosthogEmailDriverOptions): EmailDriver {
-  const own = <Key extends keyof PosthogEmailDriverOptions>(key: Key) => options !== null && typeof options === "object" && Object.hasOwn(options, key) ? options[key] : undefined
-  const apiKey = own("apiKey")
-  const templateKey = own("templateKey") ?? "email"
+  const apiKey = ownOption(options, "apiKey")
+  const templateKey = ownOption(options, "templateKey") ?? "email"
   requiredOption("posthog", apiKey, "apiKey")
   if (!isString(apiKey) || !/^phs_[!-~]+$/.test(apiKey)) {
     throw emailProviderError("posthog", "NOT_CONFIGURED", "apiKey must be a project secret API key that starts with 'phs_'.")
@@ -182,9 +165,11 @@ export default function posthogEmailDriver(options: PosthogEmailDriverOptions): 
   if (!isString(templateKey) || !templateKeyPattern.test(templateKey)) {
     throw emailProviderError("posthog", "NOT_CONFIGURED", "templateKey must have 1 to 256 letters, digits, `-`, or `_`.")
   }
-  const request = own("fetch") ?? globalThis.fetch
-  if (typeof request !== "function") throw emailProviderError("posthog", "NOT_CONFIGURED", "fetch is unavailable.")
-  const connection: Connection = { apiKey, endpoint: readEndpoint(own("endpoint")), fetch: request }
+  const connection: Connection = {
+    apiKey,
+    endpoint: readHttpEndpoint("posthog", ownOption(options, "endpoint"), "https://us.posthog.com", "endpoint must be a valid HTTP or HTTPS URL, such as \"https://eu.posthog.com\"."),
+    fetch: validateHttpFetch("posthog", ownOption(options, "fetch")),
+  }
   return {
     capabilities: posthogCapabilities,
     name: "posthog",

@@ -7,7 +7,7 @@ import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
 import { emailProviderError, isEmailProviderError } from "../provider.ts"
 
-import type { EmailProviderError } from "../types.ts"
+import type { EmailProviderError, EmailProviderErrorCode } from "../types.ts"
 
 const MAX_RESPONSE_BYTES = 64 * 1024
 const RESPONSE_READ_TIMEOUT_MS = 30_000
@@ -42,6 +42,40 @@ function cancelled(signal: AbortSignal | undefined, cause: unknown): boolean {
 
 export function isString(value: unknown): value is string {
   return typeof value === "string"
+}
+
+export function httpStatusErrorCode(status: number): EmailProviderErrorCode {
+  if (status === 401 || status === 403) return "AUTH"
+  if (status === 408) return "TIMEOUT"
+  if (status === 429) return "RATE_LIMIT"
+  return status >= 500 ? "NETWORK" : "PROVIDER"
+}
+
+export function ownOption<T extends object, K extends keyof T>(options: T, key: K): T[K] | undefined {
+  return options !== null && typeof options === "object" && Object.hasOwn(options, key) ? options[key] : undefined
+}
+
+export function validateHttpFetch(driver: string, value: unknown): typeof fetch {
+  const request = value ?? globalThis.fetch
+  if (typeof request !== "function") throw emailProviderError(driver, "NOT_CONFIGURED", "fetch is unavailable.")
+  // SAFETY: Checked that request is a function, matching the configured or global fetch signature.
+  return request as typeof fetch
+}
+
+export function readHttpEndpoint(driver: string, value: unknown, defaultUrl: string, message: string): string {
+  const candidate = value === undefined ? defaultUrl : value
+  let url: URL
+  try {
+    if (!isString(candidate)) throw new TypeError("Endpoint must be a string.")
+    url = new URL(candidate)
+  }
+  catch (cause) {
+    throw emailProviderError(driver, "NOT_CONFIGURED", message, { cause })
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) {
+    throw emailProviderError(driver, "NOT_CONFIGURED", message)
+  }
+  return url.href.replace(/\/+$/, "")
 }
 
 export function parseRecord(text: string): Record<string, unknown> {

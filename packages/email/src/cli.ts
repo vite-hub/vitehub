@@ -104,7 +104,7 @@ function writeOutboxCommands(stream: ViteHubCliStreams["stdout"]): void {
   ].join("\n"))
 }
 
-function setFormat(parsed: ParsedOutboxArgs, format: OutboxBodyFormat): void {
+function setFormat(parsed: { format?: OutboxBodyFormat }, format: OutboxBodyFormat): void {
   if (parsed.format && parsed.format !== format) throw usageError("Use only one of --html, --text, and --json.")
   parsed.format = format
 }
@@ -302,18 +302,15 @@ interface ParsedPreviewArgs {
   template?: string
 }
 
+const bodyFormats: Record<string, OutboxBodyFormat> = { "--html": "html", "--json": "json", "--text": "text" }
+
 function parsePreviewArgs(args: readonly string[]): ParsedPreviewArgs {
   const parsed: ParsedPreviewArgs = { help: false }
-  const setPreviewFormat = (format: OutboxBodyFormat) => {
-    if (parsed.format && parsed.format !== format) throw usageError("Use only one of --html, --text, and --json.")
-    parsed.format = format
-  }
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!
+    const format = bodyFormats[arg]
     if (arg === "-h" || arg === "--help") parsed.help = true
-    else if (arg === "--html") setPreviewFormat("html")
-    else if (arg === "--text") setPreviewFormat("text")
-    else if (arg === "--json") setPreviewFormat("json")
+    else if (format) setFormat(parsed, format)
     else if (arg === "--data") {
       const value = args[index + 1]
       if (value === undefined) throw usageError("Missing value for --data.")
