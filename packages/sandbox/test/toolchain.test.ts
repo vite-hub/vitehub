@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { resolveSandbox } from "../src/internal/resolve.ts";
 import { type SandboxRuntime } from "../src/index.ts";
@@ -302,13 +302,9 @@ describe("trusted-host toolchain", () => {
     expect(sandbox.plan.toolchain).toEqual({ source: "checkout" });
     expect(sandbox.plan.requirements.map(requirement => requirement.command)).toEqual(["git", "node"]);
     const session = await sandbox.open();
-    try {
-      expect(session.toolchain?.packageManager).toEqual({ name: "pnpm", source: "package.json#packageManager", version: fixturePnpmVersion });
-      expect((await session.exec("pnpm", ["--version"])).stdout.trim()).toBe(fixturePnpmVersion);
-    }
-    finally {
-      await session.close();
-    }
+    onTestFinished(() => session.close());
+    expect(session.toolchain?.packageManager).toEqual({ name: "pnpm", source: "package.json#packageManager", version: fixturePnpmVersion });
+    expect((await session.exec("pnpm", ["--version"])).stdout.trim()).toBe(fixturePnpmVersion);
   });
 
   it("fails clearly when a custom runtime ignores the toolchain", async () => {

@@ -363,3 +363,19 @@ export function consoleDatabaseRowFields(
     };
   });
 }
+
+function cellJson(cell: ConsoleDatabaseCell | undefined): unknown {
+  if (!cell || cell.kind === "null") return null;
+  if (cell.kind === "boolean") return cell.value === "true";
+  if (cell.kind === "number") return Number(cell.value);
+  if (cell.kind === "json") return JSON.parse(cell.value);
+  return cell.value;
+}
+
+/** One row as JSON text, with the column names as keys. Give it only a row with no truncated cell: a cut `json` value does not parse. */
+export function consoleDatabaseRowJson(
+  table: Pick<ConsoleDatabaseTable, "columns">,
+  row: Record<string, ConsoleDatabaseCell>,
+): string {
+  return JSON.stringify(Object.fromEntries(table.columns.map((column) => [column.name, cellJson(Object.hasOwn(row, column.key) ? row[column.key] : undefined)])), null, 2);
+}

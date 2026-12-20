@@ -1,4 +1,5 @@
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
+import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
@@ -13,6 +14,7 @@ import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
 import { abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
 import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE, createInvocationObservationStream } from "./internal/invocation-observation-stream.ts"
+import { namedTruncationAttributes, utf8ByteLength } from "./internal/invocation-observation-bytes.ts"
 import { agentInvocationJournalContentTraceLogSymbol, agentInvocationJournalTraceLogSymbol } from "./trace.ts"
 import { createInvocationClaimId, failInterruptedAgentInvocations } from "./server/invocation-health.ts"
 import { createAgentStepLog } from "./internal/step-log.ts"
@@ -56,6 +58,7 @@ const INPUT_MESSAGES_STRING_LENGTH_FACTOR = 4
 const MAX_AGENT_CONFIGURATION_ITEMS = 32 * 1024
 const MAX_AGENT_CONFIGURATION_COLLECTION_ITEMS = 8 * 1024
 export { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE } from "./internal/invocation-observation-stream.ts"
+export { serializedObservationsByteLength } from "./internal/invocation-observation-bytes.ts"
 export const AGENT_INVOCATION_INPUT_REDACTED_ATTRIBUTE = "vitehub.input.redacted"
 const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
 export const PROMPT_TRUNCATED_ATTRIBUTE = "input.prompt.truncated"
@@ -468,7 +471,7 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   readonly reusedTerminal: boolean
   /**
    * An earlier attempt of this turn reached `running`, so its Driver may have started, even if the record is now `failed`.
-   * An expired claim does not prove that the Driver stopped. Only set when the bind used `driverAtMostOnce`; the Driver must not start.
+   * An expired claim does not prove that the Driver stopped. The Driver must not start when `driverAtMostOnce` guards an interrupted attempt or an inline Chat retry cannot resume its supplied steps.
    */
   readonly driverInterrupted: boolean
   readonly claimStatus?: "owned" | "conflict" | "unavailable"
@@ -751,32 +754,6 @@ function isRegExpValue(value: unknown): value is RegExp {
   catch {
     return false
   }
-}
-
-
-function regExpFlags(value: RegExp): string {
-  const flags = [
-    ["hasIndices", "d"],
-    ["global", "g"],
-    ["ignoreCase", "i"],
-    ["multiline", "m"],
-    ["dotAll", "s"],
-    ["unicode", "u"],
-    ["unicodeSets", "v"],
-    ["sticky", "y"],
-  ] as const
-  return flags.filter(([property]) => {
-    try {
-      return Object.getOwnPropertyDescriptor(RegExp.prototype, property)?.get?.call(value) === true
-    }
-    catch {
-      return false
-    }
-  }).map(([, flag]) => flag).join("")
-}
-
-function regExpLastIndex(value: RegExp): unknown {
-  return Object.getOwnPropertyDescriptor(value, "lastIndex")?.value
 }
 
 function normalizedTimestamp(value: Date | string): string {
@@ -1590,36 +1567,9 @@ function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
   if (unref) unref.call(timer)
 }
 
-function namedTruncationAttributes(attributes: TraceEventLogEntry["attributes"], dropped: readonly string[]) {
-  const recorded = attributes?.[AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE]
-  if (attributes?.[AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE] === true && !Array.isArray(recorded)) return {}
-  return {
-    [AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE]: [...new Set([
-      ...(Array.isArray(recorded) ? recorded.filter(key => typeof key === "string") : []),
-      ...dropped,
-    ])],
-  }
-}
-
-const utf8Encoder = new TextEncoder()
-
-function utf8ByteLength(value: string): number {
-  return typeof Buffer === "function" ? Buffer.byteLength(value, "utf8") : utf8Encoder.encode(value).byteLength
-}
-
 export interface AgentInvocationObservationBudgetState {
   bytes?: number
   serialized?: Map<TraceEventLogEntry, string>
-}
-
-export function serializedObservationsByteLength(observations: readonly TraceEventLogEntry[]): number | undefined {
-  if (!observations.length) return 2
-  try {
-    return utf8ByteLength(JSON.stringify(observations))
-  }
-  catch {
-    return undefined
-  }
 }
 
 export function byteBoundedObservations(values: readonly TraceEventLogEntry[], limits: Required<AgentInvocationObservationOptions>): { observations: readonly TraceEventLogEntry[], truncated: boolean } {
@@ -2623,10 +2573,13 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         return recorded
       }
       const stepLog = options.stepLog && (bindOptions.driverAtMostOnce || bindOptions.inlineChatTurn) && getSteps && putStep
-        ? createAgentStepLog(recordId, (key, value) => recordStep({ key, value }))
+        ? createAgentStepLog(recordId, event => observe({
+            name: `agent.replay.${event}`,
+            sequence: ++observationSequence,
+            timestamp: new Date().toISOString(),
+            type: "lifecycle",
+          }), (key, value) => recordStep({ key, value }))
         : undefined
-      const interruptedSteps = stepLog && bindOptions.inlineChatTurn?.steps
-      if (interruptedSteps && stepLog.resume(interruptedSteps)) for (const step of interruptedSteps) await recordStep(step)
       const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
         let updated = false
         await write(async () => {
@@ -2824,6 +2777,18 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         pendingObservations.push(queuedObservation)
         writeNextObservation()
       }
+      const interruptedSteps = bindOptions.inlineChatTurn?.steps
+      if (interruptedSteps && !stepLog?.resume(interruptedSteps)) {
+        driverInterrupted = true
+      }
+      else if (interruptedSteps) {
+        for (const step of interruptedSteps) await recordStep(step)
+      }
+      const releaseClaim = async () => {
+        stopHeartbeat()
+        if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
+        ownsRecord = false
+      }
       return {
         abortSignal: cancellation.signal,
         get createdNew() { return createdNew },
@@ -2834,7 +2799,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         async resumeInterruptedDriver() {
           if (!stepLog || !getSteps || !interruptedWhileRunning || !ownsRecord) return false
           const steps = await boundedStore(() => getSteps.call(store, recordId))
-          if (!Array.isArray(steps) || !stepLog.resume(steps)) return false
+          if (!Array.isArray(steps)) {
+            await releaseClaim()
+            throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "read the interrupted Workflow steps" })
+          }
+          if (!stepLog.resume(steps)) return false
           driverInterrupted = false
           return true
         },
@@ -2882,11 +2851,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           })
           return confirmed
         },
-        async releaseClaim() {
-          stopHeartbeat()
-          if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
-          ownsRecord = false
-        },
+        releaseClaim,
         ...(agentName ? { agentName } : {}),
         configuration: options.configuration,
         id: recordId,

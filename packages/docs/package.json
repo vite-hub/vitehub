@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/docs",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "A documentation site on ViteHub primitives: typed Markdown pages, navigation, tutorials, search, agent resources, Console editing, and a docs assistant.",
   "keywords": [
     "content",
@@ -123,6 +123,7 @@
     "h3": "catalog:unjs",
     "happy-dom": "21.0.4",
     "linkedom": "^0.18.15",
+    "markshape": "catalog:markdown-ui",
     "nitro": "catalog:unjs",
     "nuxt": "catalog:nuxt",
     "playwright-core": "catalog:browser",
@@ -141,6 +142,7 @@
     "@vite-hub/gateways": "workspace:*",
     "comark": "^0.10.0",
     "comark-ui": "catalog:markdown-ui",
+    "markshape": "catalog:markdown-ui",
     "nuxt": "^4.7.0 || >=5.0.0-0",
     "vue": "catalog:vue-compat"
   },

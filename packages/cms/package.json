@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/cms",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Editable Content collections on a generated ViteHub Workspace, in Blob and Database or in a GitHub repository.",
   "keywords": [
     "cms",
@@ -67,6 +67,7 @@
     "comark": "catalog:markdown-ui",
     "comark-ui": "catalog:markdown-ui",
     "drizzle-orm": "catalog:database",
+    "markshape": "catalog:markdown-ui",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
@@ -83,6 +84,7 @@
     "better-auth": "catalog:auth",
     "comark": "catalog:markdown-ui",
     "comark-ui": "catalog:markdown-ui",
+    "markshape": "catalog:markdown-ui",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {

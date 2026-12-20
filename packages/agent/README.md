@@ -1153,4 +1153,8 @@ Enable Queue with Netlify Async Workloads, set `agent.invocations: false` on the
 
 The queue delivers the turn and a delayed expiry check. The journal guards duplicate deliveries. Enable `stepLog` to continue supported model turns after an interruption. Agents with a local store run inline.
 
-Set the same `VITEHUB_SECRET` on all queue producers and consumers before enabling queued Agent turns on Netlify or Vercel. Keep that key available until outstanding deliveries finish. New turns seal the input, attachments, request URL, runtime configuration and claim token together. Routing IDs and expiry metadata stay visible. Consumers can still read plaintext turns sent before the upgrade. Sealing increases message size, so allow room under the provider limit.
+Set the same `VITEHUB_SECRET` on all queue producers and consumers before enabling queued Agent turns on Netlify or Vercel. Keep that key available until outstanding deliveries finish. New turns seal the input, attachments, request URL, runtime configuration and claim token together. Routing IDs and expiry metadata stay visible. Drain plaintext deliveries before upgrading. Workers reject unsealed messages, including expiry checks. Sealing increases message size, so allow room under the provider limit.
+
+### Inspect a replay
+
+Run `vitehub agent invocations get <id>` or open the Session details in Console. Events under `agent.replay.*` identify resumed turns, reused model replies, tool repairs, tool results, safe retries and blocked calls. A missing or incomplete log can stop recovery. The journal stores these events without inputs or outputs. Observation limits and redaction also apply to replay history.

@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
+import { tempRoot } from "./support/temp-root.ts";
 import { listCommandFiles } from "../src/internal/file-listing.ts";
 
 const execFileAsync = promisify(execFile);
@@ -16,7 +17,7 @@ function listingFailure(result: { stderr: string }) {
 
 describe("command-backed Sandbox file listing", () => {
   it("owns recursive traversal, entry types, ordering, and literal paths", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-listing-"));
+    const root = await tempRoot("vitehub-listing-", tmpdir());
     const directory = join(root, "with 'quote");
     const file = join(directory, "with\ttab\nand newline");
     await mkdir(join(directory, "nested"), { recursive: true });
@@ -27,19 +28,15 @@ describe("command-backed Sandbox file listing", () => {
       const result = await execFileAsync("sh", ["-c", options.command], { signal: options.abortSignal });
       return { ...result, exitCode: 0 };
     };
-    try {
-      const listed = await listCommandFiles(run, { path: directory }, listingFailure);
-      expect(listed).toEqual([
-        { path: join(directory, "link"), size: undefined, type: "symlink" },
-        { path: join(directory, "nested"), size: undefined, type: "directory" },
-        { path: file, size: 7, type: "file" },
-      ].sort((left, right) => left.path.localeCompare(right.path)));
-      const recursive = await listCommandFiles(run, { path: directory, recursive: true }, listingFailure);
-      expect(recursive).toContainEqual({ path: join(directory, "nested", "child"), size: 5, type: "file" });
-      expect(recursive.map(entry => entry.path)).toEqual(recursive.map(entry => entry.path).toSorted((left, right) => left.localeCompare(right)));
-    } finally {
-      await rm(root, { force: true, recursive: true });
-    }
+    const listed = await listCommandFiles(run, { path: directory }, listingFailure);
+    expect(listed).toEqual([
+      { path: join(directory, "link"), size: undefined, type: "symlink" },
+      { path: join(directory, "nested"), size: undefined, type: "directory" },
+      { path: file, size: 7, type: "file" },
+    ].sort((left, right) => left.path.localeCompare(right.path)));
+    const recursive = await listCommandFiles(run, { path: directory, recursive: true }, listingFailure);
+    expect(recursive).toContainEqual({ path: join(directory, "nested", "child"), size: 5, type: "file" });
+    expect(recursive.map(entry => entry.path)).toEqual(recursive.map(entry => entry.path).toSorted((left, right) => left.localeCompare(right)));
   });
 
   it("keeps transport failures and cancellation at the adapter seam", async () => {

@@ -20,7 +20,7 @@ export function createCollectionHistory(options: ContentCollectionsOptions, isDo
     historyPromise = (async () => {
       registerWorkspaceKV(contentKV())
       // SAFETY: Content accepts any Workspace name; the registry rejects unknown names when the facade resolves.
-      const workspace = openWorkspaceFiles(workspaceName as never, { mode: "write" })
+      const workspace = openWorkspaceFiles(workspaceName as never, { mode: "write", ...(options.tenant === undefined ? {} : { partition: options.tenant }) })
       const capabilities = await workspace.capabilities().catch((error: unknown) => {
         if (options.defaultStore && error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND" && error.message.includes("is not registered")) {
           throw contentErrorDiagnostics.CONTENT_COLLECTIONS_WORKSPACE_MISSING({ workspace: workspaceName })

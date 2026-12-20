@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { DeviceFrame } from "@vite-hub/ui";
+import { BrowserFrame } from "@vite-hub/ui";
 import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
@@ -356,14 +356,9 @@ async function openInTab(): Promise<void> {
 }
 
 const viewItems = [{ label: "Draft", value: "draft" }, { label: "Published", value: "published" }];
-const viewportItems = [{ name: "Desktop", icon: "i-lucide-monitor", value: "desktop" }, { name: "Mobile", icon: "i-lucide-smartphone", value: "mobile" }];
 const viewTab = computed({
   get: () => view.value,
   set: (next: string | number) => (view.value = next === "published" ? "published" : "draft"),
-});
-const viewportTab = computed({
-  get: () => viewport.value,
-  set: (next: string | number) => (viewport.value = next === "mobile" ? "mobile" : "desktop"),
 });
 
 watch([view, () => props.url.href, () => props.reloads], () => void render(), { immediate: true });
@@ -381,45 +376,46 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="@container flex min-h-0 min-w-0 flex-col bg-default" aria-label="Page preview">
-    <div class="flex h-11 shrink-0 items-center gap-1.5 border-b border-default px-2 sm:px-3 @max-lg:h-auto @max-lg:flex-wrap @max-lg:gap-y-2 @max-lg:py-1.5">
-      <Button v-if="overlay && !embedded" data-variant="ghost" data-size="sm" @click="emit('close')"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">Editor</span></Button>
-      <ConsoleTooltip text="Reload">
-        <Button aria-label="Reload the preview" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="render"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-cw" data-slot="leadingIcon" /></Button>
-      </ConsoleTooltip>
-      <div class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md bg-elevated px-2.5">
+    <BrowserFrame
+      :controls="['reload', 'address', 'viewport', 'rulers']"
+      :loading="loading"
+      reload-label="Reload the preview"
+      :url="address || url.pathname"
+      :viewport="failure ? 'desktop' : viewport"
+      @reload="render"
+      @update:viewport="viewport = $event"
+    >
+      <template v-if="overlay && !embedded" #start>
+        <Button data-variant="ghost" data-size="sm" @click="emit('close')"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">Editor</span></Button>
+      </template>
+      <template #address-leading>
         <Icon :name="view === 'published' ? 'i-lucide-globe' : 'i-lucide-eye'" class="size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
-        <span class="truncate font-mono text-xs text-muted" :title="address">{{ address || url.pathname }}</span>
+      </template>
+      <template #address-trailing>
         <ConsoleBadge
-          class="ms-auto shrink-0"
+          class="shrink-0"
           size="sm"
           :color="view === 'published' ? 'success' : local ? 'warning' : 'info'"
           :label="label"
           role="status"
         />
+      </template>
+      <template #actions>
+        <ConsoleTabs v-model="viewTab" segmented size="xs" :items="viewItems" aria-label="Preview" />
+      </template>
+      <template #end>
+        <ConsoleTooltip text="Open in a new tab">
+          <Button aria-label="Open the preview in a new tab" data-variant="ghost" data-size="xs" data-square @click="openInTab"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></Button>
+        </ConsoleTooltip>
+        <ConsoleTooltip v-if="!overlay && !embedded" text="Close the preview">
+          <Button aria-label="Close the preview" data-variant="ghost" data-size="xs" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
+        </ConsoleTooltip>
+      </template>
+      <div v-if="failure" class="grid justify-items-start gap-3 p-6" role="alert">
+        <p class="text-sm text-muted">{{ failure }}</p>
+        <Button data-variant="outline" data-size="sm" @click="render"><span data-slot="label">Retry</span></Button>
       </div>
-      <div class="flex gap-2 @max-lg:order-last @max-lg:basis-full @max-lg:justify-center">
-        <ConsoleTabs v-model="viewTab" segmented size="xs" :items="viewItems" class="self-end" aria-label="Preview" />
-        <ConsoleTabs v-model="viewportTab" segmented size="xs" :items="viewportItems" class="self-end max-sm:hidden" aria-label="Viewport">
-          <template #leading="{ item }">
-            <Icon :name="item.icon" class="size-4" aria-hidden="true" />
-            <span class="sr-only">{{ item.name }}</span>
-          </template>
-        </ConsoleTabs>
-      </div>
-      <ConsoleTooltip text="Open in a new tab">
-        <Button aria-label="Open the preview in a new tab" data-variant="ghost" data-size="xs" data-square @click="openInTab"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></Button>
-      </ConsoleTooltip>
-      <ConsoleTooltip v-if="!overlay && !embedded" text="Close the preview">
-        <Button aria-label="Close the preview" data-variant="ghost" data-size="xs" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
-      </ConsoleTooltip>
-    </div>
-    <div v-if="failure" class="grid justify-items-start gap-3 p-6" role="alert">
-      <p class="text-sm text-muted">{{ failure }}</p>
-      <Button data-variant="outline" data-size="sm" @click="render"><span data-slot="label">Retry</span></Button>
-    </div>
-    <DeviceFrame v-else :disabled="viewport !== 'mobile'" :default-value="{ on: true }">
-      <template #toolbar />
-      <div ref="frameStack" class="vitehub-preview-stack relative size-full scheme-light">
+      <div v-else ref="frameStack" class="vitehub-preview-stack relative size-full scheme-light">
         <iframe
           v-for="frame in frames"
           :key="frame.key"
@@ -434,7 +430,7 @@ onBeforeUnmount(() => {
           @load="onFrameLoad(frame, $event)"
         />
       </div>
-    </DeviceFrame>
+    </BrowserFrame>
   </section>
 </template>
 
