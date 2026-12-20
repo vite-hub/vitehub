@@ -68,7 +68,9 @@ export function resolvePluginSource(key: string, input: AgentPluginSource): Reso
   }
   const { source } = normalizeWorkspaceSourceMetadata(key, input)
   const ref = isRecord(source.fingerprint) ? source.fingerprint.ref : undefined
-  const pinned = source.name === "github" ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref) : source.name !== "fetch"
+  const pinned = source.name === "github"
+    ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref)
+    : source.name !== "fetch" && source.name !== "mcpResources"
   if (!pinned) throw agentDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
   return { kind: "source", source }
 }

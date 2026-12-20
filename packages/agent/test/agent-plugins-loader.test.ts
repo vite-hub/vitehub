@@ -6,7 +6,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
-import { defineWorkspace, github } from "@vite-hub/workspace"
+import { defineWorkspace, github, mcpResources } from "@vite-hub/workspace"
 import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { createEmulator } from "emulate"
@@ -178,6 +178,7 @@ describe("plugin sources", () => {
   it("rejects a remote source that is not pinned when the Agent is defined", () => {
     expect(() => agentPlugins({ plugins: { remote: pluginArchive({ url: `${origin}/plugin.tar.gz` }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
     expect(() => agentPlugins({ plugins: { remote: github({ repo: "acme/plugin", ref: "main" }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
+    expect(() => agentPlugins({ plugins: { remote: mcpResources({ server: { transport: { url: "https://example.com/mcp" } } }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
     expect(() => agentPlugins({ plugins: { remote: { source: github({ repo: "acme/plugin", ref: "0123456789abcdef0123456789abcdef01234567" }) } } })).not.toThrow()
     expect(() => agentPlugins({ plugins: { "../up": example } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_INVALID" }))
   })
