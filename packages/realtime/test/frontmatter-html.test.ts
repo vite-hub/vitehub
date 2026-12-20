@@ -1,27 +1,18 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
+import { parseHTML } from "linkedom"
 import { Editor } from "@tiptap/core"
 import { DOMParser } from "@tiptap/pm/model"
-import { parseHTML } from "linkedom"
 
 import { createRealtimeEditorExtensions } from "../src/editor.ts"
+import { stubDom } from "./support/dom.ts"
 
 describe("frontmatter HTML", () => {
-  afterEach(() => vi.unstubAllGlobals())
-
   it.each([
     { sentinel: true, value: null },
     { sentinel: false, value: "" },
     { sentinel: false, value: "\nname: docs" },
   ])("round-trips frontmatter value $value", ({ sentinel, value }) => {
-    const { document, window } = parseHTML("<!doctype html><html><body></body></html>")
-    Object.defineProperty(document, "implementation", {
-      value: { createHTMLDocument: () => parseHTML("<!doctype html><html><body></body></html>").document },
-    })
-    Object.defineProperty(document, "getSelection", {
-      value: () => ({ addRange() {}, rangeCount: 0, removeAllRanges() {} }),
-    })
-    vi.stubGlobal("document", document)
-    vi.stubGlobal("window", window)
+    stubDom()
 
     const source = new Editor({
       extensions: createRealtimeEditorExtensions(),

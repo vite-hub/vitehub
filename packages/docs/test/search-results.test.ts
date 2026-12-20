@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import * as navigation from "../src/navigation.ts"
 
-import type { DocsSearch } from "../runtime/app/utils/docs-search.ts"
 import type { DocsSearchSection } from "../src/types.ts"
 
 const sections: DocsSearchSection[] = [
@@ -24,7 +23,7 @@ const manifest = {
 const source = readFileSync(resolve(import.meta.dirname, "../runtime/app/composables/useDocsSearchResults.ts"), "utf8")
 const code = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } }).outputText
 
-const loadDocsSearch = vi.fn<(appBase: string) => Promise<DocsSearch | undefined>>()
+const loadDocsSearch = vi.fn<(appBase: string) => Promise<ReturnType<typeof navigation.createDocsSearch> | undefined>>()
 
 function load() {
   const exports: { useDocsSearchResults?: () => (query: string, limit?: number) => Promise<{ title: string, path: string, section: string, snippet: string }[]> } = {}
