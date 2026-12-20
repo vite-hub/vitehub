@@ -1,10 +1,10 @@
-import { afterEach, expect, it, onTestFinished, vi } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
-import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
 import { createKVScheduleRunStore } from "../src/runtime/store.ts"
 import { useSchedule } from "../src/schedule.ts"
 import { installInlineStartedSchedules } from "./started-runtime.ts"
+import { installManagedProcessRuntime } from "./support/setup.ts"
 
 import type { ScheduleKVStorage } from "../src/runtime/kv-storage.ts"
 import type { ScheduleRunRecord } from "../src/types.ts"
@@ -74,17 +74,13 @@ it("reads at most 3 entries for the newest of 10,000 runs, and catches up from i
   expect(keys).not.toHaveBeenCalled()
 
   const handler = vi.fn()
-  const controller = await installProcessScheduleRuntime({
+  const controller = await installManagedProcessRuntime({
     now: () => new Date(latest.getTime() + 2 * 60_000 + 20_000),
     registry: { reconcile: async () => ({ cron: "*/2 * * * *", run: handler }) },
     scheduleRunStore: reopened,
   })
-  try {
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date(latest.getTime() + 60_000) })))
-  }
-  finally {
-    await controller.close()
-  }
+  await vi.waitFor(() => expect(handler).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date(latest.getTime() + 60_000) })))
+  await controller.close()
   expect(keys).not.toHaveBeenCalled()
 }, 60_000)
 
@@ -183,11 +179,10 @@ it("expires runs and attempts after retention, and keeps the newest run of each 
   expect(await reopened.getRun(newer.id)).toEqual(newer)
 
   const handler = vi.fn()
-  const controller = await installProcessScheduleRuntime({
+  await installManagedProcessRuntime({
     now: () => new Date(start + 40 * day + 60_000 + 20_000),
     registry: { daily: async () => ({ cron: "0 9 * * *", run: handler }) },
     scheduleRunStore: reopened,
   })
-  onTestFinished(() => controller.close())
   await vi.waitFor(() => expect(handler).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date(start + 40 * day) })))
 })
