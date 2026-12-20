@@ -126,15 +126,7 @@ export function apiKey<const TApis extends object = object>(options: ApiKeyProvi
   if (options.fallback) provider.fallback = options.fallback
   if (options.verify) provider.verify = options.verify
   // SAFETY: The provider API map is constrained by the generic catalog contract.
-  const catalogsSafe = (Object.values(provider.apis) as ConnectionApiCatalog[]).every(catalog => {
-    try {
-      const url = new URL(catalog.rootUrl)
-      return !url.username && !url.password && !url.search && !url.hash && apiKeyOrigin(catalog.rootUrl) !== undefined
-    }
-    catch {
-      return false
-    }
-  })
+  const catalogsSafe = (Object.values(provider.apis) as ConnectionApiCatalog[]).every(catalog => apiKeyOrigin(catalog.rootUrl) !== undefined)
   const wildcard = options.origins.find(origin => typeof origin === "string" && origin.includes("*"))
   if (wildcard !== undefined) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_PROVIDER({ origin: wildcard })
   if (!/^\S+$/.test(id) || origins.includes(undefined) || !catalogsSafe || !isValidApiKeyProvider(provider)) {

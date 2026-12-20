@@ -147,7 +147,7 @@ function stringArray(value: string): string[] {
 
 function toApproval(row: unknown): ConnectionApproval {
   const stored = v.parse(approvalRow, row)
-  const approval: ConnectionApproval = {
+  return {
     action: stored.action,
     actor: stored.actor,
     createdAt: new Date(stored.created_at),
@@ -155,21 +155,12 @@ function toApproval(row: unknown): ConnectionApproval {
     input: parseJson(stored.input),
     name: stored.name,
     status: stored.status,
+    ...(stored.decided_at ? { decidedAt: new Date(stored.decided_at) } : {}),
+    ...(stored.decided_by ? { decidedBy: stored.decided_by } : {}),
+    ...(stored.error ? { error: stored.error } : {}),
+    ...(stored.invocation_id ? { invocationId: stored.invocation_id } : {}),
+    ...(stored.trace_id ? { traceId: stored.trace_id } : {}),
   }
-  if (stored.decided_at) approval.decidedAt = new Date(stored.decided_at)
-  if (stored.decided_by) approval.decidedBy = stored.decided_by
-  if (stored.error) approval.error = stored.error
-  if (stored.invocation_id) approval.invocationId = stored.invocation_id
-  if (stored.trace_id) approval.traceId = stored.trace_id
-  return approval
-}
-
-async function createPostgresTables(db: ReturnType<typeof envSqlRunner>): Promise<void> {
-  await db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_state (name TEXT PRIMARY KEY, status TEXT NOT NULL, account_id TEXT, account_email TEXT, scopes TEXT NOT NULL, connected_at TEXT, refreshed_at TEXT, updated_at TEXT NOT NULL, chatgpt TEXT)`)
-  await db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_authorizations (state TEXT PRIMARY KEY, name TEXT NOT NULL, actor TEXT NOT NULL, verifier TEXT NOT NULL, redirect_uri TEXT NOT NULL, expires_at BIGINT NOT NULL, chatgpt TEXT, client TEXT, url TEXT)`)
-  await db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_approvals (sequence BIGSERIAL PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, status TEXT NOT NULL, trace_id TEXT, invocation_id TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, error TEXT, execution_expires_at TEXT)`)
-  await db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_refresh_leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, revision TEXT NOT NULL, expires_at BIGINT NOT NULL)`)
-  await db.define(sql`CREATE INDEX IF NOT EXISTS vitehub_connection_approvals_status ON vitehub_connection_approvals (status, sequence)`)
 }
 
 /**
@@ -220,46 +211,37 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   let ready: Promise<void> | undefined
   const initialize = () =>
     (ready ??= (async () => {
-      if (db.postgres) return await createPostgresTables(db)
-      await db.run(
-        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_state (name TEXT PRIMARY KEY, status TEXT NOT NULL, account_id TEXT, account_email TEXT, scopes TEXT NOT NULL, connected_at TEXT, refreshed_at TEXT, updated_at TEXT NOT NULL, chatgpt TEXT)`,
-      )
-      await db.run(
-        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_authorizations (state TEXT PRIMARY KEY, name TEXT NOT NULL, actor TEXT NOT NULL, verifier TEXT NOT NULL, redirect_uri TEXT NOT NULL, expires_at INTEGER NOT NULL, chatgpt TEXT, client TEXT, url TEXT)`,
-      )
-      await db.run(
-        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_approvals (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, status TEXT NOT NULL, trace_id TEXT, invocation_id TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, error TEXT, execution_expires_at TEXT)`,
-      )
-      await db.run(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_refresh_leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, revision TEXT NOT NULL, expires_at INTEGER NOT NULL)`)
-      await db.run(
-        sql`CREATE INDEX IF NOT EXISTS vitehub_connection_approvals_status ON vitehub_connection_approvals (status, sequence)`,
-      )
+      const define = db.postgres ? db.define : db.run
+      const integer = sql.raw(db.postgres ? "BIGINT" : "INTEGER")
+      const sequence = sql.raw(db.postgres ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT")
+      await define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_state (name TEXT PRIMARY KEY, status TEXT NOT NULL, account_id TEXT, account_email TEXT, scopes TEXT NOT NULL, connected_at TEXT, refreshed_at TEXT, updated_at TEXT NOT NULL, chatgpt TEXT)`)
+      await define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_authorizations (state TEXT PRIMARY KEY, name TEXT NOT NULL, actor TEXT NOT NULL, verifier TEXT NOT NULL, redirect_uri TEXT NOT NULL, expires_at ${integer} NOT NULL, chatgpt TEXT, client TEXT, url TEXT)`)
+      await define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_approvals (sequence ${sequence}, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, status TEXT NOT NULL, trace_id TEXT, invocation_id TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, error TEXT, execution_expires_at TEXT)`)
+      await define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_refresh_leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, revision TEXT NOT NULL, expires_at ${integer} NOT NULL)`)
+      await define(sql`CREATE INDEX IF NOT EXISTS vitehub_connection_approvals_status ON vitehub_connection_approvals (status, sequence)`)
     })().catch((error: unknown) => {
       ready = undefined
       throw error
     }))
+  const withInit = <TArgs extends unknown[], TResult>(fn: (...args: TArgs) => Promise<TResult>) =>
+    async (...args: TArgs): Promise<TResult> => {
+      await initialize()
+      return await fn(...args)
+    }
+  const stateColumns = sql`name, status, account_id, account_email, scopes, connected_at, refreshed_at, updated_at, chatgpt`
+  const stateConflictUpdate = sql`ON CONFLICT (name) DO UPDATE SET status = excluded.status, account_id = excluded.account_id, account_email = excluded.account_email, scopes = excluded.scopes, connected_at = excluded.connected_at, refreshed_at = excluded.refreshed_at, updated_at = excluded.updated_at, chatgpt = excluded.chatgpt`
+  const stateValues = (state: ConnectionState) => sql`${state.name}, ${state.status}, ${state.accountId ?? null}, ${state.accountEmail ?? null}, ${JSON.stringify(state.scopes)}, ${state.connectedAt ?? null}, ${state.refreshedAt ?? null}, ${state.updatedAt}, ${state.chatgpt ? JSON.stringify(state.chatgpt) : null}`
+  const authorizationColumns = sql`state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url`
   const approvalColumns = sql`id, name, actor, action, input, status, trace_id, invocation_id, created_at, decided_at, decided_by, error`
 
   return {
     ...envStore,
     access,
-    async rotate() {
-      await initialize()
-      return envStore.rotate()
-    },
+    rotate: withInit(() => envStore.rotate()),
     secrets: {
-      async inspect(key) {
-        await initialize()
-        return envStore.secrets.inspect(key)
-      },
-      async read(key) {
-        await initialize()
-        return envStore.secrets.read(key)
-      },
-      async replace(input) {
-        await initialize()
-        return envStore.secrets.replace(input)
-      },
+      inspect: withInit((key: string) => envStore.secrets.inspect(key)),
+      read: withInit((key: string) => envStore.secrets.read(key)),
+      replace: withInit((input: Parameters<EnvSecretStore["replace"]>[0]) => envStore.secrets.replace(input)),
     },
     bridge,
     refreshLeases: {
@@ -279,30 +261,29 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     state: {
       async get(name) {
         await initialize()
-        const row = (await db.all(sql`SELECT name, status, account_id, account_email, scopes, connected_at, refreshed_at, updated_at, chatgpt FROM vitehub_connection_state WHERE name = ${name}`))[0]
+        const row = (await db.all(sql`SELECT ${stateColumns} FROM vitehub_connection_state WHERE name = ${name}`))[0]
         if (row === undefined) return undefined
         const stored = v.parse(stateRow, row)
-        const state: ConnectionState = {
+        return {
           name: stored.name,
           scopes: stringArray(stored.scopes),
           status: stored.status,
           updatedAt: stored.updated_at,
+          ...(stored.chatgpt ? { chatgpt: v.parse(chatgptStateSchema, parseJson(stored.chatgpt)) } : {}),
+          ...(stored.account_email ? { accountEmail: stored.account_email } : {}),
+          ...(stored.account_id ? { accountId: stored.account_id } : {}),
+          ...(stored.connected_at ? { connectedAt: stored.connected_at } : {}),
+          ...(stored.refreshed_at ? { refreshedAt: stored.refreshed_at } : {}),
         }
-        if (stored.chatgpt) state.chatgpt = v.parse(chatgptStateSchema, parseJson(stored.chatgpt))
-        if (stored.account_email) state.accountEmail = stored.account_email
-        if (stored.account_id) state.accountId = stored.account_id
-        if (stored.connected_at) state.connectedAt = stored.connected_at
-        if (stored.refreshed_at) state.refreshedAt = stored.refreshed_at
-        return state
       },
       async put(state) {
         await initialize()
-        await db.run(sql`INSERT INTO vitehub_connection_state (name, status, account_id, account_email, scopes, connected_at, refreshed_at, updated_at, chatgpt) VALUES (${state.name}, ${state.status}, ${state.accountId ?? null}, ${state.accountEmail ?? null}, ${JSON.stringify(state.scopes)}, ${state.connectedAt ?? null}, ${state.refreshedAt ?? null}, ${state.updatedAt}, ${state.chatgpt ? JSON.stringify(state.chatgpt) : null}) ON CONFLICT (name) DO UPDATE SET status = excluded.status, account_id = excluded.account_id, account_email = excluded.account_email, scopes = excluded.scopes, connected_at = excluded.connected_at, refreshed_at = excluded.refreshed_at, updated_at = excluded.updated_at, chatgpt = excluded.chatgpt`)
+        await db.run(sql`INSERT INTO vitehub_connection_state (${stateColumns}) VALUES (${stateValues(state)}) ${stateConflictUpdate}`)
       },
       async putForToken(state, revision) {
         await initialize()
         const condition = await envStore.revisionCondition(`connection/${state.name}`, revision)
-        const rows = await db.all(sql`INSERT INTO vitehub_connection_state (name, status, account_id, account_email, scopes, connected_at, refreshed_at, updated_at, chatgpt) SELECT ${state.name}, ${state.status}, ${state.accountId ?? null}, ${state.accountEmail ?? null}, ${JSON.stringify(state.scopes)}, ${state.connectedAt ?? null}, ${state.refreshedAt ?? null}, ${state.updatedAt}, ${state.chatgpt ? JSON.stringify(state.chatgpt) : null} WHERE ${condition} ON CONFLICT (name) DO UPDATE SET status = excluded.status, account_id = excluded.account_id, account_email = excluded.account_email, scopes = excluded.scopes, connected_at = excluded.connected_at, refreshed_at = excluded.refreshed_at, updated_at = excluded.updated_at, chatgpt = excluded.chatgpt WHERE ${condition} RETURNING name`)
+        const rows = await db.all(sql`INSERT INTO vitehub_connection_state (${stateColumns}) SELECT ${stateValues(state)} WHERE ${condition} ${stateConflictUpdate} WHERE ${condition} RETURNING name`)
         return rows.length === 1
       },
     },
@@ -310,18 +291,17 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       async put(authorization) {
         await initialize()
         await db.run(sql`DELETE FROM vitehub_connection_authorizations WHERE expires_at <= ${Date.now()}`)
-        await db.run(sql`INSERT INTO vitehub_connection_authorizations (state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url) VALUES (${authorization.state}, ${authorization.name}, ${authorization.actor}, ${authorization.verifier}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null})`)
+        await db.run(sql`INSERT INTO vitehub_connection_authorizations (${authorizationColumns}) VALUES (${authorization.state}, ${authorization.name}, ${authorization.actor}, ${authorization.verifier}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null})`)
       },
       async pending(input) {
         await initialize()
-        const row = (await db.all(sql`SELECT state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url FROM vitehub_connection_authorizations WHERE name = ${input.name} AND actor = ${input.actor} AND redirect_uri = ${input.redirectUri} AND expires_at > ${input.now} AND url IS NOT NULL AND state LIKE 'console\\_%' ESCAPE '\\' ORDER BY expires_at DESC LIMIT 1`))[0]
+        const row = (await db.all(sql`SELECT ${authorizationColumns} FROM vitehub_connection_authorizations WHERE name = ${input.name} AND actor = ${input.actor} AND redirect_uri = ${input.redirectUri} AND expires_at > ${input.now} AND url IS NOT NULL AND state LIKE 'console\\_%' ESCAPE '\\' ORDER BY expires_at DESC LIMIT 1`))[0]
         return row === undefined ? undefined : authorizationFromRow(row)
       },
       async take(state) {
         await initialize()
-        const row = (await db.all(sql`DELETE FROM vitehub_connection_authorizations WHERE state = ${state} RETURNING state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url`))[0]
-        if (row === undefined) return undefined
-        return authorizationFromRow(row)
+        const row = (await db.all(sql`DELETE FROM vitehub_connection_authorizations WHERE state = ${state} RETURNING ${authorizationColumns}`))[0]
+        return row === undefined ? undefined : authorizationFromRow(row)
       },
     },
     approvals: {
