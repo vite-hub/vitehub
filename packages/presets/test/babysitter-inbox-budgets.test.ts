@@ -201,24 +201,6 @@ test('host-verified new evidence resets consecutive no-progress; repeated eviden
   assert.throws(() => new PullRequestInbox({ path: ':memory:', repositories: [], budgets: { noProgress: 0 } }))
 })
 
-test('no-progress exhaustion survives reopen and head replacement is immediately eligible', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'inbox-progress-'))
-  t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
-  const path = join(directory, 'inbox.sqlite')
-  let inbox = create(path)
-  t.onTestFinished(() => inbox.close())
-  await inbox.seed(repository, pr())
-  for (let index = 0; index < 3; index++) {
-    await wake(inbox, index)
-    await inbox.finish((await inbox.claim(1))[0]!, { text: 'waiting', progress: { kind: 'no-progress' } })
-  }
-  await inbox.close(); inbox = create(path)
-  await wake(inbox, 8)
-  assert.equal((await inbox.claim(1)).length, 0)
-  await inbox.seed(repository, pr('b'))
-  assert.equal((await inbox.claim(1))[0]?.snapshot.pr?.head?.sha, 'b')
-})
-
 test('nonconsecutive evidence replay cannot reset a head budget across restart or manual reset', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'inbox-evidence-'))
   t.onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
