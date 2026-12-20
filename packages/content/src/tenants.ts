@@ -8,7 +8,8 @@
  *
  * A tenant runtime registers nothing global: the Workspace validation plugin of the base runtime checks the writes of
  * every partition. So a runtime that leaves the map keeps reading and writing for a caller that still holds it, but its
- * change listeners no longer hear writes made through the runtime that replaced it.
+ * change listeners no longer hear writes made through the runtime that replaced it. `close` runs for a runtime that
+ * leaves the map, to dispose what only the map uses, such as its Comark hubs.
  */
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentMissingReferences, contentReferences, contentUsedIn } from "./reference.ts"
@@ -26,6 +27,11 @@ export interface ContentTenants {
   list(): Promise<string[]>
   /** Delete the documents, history, and schedules of a tenant. A removed tenant id cannot be used again. */
   remove(id: string): Promise<void>
+  /**
+   * Run `callback` with the tenant that `defineContent({ tenants: { resolve } })` gives `request`. The top-level
+   * document calls of `content` inside it use that tenant. Without `resolve`, it only runs `callback`.
+   */
+  run<TResult>(request: Request, callback: () => TResult | Promise<TResult>): Promise<TResult>
 }
 
 const tenantRuntimesLimit = 64
@@ -39,7 +45,7 @@ export function parseContentTenantId(id: unknown): string {
 }
 
 /** The document operations of one documents runtime, the base content (`tenant: null`) or one tenant. */
-export function contentDocumentOperations<TCollection extends string>(documents: () => ContentCollectionsRuntime, tenant: string | null, policy: ContentAuthorize<TCollection> | undefined, authorizeDraftRender: ((caller: Pick<ContentAuthorizeContext, "user" | "actor">) => boolean | Promise<boolean>) | undefined): ContentTenantRuntime {
+export function contentDocumentOperations<TCollection extends string>(documents: () => ContentCollectionsRuntime, tenant: string | null, policy: ContentAuthorize<TCollection> | undefined, authorizeDraftRender: ((caller: Pick<ContentAuthorizeContext, "user" | "actor" | "tenant">) => boolean | Promise<boolean>) | undefined): ContentTenantRuntime {
   const collections = () => [...documents().collections.values()]
   const operations = {
     tenant,
@@ -72,7 +78,7 @@ export function contentDocumentOperations<TCollection extends string>(documents:
       return typeof id === "string" ? documents().revisions(collectionOrOptions, id, options) : documents().revisions(collectionOrOptions, undefined, id)
     },
     async canRenderDraft(caller: Pick<ContentAuthorizeContext, "user" | "actor">): Promise<boolean> {
-      return await authorizeDraftRender?.(caller) === true
+      return await authorizeDraftRender?.({ ...caller, tenant }) === true
     },
     async can(context: ContentCanContext<TCollection>): Promise<boolean> {
       if (context === null || Object(context) !== context || !contentActions.has(context.action)) {
@@ -106,7 +112,7 @@ export function contentDocumentOperations<TCollection extends string>(documents:
 }
 
 /** `content.tenant(id)` and `content.tenants` over the Content Workspace. `open` builds the runtime of one tenant. */
-export function createContentTenants<TRuntime>(partitions: () => ContentCollectionsRuntime["partitions"], open: (tenant: string) => TRuntime): { tenant(id: string): TRuntime, tenants: ContentTenants } {
+export function createContentTenants<TRuntime>(partitions: () => ContentCollectionsRuntime["partitions"], open: (tenant: string) => TRuntime, run: ContentTenants["run"], close: (runtime: TRuntime) => Promise<void>): { tenant(id: string): TRuntime, opened(): Iterable<TRuntime>, tenants: ContentTenants } {
   const runtimes = new Map<string, TRuntime>()
   return {
     tenant(id) {
@@ -115,15 +121,23 @@ export function createContentTenants<TRuntime>(partitions: () => ContentCollecti
       if (runtime === undefined) runtime = open(tenant)
       runtimes.delete(tenant)
       runtimes.set(tenant, runtime)
-      if (runtimes.size > tenantRuntimesLimit) runtimes.delete(runtimes.keys().next().value!)
+      if (runtimes.size > tenantRuntimesLimit) {
+        const [oldest, evicted] = runtimes.entries().next().value!
+        runtimes.delete(oldest)
+        void close(evicted)
+      }
       return runtime
     },
+    opened: () => runtimes.values(),
     tenants: {
+      run,
       list: async () => await partitions().list(),
       async remove(id) {
         const tenant = parseContentTenantId(id)
         await partitions().remove(tenant)
+        const removed = runtimes.get(tenant)
         runtimes.delete(tenant)
+        if (removed !== undefined) await close(removed)
       },
     },
   }

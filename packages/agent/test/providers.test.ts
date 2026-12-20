@@ -24,7 +24,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { blob, inputCommands, mcp, title, transcribe, access } from "../src/capabilities.ts"
 import { channelAdapter, webChat } from "../src/channels.ts"
-import { discord, github, telegram, type TelegramChannelOptions } from "@vite-hub/channels/adapters"
+import { discord, github, telegram, type GitHubChannelOptions, type TelegramChannelOptions } from "@vite-hub/channels/adapters"
 import { agentWorkflow, defineAgent, defineCapability, loadAgent, agentInvocationId } from "../src/index.ts"
 import { agentChatApprovedTools } from "../src/internal/chat-approvals.ts"
 import { createChannelChatRouteHandler, createChannelWebhookRouteHandler, drainInlineChatInvocations, isViteHubBearerSecretEqual, setAgentWorkflowCapabilityLoaders } from "../src/server/internal.ts"
@@ -150,37 +150,34 @@ async function tempRoot(prefix: string) {
 }
 
 function githubWebhookAgent(run: AgentRunHandler, prompt = "preserve execution") {
-  return defineAgent({
-    channels: {
-      github: github({
-        triggers: {
-          webhook: {
-            invoke: (_context, input) => ({
-              input: { prompt },
-              webhook: {
-                concurrencyLimit: 1,
-                deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-              },
-            }),
-          },
-        },
-        webhooks: { secret: false },
-      }),
-    },
-    driver: { run },
-  })
+  return githubInvokeAgent(
+    (_context, input) => ({
+      input: { prompt },
+      webhook: {
+        concurrencyLimit: 1,
+        deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
+      },
+    }),
+    run,
+    { secret: false },
+  )
 }
 
 function githubDeliveryAgent(run: AgentRunHandler, secret: false | (() => string) = () => "secret-token") {
-  return defineAgent({
-    channels: {
-      github: github({
-        triggers: { webhook: { invoke: () => ({ input: { prompt: "github delivery" } }) } },
-        webhooks: { secret },
-      }),
-    },
-    driver: { run },
+  return githubInvokeAgent(() => ({ input: { prompt: "github delivery" } }), run, { secret })
+}
+
+function resetCloudflareAfterTest() {
+  onTestFinished(() => {
+    setActiveCloudflareEnv(undefined)
+    resetWorkflowRuntime()
   })
+}
+
+const helloMessages = [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }]
+
+function postJson(url: string, body: unknown, headers?: Record<string, string>) {
+  return new Request(url, { body: JSON.stringify(body), ...(headers !== undefined && { headers }), method: "POST" })
 }
 
 function helloChatRequest(body: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
@@ -287,6 +284,23 @@ function githubSignature(secret: string, body: string) {
 
 function testTelegram(adapter: Adapter, messages?: TelegramChannelOptions["messages"]) {
   return telegram({ adapter: () => adapter, ...(messages !== undefined && { messages }), webhooks: { secret: false } })
+}
+
+function telegramAgent(adapter: Adapter, run: AgentRunHandler, messages?: TelegramChannelOptions["messages"], agent: Partial<Parameters<typeof defineAgent>[0]> = {}) {
+  return defineAgent({ channels: { telegram: testTelegram(adapter, messages) }, driver: { run }, ...agent })
+}
+
+function githubInvokeAgent(
+  invoke: Extract<NonNullable<NonNullable<GitHubChannelOptions["triggers"]>["webhook"]>, { durableState?: false }>["invoke"],
+  run: AgentRunHandler,
+  webhooks?: GitHubChannelOptions["webhooks"],
+  agent: Partial<Parameters<typeof defineAgent>[0]> = {},
+) {
+  return defineAgent({
+    channels: { github: github({ triggers: { webhook: { invoke } }, ...(webhooks !== undefined && { webhooks }) }) },
+    driver: { run },
+    ...agent,
+  })
 }
 
 const optionalAgentRuntimeExternals = ["@anthropic-ai/claude-agent-sdk", "@cursor/sdk", "bufferutil", "utf-8-validate", "zlib-sync"]
@@ -571,10 +585,7 @@ async function createChannelState() {
 }
 
 function createSteerAgent(adapter: Adapter, state: ReturnType<typeof createLibsqlAgentState>) {
-  return defineAgent({
-    channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
-    driver: { run: () => "unused" },
-  })
+  return telegramAgent(adapter, () => "unused", { concurrency: "steer", delivery: "manual", state })
 }
 
 function pullRequestWebhook(deliveryId: string, payload: Record<string, unknown> = {}) {
@@ -593,48 +604,39 @@ function telegramUpdateRequest(
   updateId: number,
   options: { agent?: string; channel?: string; chatId?: number; message?: Record<string, unknown>; messageId?: number; text?: string | null } = {},
 ) {
-  return new Request(`https://example.com/_vitehub/agents/${options.agent ?? "support"}/webhooks/${options.channel ?? "telegram"}`, {
-    body: JSON.stringify({
-      update_id: updateId,
-      message: {
-        chat: { id: options.chatId ?? 456, type: "private" },
-        date: 1781092800,
-        from: { first_name: "Maxi", id: 123, username: "maxi" },
-        message_id: options.messageId ?? updateId,
-        ...(options.text === null ? {} : { text: options.text ?? "hello" }),
-        ...options.message,
-      },
-    }),
-    method: "POST",
+  return postJson(`https://example.com/_vitehub/agents/${options.agent ?? "support"}/webhooks/${options.channel ?? "telegram"}`, {
+    update_id: updateId,
+    message: {
+      chat: { id: options.chatId ?? 456, type: "private" },
+      date: 1781092800,
+      from: { first_name: "Maxi", id: 123, username: "maxi" },
+      message_id: options.messageId ?? updateId,
+      ...(options.text === null ? {} : { text: options.text ?? "hello" }),
+      ...options.message,
+    },
   })
 }
 
 function channelMessageRequest(channel: string, messageId: number, text: string) {
-  return new Request(`https://example.com/_vitehub/agents/support/webhooks/${channel}`, {
-    body: JSON.stringify({
-      message: {
-        chat: { id: 456, type: "private" },
-        date: 1781092800,
-        from: { id: 123, username: "maxi" },
-        message_id: messageId,
-        text,
-      },
-    }),
-    method: "POST",
+  return postJson(`https://example.com/_vitehub/agents/support/webhooks/${channel}`, {
+    message: {
+      chat: { id: 456, type: "private" },
+      date: 1781092800,
+      from: { id: 123, username: "maxi" },
+      message_id: messageId,
+      text,
+    },
   })
 }
 
 function chatWebhookRequest(messageId: number, threadId = 456, text = "hello") {
-  return new Request("https://example.com/_vitehub/agents/support/webhooks/channel", {
-    body: JSON.stringify({
-      message: {
-        chat: { id: threadId, type: "private" },
-        from: { id: 123, username: "maxi" },
-        message_id: messageId,
-        text,
-      },
-    }),
-    method: "POST",
+  return postJson("https://example.com/_vitehub/agents/support/webhooks/channel", {
+    message: {
+      chat: { id: threadId, type: "private" },
+      from: { id: 123, username: "maxi" },
+      message_id: messageId,
+      text,
+    },
   })
 }
 
@@ -3911,11 +3913,8 @@ describe("server helpers", () => {
       }) as never,
     )
     const request = () =>
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          messages: [{ parts: [{ text: "hello", type: "text" }], role: "user" }],
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/chat", {
+        messages: [{ parts: [{ text: "hello", type: "text" }], role: "user" }],
       })
 
     const streamResponse = await handler(request(), { agentName: "support" })
@@ -4059,13 +4058,7 @@ describe("server helpers", () => {
       new Request("https://example.com/_vitehub/agents/support/chat", {
         body: JSON.stringify({
           id: "portal-thread",
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
+          messages: helloMessages,
           meta: { audience: "technical", customer: "acme", source: "portal" },
           user: { email: "user@example.com" },
         }),
@@ -4228,13 +4221,7 @@ describe("server helpers", () => {
       new Request("https://example.com/_vitehub/agents/support/chat", {
         body: JSON.stringify({
           id: "portal-thread",
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
+          messages: helloMessages,
           meta: { audience: "technical", customer: "acme", source: "portal" },
           user: { email: "user@example.com" },
         }),
@@ -4283,13 +4270,7 @@ describe("server helpers", () => {
     const rejectedResponse = await handler(
       new Request("https://example.com/_vitehub/agents/support/chat", {
         body: JSON.stringify({
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
+          messages: helloMessages,
           meta: {},
           user: {},
         }),
@@ -4331,10 +4312,7 @@ describe("server helpers", () => {
 
     for (const [body, error] of invalidBodies) {
       const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/chat", {
-          body: JSON.stringify(body),
-          method: "POST",
-        }),
+        postJson("https://example.com/_vitehub/agents/support/chat", body),
       )
 
       expect(response.status).toBe(400)
@@ -4377,15 +4355,12 @@ describe("server helpers", () => {
     )
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          extension: { requestId: "request-1" },
-          id: "portal-thread",
-          messageId: "request-message",
-          messages: [message],
-          trigger: "submit-message",
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/chat", {
+        extension: { requestId: "request-1" },
+        id: "portal-thread",
+        messageId: "request-message",
+        messages: [message],
+        trigger: "submit-message",
       }),
       { agentName: "support" },
     )
@@ -4426,18 +4401,9 @@ describe("server helpers", () => {
 
     for (const [field, value] of Object.entries(protectedFields)) {
       const response = await handler(
-        new Request("https://example.com/_vitehub/agents/support/chat", {
-          body: JSON.stringify({
-            messages: [
-              {
-                id: "user-1",
-                parts: [{ text: "hello", type: "text" }],
-                role: "user",
-              },
-            ],
-            [field]: value,
-          }),
-          method: "POST",
+        postJson("https://example.com/_vitehub/agents/support/chat", {
+          messages: helloMessages,
+          [field]: value,
         }),
       )
 
@@ -4472,13 +4438,7 @@ describe("server helpers", () => {
       new Request("https://example.com/_vitehub/agents/support/chat", {
         body: JSON.stringify({
           id: "portal-thread",
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
+          messages: helloMessages,
           meta: { audience: "technical", customer: "acme" },
           run: { origin: "spoofed" },
           session: { id: "portal-session" },
@@ -4550,21 +4510,12 @@ describe("server helpers", () => {
     )
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
-          meta: { audience: "technical" },
-          session: { id: "portal-session" },
-          timeout: 120_000,
-          user: { email: "user@example.com" },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/chat", {
+        messages: helloMessages,
+        meta: { audience: "technical" },
+        session: { id: "portal-session" },
+        timeout: 120_000,
+        user: { email: "user@example.com" },
       }),
       { agentName: "support" },
     )
@@ -4603,18 +4554,9 @@ describe("server helpers", () => {
     )
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
-          meta: { audience: "technical", customer: "body-customer" },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/chat", {
+        messages: helloMessages,
+        meta: { audience: "technical", customer: "body-customer" },
       }),
       { agentName: "support" },
     )
@@ -4638,18 +4580,9 @@ describe("server helpers", () => {
     )
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/chat", {
-        body: JSON.stringify({
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
-          meta: { customer: "acme" },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/chat", {
+        messages: helloMessages,
+        meta: { customer: "acme" },
       }),
       { agentName: "support" },
     )
@@ -4699,13 +4632,7 @@ describe("server helpers", () => {
     const response = await handler(
       new Request("https://example.com/_vitehub/agents/support/chat", {
         body: JSON.stringify({
-          messages: [
-            {
-              id: "user-1",
-              parts: [{ text: "hello", type: "text" }],
-              role: "user",
-            },
-          ],
+          messages: helloMessages,
           meta: { audience: "technical", customer: "acme", source: "portal" },
           run: { origin: "portal" },
           user: { email: "user@example.com" },
@@ -4744,18 +4671,15 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: 42,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092800,
-            from: { first_name: "Maxi", id: 123, is_bot: options.isBot, username: "maxi" },
-            message_id: options.messageId,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: 42,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092800,
+          from: { first_name: "Maxi", id: 123, is_bot: options.isBot, username: "maxi" },
+          message_id: options.messageId,
+          text: "hello",
+        },
       }),
       "support",
       { agentName: "transcript-identity" },
@@ -4845,19 +4769,16 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: 42,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092800,
-            from: { email: "maxi@example.com", first_name: "Maxi", id: 123, username: "maxi" },
-            message_id: 7,
-            audio: { file_id: "audio-file" },
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: 42,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092800,
+          from: { email: "maxi@example.com", first_name: "Maxi", id: 123, username: "maxi" },
+          message_id: 7,
+          audio: { file_id: "audio-file" },
+          text: "hello",
+        },
       }),
       "telegram",
     )
@@ -5264,11 +5185,8 @@ describe("server helpers", () => {
       messages: { triggerHistory: { maxMessages: 10, source: "thread" } },
     })
 
-    const response = await createChannelWebhookRouteHandler(agent as never)(new Request("https://example.com/_vitehub/agents/support/webhooks/channel", {
-      body: JSON.stringify({
-        message: { chat: { id: 456, type: "group" }, from: { id: 123, username: "maxi" }, isMention: true, message_id: 8_009, text: "thanks" },
-      }),
-      method: "POST",
+    const response = await createChannelWebhookRouteHandler(agent as never)(postJson("https://example.com/_vitehub/agents/support/webhooks/channel", {
+      message: { chat: { id: 456, type: "group" }, from: { id: 123, username: "maxi" }, isMention: true, message_id: 8_009, text: "thanks" },
     }), "support")
 
     expect(response.status).toBe(200)
@@ -5340,25 +5258,22 @@ describe("server helpers", () => {
       },
     })
     const response = await createChannelWebhookRouteHandler(agent as never)(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          message: {
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        message: {
+          chat: { id: 456, type: "private" },
+          date: telegramDate,
+          from: { first_name: "Maxi", id: 123, is_bot: false },
+          message_id: 8_009,
+          reply_to_message: {
             chat: { id: 456, type: "private" },
-            date: telegramDate,
+            date: telegramDate - 400,
             from: { first_name: "Maxi", id: 123, is_bot: false },
-            message_id: 8_009,
-            reply_to_message: {
-              chat: { id: 456, type: "private" },
-              date: telegramDate - 400,
-              from: { first_name: "Maxi", id: 123, is_bot: false },
-              message_id: 8_007,
-              photo: [{ file_id: "reply-photo", file_size: 3, file_unique_id: "reply-photo-unique", height: 480, width: 640 }],
-            },
-            text: "inspect this",
+            message_id: 8_007,
+            photo: [{ file_id: "reply-photo", file_size: 3, file_unique_id: "reply-photo-unique", height: 480, width: 640 }],
           },
-          update_id: 4_200,
-        }),
-        method: "POST",
+          text: "inspect this",
+        },
+        update_id: 4_200,
       }),
       "telegram",
       {
@@ -5398,18 +5313,15 @@ describe("server helpers", () => {
     })
 
     const response = await createChannelWebhookRouteHandler(agent as never)(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: 43,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092801,
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            location: { latitude: 1, longitude: 2 },
-            message_id: 9,
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: 43,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092801,
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          location: { latitude: 1, longitude: 2 },
+          message_id: 9,
+        },
       }),
       "telegram",
     )
@@ -5499,15 +5411,7 @@ describe("server helpers", () => {
         },
       }),
     )
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: { webhook: { invoke: () => response } },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run: () => "unexpected" },
-    })
+    const agent = githubInvokeAgent(() => response, () => "unexpected", { secret: false })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const url = "https://example.com/_vitehub/agents/review/webhooks/github"
     const request = () =>
@@ -5566,23 +5470,17 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const filter = vi.fn(async ({ message }) => message.parts.length === 1 && message.parts[0]?.type === "audio")
     const run = vi.fn(() => "accepted")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { filter, stream: false }) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run, { filter, stream: false })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (message: Record<string, unknown>) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: message.message_id,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092800,
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            ...message,
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: message.message_id,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092800,
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          ...message,
+        },
       })
 
     await handler(request({ message_id: 2006, text: "hello" }), "telegram", {
@@ -5633,32 +5531,24 @@ describe("server helpers", () => {
     const deliveryKinds: AgentMessageDeliveryKind[] = []
     const createHandler = (adapter: Adapter) =>
       createChannelWebhookRouteHandler(
-        defineAgent({
-          channels: {
-            telegram: testTelegram(adapter, {
-              filter: ({ deliveryKind }) => {
-                deliveryKinds.push(deliveryKind)
-                return false
-              },
-            }),
+        telegramAgent(adapter, () => "unused", {
+          filter: ({ deliveryKind }) => {
+            deliveryKinds.push(deliveryKind)
+            return false
           },
-          driver: { run: () => "unused" },
         }) as never,
       )
     const request = (messageId: number, threadId: number, isMention = false) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: messageId,
-          message: {
-            chat: { id: threadId, type: "group" },
-            date: 1781092800,
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            isMention,
-            message_id: messageId,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: messageId,
+        message: {
+          chat: { id: threadId, type: "group" },
+          date: 1781092800,
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          isMention,
+          message_id: messageId,
+          text: "hello",
+        },
       })
 
     const directHandler = createHandler(createTestChatAdapter())
@@ -5676,23 +5566,17 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "unexpected")
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
-        channels: { telegram: testTelegram(adapter, { concurrency, stream: false, triggerHistory: "none" }) },
-        driver: { run },
-      }) as never,
+      telegramAgent(adapter, run, { concurrency, stream: false, triggerHistory: "none" }) as never,
     )
     const request = (messageId: number, isMention = false) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          message: {
-            chat: { id: 789, type: "group" },
-            from: { id: 123, username: "maxi" },
-            isMention,
-            message_id: messageId,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        message: {
+          chat: { id: 789, type: "group" },
+          from: { id: 123, username: "maxi" },
+          isMention,
+          message_id: messageId,
+          text: "hello",
+        },
       })
 
     await expect(handler(request(2020, true), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
@@ -5737,16 +5621,13 @@ describe("server helpers", () => {
         driver: { run },
       }) as never,
     )
-    const request = (id: number, threadId: number, isMention = false, isBot = false) => new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-      body: JSON.stringify({ update_id: id, message: {
-        chat: { id: threadId, type: "group" },
-        from: { id: isBot ? 999 : 123, username: isBot ? "other-bot" : "maxi", is_bot: isBot },
-        isMention,
-        message_id: id,
-        text: "hello",
-      } }),
-      method: "POST",
-    })
+    const request = (id: number, threadId: number, isMention = false, isBot = false) => postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", { update_id: id, message: {
+      chat: { id: threadId, type: "group" },
+      from: { id: isBot ? 999 : 123, username: isBot ? "other-bot" : "maxi", is_bot: isBot },
+      isMention,
+      message_id: id,
+      text: "hello",
+    } })
     const options = { agentName: "support" }
     await handler(request(2100, 789), "telegram", options)
     expect(run).not.toHaveBeenCalled()
@@ -5773,13 +5654,10 @@ describe("server helpers", () => {
     )
     let updateId = 2300
     const request = (kind: "edited_message" | "message", messageId: number, isMention: boolean, previousIsMention?: boolean) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: ++updateId,
-          [kind]: { chat: { id: 792, type: "group" }, from: { id: 123, username: "maxi" }, isMention, message_id: messageId, text: "hello" },
-          ...previousIsMention === undefined ? {} : { previous_message: { isMention: previousIsMention } },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: ++updateId,
+        [kind]: { chat: { id: 792, type: "group" }, from: { id: 123, username: "maxi" }, isMention, message_id: messageId, text: "hello" },
+        ...previousIsMention === undefined ? {} : { previous_message: { isMention: previousIsMention } },
       })
     const options = { agentName: "support" }
     const statuses = async () => (await readAgentChannelDeliveries(state)).map(delivery => [delivery.sourceId, delivery.status])
@@ -5804,25 +5682,20 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "Done.")
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
+      telegramAgent(adapter, run, { filter: ({ message }) => !message.parts.some(part => part.type === "text" && part.text.includes("ignore me")) }, {
         messages: { concurrency: "steer", state, stream: false, triggerHistory: "none" },
-        channels: { telegram: testTelegram(adapter, { filter: ({ message }) => !message.parts.some(part => part.type === "text" && part.text.includes("ignore me")) }) },
-        driver: { run },
       }) as never,
     )
     const request = (id: number, options: { isBot?: boolean, isMention?: boolean, text?: string } = {}) =>
-      new Request("https://example.com/api/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: id,
-          message: {
-            chat: { id: 801, type: "group" },
-            from: options.isBot ? { id: 999, is_bot: true, username: "other-bot" } : { id: 123, username: "maxi" },
-            isMention: options.isMention === true,
-            message_id: id,
-            text: options.text ?? "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/api/_vitehub/agents/support/webhooks/telegram", {
+        update_id: id,
+        message: {
+          chat: { id: 801, type: "group" },
+          from: options.isBot ? { id: 999, is_bot: true, username: "other-bot" } : { id: 123, username: "maxi" },
+          isMention: options.isMention === true,
+          message_id: id,
+          text: options.text ?? "hello",
+        },
       })
     const options = { agentName: "support" }
     await handler(request(3301), "telegram", options)
@@ -5859,10 +5732,7 @@ describe("server helpers", () => {
       }) as never,
     )
     const tasks: Promise<unknown>[] = []
-    const request = new Request("https://example.com/api/_vitehub/agents/support/webhooks/telegram", {
-      body: JSON.stringify({ update_id: 3501, message: { chat: { id: 804, type: "group" }, from: { id: 123, username: "maxi" }, isMention: true, message_id: 3501, text: "hello" } }),
-      method: "POST",
-    })
+    const request = postJson("https://example.com/api/_vitehub/agents/support/webhooks/telegram", { update_id: 3501, message: { chat: { id: 804, type: "group" }, from: { id: 123, username: "maxi" }, isMention: true, message_id: 3501, text: "hello" } })
     const response = await handler(request, "telegram", { agentName: "support", waitUntil: (task: Promise<unknown>) => { tasks.push(task) } })
     expect(response.status).toBe(200)
     while (tasks.length) await Promise.allSettled(tasks.splice(0))
@@ -5890,12 +5760,9 @@ describe("server helpers", () => {
       }) as never,
     )
     const request = (id: number, message?: { chat: number, isMention: boolean }) =>
-      new Request("https://example.com/api/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: id,
-          ...message ? { message: { chat: { id: message.chat, type: "group" }, from: { id: 123, username: "maxi" }, isMention: message.isMention, message_id: id, text: "hello" } } : {},
-        }),
-        method: "POST",
+      postJson("https://example.com/api/_vitehub/agents/support/webhooks/telegram", {
+        update_id: id,
+        ...message ? { message: { chat: { id: message.chat, type: "group" }, from: { id: 123, username: "maxi" }, isMention: message.isMention, message_id: id, text: "hello" } } : {},
       })
     const tasks: Promise<unknown>[] = []
     const options = { agentName: "support", waitUntil: (task: Promise<unknown>) => { tasks.push(task) } }
@@ -5942,12 +5809,9 @@ describe("server helpers", () => {
     )
     let updateId = 2400
     const request = (kind: "edited_message" | "message", messageId: number, isMention: boolean) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: ++updateId,
-          [kind]: { chat: { id: 793, type: "group" }, from: { id: 123, username: "maxi" }, isMention, message_id: messageId, text: "hello" },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: ++updateId,
+        [kind]: { chat: { id: 793, type: "group" }, from: { id: 123, username: "maxi" }, isMention, message_id: messageId, text: "hello" },
       })
     const options = { agentName: "support" }
     await state.connect()
@@ -5985,16 +5849,13 @@ describe("server helpers", () => {
         driver: { run },
       }) as never,
     )
-    const request = (id: number, isBot: boolean) => new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-      body: JSON.stringify({ update_id: id, message: {
-        chat: { id: 791, type: "group" },
-        from: { id: isBot ? 999 : 123, username: isBot ? "other-bot" : "maxi", is_bot: isBot },
-        isMention: true,
-        message_id: id,
-        text: "hello",
-      } }),
-      method: "POST",
-    })
+    const request = (id: number, isBot: boolean) => postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", { update_id: id, message: {
+      chat: { id: 791, type: "group" },
+      from: { id: isBot ? 999 : 123, username: isBot ? "other-bot" : "maxi", is_bot: isBot },
+      isMention: true,
+      message_id: id,
+      text: "hello",
+    } })
     const options = { agentName: "support" }
     await expect(handler(request(2200, true), "telegram", options)).resolves.toMatchObject({ status: 200 })
     expect(run).toHaveBeenCalledTimes(allowBots ? 1 : 0)
@@ -6018,21 +5879,15 @@ describe("server helpers", () => {
       return "ok"
     })
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
-        channels: { telegram: testTelegram(adapter, { concurrency: "serial", state, stream: false, triggerHistory: "none" }) },
-        driver: { run },
-      }) as never,
+      telegramAgent(adapter, run, { concurrency: "serial", state, stream: false, triggerHistory: "none" }) as never,
     )
-    const request = (id: number, isMention: boolean) => new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-      body: JSON.stringify({ update_id: id, message: {
-        chat: { id: 789, type: "group" },
-        from: { id: 123, username: "maxi" },
-        isMention,
-        message_id: id,
-        text: "hello",
-      } }),
-      method: "POST",
-    })
+    const request = (id: number, isMention: boolean) => postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", { update_id: id, message: {
+      chat: { id: 789, type: "group" },
+      from: { id: 123, username: "maxi" },
+      isMention,
+      message_id: id,
+      text: "hello",
+    } })
     const options = { agentName: "support" }
     let first: ReturnType<typeof handler> | undefined
     onTestFinished(async () => {
@@ -6066,23 +5921,17 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ isDM: true })
     const run = vi.fn(() => "accepted")
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
-        channels: { telegram: testTelegram(adapter, { stream: false, triggerHistory: "none" }) },
-        driver: { run },
-      }) as never,
+      telegramAgent(adapter, run, { stream: false, triggerHistory: "none" }) as never,
     )
 
     await expect(handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          message: {
-            chat: { id: 456, type: "private" },
-            from: { id: 123, username: "maxi" },
-            message_id: 2022,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        message: {
+          chat: { id: 456, type: "private" },
+          from: { id: 123, username: "maxi" },
+          message_id: 2022,
+          text: "hello",
+        },
       }),
       "telegram",
       { agentName: "support" },
@@ -6392,18 +6241,15 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (messageId: number) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: messageId,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092800,
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            message_id: messageId,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: messageId,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092800,
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          message_id: messageId,
+          text: "hello",
+        },
       })
 
     await handler(request(1), "progressive")
@@ -6462,17 +6308,14 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (messageId: number) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/discord", {
-        body: JSON.stringify({
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092800,
-            from: { id: 123, username: "maxi" },
-            message_id: messageId,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/discord", {
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092800,
+          from: { id: 123, username: "maxi" },
+          message_id: messageId,
+          text: "hello",
+        },
       })
 
     const shortResponse = await handler(request(7), "discord")
@@ -6566,10 +6409,7 @@ describe("server helpers", () => {
     const attachmentFetchData = vi.fn(async () => Buffer.from([1, 2, 3]))
     const adapter = createTestChatAdapter({ attachmentFetchData })
     const run = vi.fn(() => "ok")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run)
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -6623,10 +6463,7 @@ describe("server helpers", () => {
       expect(agentIdentity).toEqual(hostIdentity)
       return "ok"
     })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run)
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -6672,10 +6509,7 @@ describe("server helpers", () => {
       photoData: new Blob(["image"], { type: "application/octet-stream" }),
     })
     const run = vi.fn(() => "ok")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run)
 
     const response = await createChannelWebhookRouteHandler(agent as never)(
       telegramUpdateRequest(44, {
@@ -6740,10 +6574,7 @@ describe("server helpers", () => {
   it("preserves generic attachment URLs as typed references", async () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "ok")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run)
 
     const response = await createChannelWebhookRouteHandler(agent as never)(
       telegramUpdateRequest(43, {
@@ -6809,32 +6640,26 @@ describe("server helpers", () => {
         .map((part: { text?: string }) => part.text)
         .join(""),
     )
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run)
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: fixtureId,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092800,
-            document: {
-              content: "# Notes\n- first\n",
-              file_id: "notes-file",
-              file_name: "notes.md",
-              file_size: 16,
-              mime_type: "text/markdown; charset=utf-8",
-            },
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            message_id: fixtureId,
-            text: "see attached",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: fixtureId,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092800,
+          document: {
+            content: "# Notes\n- first\n",
+            file_id: "notes-file",
+            file_name: "notes.md",
+            file_size: 16,
+            mime_type: "text/markdown; charset=utf-8",
           },
-        }),
-        method: "POST",
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          message_id: fixtureId,
+          text: "see attached",
+        },
       }),
       "telegram",
     )
@@ -6864,24 +6689,21 @@ describe("server helpers", () => {
     const attachmentPrefix = "\n\nText attachment (large-prompt.txt):\n\n"
     run.mockClear()
     const largeResponse = await handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: fixtureId + 1,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092800,
-            document: {
-              content: attachmentBody,
-              file_id: "large-prompt-file",
-              file_name: "large-prompt.txt",
-              file_size: attachmentBody.length,
-              mime_type: "text/plain",
-            },
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            message_id: fixtureId + 1,
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: fixtureId + 1,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092800,
+          document: {
+            content: attachmentBody,
+            file_id: "large-prompt-file",
+            file_name: "large-prompt.txt",
+            file_size: attachmentBody.length,
+            mime_type: "text/plain",
           },
-        }),
-        method: "POST",
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          message_id: fixtureId + 1,
+        },
       }),
       "telegram",
       { maxBodyBytes: 2 * 1024 * 1024 },
@@ -6901,10 +6723,7 @@ describe("server helpers", () => {
       attachmentFetchData: async () => blob as unknown as Buffer,
     })
     const run = vi.fn(() => "ok")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run)
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(
@@ -6933,10 +6752,7 @@ describe("server helpers", () => {
     const foreignData = runInNewContext("new Uint8Array([35, 32, 78, 111, 116, 101, 115, 10])") as never
     const adapter = createTestChatAdapter({ attachmentFetchData: async () => foreignData })
     const run = vi.fn(({ messages }) => messages.at(-1)?.parts)
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run)
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -6968,10 +6784,7 @@ describe("server helpers", () => {
     const foreignData = runInNewContext("new Uint8Array(8 * 1024 * 1024 + 1)") as never
     const adapter = createTestChatAdapter({ attachmentFetchData: async () => foreignData })
     const run = vi.fn(({ messages }) => messages.at(-1)?.parts)
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run)
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const copyAttachment = vi.fn()
@@ -7143,16 +6956,13 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/custom-support", {
-        body: JSON.stringify({
-          message: {
-            chat: { id: 456, type: "private" },
-            from: { id: 123, username: "maxi" },
-            message_id: 7,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/custom-support", {
+        message: {
+          chat: { id: 456, type: "private" },
+          from: { id: 123, username: "maxi" },
+          message_id: 7,
+          text: "hello",
+        },
       }),
       "custom-support",
     )
@@ -7344,16 +7154,13 @@ describe("server helpers", () => {
       startGatewayListener: vi.fn(async (_options, _durationMs, _abortSignal, webhookUrl) => {
         if (!webhookUrl) return Response.json({ ok: false }, { status: 500 })
         return await webhookHandler(
-          new Request(webhookUrl, {
-            body: JSON.stringify({
-              message: {
-                chat: { id: "support" },
-                document,
-                from: { id: "42", username: "maxi" },
-                message_id: messageId,
-              },
-            }),
-            method: "POST",
+          postJson(webhookUrl, {
+            message: {
+              chat: { id: "support" },
+              document,
+              from: { id: "42", username: "maxi" },
+              message_id: messageId,
+            },
           }),
           "discord-events",
         )
@@ -7415,16 +7222,13 @@ describe("server helpers", () => {
     run.mockClear()
 
     const deniedResponse = await webhookHandler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/discord-events", {
-        body: JSON.stringify({
-          message: {
-            chat: { id: "support" },
-            document,
-            from: { id: "42", username: "maxi" },
-            message_id: messageId,
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/discord-events", {
+        message: {
+          chat: { id: "support" },
+          document,
+          from: { id: "42", username: "maxi" },
+          message_id: messageId,
+        },
       }),
       "discord-events",
     )
@@ -7740,16 +7544,13 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    const request = (messageId: number, isMention: boolean) => new Request("https://example.com/listener", {
-      body: JSON.stringify({ message: {
-        chat: { id: 456, type: "group" },
-        from: { id: 123, username: "maxi" },
-        isMention,
-        message_id: messageId,
-        text: "hello",
-      } }),
-      method: "POST",
-    })
+    const request = (messageId: number, isMention: boolean) => postJson("https://example.com/listener", { message: {
+      chat: { id: 456, type: "group" },
+      from: { id: 123, username: "maxi" },
+      isMention,
+      message_id: messageId,
+      text: "hello",
+    } })
 
     onTestFinished(async () => {
       const chat = adapter._chatInstance()
@@ -7787,16 +7588,13 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    const request = (messageId: number, isMention: boolean) => new Request("https://example.com/listener", {
-      body: JSON.stringify({ message: {
-        chat: { id: 456, type: "group" },
-        from: { id: 123, username: "maxi" },
-        isMention,
-        message_id: messageId,
-        text: "hello",
-      } }),
-      method: "POST",
-    })
+    const request = (messageId: number, isMention: boolean) => postJson("https://example.com/listener", { message: {
+      chat: { id: 456, type: "group" },
+      from: { id: 123, username: "maxi" },
+      isMention,
+      message_id: messageId,
+      text: "hello",
+    } })
 
     onTestFinished(async () => {
       const chat = adapter._chatInstance()
@@ -7824,16 +7622,7 @@ describe("server helpers", () => {
 
   it("rejects generated GitHub webhooks without configured secrets", async () => {
     const run = vi.fn(() => "unexpected")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: { webhook: { invoke: () => ({ input: { prompt: "github delivery" } }) } },
-        }),
-      },
-      driver: {
-        run,
-      },
-    })
+    const agent = githubInvokeAgent(() => ({ input: { prompt: "github delivery" } }), run)
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -7854,14 +7643,7 @@ describe("server helpers", () => {
   })
 
   it("handles channel routes when the process global is absent", async () => {
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: { webhook: { invoke: () => ({ input: { prompt: "github delivery" } }) } },
-        }),
-      },
-      driver: { run: () => "unexpected" },
-    })
+    const agent = githubInvokeAgent(() => ({ input: { prompt: "github delivery" } }), () => "unexpected")
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     vi.stubGlobal("process", undefined)
@@ -7882,35 +7664,25 @@ describe("server helpers", () => {
       raw: { context: input.context, run },
       text: "accepted",
     }))
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => {
-                triggerInputs.push(input)
-                const deliveryId = (input as { github?: { deliveryId?: string } }).github?.deliveryId || "unknown"
-                return {
-                  input: {
-                    context: { delivery: input },
-                    prompt: "github delivery",
-                  },
-                  run: {
-                    channelId: "github",
-                    origin: "github",
-                    runId: `github:${deliveryId}`,
-                  },
-                }
-              },
-            },
+    const agent = githubInvokeAgent(
+      (_context, input) => {
+        triggerInputs.push(input)
+        const deliveryId = (input as { github?: { deliveryId?: string } }).github?.deliveryId || "unknown"
+        return {
+          input: {
+            context: { delivery: input },
+            prompt: "github delivery",
           },
-          webhooks: { path: "/api/github/webhook", secret: () => "secret-token" },
-        }),
+          run: {
+            channelId: "github",
+            origin: "github",
+            runId: `github:${deliveryId}`,
+          },
+        }
       },
-      driver: {
-        run,
-      },
-    })
+      run,
+      { path: "/api/github/webhook", secret: () => "secret-token" },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const payload = {
@@ -8041,15 +7813,7 @@ describe("server helpers", () => {
         method: "POST",
       })
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
-        channels: {
-          github: github({
-            triggers: { webhook: { invoke: () => ({ input: { prompt: "github delivery" } }) } },
-            webhooks: { secret: () => "secret-token" },
-          }),
-        },
-        driver: { run: () => "accepted" },
-      }) as never,
+      githubInvokeAgent(() => ({ input: { prompt: "github delivery" } }), () => "accepted", { secret: () => "secret-token" }) as never,
     )
     const options = { agentName: "support", state: () => state }
 
@@ -8154,25 +7918,17 @@ describe("server helpers", () => {
       await runFinished
       return `accepted ${context.prompt}`
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => ({
-                input: { prompt: "github delivery" },
-                run: { channelId: "github", origin: "github", runId: "github:delivery-workflow" },
-              }),
-            },
-          },
-          webhooks: { secret: () => "secret-token" },
-        }),
+    const agent = githubInvokeAgent(
+      () => ({
+        input: { prompt: "github delivery" },
+        run: { channelId: "github", origin: "github", runId: "github:delivery-workflow" },
+      }),
+      run,
+      { secret: () => "secret-token" },
+      {
+        runtime: agentWorkflow("support-agent"),
       },
-      driver: {
-        run,
-      },
-      runtime: agentWorkflow("support-agent"),
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const body = JSON.stringify({ action: "opened" })
@@ -8216,24 +7972,14 @@ describe("server helpers", () => {
   it("lets signed GitHub channel webhooks return a handled response without running the agent", async () => {
     const triggerInputs: unknown[] = []
     const run = vi.fn(() => "unexpected")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => {
-                triggerInputs.push(input)
-                return Response.json({ ignored: true }, { status: 202 })
-              },
-            },
-          },
-          webhooks: { path: "/api/github/webhook", secret: () => "secret-token" },
-        }),
+    const agent = githubInvokeAgent(
+      (_context, input) => {
+        triggerInputs.push(input)
+        return Response.json({ ignored: true }, { status: 202 })
       },
-      driver: {
-        run,
-      },
-    })
+      run,
+      { path: "/api/github/webhook", secret: () => "secret-token" },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     const body = JSON.stringify({
       action: "edited",
@@ -8399,29 +8145,19 @@ describe("server helpers", () => {
     const state = await createChannelState()
     const waitUntilTasks: Array<Promise<unknown>> = []
     const deliveryId = `delivery-workflow-${workflowStatus}`
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => ({
-                input: { prompt: workflowStatus },
-                webhook: { deliveryId },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: {
-        run: () =>
-          ({
-            id: `workflow-${workflowStatus}`,
-            driver: "vercel",
-            status: workflowStatus,
-          }) as never,
-      },
-    })
+    const agent = githubInvokeAgent(
+      () => ({
+        input: { prompt: workflowStatus },
+        webhook: { deliveryId },
+      }),
+      () =>
+        ({
+          id: `workflow-${workflowStatus}`,
+          driver: "vercel",
+          status: workflowStatus,
+        }) as never,
+      { secret: false },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = () => pullRequestWebhook(deliveryId)
     const options = {
@@ -8449,28 +8185,20 @@ describe("server helpers", () => {
       expect(input.abortSignal?.aborted).toBe(false)
       return "accepted"
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => ({
-                input: {
-                  abortSignal: AbortSignal.abort(new Error("request ended")),
-                  prompt: "persist safely",
-                },
-                webhook: {
-                  concurrencyLimit: 1,
-                  deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(
+      (_context, input) => ({
+        input: {
+          abortSignal: AbortSignal.abort(new Error("request ended")),
+          prompt: "persist safely",
+        },
+        webhook: {
+          concurrencyLimit: 1,
+          deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
+        },
+      }),
+      run,
+      { secret: false },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -8632,25 +8360,17 @@ describe("server helpers", () => {
         webhook: { concurrencyLimit: 1, deliveryId: "delivery-rehydrate" },
       }
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (context) => {
-                triggerContext = context
-                return {
-                  input: { prompt: "stale source data" },
-                  webhook: { concurrencyLimit: 1, deliveryId: "delivery-rehydrate", rehydrate },
-                }
-              },
-            },
-          },
-          webhooks: { secret: false },
-        }),
+    const agent = githubInvokeAgent(
+      (context) => {
+        triggerContext = context
+        return {
+          input: { prompt: "stale source data" },
+          webhook: { concurrencyLimit: 1, deliveryId: "delivery-rehydrate", rehydrate },
+        }
       },
-      driver: { run },
-    })
+      run,
+      { secret: false },
+    )
 
     const response = await createChannelWebhookRouteHandler(agent as never)(
       pullRequestWebhook("delivery-rehydrate"),
@@ -8688,26 +8408,18 @@ describe("server helpers", () => {
       context.waitUntil(deferred)
       return new Response(null, { status })
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: context => ({
-                input: { prompt: "saved source data" },
-                webhook: {
-                  concurrencyLimit: 1,
-                  deliveryId: "delivery-rehydrate-response",
-                  rehydrate: () => rehydrate(context),
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(
+      context => ({
+        input: { prompt: "saved source data" },
+        webhook: {
+          concurrencyLimit: 1,
+          deliveryId: "delivery-rehydrate-response",
+          rehydrate: () => rehydrate(context),
+        },
+      }),
+      run,
+      { secret: false },
+    )
     await state.connect()
     const handler = createChannelWebhookRouteHandler(agent as never)
     const options = { agentName: "review", webhookState: state }
@@ -8930,20 +8642,20 @@ describe("server helpers", () => {
       }
       throw new Error("Independent failure")
     })
-    const agent = defineAgent({
-      name: "review",
-      invocations,
-      capabilities: [defineCapability({ id: "release-owner-responses", close: () => { releaseOwner() } })],
-      channels: { github: github({
-        triggers: { webhook: { invoke: () => ({
-          input: { prompt: "Review the pull request." },
-          run: { runId: "journal-webhook-invocation" },
-          webhook: { concurrencyLimit: 1, deliveryId: "delivery-journal-cancel" },
-        }) } },
-        webhooks: { secret: false },
-      }) },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(
+      () => ({
+        input: { prompt: "Review the pull request." },
+        run: { runId: "journal-webhook-invocation" },
+        webhook: { concurrencyLimit: 1, deliveryId: "delivery-journal-cancel" },
+      }),
+      run,
+      { secret: false },
+      {
+        name: "review",
+        invocations,
+        capabilities: [defineCapability({ id: "release-owner-responses", close: () => { releaseOwner() } })],
+      },
+    )
     const cancelled = ["foreign abort", "foreign canceled", "dom abort"].includes(failureKind)
     onTestFinished(() => releaseOwner())
     const response = await createChannelWebhookRouteHandler(agent as never)(new Request("https://example.com/api/github/webhook", {
@@ -8972,23 +8684,15 @@ describe("server helpers", () => {
       }
       throw cancellationScope === "wrapped child" ? new Error("Child invocation failed", { cause: cancelled }) : cancelled
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => ({
-                input: { prompt: "Review the pull request." },
-                run: { runId: "queued-webhook-invocation" },
-                webhook: { concurrencyLimit: 1, deliveryId: "delivery-cancel" },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(
+      () => ({
+        input: { prompt: "Review the pull request." },
+        run: { runId: "queued-webhook-invocation" },
+        webhook: { concurrencyLimit: 1, deliveryId: "delivery-cancel" },
+      }),
+      run,
+      { secret: false },
+    )
 
     const response = await createChannelWebhookRouteHandler(agent as never)(
       pullRequestWebhook("delivery-cancel"),
@@ -9062,34 +8766,26 @@ describe("server helpers", () => {
         runCompleted[runIndex]?.resolve(undefined)
       }
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => {
-                const deliveryId = (input as { github: { deliveryId: string } }).github.deliveryId
-                return {
-                  input: { prompt: deliveryId },
-                  run: { runId: deliveryId },
-                  webhook: {
-                    busy: "steer",
-                    concurrencyGroup: "reviews",
-                    concurrencyKey: "pr-42",
-                    concurrencyLimit: 1,
-                    concurrencyTtlMs: 1_000,
-                    deliveryId,
-                    rehydrate: () => rehydrate(deliveryId),
-                  },
-                }
-              },
-            },
+    const agent = githubInvokeAgent(
+      (_context, input) => {
+        const deliveryId = (input as { github: { deliveryId: string } }).github.deliveryId
+        return {
+          input: { prompt: deliveryId },
+          run: { runId: deliveryId },
+          webhook: {
+            busy: "steer",
+            concurrencyGroup: "reviews",
+            concurrencyKey: "pr-42",
+            concurrencyLimit: 1,
+            concurrencyTtlMs: 1_000,
+            deliveryId,
+            rehydrate: () => rehydrate(deliveryId),
           },
-          webhooks: { secret: false },
-        }),
+        }
       },
-      driver: { run },
-    })
+      run,
+      { secret: false },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (deliveryId: string) => pullRequestWebhook(deliveryId, { number: 42 })
     const waitUntilTasks: Promise<unknown>[] = []
@@ -9265,25 +8961,19 @@ describe("server helpers", () => {
       await store.update(id, { cancelRequestedAt: new Date().toISOString(), timestamp: new Date().toISOString() })
       throw new Error("Unrelated provider failure")
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => ({
-                input: { prompt: "Review the pull request." },
-                run: { runId: "historical-cancel" },
-                webhook: { concurrencyLimit: 1, deliveryId: "delivery-cancel" },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
+    const agent = githubInvokeAgent(
+      () => ({
+        input: { prompt: "Review the pull request." },
+        run: { runId: "historical-cancel" },
+        webhook: { concurrencyLimit: 1, deliveryId: "delivery-cancel" },
+      }),
+      run,
+      { secret: false },
+      {
+        invocations,
+        name: "review",
       },
-      driver: { run },
-      invocations,
-      name: "review",
-    })
+    )
 
     const response = await createChannelWebhookRouteHandler(agent as never)(
       pullRequestWebhook("delivery-cancel"),
@@ -9330,31 +9020,23 @@ describe("server helpers", () => {
         runCompleted[runIndex]?.resolve(undefined)
       }
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => {
-                const deliveryId = (input as { github: { deliveryId: string } }).github.deliveryId
-                return {
-                  input: { prompt: deliveryId },
-                  run: { runId: deliveryId },
-                  webhook: {
-                    busy: "steer",
-                    concurrencyKey: "shared",
-                    concurrencyLimit: 1,
-                    deliveryId,
-                  },
-                }
-              },
-            },
+    const agent = githubInvokeAgent(
+      (_context, input) => {
+        const deliveryId = (input as { github: { deliveryId: string } }).github.deliveryId
+        return {
+          input: { prompt: deliveryId },
+          run: { runId: deliveryId },
+          webhook: {
+            busy: "steer",
+            concurrencyKey: "shared",
+            concurrencyLimit: 1,
+            deliveryId,
           },
-          webhooks: { secret: false },
-        }),
+        }
       },
-      driver: { run },
-    })
+      run,
+      { secret: false },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (deliveryId: string, tenant: keyof typeof stateUrls) =>
       new Request("https://example.com/api/github/webhook", {
@@ -9444,27 +9126,19 @@ describe("server helpers", () => {
     await firstProcessState.disconnect()
 
     const run = vi.fn(() => "accepted")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => ({
-                input: { prompt: "resumed" },
-                webhook: {
-                  concurrencyGroup: "reviews",
-                  concurrencyKey: `pr-${(input as { payload: { number: number } }).payload.number}`,
-                  concurrencyLimit: 2,
-                  deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(
+      (_context, input) => ({
+        input: { prompt: "resumed" },
+        webhook: {
+          concurrencyGroup: "reviews",
+          concurrencyKey: `pr-${(input as { payload: { number: number } }).payload.number}`,
+          concurrencyLimit: 2,
+          deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
+        },
+      }),
+      run,
+      { secret: false },
+    )
     const restoredState = createLibsqlAgentState({ url })
     const stop = resumeReview(agent, restoredState)
 
@@ -9625,26 +9299,18 @@ describe("server helpers", () => {
       await activeRun
       return "accepted"
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => ({
-                input: { prompt: "heartbeat" },
-                webhook: {
-                  concurrencyLimit: 1,
-                  concurrencyTtlMs: 1_000,
-                  deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(
+      (_context, input) => ({
+        input: { prompt: "heartbeat" },
+        webhook: {
+          concurrencyLimit: 1,
+          concurrencyTtlMs: 1_000,
+          deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
+        },
+      }),
+      run,
+      { secret: false },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     let stop: () => void | Promise<void> = () => undefined
 
@@ -10054,17 +9720,7 @@ describe("server helpers", () => {
       { busy: "steer", concurrencyKey: "shared", deliveryId: "invalid-steer" },
     ]) {
       const handler = createChannelWebhookRouteHandler(
-        defineAgent({
-          channels: {
-            github: github({
-              triggers: {
-                webhook: { invoke: () => ({ input: { prompt: "ignored" }, webhook }) as never },
-              },
-              webhooks: { secret: false },
-            }),
-          },
-          driver: { run: vi.fn() },
-        }) as never,
+        githubInvokeAgent(() => ({ input: { prompt: "ignored" }, webhook }) as never, vi.fn(), { secret: false }) as never,
       )
 
       const response = await handler(request(), "github")
@@ -10086,28 +9742,20 @@ describe("server helpers", () => {
       if (run.mock.calls.length === 1) await firstRun
       return "accepted"
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => {
-                const deliveryId = (input as { github?: { deliveryId?: string } }).github?.deliveryId || ""
-                return {
-                  input: { prompt: "github delivery" },
-                  webhook: {
-                    concurrencyKey: "acme/app:42:head-sha",
-                    deliveryId,
-                  },
-                }
-              },
-            },
+    const agent = githubInvokeAgent(
+      (_context, input) => {
+        const deliveryId = (input as { github?: { deliveryId?: string } }).github?.deliveryId || ""
+        return {
+          input: { prompt: "github delivery" },
+          webhook: {
+            concurrencyKey: "acme/app:42:head-sha",
+            deliveryId,
           },
-          webhooks: { secret: () => "secret-token" },
-        }),
+        }
       },
-      driver: { run },
-    })
+      run,
+      { secret: () => "secret-token" },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const webhookStateContexts: unknown[] = []
@@ -10206,26 +9854,18 @@ describe("server helpers", () => {
       }
       return "aborted"
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: (_context, input) => ({
-                input: { prompt: "github delivery" },
-                webhook: {
-                  concurrencyKey: "acme/app:42:head-sha",
-                  concurrencyTtlMs: 1_000,
-                  deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(
+      (_context, input) => ({
+        input: { prompt: "github delivery" },
+        webhook: {
+          concurrencyKey: "acme/app:42:head-sha",
+          concurrencyTtlMs: 1_000,
+          deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
+        },
+      }),
+      run,
+      { secret: false },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const request = (deliveryId: string) => pullRequestWebhook(deliveryId, { action: "labeled" })
@@ -10255,22 +9895,14 @@ describe("server helpers", () => {
 
   it("fails closed when webhook ownership has no durable state", async () => {
     const run = vi.fn(() => "unexpected")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => ({
-                input: { prompt: "github delivery" },
-                webhook: { deliveryId: "delivery-1" },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(
+      () => ({
+        input: { prompt: "github delivery" },
+        webhook: { deliveryId: "delivery-1" },
+      }),
+      run,
+      { secret: false },
+    )
 
     const response = await createChannelWebhookRouteHandler(agent as never)(
       pullRequestWebhook("delivery-1", { action: "labeled" }),
@@ -10287,26 +9919,20 @@ describe("server helpers", () => {
 
   it("fails closed before queueing workflow-backed webhook concurrency", async () => {
     const run = vi.fn(() => "unexpected")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => ({
-                input: { prompt: "github delivery" },
-                webhook: {
-                  concurrencyKey: "acme/app:42:head-sha",
-                  deliveryId: "delivery-1",
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
+    const agent = githubInvokeAgent(
+      () => ({
+        input: { prompt: "github delivery" },
+        webhook: {
+          concurrencyKey: "acme/app:42:head-sha",
+          deliveryId: "delivery-1",
+        },
+      }),
+      run,
+      { secret: false },
+      {
+        runtime: agentWorkflow("review"),
       },
-      driver: { run },
-      runtime: agentWorkflow("review"),
-    })
+    )
 
     const response = await createChannelWebhookRouteHandler(agent as never)(
       pullRequestWebhook("delivery-1", { action: "labeled" }),
@@ -10325,14 +9951,7 @@ describe("server helpers", () => {
     const state = await createChannelState()
     const retry = vi.spyOn(state, "retryWebhookDelivery")
     const run = vi.fn(() => "unexpected")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: { webhook: { invoke: () => ({ input: { prompt: "github delivery" } }) } },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
+    const agent = githubInvokeAgent(() => ({ input: { prompt: "github delivery" } }), run, { secret: false }, {
       runtime: agentWorkflow("review"),
     })
     await state.connect()
@@ -10509,21 +10128,13 @@ describe("server helpers", () => {
         input.abortSignal?.addEventListener("abort", () => reject(input.abortSignal?.reason), { once: true })
       })
     })
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => rehydrate
-                ? { input: { prompt: "stale" }, webhook: { concurrencyLimit: 1, deliveryId: "delivery-replay-timeout", rehydrate: replay } }
-                : replay(),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(
+      () => rehydrate
+        ? { input: { prompt: "stale" }, webhook: { concurrencyLimit: 1, deliveryId: "delivery-replay-timeout", rehydrate: replay } }
+        : replay(),
+      run,
+      { secret: false },
+    )
     await state.connect()
     await state.enqueueWebhookDelivery({
       concurrencyGroup: "review:default",
@@ -10620,15 +10231,7 @@ describe("server helpers", () => {
     const state = await createChannelState()
     const retry = vi.spyOn(state, "retryWebhookDelivery")
     const run = vi.fn(() => "unexpected")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: { webhook: { invoke: () => new Response(null, { status: 204 }) } },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(() => new Response(null, { status: 204 }), run, { secret: false })
     await state.connect()
     await state.enqueueWebhookDelivery({
       concurrencyGroup: "review:default",
@@ -10729,25 +10332,17 @@ describe("server helpers", () => {
   it("keeps capability-bound default Workflow webhook runs inline", async () => {
     const state = await createChannelState()
     const run = vi.fn(() => "accepted")
-    const agent = defineAgent({
-      channels: {
-        github: github({
-          triggers: {
-            webhook: {
-              invoke: () => ({
-                input: { prompt: "github delivery" },
-                webhook: {
-                  concurrencyKey: "acme/app:42:head-sha",
-                  deliveryId: "delivery-1",
-                },
-              }),
-            },
-          },
-          webhooks: { secret: false },
-        }),
-      },
-      driver: { run },
-    })
+    const agent = githubInvokeAgent(
+      () => ({
+        input: { prompt: "github delivery" },
+        webhook: {
+          concurrencyKey: "acme/app:42:head-sha",
+          deliveryId: "delivery-1",
+        },
+      }),
+      run,
+      { secret: false },
+    )
     const waitUntilTasks: Promise<unknown>[] = []
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -10927,16 +10522,13 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (webhook: string) =>
-      new Request(`https://example.com/_vitehub/agents/support/webhooks/${webhook}`, {
-        body: JSON.stringify({
-          message: {
-            chat: { id: 456, type: "private" },
-            from: { id: 123, username: "maxi" },
-            message_id: 7,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson(`https://example.com/_vitehub/agents/support/webhooks/${webhook}`, {
+        message: {
+          chat: { id: 456, type: "private" },
+          from: { id: 123, username: "maxi" },
+          message_id: 7,
+          text: "hello",
+        },
       })
 
     await expect(handler(request("support"), "support")).resolves.toMatchObject({ status: 200 })
@@ -10960,16 +10552,13 @@ describe("server helpers", () => {
         }) as never,
       )
     const request = () =>
-      new Request("https://example.com/_vitehub/agents/mini/webhooks/discord", {
-        body: JSON.stringify({
-          message: {
-            chat: { id: 456, type: "private" },
-            from: { id: 123, username: "maxi" },
-            message_id: 7,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/mini/webhooks/discord", {
+        message: {
+          chat: { id: 456, type: "private" },
+          from: { id: 123, username: "maxi" },
+          message_id: 7,
+          text: "hello",
+        },
       })
 
     const mini = handler(miniRun)
@@ -11366,17 +10955,14 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const responsePromise = handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          message: {
-            chat: { id: 456, type: "private" },
-            document: { content: "context", file_name: "context.txt", mime_type: "text/plain" },
-            from: { id: 123 },
-            message_id: 44,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        message: {
+          chat: { id: 456, type: "private" },
+          document: { content: "context", file_name: "context.txt", mime_type: "text/plain" },
+          from: { id: 123 },
+          message_id: 44,
+          text: "hello",
+        },
       }),
       "telegram",
     )
@@ -11663,14 +11249,17 @@ describe("server helpers", () => {
     const finish = deferred<void>()
     const text = "Working. citeturn0view0"
     const configuredText = form === "array" ? [text] : form === "resolver" ? () => text : text
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, {
+    const agent = telegramAgent(
+      adapter,
+      async () => { started.resolve(); await finish.promise; return "Done" },
+      {
         ...(native ? { stream: true } : { delivery: "manual", stream: false }),
         ...(option === "loading" ? { loading: { text: configuredText } } : { fallbackStreamingPlaceholderText: configuredText }),
-      }) },
-      driver: { run: async () => { started.resolve(); await finish.promise; return "Done" } },
-      hooks: native ? {} : { "agent:finish": event => event.reply(event.text!) },
-    })
+      },
+      {
+        hooks: native ? {} : { "agent:finish": event => event.reply(event.text!) },
+      },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     const response = handler(chatWebhookRequest(91_400 + Number(native) * 10 + ["text", "array", "resolver"].indexOf(form) * 2 + Number(option === "fallback")), "telegram")
     onTestFinished(async () => {
@@ -12206,10 +11795,7 @@ describe("server helpers", () => {
     ["steer", "concurrent"],
   ] as const)("maps ViteHub %s message concurrency to Chat SDK %s", async (concurrency, expectedConcurrency) => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency, stream: false }) },
-      driver: { run: () => "Agent output" },
-    })
+    const agent = telegramAgent(adapter, () => "Agent output", { concurrency, stream: false })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_003), "telegram")
@@ -12243,28 +11829,20 @@ describe("server helpers", () => {
       return "ok"
     })
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
-        channels: {
-          telegram: testTelegram(adapter, {
-            concurrency: "serial",
-            errorFallbackText: null,
-            state,
-            stream: false,
-            timeout: 60_000,
-            triggerHistory: { maxMessages: 2, source: "thread" },
-          }),
-        },
-        driver: { run },
+      telegramAgent(adapter, run, {
+        concurrency: "serial",
+        errorFallbackText: null,
+        state,
+        stream: false,
+        timeout: 60_000,
+        triggerHistory: { maxMessages: 2, source: "thread" },
       }) as never,
     )
     const serialRequest = async (messageId: number, text: string) => {
       const request = chatWebhookRequest(messageId, 456, text)
       const payload: unknown = await request.json()
       if (!isTestRecord(payload)) throw new Error("Expected a webhook JSON object.")
-      return new Request(request.url, {
-        body: JSON.stringify({ ...payload, update_id: messageId + 1_000 }),
-        method: "POST",
-      })
+      return postJson(request.url, { ...payload, update_id: messageId + 1_000 })
     }
 
     onTestFinished(() => {
@@ -12279,11 +11857,7 @@ describe("server helpers", () => {
     await firstStartedPromise
     await expect(handler(await serialRequest(91_011, "B"), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
     const ignoredRequest = (updateId: number) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({ update_id: updateId }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-      })
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", { update_id: updateId }, { "content-type": "application/json" })
     await expect(handler(ignoredRequest(92_010), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
     await expect(handler(ignoredRequest(92_014), "telegram", { agentName: "support" })).resolves.toMatchObject({ status: 200 })
     const queuedDeliveries = await handler.deliveries(await serialRequest(91_011, "B"), "telegram", { agentName: "support" })
@@ -12315,10 +11889,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ rawMessageValue: circular })
     const run = vi.fn(() => "ok")
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
-        channels: { telegram: testTelegram(adapter, { concurrency: "serial", stream: false }) },
-        driver: { run },
-      }) as never,
+      telegramAgent(adapter, run, { concurrency: "serial", stream: false }) as never,
     )
 
     const response = await handler(chatWebhookRequest(91_009), "telegram", {
@@ -12343,31 +11914,23 @@ describe("server helpers", () => {
       return "ok"
     })
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
-        channels: {
-          telegram: testTelegram(adapter, {
-            concurrency: "serial",
-            lockScope: "channel",
-            state,
-            stream: false,
-            triggerHistory: "none",
-          }),
-        },
-        driver: { run },
+      telegramAgent(adapter, run, {
+        concurrency: "serial",
+        lockScope: "channel",
+        state,
+        stream: false,
+        triggerHistory: "none",
       }) as never,
     )
     const request = (messageId: number, threadId: number, text: string) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          message: {
-            chat: { id: threadId, type: "group" },
-            from: { id: messageId, username: `user-${messageId}` },
-            isMention: true,
-            message_id: messageId,
-            text,
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        message: {
+          chat: { id: threadId, type: "group" },
+          from: { id: messageId, username: `user-${messageId}` },
+          isMention: true,
+          message_id: messageId,
+          text,
+        },
       })
 
     onTestFinished(() => releaseFirst())
@@ -12402,10 +11965,8 @@ describe("server helpers", () => {
       return "ok"
     })
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
+      telegramAgent(adapter, run, { concurrency: "queue", state, stream: false, triggerHistory: "none", filter }, {
         capabilities: [access({ chat: { resolve: ({ input }) => rejection !== "access" || typeof input !== "object" || input === null || !("message" in input) || typeof input.message !== "object" || input.message === null || !("text" in input.message) || input.message.text !== "B" } })],
-        channels: { telegram: testTelegram(adapter, { concurrency: "queue", state, stream: false, triggerHistory: "none", filter }) },
-        driver: { run },
       }) as never,
     )
 
@@ -12439,10 +12000,7 @@ describe("server helpers", () => {
       return "ok"
     })
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
-        channels: { telegram: testTelegram(adapter, { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none" }) },
-        driver: { run },
-      }) as never,
+      telegramAgent(adapter, run, { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none" }) as never,
     )
     onTestFinished(() => state.disconnect())
     await state.connect()
@@ -12474,15 +12032,10 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "ok")
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
-        channels: {
-          telegram: testTelegram(adapter, { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none", filter: ({ message }) => {
-            if (message.parts.some(part => part.type === "text" && part.text === "B")) throw new Error("queue admission failed")
-            return true
-          } }),
-        },
-        driver: { run },
-      }) as never,
+      telegramAgent(adapter, run, { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none", filter: ({ message }) => {
+        if (message.parts.some(part => part.type === "text" && part.text === "B")) throw new Error("queue admission failed")
+        return true
+      } }) as never,
     )
     await state.connect()
     const lock = await state.acquireLock("telegram:456", 60_000)
@@ -12513,36 +12066,28 @@ describe("server helpers", () => {
     })
     const routed: Array<{ deliveryKind: string; text: string }> = []
     const request = (messageId: number, text: string, isMention = false) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: messageId,
-          message: {
-            chat: { id: 456, type: "group" },
-            from: { id: 123, username: "maxi" },
-            isMention,
-            message_id: messageId,
-            text,
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: messageId,
+        message: {
+          chat: { id: 456, type: "group" },
+          from: { id: 123, username: "maxi" },
+          isMention,
+          message_id: messageId,
+          text,
+        },
       })
     const handler = createChannelWebhookRouteHandler(
-      defineAgent({
-        channels: {
-          telegram: testTelegram(adapter, {
-            concurrency,
-            filter: ({ deliveryKind, message }) => {
-              const text = message.parts.find((part) => part.type === "text")
-              routed.push({ deliveryKind, text: text?.type === "text" ? text.text : "" })
-              return true
-            },
-            lockScope: "thread",
-            state,
-            stream: false,
-            triggerHistory: "none",
-          }),
+      telegramAgent(adapter, run, {
+        concurrency,
+        filter: ({ deliveryKind, message }) => {
+          const text = message.parts.find((part) => part.type === "text")
+          routed.push({ deliveryKind, text: text?.type === "text" ? text.text : "" })
+          return true
         },
-        driver: { run },
+        lockScope: "thread",
+        state,
+        stream: false,
+        triggerHistory: "none",
       }) as never,
     )
 
@@ -12587,9 +12132,7 @@ describe("server helpers", () => {
 
   it("preserves automatic chat delivery", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "automatic" }) },
-      driver: { run: () => "Agent output" },
+    const agent = telegramAgent(adapter, () => "Agent output", { delivery: "automatic" }, {
       hooks: {
         "agent:finish": (event) => event.reply("Explicit reply"),
       },
@@ -12611,9 +12154,7 @@ describe("server helpers", () => {
   it("records one primary reply receipt after successful automatic delivery", async () => {
     const adapter = createTestChatAdapter()
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "automatic", stream: false }) },
-      driver: { run: () => "Agent output" },
+    const agent = telegramAgent(adapter, () => "Agent output", { delivery: "automatic", stream: false }, {
       invocations,
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -12647,9 +12188,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     let consumed = false
     const observe = vi.fn()
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "automatic" }) },
-      driver: { run: () => "Agent output" },
+    const agent = telegramAgent(adapter, () => "Agent output", { delivery: "automatic" }, {
       hooks: {
         "agent:finish": event => event.reply((async function* () {
           expect(adapter.postMessage).toHaveBeenNthCalledWith(1, "telegram:456", {
@@ -12682,9 +12221,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     adapter.editMessage.mockRejectedValueOnce(new Error("stream edit failed"))
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "automatic" }) },
-      driver: { run: () => "Agent output" },
+    const agent = telegramAgent(adapter, () => "Agent output", { delivery: "automatic" }, {
       invocations,
       hooks: {
         "agent:finish": (event) => [
@@ -12724,9 +12261,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     adapter.postMessage.mockRejectedValueOnce(new Error("primary post failed"))
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "automatic" }) },
-      driver: { run: () => "Agent output" },
+    const agent = telegramAgent(adapter, () => "Agent output", { delivery: "automatic" }, {
       invocations,
       hooks: {
         "agent:finish": event => event.reply("Queued reply"),
@@ -12767,9 +12302,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     adapter.postMessage.mockRejectedValueOnce(new Error("static post failed"))
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual" }) },
-      driver: { run: () => "Agent output" },
+    const agent = telegramAgent(adapter, () => "Agent output", { delivery: "manual" }, {
       invocations,
       hooks: {
         "agent:finish": event => event.reply({
@@ -12807,19 +12340,20 @@ describe("server helpers", () => {
       expect(input.timeout).toBeLessThanOrEqual(50_000)
       return '{"internal":"structured output"}'
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-          timeout: 50_000,
-        }),
+    const agent = telegramAgent(
+      adapter,
+      run,
+      {
+        delivery: "manual",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
+        timeout: 50_000,
       },
-      driver: { run },
-      hooks: {
-        "agent:finish": (event) => [event.reply("Calories reply"), event.reply("Dashboard reply")],
+      {
+        hooks: {
+          "agent:finish": (event) => [event.reply("Calories reply"), event.reply("Dashboard reply")],
+        },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_005), "telegram")
@@ -12848,9 +12382,7 @@ describe("server helpers", () => {
   it("does not delay manual non-streaming delivery on a hung typing request", async () => {
     const adapter = createTestChatAdapter()
     adapter.startTyping.mockImplementation(() => new Promise(() => {}))
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual", stream: false }) },
-      driver: { run: () => "internal output" },
+    const agent = telegramAgent(adapter, () => "internal output", { delivery: "manual", stream: false }, {
       hooks: {
         "agent:finish": (event) => event.reply("Explicit reply"),
       },
@@ -12876,19 +12408,20 @@ describe("server helpers", () => {
     let observedTimeout: number | undefined | "not-run" = "not-run"
     const { promise: blocked, resolve: release } = deferred<void>()
     onTestFinished(() => release())
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual", state, timeout: 20 }) },
-      driver: {
-        run: async ({ input }) => {
-          observedTimeout = input.timeout
-          await blocked
-          return "internal output"
+    const agent = telegramAgent(
+      adapter,
+      async ({ input }) => {
+        observedTimeout = input.timeout
+        await blocked
+        return "internal output"
+      },
+      { delivery: "manual", state, timeout: 20 },
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Durable reply"),
         },
       },
-      hooks: {
-        "agent:finish": (event) => event.reply("Durable reply"),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -12930,9 +12463,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     if (automaticPostFails) adapter.postMessage.mockRejectedValueOnce(new Error("automatic final post failed"))
     const waitUntilTasks: Array<Promise<unknown>> = []
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { loading: { text: "Loading…" }, state, timeout: 1_000 }) },
-      driver: { run: () => "Durable answer" },
+    const agent = telegramAgent(adapter, () => "Durable answer", { loading: { text: "Loading…" }, state, timeout: 1_000 }, {
       hooks: {
         "agent:finish": event => [event.reply(event.text!), event.reply("Durable follow-up")],
       },
@@ -12975,16 +12506,11 @@ describe("server helpers", () => {
     )
     const adapter = createTestChatAdapter()
     const createBatch = vi.fn(async ([{ id }]: Array<{ id: string }>) => [{ id, status: async () => ({ status: "queued" }) }])
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          concurrency: "steer",
-          delivery: "manual",
-          errorFallbackText: "Workflow failed.",
-          state: failingState,
-        }),
-      },
-      driver: { run: () => "unused" },
+    const agent = telegramAgent(adapter, () => "unused", {
+      concurrency: "steer",
+      delivery: "manual",
+      errorFallbackText: "Workflow failed.",
+      state: failingState,
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
@@ -13022,10 +12548,7 @@ describe("server helpers", () => {
       await workflowAccepted
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", errorFallbackText: "Workflow failed.", state }) },
-      driver: { run: () => "unused" },
-    })
+    const agent = telegramAgent(adapter, () => "unused", { concurrency: "steer", delivery: "manual", errorFallbackText: "Workflow failed.", state })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -13105,10 +12628,7 @@ describe("server helpers", () => {
       if (delivery?.steer?.claimId) recoveryWorkflowClaimIds.push(delivery.steer.claimId)
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", errorFallbackText: "Workflow failed.", state }) },
-      driver: { run: () => "unused" },
-    })
+    const agent = telegramAgent(adapter, () => "unused", { concurrency: "steer", delivery: "manual", errorFallbackText: "Workflow failed.", state })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -13169,16 +12689,11 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const sideEffect = vi.fn(async () => "completed")
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          concurrency: "steer",
-          delivery: "manual",
-          errorFallbackText: "Workflow failed.",
-          state: failingState,
-        }),
-      },
-      driver: { run: () => "unused" },
+    const agent = telegramAgent(adapter, () => "unused", {
+      concurrency: "steer",
+      delivery: "manual",
+      errorFallbackText: "Workflow failed.",
+      state: failingState,
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
@@ -13188,10 +12703,7 @@ describe("server helpers", () => {
     const request = (messageId: number, origin: string) =>
       new Request(`${origin}/_vitehub/agents/support/webhooks/channel?message=${messageId}`, chatWebhookRequest(messageId))
 
-    onTestFinished(() => {
-      setActiveCloudflareEnv(undefined)
-      resetWorkflowRuntime()
-    })
+    resetCloudflareAfterTest()
     await state.connect()
     await expect(handler(request(91_154, "https://first.example"), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
     await expect(handler(request(91_155, "https://second.example"), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
@@ -13261,17 +12773,18 @@ describe("server helpers", () => {
       releasePending = resolve
     })
     const inputs: Array<{ messages?: Array<{ id?: string }> }> = []
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
-      driver: {
-        run: async ({ input }) => {
-          inputs.push(input as never)
-          await pending
-          return "internal output"
-        },
+    const agent = telegramAgent(
+      adapter,
+      async ({ input }) => {
+        inputs.push(input as never)
+        await pending
+        return "internal output"
       },
-      hooks: { "agent:finish": (event) => event.reply("Durable reply") },
-    })
+      { concurrency: "steer", delivery: "manual", state },
+      {
+        hooks: { "agent:finish": (event) => event.reply("Durable reply") },
+      },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -13335,17 +12848,18 @@ describe("server helpers", () => {
       releasePending = resolve
     })
     const inputs: Array<{ messages?: Array<{ id?: string }> }> = []
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", debounceMs: 50, delivery: "manual", state }) },
-      driver: {
-        run: async ({ input }) => {
-          inputs.push(input as never)
-          await pending
-          return "internal output"
-        },
+    const agent = telegramAgent(
+      adapter,
+      async ({ input }) => {
+        inputs.push(input as never)
+        await pending
+        return "internal output"
       },
-      hooks: { "agent:finish": (event) => event.reply("Durable reply") },
-    })
+      { concurrency: "steer", debounceMs: 50, delivery: "manual", state },
+      {
+        hooks: { "agent:finish": (event) => event.reply("Durable reply") },
+      },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -13401,31 +12915,30 @@ describe("server helpers", () => {
     const { promise: pending, resolve: release } = deferred<void>()
     const hookHistoryIds: string[][] = []
     const inputs: Array<{ ids: string[], texts: string[] }> = []
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          concurrency: "steer",
-          delivery: "manual",
-          fallbackStreamingPlaceholderText: ({ history }) => {
-            hookHistoryIds.push(history.map(message => message.id))
-            return null
-          },
-          state,
-          triggerHistory: { maxMessages: 10, source: "thread" },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      async ({ input }) => {
+        inputs.push({
+          ids: input.messages?.map(message => message.id) ?? [],
+          texts: input.messages?.map(getMessageText) ?? [],
+        })
+        if (inputs.length === 1) await pending
+        return "internal output"
       },
-      driver: {
-        run: async ({ input }) => {
-          inputs.push({
-            ids: input.messages?.map(message => message.id) ?? [],
-            texts: input.messages?.map(getMessageText) ?? [],
-          })
-          if (inputs.length === 1) await pending
-          return "internal output"
+      {
+        concurrency: "steer",
+        delivery: "manual",
+        fallbackStreamingPlaceholderText: ({ history }) => {
+          hookHistoryIds.push(history.map(message => message.id))
+          return null
         },
+        state,
+        triggerHistory: { maxMessages: 10, source: "thread" },
       },
-      hooks: { "agent:finish": (event) => event.reply("Durable reply") },
-    })
+      {
+        hooks: { "agent:finish": (event) => event.reply("Durable reply") },
+      },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
     const request = (messageId: number, deliveryId: string, text: string) => {
@@ -13464,22 +12977,23 @@ describe("server helpers", () => {
     const waitUntilTasks: Array<Promise<unknown>> = []
     const { promise: pending, resolve: release } = deferred<void>()
     const inputs: Array<Array<string | undefined>> = []
-    const agent = defineAgent({
-      capabilities: [blob()],
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
-      driver: {
-        run: async ({ input, tools }) => {
-          inputs.push(input.messages?.map((message) => message.id) ?? [])
-          if (inputs.length === 1) {
-            await pending
-          } else {
-            await tools!.blob_read!.execute!({ operation: "list", prefix: "workflow/" })
-          }
-          return "internal output"
-        },
+    const agent = telegramAgent(
+      adapter,
+      async ({ input, tools }) => {
+        inputs.push(input.messages?.map((message) => message.id) ?? [])
+        if (inputs.length === 1) {
+          await pending
+        } else {
+          await tools!.blob_read!.execute!({ operation: "list", prefix: "workflow/" })
+        }
+        return "internal output"
       },
-      hooks: { "agent:finish": (event) => event.reply("Durable reply") },
-    })
+      { concurrency: "steer", delivery: "manual", state },
+      {
+        capabilities: [blob()],
+        hooks: { "agent:finish": (event) => event.reply("Durable reply") },
+      },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     setAgentWorkflowCapabilityLoaders({ blob: () => blobPrimitive })
     setWorkflowRuntimeConfig({ driver: "vercel" })
@@ -13520,9 +13034,7 @@ describe("server helpers", () => {
       workflowPayloads.push(params)
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
-      driver: { run: () => "unused" },
+    const agent = telegramAgent(adapter, () => "unused", { concurrency: "steer", delivery: "manual", state }, {
       invoker: {
         resolve: ({ request }) => ({ id: request?.headers.get("x-invoker") || "anonymous" }),
       },
@@ -13570,9 +13082,7 @@ describe("server helpers", () => {
       workflowPayloads.push(params)
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
-      driver: { run: () => "unused" },
+    const agent = telegramAgent(adapter, () => "unused", { concurrency: "steer", delivery: "manual", state }, {
       invoker: {
         resolve: ({ request }) => ({ id: request?.headers.get("x-invoker") || "anonymous" }),
       },
@@ -13640,10 +13150,7 @@ describe("server helpers", () => {
     const env = caloriesEnv(createBatch)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    onTestFinished(() => {
-      setActiveCloudflareEnv(undefined)
-      resetWorkflowRuntime()
-    })
+    resetCloudflareAfterTest()
     await state.connect()
     const runtime = caloriesRuntime(env)
     await handler(chatWebhookRequest(91_165), "telegram", runtime)
@@ -13707,10 +13214,7 @@ describe("server helpers", () => {
     const env = caloriesEnv(createBatch)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    onTestFinished(() => {
-      setActiveCloudflareEnv(undefined)
-      resetWorkflowRuntime()
-    })
+    resetCloudflareAfterTest()
     await state.connect()
     const runtime = caloriesRuntime(env)
     await handler(chatWebhookRequest(91_166), "telegram", runtime)
@@ -13757,18 +13261,13 @@ describe("server helpers", () => {
       workflowPayloads.push(params)
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
-      driver: { run: () => "unused" },
+    const agent = telegramAgent(adapter, () => "unused", { concurrency: "steer", delivery: "manual", state }, {
       invoker: { resolve: () => ({ id: "alpha" }) },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    onTestFinished(() => {
-      setActiveCloudflareEnv(undefined)
-      resetWorkflowRuntime()
-    })
+    resetCloudflareAfterTest()
     await state.connect()
     const env = caloriesEnv(createBatch)
     const runtime = caloriesRuntime(env)
@@ -13858,10 +13357,7 @@ describe("server helpers", () => {
       return "completed"
     })
 
-    onTestFinished(() => {
-      setActiveCloudflareEnv(undefined)
-      resetWorkflowRuntime()
-    })
+    resetCloudflareAfterTest()
     await state.connect()
     const env = caloriesEnv(createBatch)
     const runtime = {
@@ -13936,10 +13432,7 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    onTestFinished(() => {
-      setActiveCloudflareEnv(undefined)
-      resetWorkflowRuntime()
-    })
+    resetCloudflareAfterTest()
     await state.connect()
     const env = caloriesEnv(createBatch)
     const runtime = caloriesRuntime(env)
@@ -14002,10 +13495,7 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
-    onTestFinished(() => {
-      setActiveCloudflareEnv(undefined)
-      resetWorkflowRuntime()
-    })
+    resetCloudflareAfterTest()
     await state.connect()
     const env = caloriesEnv(createBatch)
     const runtime = caloriesRuntime(env)
@@ -14159,10 +13649,7 @@ describe("server helpers", () => {
         return webhook
       }
 
-      onTestFinished(() => {
-        setActiveCloudflareEnv(undefined)
-        resetWorkflowRuntime()
-      })
+      resetCloudflareAfterTest()
       await state.connect()
       const env = caloriesEnv(createBatch)
       const runtime = caloriesRuntime(env)
@@ -14298,10 +13785,7 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const errorFallbackText = vi.fn(() => "Could not start the queued delivery.")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", errorFallbackText, state }) },
-      driver: { run: () => "must not run" },
-    })
+    const agent = telegramAgent(adapter, () => "must not run", { concurrency: "steer", delivery: "manual", errorFallbackText, state })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const env = caloriesEnv(createBatch)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
@@ -14589,12 +14073,9 @@ describe("server helpers", () => {
 
     onTestFinished(() => void vi.unstubAllGlobals())
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: messageId,
-          message: { chat: { id: 456, type: "private" }, date: 1781092800, from: { first_name: "Maxi", id: 123, username: "maxi" }, message_id: messageId, text: "hello" },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: messageId,
+        message: { chat: { id: 456, type: "private" }, date: 1781092800, from: { first_name: "Maxi", id: 123, username: "maxi" }, message_id: messageId, text: "hello" },
       }),
       "telegram",
       { waitUntil: (task) => waitUntilTasks.push(task) },
@@ -14619,9 +14100,7 @@ describe("server helpers", () => {
       workflowPayloads.push(params)
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
-      driver: { run: () => "unused" },
+    const agent = telegramAgent(adapter, () => "unused", { concurrency: "steer", delivery: "manual", state }, {
       invoker: {
         resolve: ({ request }) => ({ id: request?.headers.get("x-invoker") || "anonymous" }),
       },
@@ -14716,10 +14195,7 @@ describe("server helpers", () => {
     const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "unused")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual" }) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run, { delivery: "manual" })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -14737,10 +14213,7 @@ describe("server helpers", () => {
     const state = await createChannelState()
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "unused")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual", state }) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run, { delivery: "manual", state })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -14778,10 +14251,7 @@ describe("server helpers", () => {
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
     const run = vi.fn(() => "internal output")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state, timeout: 20 }) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run, { concurrency: "steer", delivery: "manual", state, timeout: 20 })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     let replacementHandler: Promise<Response> | undefined
@@ -14919,32 +14389,33 @@ describe("server helpers", () => {
       return "Queued delivery failed."
     })
     let metadataParses = 0
-    const agent = defineAgent({
-      capabilities: [blob()],
-      channels: {
-        telegram: testTelegram(adapter, {
-          concurrency: "steer",
-          delivery: "manual",
-          errorFallbackText,
-          state,
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => "internal output",
+      {
+        concurrency: "steer",
+        delivery: "manual",
+        errorFallbackText,
+        state,
       },
-      driver: { run: () => "internal output" },
-      hooks: { "agent:finish": (event) => event.reply("Durable reply") },
-      messages: {
-        metaRevision: "settlement-retry-v1",
-        meta: {
-          "~standard": {
-            validate: (value) => {
-              metadataParses++
-              return { value: value as Record<string, unknown> }
+      {
+        capabilities: [blob()],
+        hooks: { "agent:finish": (event) => event.reply("Durable reply") },
+        messages: {
+          metaRevision: "settlement-retry-v1",
+          meta: {
+            "~standard": {
+              validate: (value) => {
+                metadataParses++
+                return { value: value as Record<string, unknown> }
+              },
+              vendor: "vitehub-test",
+              version: 1,
             },
-            vendor: "vitehub-test",
-            version: 1,
           },
         },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     setAgentWorkflowCapabilityLoaders({ blob: () => blobPrimitive })
     const bindingName = getCloudflareWorkflowBindingName("calories")
@@ -15052,9 +14523,7 @@ describe("server helpers", () => {
       }
       throw new Error("provider response was lost")
     })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state, timeout: 20 }) },
-      driver: { run: runs },
+    const agent = telegramAgent(adapter, runs, { concurrency: "steer", delivery: "manual", state, timeout: 20 }, {
       hooks: { "agent:finish": (event) => event.reply("stale reply") },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -15228,10 +14697,8 @@ describe("server helpers", () => {
       }
       return [{ id, status: async () => ({ status: "queued" }) }]
     })
-    const agent = defineAgent({
+    const agent = telegramAgent(adapter, () => "internal output", { concurrency: "steer", delivery: "manual", state }, {
       capabilities: [blob()],
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", state }) },
-      driver: { run: () => "internal output" },
       hooks: { "agent:finish": (event) => event.reply("Durable reply") },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -15289,10 +14756,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const createBatch = vi.fn()
     const run = vi.fn(() => "internal output")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual", durable: true, state }) },
-      driver: { run },
-    })
+    const agent = telegramAgent(adapter, run, { delivery: "manual", durable: true, state })
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig(false)
 
@@ -15310,10 +14774,7 @@ describe("server helpers", () => {
     const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const adapter = createTestChatAdapter()
     const waitUntilTasks: Array<Promise<unknown>> = []
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual", durable: true, state, timeout: 60_000 }) },
-      driver: { run: () => "internal output" },
-    })
+    const agent = telegramAgent(adapter, () => "internal output", { delivery: "manual", durable: true, state, timeout: 60_000 })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     onTestFinished(() => resetWorkflowRuntime())
@@ -15344,9 +14805,7 @@ describe("server helpers", () => {
   it("keeps auto manual delivery inline when an explicit Agent Workflow is unavailable", async () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "internal output")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual" }) },
-      driver: { run },
+    const agent = telegramAgent(adapter, run, { delivery: "manual" }, {
       hooks: {
         "agent:finish": (event) => event.reply("Inline reply"),
       },
@@ -15364,9 +14823,7 @@ describe("server helpers", () => {
   it("keeps auto manual delivery inline with nonportable capabilities on explicit Workflows", async () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "internal output")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual" }) },
-      driver: { run },
+    const agent = telegramAgent(adapter, run, { delivery: "manual" }, {
       hooks: {
         "agent:finish": (event) => event.reply("Inline reply"),
       },
@@ -15393,18 +14850,19 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const waitUntilTasks: Array<Promise<unknown>> = []
     let observedOrigin: string | undefined
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual", durable: false }) },
-      driver: {
-        run: (context) => {
-          observedOrigin = context.run?.origin
-          return "internal output"
+    const agent = telegramAgent(
+      adapter,
+      (context) => {
+        observedOrigin = context.run?.origin
+        return "internal output"
+      },
+      { delivery: "manual", durable: false },
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Inline reply"),
         },
       },
-      hooks: {
-        "agent:finish": (event) => event.reply("Inline reply"),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -15569,17 +15027,14 @@ describe("server helpers", () => {
       hooks: { "agent:finish": event => event.reply("Steered reply") },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const request = (messageId: number, threadId = 456) => new Request("https://example.com/_vitehub/agents/support/webhooks/channel", {
-      body: JSON.stringify({
-        update_id: messageId,
-        message: {
-          chat: { id: threadId, type: "private" },
-          from: { id: 123, username: "maxi" },
-          message_id: messageId,
-          text: "hello",
-        },
-      }),
-      method: "POST",
+    const request = (messageId: number, threadId = 456) => postJson("https://example.com/_vitehub/agents/support/webhooks/channel", {
+      update_id: messageId,
+      message: {
+        chat: { id: threadId, type: "private" },
+        from: { id: 123, username: "maxi" },
+        message_id: messageId,
+        text: "hello",
+      },
     })
 
     onTestFinished(async () => {
@@ -15612,15 +15067,12 @@ describe("server helpers", () => {
     await driverStarted.promise
     expect(runs).toBe(1)
     const pollingTimer = vi.spyOn(globalThis, "setTimeout")
-    const otherInvoker = handler(new Request("https://example.com/_vitehub/agents/support/webhooks/channel", {
-      body: JSON.stringify({ update_id: 91_108, message: {
-        chat: { id: 458, type: "private" },
-        from: { id: 456, username: "other" },
-        message_id: 91_108,
-        text: "do not steer another user",
-      } }),
-      method: "POST",
-    }), "telegram", { agentIdentity: { name: "calories" } })
+    const otherInvoker = handler(postJson("https://example.com/_vitehub/agents/support/webhooks/channel", { update_id: 91_108, message: {
+      chat: { id: 458, type: "private" },
+      from: { id: 456, username: "other" },
+      message_id: 91_108,
+      text: "do not steer another user",
+    } }), "telegram", { agentIdentity: { name: "calories" } })
     pending.push(otherInvoker)
     let otherInvokerSettled = false
     void otherInvoker.then(() => { otherInvokerSettled = true }, () => { otherInvokerSettled = true })
@@ -15756,9 +15208,7 @@ describe("server helpers", () => {
         unregister()
       }
     })
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "steer", delivery: "manual", durable: false, state }) },
-      driver: { run },
+    const agent = telegramAgent(adapter, run, { concurrency: "steer", delivery: "manual", durable: false, state }, {
       hooks: { "agent:finish": event => event.reply("Steered reply") },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -16089,15 +15539,12 @@ describe("server helpers", () => {
         },
       },
     }) as never))
-    const request = (messageId: number) => new Request("https://example.com/_vitehub/agents/support/webhooks/channel", {
-      body: JSON.stringify({ update_id: messageId, message: {
-        chat: { id: 456, type: "private" },
-        from: { id: 123, username: "maxi" },
-        message_id: messageId,
-        text: "hello",
-      } }),
-      method: "POST",
-    })
+    const request = (messageId: number) => postJson("https://example.com/_vitehub/agents/support/webhooks/channel", { update_id: messageId, message: {
+      chat: { id: 456, type: "private" },
+      from: { id: 123, username: "maxi" },
+      message_id: messageId,
+      text: "hello",
+    } })
     const pending: Promise<Response>[] = []
     onTestFinished(async () => {
       released.resolve()
@@ -16146,15 +15593,12 @@ describe("server helpers", () => {
         },
       },
     }) as never))
-    const request = (messageId: number, chatId: number) => new Request("https://example.com/_vitehub/agents/support/webhooks/channel", {
-      body: JSON.stringify({ update_id: messageId * 1000 + chatId, message: {
-        chat: { id: chatId, type: "private" },
-        from: { id: 123, username: "maxi" },
-        message_id: messageId,
-        text: "hello",
-      } }),
-      method: "POST",
-    })
+    const request = (messageId: number, chatId: number) => postJson("https://example.com/_vitehub/agents/support/webhooks/channel", { update_id: messageId * 1000 + chatId, message: {
+      chat: { id: chatId, type: "private" },
+      from: { id: 123, username: "maxi" },
+      message_id: messageId,
+      text: "hello",
+    } })
     const pending: Promise<Response>[] = []
     onTestFinished(async () => {
       released.resolve()
@@ -16559,17 +16003,14 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (messageId: number, isMention = false) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          message: {
-            chat: { id: 456, type: "group" },
-            from: { id: 123, username: "maxi" },
-            isMention,
-            message_id: messageId,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        message: {
+          chat: { id: 456, type: "group" },
+          from: { id: 123, username: "maxi" },
+          isMention,
+          message_id: messageId,
+          text: "hello",
+        },
       })
 
     onTestFinished(() => releaseFirst())
@@ -16594,18 +16035,19 @@ describe("server helpers", () => {
     const state = await createChannelState()
     const adapter = createTestChatAdapter()
     let observedOrigin: string | undefined
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "serial", delivery: "manual", state }) },
-      driver: {
-        run: (context) => {
-          observedOrigin = context.run?.origin
-          return "internal output"
+    const agent = telegramAgent(
+      adapter,
+      (context) => {
+        observedOrigin = context.run?.origin
+        return "internal output"
+      },
+      { concurrency: "serial", delivery: "manual", state },
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Inline reply"),
         },
       },
-      hooks: {
-        "agent:finish": (event) => event.reply("Inline reply"),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -16625,9 +16067,7 @@ describe("server helpers", () => {
   it("keeps overlap-policy manual delivery inline when an Agent Workflow is active", async () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "internal output")
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { concurrency: "drop", delivery: "manual" }) },
-      driver: { run },
+    const agent = telegramAgent(adapter, run, { concurrency: "drop", delivery: "manual" }, {
       hooks: {
         "agent:finish": (event) => event.reply("Inline reply"),
       },
@@ -16781,40 +16221,39 @@ describe("server helpers", () => {
 
   it("updates a manual placeholder with progress summaries before the final reply", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-          stream: false,
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield {
+            data: { revision: 1, summary: "Reviewing the request.", type: "progress-summary" },
+            transient: true,
+            type: "data-progress-summary",
+          }
+          yield {
+            data: {
+              revision: 2,
+              summary: "Checking current inventory.",
+              type: "progress-summary",
+            },
+            transient: true,
+            type: "data-progress-summary",
+          }
+          yield { delta: "Private model output", type: "text-delta" }
+          yield { finishReason: "stop", type: "finish" }
+        })(),
+      }),
+      {
+        delivery: "manual",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
+        stream: false,
       },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield {
-              data: { revision: 1, summary: "Reviewing the request.", type: "progress-summary" },
-              transient: true,
-              type: "data-progress-summary",
-            }
-            yield {
-              data: {
-                revision: 2,
-                summary: "Checking current inventory.",
-                type: "progress-summary",
-              },
-              transient: true,
-              type: "data-progress-summary",
-            }
-            yield { delta: "Private model output", type: "text-delta" }
-            yield { finishReason: "stop", type: "finish" }
-          })(),
-        }),
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Final customer reply"),
+        },
       },
-      hooks: {
-        "agent:finish": (event) => event.reply("Final customer reply"),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_013), "telegram")
@@ -16839,32 +16278,31 @@ describe("server helpers", () => {
 
   it("streams surfaced commentary into the loading message without exposing tools", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          final: { delivery: "new-message" },
-          loading: {
-            text: "Loading…",
-            updates: "commentary",
-          },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield { delta: "Checking the request. ", phase: "commentary", type: "text-delta" }
+          yield { delta: "Comparing the records.", phase: "commentary", type: "text-delta" }
+          yield { input: { query: "private" }, name: "database", toolCallId: "tool-1", type: "tool-call" }
+          yield { delta: "Private final output", phase: "final", type: "text-delta" }
+          yield { finishReason: "stop", type: "finish" }
+        })(),
+      }),
+      {
+        delivery: "manual",
+        final: { delivery: "new-message" },
+        loading: {
+          text: "Loading…",
+          updates: "commentary",
+        },
       },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { delta: "Checking the request. ", phase: "commentary", type: "text-delta" }
-            yield { delta: "Comparing the records.", phase: "commentary", type: "text-delta" }
-            yield { input: { query: "private" }, name: "database", toolCallId: "tool-1", type: "tool-call" }
-            yield { delta: "Private final output", phase: "final", type: "text-delta" }
-            yield { finishReason: "stop", type: "finish" }
-          })(),
-        }),
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Final customer reply"),
+        },
       },
-      hooks: {
-        "agent:finish": (event) => event.reply("Final customer reply"),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_113), "telegram")
@@ -16895,31 +16333,30 @@ describe("server helpers", () => {
     vi.stubGlobal("__VITEHUB_APP_BASE_URL__", base)
     const adapter = createTestChatAdapter()
     let runId: string | undefined
-    const agent = defineAgent({
-      name: "support",
-      channels: {
-        telegram: testTelegram(adapter, {
-          consoleLink,
-          delivery: "manual",
-          final: { delivery: "new-message" },
-          loading: { text: "Loading…", updates: "commentary" },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      (context) => {
+        runId = context.run?.runId
+        return {
+          stream: (async function* () {
+            yield { delta: "Checking the request.", phase: "commentary", type: "text-delta" }
+            yield { finishReason: "stop", type: "finish" }
+          })(),
+        }
       },
-      driver: {
-        run: (context) => {
-          runId = context.run?.runId
-          return {
-            stream: (async function* () {
-              yield { delta: "Checking the request.", phase: "commentary", type: "text-delta" }
-              yield { finishReason: "stop", type: "finish" }
-            })(),
-          }
+      {
+        consoleLink,
+        delivery: "manual",
+        final: { delivery: "new-message" },
+        loading: { text: "Loading…", updates: "commentary" },
+      },
+      {
+        name: "support",
+        hooks: {
+          "agent:finish": (event) => event.reply("Final customer reply"),
         },
       },
-      hooks: {
-        "agent:finish": (event) => event.reply("Final customer reply"),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     onTestFinished(() => void vi.unstubAllGlobals())
@@ -16951,31 +16388,30 @@ describe("server helpers", () => {
 
   it("shows only the latest commentary segment in the loading message", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          final: { delivery: "new-message" },
-          loading: {
-            text: "Loading…",
-            updates: "commentary",
-          },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield { delta: "Planning the lookup. ", id: "step-1", phase: "commentary", type: "text-delta" }
+          yield { delta: "Reading the schema.", phase: "commentary", type: "text-delta" }
+          yield { delta: "Querying error tracking.", id: "step-2", phase: "commentary", type: "text-delta" }
+          yield { finishReason: "stop", type: "finish" }
+        })(),
+      }),
+      {
+        delivery: "manual",
+        final: { delivery: "new-message" },
+        loading: {
+          text: "Loading…",
+          updates: "commentary",
+        },
       },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { delta: "Planning the lookup. ", id: "step-1", phase: "commentary", type: "text-delta" }
-            yield { delta: "Reading the schema.", phase: "commentary", type: "text-delta" }
-            yield { delta: "Querying error tracking.", id: "step-2", phase: "commentary", type: "text-delta" }
-            yield { finishReason: "stop", type: "finish" }
-          })(),
-        }),
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Final customer reply"),
+        },
       },
-      hooks: {
-        "agent:finish": (event) => event.reply("Final customer reply"),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_800), "telegram")
@@ -16993,19 +16429,20 @@ describe("server helpers", () => {
 
   it("preserves an id-less commentary prefix when the first id arrives", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual", final: { delivery: "new-message" }, loading: { text: "Loading…", updates: "commentary" } }) },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { delta: "Planning the ", phase: "commentary", type: "text-delta" }
-            yield { delta: "lookup.", id: "step-1", phase: "commentary", type: "text-delta" }
-            yield { finishReason: "stop", type: "finish" }
-          })(),
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield { delta: "Planning the ", phase: "commentary", type: "text-delta" }
+          yield { delta: "lookup.", id: "step-1", phase: "commentary", type: "text-delta" }
+          yield { finishReason: "stop", type: "finish" }
+        })(),
+      }),
+      { delivery: "manual", final: { delivery: "new-message" }, loading: { text: "Loading…", updates: "commentary" } },
+      {
+        hooks: { "agent:finish": event => event.reply("Final customer reply") },
       },
-      hooks: { "agent:finish": event => event.reply("Final customer reply") },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_801), "telegram")
@@ -17016,21 +16453,20 @@ describe("server helpers", () => {
 
   it("keeps provider reasoning and text marked as reasoning out of a streamed reply", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { stream: true }) },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { id: "reasoning_summary_text:rs_1:0", text: "**Inspecting toggle configuration**", type: "reasoning-delta" }
-            yield { id: "private", phase: "reasoning", type: "text-start" }
-            yield { delta: "Private reasoning.", id: "private", type: "text-delta" }
-            yield { id: "private", type: "text-end" }
-            yield { delta: "Done.", type: "text-delta" }
-            yield { finishReason: "stop", type: "finish" }
-          })(),
-        }),
-      },
-    })
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield { id: "reasoning_summary_text:rs_1:0", text: "**Inspecting toggle configuration**", type: "reasoning-delta" }
+          yield { id: "private", phase: "reasoning", type: "text-start" }
+          yield { delta: "Private reasoning.", id: "private", type: "text-delta" }
+          yield { id: "private", type: "text-end" }
+          yield { delta: "Done.", type: "text-delta" }
+          yield { finishReason: "stop", type: "finish" }
+        })(),
+      }),
+      { stream: true },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_803), "telegram")
@@ -17042,24 +16478,25 @@ describe("server helpers", () => {
 
   it("shows provider reasoning titles and commentary in the loading message, but not in the final reply", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { delivery: "manual", final: { delivery: "new-message" }, loading: { text: "Thinking…", updates: "commentary" } }) },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { id: "reasoning_summary_text:rs_1:0", text: "**Inspecting toggle configuration**", type: "reasoning-delta" }
-            yield { id: "reasoning-1", text: "AI SDK private reasoning.", type: "reasoning-delta" }
-            yield { id: "private", phase: "reasoning", type: "text-start" }
-            yield { delta: "Private reasoning.", id: "private", type: "text-delta" }
-            yield { id: "private", type: "text-end" }
-            yield { delta: "I’ll check the toggle next.", id: "assistant_text:msg_1:0", phase: "commentary", type: "text-delta" }
-            yield { delta: "The toggle is off.", id: "assistant_text:msg_2:0", phase: "final", type: "text-delta" }
-            yield { finishReason: "stop", type: "finish" }
-          })(),
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield { id: "reasoning_summary_text:rs_1:0", text: "**Inspecting toggle configuration**", type: "reasoning-delta" }
+          yield { id: "reasoning-1", text: "AI SDK private reasoning.", type: "reasoning-delta" }
+          yield { id: "private", phase: "reasoning", type: "text-start" }
+          yield { delta: "Private reasoning.", id: "private", type: "text-delta" }
+          yield { id: "private", type: "text-end" }
+          yield { delta: "I’ll check the toggle next.", id: "assistant_text:msg_1:0", phase: "commentary", type: "text-delta" }
+          yield { delta: "The toggle is off.", id: "assistant_text:msg_2:0", phase: "final", type: "text-delta" }
+          yield { finishReason: "stop", type: "finish" }
+        })(),
+      }),
+      { delivery: "manual", final: { delivery: "new-message" }, loading: { text: "Thinking…", updates: "commentary" } },
+      {
+        hooks: { "agent:finish": event => event.reply(event.text!) },
       },
-      hooks: { "agent:finish": event => event.reply(event.text!) },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_802), "telegram")
@@ -17081,28 +16518,27 @@ describe("server helpers", () => {
       await firstEdit.promise
       return { id: messageId, raw: { message }, threadId }
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          final: { delivery: "new-message" },
-          loading: { intervalMs: 1_000, text: "Loading…", updates: "commentary" },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield { delta: "First update. ", phase: "commentary", type: "text-delta" }
+          yield { delta: "Second update.", phase: "commentary", type: "text-delta" }
+          await finishStream.promise
+          yield { finishReason: "stop", type: "finish" }
+        })(),
+      }),
+      {
+        delivery: "manual",
+        final: { delivery: "new-message" },
+        loading: { intervalMs: 1_000, text: "Loading…", updates: "commentary" },
       },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield { delta: "First update. ", phase: "commentary", type: "text-delta" }
-            yield { delta: "Second update.", phase: "commentary", type: "text-delta" }
-            await finishStream.promise
-            yield { finishReason: "stop", type: "finish" }
-          })(),
-        }),
+      {
+        hooks: {
+          "agent:finish": event => event.reply("Final reply"),
+        },
       },
-      hooks: {
-        "agent:finish": event => event.reply("Final reply"),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = handler(chatWebhookRequest(91_115), "telegram")
@@ -17121,41 +16557,40 @@ describe("server helpers", () => {
 
   it("uses only the latest final message for a manual final reply", { timeout: 30_000 }, async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          fallbackStreamingPlaceholderText: "Loading…",
-          stream: false,
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield {
+            data: { revision: 1, summary: "Checking connected tools.", type: "progress-summary" },
+            transient: true,
+            type: "data-progress-summary",
+          }
+          yield { messageId: "intermediate-message", type: "start" }
+          yield { id: "intermediate-1", phase: "final", type: "text-start" }
+          yield { delta: "I’ll check the connected tools directly.", id: "intermediate-1", type: "text-delta" }
+          yield { id: "intermediate-1", type: "text-end" }
+          yield { messageId: "answer-message", type: "start" }
+          yield { id: "answer-1", phase: "final", type: "text-start" }
+          yield { delta: "Yes—", id: "answer-1", type: "text-delta" }
+          yield { id: "answer-1", type: "text-end" }
+          yield { id: "answer-2", phase: "final", type: "text-start" }
+          yield { delta: "I have working access.", id: "answer-2", type: "text-delta" }
+          yield { id: "answer-2", type: "text-end" }
+          yield { finishReason: "stop", type: "finish" }
+        })(),
+      }),
+      {
+        delivery: "manual",
+        fallbackStreamingPlaceholderText: "Loading…",
+        stream: false,
       },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield {
-              data: { revision: 1, summary: "Checking connected tools.", type: "progress-summary" },
-              transient: true,
-              type: "data-progress-summary",
-            }
-            yield { messageId: "intermediate-message", type: "start" }
-            yield { id: "intermediate-1", phase: "final", type: "text-start" }
-            yield { delta: "I’ll check the connected tools directly.", id: "intermediate-1", type: "text-delta" }
-            yield { id: "intermediate-1", type: "text-end" }
-            yield { messageId: "answer-message", type: "start" }
-            yield { id: "answer-1", phase: "final", type: "text-start" }
-            yield { delta: "Yes—", id: "answer-1", type: "text-delta" }
-            yield { id: "answer-1", type: "text-end" }
-            yield { id: "answer-2", phase: "final", type: "text-start" }
-            yield { delta: "I have working access.", id: "answer-2", type: "text-delta" }
-            yield { id: "answer-2", type: "text-end" }
-            yield { finishReason: "stop", type: "finish" }
-          })(),
-        }),
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply(event.text ?? ""),
+        },
       },
-      hooks: {
-        "agent:finish": (event) => event.reply(event.text ?? ""),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(99_917), "telegram")
@@ -17181,29 +16616,28 @@ describe("server helpers", () => {
           resolveProgressEdit = resolve
         }),
     )
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield {
+            data: { revision: 1, summary: "Reviewing the request.", type: "progress-summary" },
+            transient: true,
+            type: "data-progress-summary",
+          }
+          yield { finishReason: "stop", type: "finish" }
+        })(),
+      }),
+      {
+        delivery: "manual",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield {
-              data: { revision: 1, summary: "Reviewing the request.", type: "progress-summary" },
-              transient: true,
-              type: "data-progress-summary",
-            }
-            yield { finishReason: "stop", type: "finish" }
-          })(),
-        }),
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Final customer reply"),
+        },
       },
-      hooks: {
-        "agent:finish": (event) => event.reply("Final customer reply"),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_014), "telegram", {
@@ -17229,27 +16663,24 @@ describe("server helpers", () => {
           resolveProgressEdit = resolve
         }),
     )
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: "Please send the photo again.",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield {
+            data: { revision: 1, summary: "Reviewing the request.", type: "progress-summary" },
+            transient: true,
+            type: "data-progress-summary",
+          }
+          yield { error: "model timeout", type: "error" }
+        })(),
+      }),
+      {
+        delivery: "manual",
+        errorFallbackText: "Please send the photo again.",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield {
-              data: { revision: 1, summary: "Reviewing the request.", type: "progress-summary" },
-              transient: true,
-              type: "data-progress-summary",
-            }
-            yield { error: "model timeout", type: "error" }
-          })(),
-        }),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(91_015), "telegram")).rejects.toThrow("model timeout")
@@ -17269,29 +16700,26 @@ describe("server helpers", () => {
       await progressEdit.promise
       progressEditSettled.resolve(undefined)
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: "Please send the photo again.",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-          progress: true,
-          timeout: 50_000,
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield {
+            data: { revision: 1, summary: "Reviewing the request.", type: "progress-summary" },
+            transient: true,
+            type: "data-progress-summary",
+          }
+          await stalledStream.promise
+        })(),
+      }),
+      {
+        delivery: "manual",
+        errorFallbackText: "Please send the photo again.",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
+        progress: true,
+        timeout: 50_000,
       },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield {
-              data: { revision: 1, summary: "Reviewing the request.", type: "progress-summary" },
-              transient: true,
-              type: "data-progress-summary",
-            }
-            await stalledStream.promise
-          })(),
-        }),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     onTestFinished(async () => {
@@ -17324,24 +16752,25 @@ describe("server helpers", () => {
 
   it("posts a streamed manual reply after deleting the placeholder", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => "Private output",
+      {
+        delivery: "manual",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-      driver: { run: () => "Private output" },
-      hooks: {
-        "agent:finish": (event) =>
-          event.reply(
-            (async function* () {
-              yield "Streamed "
-              yield "reply"
-            })(),
-          ),
+      {
+        hooks: {
+          "agent:finish": (event) =>
+            event.reply(
+              (async function* () {
+                yield "Streamed "
+                yield "reply"
+              })(),
+            ),
+        },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_011), "telegram")
@@ -17355,17 +16784,18 @@ describe("server helpers", () => {
 
   it("replaces the loading message with the final text by default", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          loading: { text: "Loading…" },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => "Final answer",
+      {
+        loading: { text: "Loading…" },
       },
-      driver: { run: () => "Final answer" },
-      hooks: {
-        "agent:finish": event => [event.reply(" Final answer\n"), event.reply("Dashboard link")],
+      {
+        hooks: {
+          "agent:finish": event => [event.reply(" Final answer\n"), event.reply("Dashboard link")],
+        },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_216), "telegram")
@@ -17381,14 +16811,9 @@ describe("server helpers", () => {
 
   it("edits the loading message when final delivery targets the placeholder", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          final: { delivery: "placeholder" },
-          loading: { text: "Loading…" },
-        }),
-      },
-      driver: { run: () => "Final answer" },
+    const agent = telegramAgent(adapter, () => "Final answer", {
+      final: { delivery: "placeholder" },
+      loading: { text: "Loading…" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
@@ -17403,14 +16828,9 @@ describe("server helpers", () => {
   it("deletes the loading message before posting when placeholder editing fails", async () => {
     const adapter = createTestChatAdapter()
     adapter.editMessage.mockRejectedValueOnce(new Error("placeholder edit failed"))
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          final: { delivery: "placeholder" },
-          loading: { text: "Loading…" },
-        }),
-      },
-      driver: { run: () => "Final answer" },
+    const agent = telegramAgent(adapter, () => "Final answer", {
+      final: { delivery: "placeholder" },
+      loading: { text: "Loading…" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
@@ -17424,9 +16844,7 @@ describe("server helpers", () => {
 
   it("preserves artifacts on a finish hook reply with the final text", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { loading: { text: "Loading…" } }) },
-      driver: { run: () => "Final answer" },
+    const agent = telegramAgent(adapter, () => "Final answer", { loading: { text: "Loading…" } }, {
       hooks: {
         "agent:finish": event => event.reply(event.text!, {
           artifacts: [{ path: "/report.pdf", url: "https://example.com/report.pdf", placement: "link" }],
@@ -17450,9 +16868,7 @@ describe("server helpers", () => {
     adapter.postMessage
       .mockImplementationOnce(async threadId => ({ id: "loading", threadId }))
       .mockRejectedValueOnce(new Error("automatic final post failed"))
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { loading: { text: "Loading…" } }) },
-      driver: { run: () => "Final answer" },
+    const agent = telegramAgent(adapter, () => "Final answer", { loading: { text: "Loading…" } }, {
       hooks: { "agent:finish": event => event.reply(event.text!) },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
@@ -17468,14 +16884,9 @@ describe("server helpers", () => {
 
   it("posts the final text as a new message before removing the loading message", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          final: { delivery: "new-message" },
-          loading: { text: "Loading…" },
-        }),
-      },
-      driver: { run: () => "Final answer" },
+    const agent = telegramAgent(adapter, () => "Final answer", {
+      final: { delivery: "new-message" },
+      loading: { text: "Loading…" },
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
@@ -17492,22 +16903,23 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const text = "Answer. citeturn228505view0turn395856view0 See [the PR](https://github.com/acme/portal/pull/1188)."
     const expected = "Answer. [source link unavailable] See [the PR](https://github.com/acme/portal/pull/1188)."
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, delivery === "loading" ? { loading: { text: "Loading…" } }
-          : delivery === "manual" ? { delivery: "manual" }
-            : { stream: delivery === "stream", fallbackStreamingPlaceholderText: null }),
-      },
-      driver: { run: () => delivery === "stream" ? {
+    const agent = telegramAgent(
+      adapter,
+      () => delivery === "stream" ? {
         fullStream: (async function* () {
           for (const character of text) yield { text: character, type: "text-delta" }
           yield { type: "finish", finishReason: "stop" }
         })(),
-      } : text },
-      hooks: {
-        "agent:finish": event => event.reply(event.text!),
+      } : text,
+      delivery === "loading" ? { loading: { text: "Loading…" } }
+        : delivery === "manual" ? { delivery: "manual" }
+          : { stream: delivery === "stream", fallbackStreamingPlaceholderText: null },
+      {
+        hooks: {
+          "agent:finish": event => event.reply(event.text!),
+        },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
     const response = await handler(chatWebhookRequest(91_300 + ["final", "loading", "manual", "stream"].indexOf(delivery)), "telegram")
     expect(response.status).toBe(200)
@@ -17519,9 +16931,7 @@ describe("server helpers", () => {
 
   it("does not repeat the final text when a finish hook replies with it after streaming", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: { telegram: testTelegram(adapter, { stream: false }) },
-      driver: { run: () => "Final answer" },
+    const agent = telegramAgent(adapter, () => "Final answer", { stream: false }, {
       hooks: {
         "agent:finish": event => [event.reply(event.text!), event.reply("Follow-up")],
       },
@@ -17540,13 +16950,11 @@ describe("server helpers", () => {
     const unavailable = () => { throw Object.assign(new Error("fetch failed"), { statusCode: 503 }) }
     const loadingAdapter = createTestChatAdapter()
     const streamingAdapter = createTestChatAdapter()
-    const agent = (adapter: ReturnType<typeof createTestChatAdapter>, messages: Record<string, unknown>) => defineAgent({
+    const agent = (adapter: ReturnType<typeof createTestChatAdapter>, messages: Record<string, unknown>) => telegramAgent(adapter, () => "Final answer", messages, {
       capabilities: [
         access({ chat: { resolve: () => true } }),
         mcp({ servers: { posthog: unavailable }, unavailableNotice: servers => `${servers.join(", ")} was unavailable.` }),
       ],
-      channels: { telegram: testTelegram(adapter, messages) },
-      driver: { run: () => "Final answer" },
       hooks: { "agent:finish": event => event.reply(event.text!) },
     })
 
@@ -17567,19 +16975,20 @@ describe("server helpers", () => {
   it("keeps the posted final reply when loading-message deletion fails", async () => {
     const adapter = createTestChatAdapter()
     adapter.deleteMessage.mockRejectedValueOnce(new Error("delete failed"))
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          final: { delivery: "new-message" },
-          loading: { text: "Analyzing photo…" },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => "Private output",
+      {
+        delivery: "manual",
+        final: { delivery: "new-message" },
+        loading: { text: "Analyzing photo…" },
       },
-      driver: { run: () => "Private output" },
-      hooks: {
-        "agent:finish": (event) => event.reply("Final reply"),
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Final reply"),
+        },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_040), "telegram")
@@ -17597,19 +17006,20 @@ describe("server helpers", () => {
     adapter.postMessage
       .mockImplementationOnce(async (threadId) => ({ id: "sent-1", threadId }))
       .mockRejectedValueOnce(new Error("post failed"))
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          final: { delivery: "new-message" },
-          loading: { text: "Loading…", updates: "commentary" },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => "Private output",
+      {
+        delivery: "manual",
+        final: { delivery: "new-message" },
+        loading: { text: "Loading…", updates: "commentary" },
       },
-      driver: { run: () => "Private output" },
-      hooks: {
-        "agent:finish": (event) => event.reply("Final reply"),
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Final reply"),
+        },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_114), "telegram")
@@ -17624,19 +17034,20 @@ describe("server helpers", () => {
 
   it("does not replace the loading message after a successful final post", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          final: { delivery: "new-message" },
-          loading: { text: "Loading…", updates: "commentary" },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => "Private output",
+      {
+        delivery: "manual",
+        final: { delivery: "new-message" },
+        loading: { text: "Loading…", updates: "commentary" },
       },
-      driver: { run: () => "Private output" },
-      hooks: {
-        "agent:finish": event => event.reply("Final reply"),
+      {
+        hooks: {
+          "agent:finish": event => event.reply("Final reply"),
+        },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_215), "telegram", {
@@ -17659,27 +17070,28 @@ describe("server helpers", () => {
     const callback = vi.fn(async () => {
       throw new Error("trace sink failed")
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          final: { delivery: "new-message" },
-          loading: { text: "Loading…" },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => "Private output",
+      {
+        delivery: "manual",
+        final: { delivery: "new-message" },
+        loading: { text: "Loading…" },
       },
-      driver: { run: () => "Private output" },
-      hooks: {
-        "agent:finish": async (event) => {
-          const message = "Final reply"
-          const chat = event.extensions.get("chat") as {
-            [chatFinishDeliveryRegistrarKey]?: (message: string, callback: () => Promise<void>) => boolean
-            sendMessage?: (message: string) => Promise<void>
-          } | undefined
-          await chat?.sendMessage?.(message)
-          expect(chat?.[chatFinishDeliveryRegistrarKey]?.(message, callback)).toBe(true)
+      {
+        hooks: {
+          "agent:finish": async (event) => {
+            const message = "Final reply"
+            const chat = event.extensions.get("chat") as {
+              [chatFinishDeliveryRegistrarKey]?: (message: string, callback: () => Promise<void>) => boolean
+              sendMessage?: (message: string) => Promise<void>
+            } | undefined
+            await chat?.sendMessage?.(message)
+            expect(chat?.[chatFinishDeliveryRegistrarKey]?.(message, callback)).toBe(true)
+          },
         },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(91_116), "telegram")).resolves.toMatchObject({ status: 200 })
@@ -17702,19 +17114,20 @@ describe("server helpers", () => {
         threadId,
       }))
       .mockRejectedValueOnce(new Error("post failed"))
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: "Delivery failed.",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => "Private output",
+      {
+        delivery: "manual",
+        errorFallbackText: "Delivery failed.",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-      driver: { run: () => "Private output" },
-      hooks: {
-        "agent:finish": (event) => [event.reply("First reply"), event.reply("Second reply")],
+      {
+        hooks: {
+          "agent:finish": (event) => [event.reply("First reply"), event.reply("Second reply")],
+        },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(91_012), "telegram")).rejects.toThrow("post failed")
@@ -17729,37 +17142,34 @@ describe("server helpers", () => {
     mutedConsole("error")
     const adapter = createTestChatAdapter()
     let completedToolResults: unknown
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: ({ toolResults }) => {
-            completedToolResults = toolResults
-            return "Your meal was saved, but the final reply failed."
-          },
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield {
+            input: { statement: "INSERT INTO meals VALUES (...)" },
+            toolCallId: "call-1",
+            toolName: "db_exec",
+            type: "tool-call",
+          }
+          yield {
+            output: { changes: 1 },
+            toolCallId: "call-1",
+            toolName: "db_exec",
+            type: "tool-result",
+          }
+          yield { error: "model timeout", type: "error" }
+        })(),
+      }),
+      {
+        delivery: "manual",
+        errorFallbackText: ({ toolResults }) => {
+          completedToolResults = toolResults
+          return "Your meal was saved, but the final reply failed."
+        },
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield {
-              input: { statement: "INSERT INTO meals VALUES (...)" },
-              toolCallId: "call-1",
-              toolName: "db_exec",
-              type: "tool-call",
-            }
-            yield {
-              output: { changes: 1 },
-              toolCallId: "call-1",
-              toolName: "db_exec",
-              type: "tool-result",
-            }
-            yield { error: "model timeout", type: "error" }
-          })(),
-        }),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(91_135), "telegram")).rejects.toThrow("model timeout")
@@ -17780,30 +17190,27 @@ describe("server helpers", () => {
     mutedConsole("error")
     const adapter = createTestChatAdapter()
     let completedToolResults: unknown
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          ...messages,
-          errorFallbackText: ({ toolResults }) => {
-            completedToolResults = toolResults
-            return "Your meal was saved, but the final reply failed."
-          },
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({
+        stream: (async function* () {
+          yield {
+            output: { changes: 1 },
+            toolCallId: "call-1",
+            toolName: "db_exec",
+            type: "tool-result",
+          }
+          yield { error: "model timeout", type: "error" }
+        })(),
+      }),
+      {
+        ...messages,
+        errorFallbackText: ({ toolResults }) => {
+          completedToolResults = toolResults
+          return "Your meal was saved, but the final reply failed."
+        },
       },
-      driver: {
-        run: () => ({
-          stream: (async function* () {
-            yield {
-              output: { changes: 1 },
-              toolCallId: "call-1",
-              toolName: "db_exec",
-              type: "tool-result",
-            }
-            yield { error: "model timeout", type: "error" }
-          })(),
-        }),
-      },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(messageId), "telegram")).rejects.toThrow("model timeout")
@@ -17820,15 +17227,10 @@ describe("server helpers", () => {
   it.each([false, true])("formats citations in error fallback delivery, manual=%s", async (manual) => {
     mutedConsole("error")
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          stream: false,
-          errorFallbackText: "Read [the source](https://example.com). citeturn0view0",
-          ...(manual ? { delivery: "manual", loading: { text: "Loading…" } } : {}),
-        }),
-      },
-      driver: { run: () => { throw new Error("model timeout") } },
+    const agent = telegramAgent(adapter, () => { throw new Error("model timeout") }, {
+      stream: false,
+      errorFallbackText: "Read [the source](https://example.com). citeturn0view0",
+      ...(manual ? { delivery: "manual", loading: { text: "Loading…" } } : {}),
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     await expect(handler(chatWebhookRequest(manual ? 91_311 : 91_310), "telegram")).rejects.toThrow("model timeout")
@@ -17840,20 +17242,17 @@ describe("server helpers", () => {
   it("replaces a manual placeholder with the error fallback", async () => {
     mutedConsole("error")
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: "Please send the photo again.",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => {
+        throw new Error("model timeout")
       },
-      driver: {
-        run: () => {
-          throw new Error("model timeout")
-        },
+      {
+        delivery: "manual",
+        errorFallbackText: "Please send the photo again.",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(91_006), "telegram")).rejects.toThrow("model timeout")
@@ -17867,41 +17266,39 @@ describe("server helpers", () => {
     mutedConsole("error")
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "ok")
-    const agent = defineAgent({
-      capabilities: [
-        transcribe({
-          execute: () => {
-            throw transcriptionError("TRANSCRIPTION_QUOTA_EXCEEDED")
-          },
-        }),
-      ],
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: "Mini no pudo completar el trabajo.",
-          fallbackStreamingPlaceholderText: "Pensando…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      run,
+      {
+        delivery: "manual",
+        errorFallbackText: "Mini no pudo completar el trabajo.",
+        fallbackStreamingPlaceholderText: "Pensando…",
       },
-      driver: { run },
-    })
+      {
+        capabilities: [
+          transcribe({
+            execute: () => {
+              throw transcriptionError("TRANSCRIPTION_QUOTA_EXCEEDED")
+            },
+          }),
+        ],
+      },
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const request = new Request("https://example.com/_vitehub/agents/mini/webhooks/telegram", {
-      body: JSON.stringify({
-        message: {
-          chat: { id: 456, type: "private" },
-          date: 1781092800,
-          document: {
-            file_id: "audio-file",
-            file_name: "audio.ogg",
-            file_size: 3,
-            mime_type: "audio/ogg",
-          },
-          from: { first_name: "Maxi", id: 123, username: "maxi" },
-          message_id: 91_107,
+    const request = postJson("https://example.com/_vitehub/agents/mini/webhooks/telegram", {
+      message: {
+        chat: { id: 456, type: "private" },
+        date: 1781092800,
+        document: {
+          file_id: "audio-file",
+          file_name: "audio.ogg",
+          file_size: 3,
+          mime_type: "audio/ogg",
         },
-        update_id: 91_107,
-      }),
-      method: "POST",
+        from: { first_name: "Maxi", id: 123, username: "maxi" },
+        message_id: 91_107,
+      },
+      update_id: 91_107,
     })
 
     await expect(handler(request, "telegram")).rejects.toMatchObject({
@@ -17916,15 +17313,10 @@ describe("server helpers", () => {
     mutedConsole("error")
     const adapter = createTestChatAdapter()
     adapter.deleteMessage.mockRejectedValue(new Error("delete failed"))
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: "Please try again.",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
-      },
-      driver: { run: () => ({ text: "" }) },
+    const agent = telegramAgent(adapter, () => ({ text: "" }), {
+      delivery: "manual",
+      errorFallbackText: "Please try again.",
+      fallbackStreamingPlaceholderText: "Analyzing photo…",
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
@@ -17943,19 +17335,20 @@ describe("server helpers", () => {
       await cleanupEdit.promise
       return { id, raw: { message }, threadId }
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: "Please try again.",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({ text: "" }),
+      {
+        delivery: "manual",
+        errorFallbackText: "Please try again.",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-      driver: { run: () => ({ text: "" }) },
-      hooks: {
-        "agent:finish": (event) => event.reply("Final reply"),
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Final reply"),
+        },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     onTestFinished(() => cleanupEdit.resolve())
@@ -17987,20 +17380,21 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const cleanup = deferred<void>()
     adapter.deleteMessage.mockReturnValue(cleanup.promise)
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: "Please try again.",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-          timeout: 50_000,
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => ({ text: "" }),
+      {
+        delivery: "manual",
+        errorFallbackText: "Please try again.",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
+        timeout: 50_000,
       },
-      driver: { run: () => ({ text: "" }) },
-      hooks: {
-        "agent:finish": (event) => event.reply("Final reply"),
+      {
+        hooks: {
+          "agent:finish": (event) => event.reply("Final reply"),
+        },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     onTestFinished(() => cleanup.resolve())
@@ -18032,20 +17426,17 @@ describe("server helpers", () => {
       },
       statusCode: 503,
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: "Please try again.",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => {
+        throw providerError
       },
-      driver: {
-        run: () => {
-          throw providerError
-        },
+      {
+        delivery: "manual",
+        errorFallbackText: "Please try again.",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_020), "telegram")
@@ -18112,17 +17503,12 @@ describe("server helpers", () => {
       await new Promise(() => undefined)
       return { text: "" }
     })
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery,
-          durable: false,
-          timeout,
-          errorFallbackText: "Please try again.",
-          fallbackStreamingPlaceholderText: "Thinking…",
-        }),
-      },
-      driver: { run },
+    const agent = telegramAgent(adapter, run, {
+      delivery,
+      durable: false,
+      timeout,
+      errorFallbackText: "Please try again.",
+      fallbackStreamingPlaceholderText: "Thinking…",
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const responseError = handler(chatWebhookRequest(98_040 + (delivery === "manual" ? 0 : 2) + (timeout === undefined ? 0 : 1)), "telegram").catch((error) => error)
@@ -18602,20 +17988,17 @@ describe("server helpers", () => {
   it("removes a manual placeholder when the error fallback is disabled", async () => {
     mutedConsole("error")
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          errorFallbackText: null,
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => {
+        throw new Error("model timeout")
       },
-      driver: {
-        run: () => {
-          throw new Error("model timeout")
-        },
+      {
+        delivery: "manual",
+        errorFallbackText: null,
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(91_010), "telegram")).rejects.toThrow("model timeout")
@@ -18626,14 +18009,9 @@ describe("server helpers", () => {
 
   it("removes an unused manual placeholder", async () => {
     const adapter = createTestChatAdapter()
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
-      },
-      driver: { run: () => "Private output" },
+    const agent = telegramAgent(adapter, () => "Private output", {
+      delivery: "manual",
+      fallbackStreamingPlaceholderText: "Analyzing photo…",
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
 
@@ -18655,31 +18033,32 @@ describe("server helpers", () => {
           finishDelete = resolve
         }),
     )
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => "Private output",
+      {
+        delivery: "manual",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-      driver: { run: () => "Private output" },
-      hooks: {
-        async "agent:finish"(event) {
-          const chat = event.extensions.get("chat") as { sendMessage?: (message: unknown) => Promise<void> } | undefined
-          await chat?.sendMessage?.({
-            artifacts: [
-              {
-                mediaType: "image/png",
-                path: "results/chart.png",
-                placement: "inline",
-                url: "https://assets.example/results/chart.png",
-              },
-            ],
-            markdown: "See the result.",
-          })
+      {
+        hooks: {
+          async "agent:finish"(event) {
+            const chat = event.extensions.get("chat") as { sendMessage?: (message: unknown) => Promise<void> } | undefined
+            await chat?.sendMessage?.({
+              artifacts: [
+                {
+                  mediaType: "image/png",
+                  path: "results/chart.png",
+                  placement: "inline",
+                  url: "https://assets.example/results/chart.png",
+                },
+              ],
+              markdown: "See the result.",
+            })
+          },
         },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const responsePromise = handler(chatWebhookRequest(91_008), "telegram")
@@ -18707,31 +18086,32 @@ describe("server helpers", () => {
   it("posts an unreplaceable manual reply when placeholder cleanup is ambiguous", async () => {
     const adapter = createTestChatAdapter()
     Reflect.set(adapter, "deleteMessage", undefined)
-    const agent = defineAgent({
-      channels: {
-        telegram: testTelegram(adapter, {
-          delivery: "manual",
-          fallbackStreamingPlaceholderText: "Analyzing photo…",
-        }),
+    const agent = telegramAgent(
+      adapter,
+      () => "Private output",
+      {
+        delivery: "manual",
+        fallbackStreamingPlaceholderText: "Analyzing photo…",
       },
-      driver: { run: () => "Private output" },
-      hooks: {
-        async "agent:finish"(event) {
-          const chat = event.extensions.get("chat") as { sendMessage?: (message: unknown) => Promise<void> } | undefined
-          await chat?.sendMessage?.({
-            artifacts: [
-              {
-                mediaType: "image/png",
-                path: "results/chart.png",
-                placement: "inline",
-                url: "https://assets.example/results/chart.png",
-              },
-            ],
-            markdown: "See the result.",
-          })
+      {
+        hooks: {
+          async "agent:finish"(event) {
+            const chat = event.extensions.get("chat") as { sendMessage?: (message: unknown) => Promise<void> } | undefined
+            await chat?.sendMessage?.({
+              artifacts: [
+                {
+                  mediaType: "image/png",
+                  path: "results/chart.png",
+                  placement: "inline",
+                  url: "https://assets.example/results/chart.png",
+                },
+              ],
+              markdown: "See the result.",
+            })
+          },
         },
       },
-    })
+    )
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_009), "telegram")
@@ -18796,18 +18176,15 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (messageId: number, text: string) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: messageId,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092800 + messageId,
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            message_id: messageId,
-            text,
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: messageId,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092800 + messageId,
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          message_id: messageId,
+          text,
+        },
       })
 
     await expect(handler(request(20, "remember BROWSER-HISTORY"), "telegram")).resolves.toMatchObject({ status: 200 })
@@ -19204,17 +18581,14 @@ describe("server helpers", () => {
 
     await expect(
       handler(
-        new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-          body: JSON.stringify({
-            update_id: 22,
-            message: {
-              chat: { id: 456, type: "private" },
-              date: 1781092822,
-              from: { first_name: "Maxi", id: 123, username: "maxi" },
-              text: "current id-less",
-            },
-          }),
-          method: "POST",
+        postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+          update_id: 22,
+          message: {
+            chat: { id: 456, type: "private" },
+            date: 1781092822,
+            from: { first_name: "Maxi", id: 123, username: "maxi" },
+            text: "current id-less",
+          },
         }),
         "telegram",
       ),
@@ -19258,17 +18632,14 @@ describe("server helpers", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (updateId: number, text?: string) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: updateId,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092800 + updateId,
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            ...(text !== undefined ? { text } : {}),
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: updateId,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092800 + updateId,
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          ...(text !== undefined ? { text } : {}),
+        },
       })
 
     adapter.fetchMessages.mockResolvedValueOnce({ messages: [idLessHistory("previous id-less")] })
@@ -19281,18 +18652,15 @@ describe("server helpers", () => {
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const runs: string[][] = []
     const request = (messageId: number, text: string) =>
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: messageId,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092800 + messageId,
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            message_id: messageId,
-            text,
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: messageId,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092800 + messageId,
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          message_id: messageId,
+          text,
+        },
       })
     const handler = (adapter: ReturnType<typeof createTestChatAdapter>) => {
       const agent = defineAgent({
@@ -19374,18 +18742,15 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: 41,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092841,
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            message_id: 41,
-            text: "current after large history",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: 41,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092841,
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          message_id: 41,
+          text: "current after large history",
+        },
       }),
       "telegram",
     )
@@ -19453,18 +18818,15 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: 42,
-          message: {
-            chat: { id: 456, type: "private" },
-            date: 1781092842,
-            from: { first_name: "Maxi", id: 123, username: "maxi" },
-            message_id: 42,
-            text: "current after stale history",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: 42,
+        message: {
+          chat: { id: 456, type: "private" },
+          date: 1781092842,
+          from: { first_name: "Maxi", id: 123, username: "maxi" },
+          message_id: 42,
+          text: "current after stale history",
+        },
       }),
       "telegram",
     )
@@ -20176,17 +19538,14 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
-      new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-        body: JSON.stringify({
-          update_id: 42,
-          message: {
-            chat: { id: 456, type: "private" },
-            from: { id: 999 },
-            message_id: 7,
-            text: "hello",
-          },
-        }),
-        method: "POST",
+      postJson("https://example.com/_vitehub/agents/support/webhooks/telegram", {
+        update_id: 42,
+        message: {
+          chat: { id: 456, type: "private" },
+          from: { id: 999 },
+          message_id: 7,
+          text: "hello",
+        },
       }),
       "telegram",
       { state: () => failingRejectionState },
