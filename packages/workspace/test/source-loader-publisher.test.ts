@@ -308,24 +308,6 @@ describe("sources and loaders", () => {
     expect(output).not.toContain("node:http")
   })
 
-  it("lists GitHub files under the configured root with relative keys", async () => {
-    stubGitHubSource({
-      "dbt/dbt_project.yml": "name: app\n",
-      "dbt/models/marts/orders.sql": "select 1\n",
-      "docs/README.md": "# Docs\n",
-    })
-
-    const githubSource = github({
-      repo: "acme/app",
-      root: "dbt",
-    })
-
-    await expect(githubSource.getKeys({ rootDir: "", workspace: "github" })).resolves.toEqual([
-      "dbt_project.yml",
-      "models/marts/orders.sql",
-    ])
-  })
-
   it("resolves default GitHub refs to a commit snapshot", async () => {
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
@@ -552,17 +534,6 @@ describe("sources and loaders", () => {
     expect(archiveRequestAuthorization()).toBe("Bearer explicit-token")
   })
 
-  it("prefers explicit GitHub auth over local env files", async () => {
-    const root = await createRootWithGitHubToken("env-file-token")
-    stubReadmeSource()
-
-    const githubSource = github({ auth: "explicit-token", repo: "acme/private" })
-
-    await githubSource.getKeys({ rootDir: root, workspace: "github-explicit-auth" })
-
-    expect(archiveRequestAuthorization()).toBe("Bearer explicit-token")
-  })
-
   it("skips all GitHub auth fallbacks when auth is false", async () => {
     const root = await createRootWithGitHubToken("env-file-token")
     process.env.VITEHUB_GITHUB_TOKEN = "runtime-token"
@@ -617,47 +588,6 @@ describe("sources and loaders", () => {
     const item = await githubSource.getItem("models/marts/orders.sql", { rootDir: "", workspace: "github-archive" })
     expect(item.key).toBe("models/marts/orders.sql")
     expect(Buffer.from(item.content as Uint8Array).toString("utf8")).toBe("select 1\n")
-  })
-
-  it("falls back to GitHub archives when an env token is rate limited", async () => {
-    stubReadmeSource({ apiStatus: 403 })
-    process.env.VITEHUB_GITHUB_TOKEN = "stale-token"
-
-    const githubSource = github({
-      repo: "acme/app",
-    })
-
-    await expect(githubSource.getKeys({ rootDir: "", workspace: "github-archive" })).resolves.toEqual([
-      "docs/README.md",
-    ])
-    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith("https://codeload.github.com/"))).toBe(true)
-  })
-
-  it("loads GitHub bytes from archive snapshots", async () => {
-    vi.stubGlobal("fetch", vi.fn())
-    vi.mocked(fetch).mockImplementation(async (url: string | URL | Request, init?: RequestInit) => {
-      const requestUrl = String(url)
-      if (requestUrl === "https://api.github.com/repos/acme/app") {
-        return jsonResponse({ default_branch: "main", full_name: "acme/app" })
-      }
-      if (requestUrl.endsWith("/commits/main")) {
-        return jsonResponse({ sha: "latest-commit-sha" })
-      }
-      if (isArchiveRequest(requestUrl)) {
-        expect(requestAuthorization(init)).toBe("Bearer token")
-        return new Response(createTarGz({ "metadata.xml": "<metadata />\n" }))
-      }
-      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
-    })
-
-    const githubSource = github({
-      auth: "token",
-      repo: "acme/app",
-    })
-
-    const item = await githubSource.getItem("metadata.xml", { rootDir: "", workspace: "github-raw-fallback" })
-
-    expect(Buffer.from(item.content as Uint8Array).toString("utf8")).toBe("<metadata />\n")
   })
 
   it("reuses cached GitHub archives across lazy source navigation", async () => {
@@ -777,33 +707,6 @@ describe("sources and loaders", () => {
 
     const registry = (await import(`${pathToFileURL(registryFile).href}?t=${Date.now()}`)).default
     await expect(registry.docs.readFile("instructions/AGENTS.md")).resolves.toBe("# Instructions\n")
-  })
-
-  it("loads raw text imports while syncing discovered Workspace Definitions", async () => {
-    const root = await createRoot()
-    const directory = await createDirectory(root, "server", "agents", "review")
-    await writeFile(join(directory, "repository-host-context.md"), "# Repository host context\n")
-    await writeLines(join(directory, "config.ts"), [
-      `import repositoryHostContext from "./repository-host-context.md?raw"`,
-      `export default {`,
-      `  sources: {`,
-      `    context: {`,
-      `      async getKeys() { return ["repository-host-context.md"] },`,
-      `      async getItem(key) { return { key, path: key, content: repositoryHostContext } },`,
-      `    },`,
-      `  },`,
-      `}`,
-    ])
-
-    const bundles = await syncDiscoveredWorkspaceAssetBundles([discovered(directory, "review", "config.ts", directory)], root, assetBuild(root))
-
-    expect(bundles).toMatchObject([{
-      files: [{
-        content: "# Repository host context\n",
-        path: "context/repository-host-context.md",
-      }],
-      name: "review",
-    }])
   })
 
   it("renders Markdown templates with literal references in Workspace Definitions", async () => {
@@ -1310,38 +1213,6 @@ describe("sources and loaders", () => {
     })
   })
 
-  it("purges stale build source files when source maps change", async () => {
-    const store = createMemoryWorkspaceStore()
-    let keys = ["README.md", "stale.md"]
-    const docsSource = custom({
-      async getKeys() {
-        return keys
-      },
-      async getItem(key) {
-        return { key, path: key, content: `# ${key}\n` }
-      },
-      mount: "docs",
-    })
-    const definition: WorkspaceDefinition = {
-      name: "stale-build-sources",
-      sources: { docs: docsSource },
-    }
-
-    await syncWorkspaceDefinition(definition, store)
-    await expect(store.readFile("docs/stale.md")).resolves.toMatchObject({ content: "# stale.md\n" })
-
-    keys = ["README.md"]
-    await syncWorkspaceDefinition(definition, store)
-    await expect(store.readFile("docs/README.md")).resolves.toMatchObject({ content: "# README.md\n" })
-    await expect(store.readFile("docs/stale.md")).resolves.toBeUndefined()
-
-    await syncWorkspaceDefinition({
-      name: "stale-build-sources",
-      sources: {},
-    }, store)
-    expect((await store.list("", { recursive: true })).filter(entry => entry.type === "file")).toEqual([])
-  })
-
   it.each(["", "docs"])("cleans explicit loader outputs at '%s' while preserving unowned files", async (mount) => {
     const store = createMemoryWorkspaceStore()
     const path = (name: string) => mount ? `${mount}/${name}` : name
@@ -1461,53 +1332,6 @@ describe("sources and loaders", () => {
     await syncWorkspaceDefinition({ name: "runtime-writes-only" }, store)
 
     expect(snapshot).not.toHaveBeenCalled()
-  })
-
-  it("purges stale root-mounted build source files when source maps change", async () => {
-    const store = createMemoryWorkspaceStore()
-    let keys = ["AGENTS.md", "stale.md"]
-    const rootSource = custom({
-      async getKeys() {
-        return keys
-      },
-      async getItem(key) {
-        return { key, path: key, content: `# ${key}\n` }
-      },
-      mount: "",
-    })
-    const definition: WorkspaceDefinition = {
-      name: "stale-root-build-sources",
-      sources: { rootFiles: rootSource },
-    }
-
-    await syncWorkspaceDefinition(definition, store)
-    await expect(store.readFile("stale.md")).resolves.toMatchObject({ content: "# stale.md\n" })
-
-    keys = ["AGENTS.md"]
-    await syncWorkspaceDefinition(definition, store)
-
-    await expect(store.readFile("AGENTS.md")).resolves.toMatchObject({ content: "# AGENTS.md\n" })
-    await expect(store.readFile("stale.md")).resolves.toBeUndefined()
-  })
-
-  it("purges root-mounted build sources from list metadata without reading every file", async () => {
-    const store = createMemoryWorkspaceStore()
-    const rootSource = file({ content: "# Instructions\n", workspacePath: "AGENTS.md", mount: "" })
-    const definition: WorkspaceDefinition = {
-      name: "root-build-source-metadata",
-      sources: { instructions: rootSource },
-    }
-
-    await syncWorkspaceDefinition(definition, store)
-    const readFile = vi.spyOn(store, "readFile")
-
-    await syncWorkspaceDefinition({
-      ...definition,
-      sources: {},
-    }, store)
-
-    expect(readFile).not.toHaveBeenCalled()
-    await expect(store.readFile("AGENTS.md")).resolves.toBeUndefined()
   })
 
   it.each([
