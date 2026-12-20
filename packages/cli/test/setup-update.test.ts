@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs"
-import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
 
 import { createProject, runSetup } from "./setup-helpers.ts"
+import { readJson, readText } from "./support/temp.ts"
 
 import type { SetupUpdatePlan } from "../src/setup/index.ts"
 
@@ -75,9 +75,9 @@ describe("vitehub update", () => {
     })
     expect(result.json.changes.map(change => change.path)).toEqual(["cli/package.json", "site/package.json", "pnpm-workspace.yaml"])
     expect(spawn).toHaveBeenCalledWith("pnpm", ["update", "--recursive", "vite-hub", "@vite-hub/*"], expect.objectContaining({ cwd: root, stdout: "stderr" }))
-    expect(JSON.parse(await readFile(join(root, "site/package.json"), "utf8")).dependencies).toEqual({ "@vite-hub/agent": "^0.1.0", "nuxt": "^5.0.0", "vite-hub": "catalog:" })
-    expect(JSON.parse(await readFile(join(root, "cli/package.json"), "utf8")).devDependencies).toEqual({ "@vite-hub/cli": "0.1.0" })
-    expect(await readFile(join(root, "pnpm-workspace.yaml"), "utf8")).toBe(`packages:
+    expect((await readJson<{ dependencies: unknown }>(root, "site/package.json")).dependencies).toEqual({ "@vite-hub/agent": "^0.1.0", "nuxt": "^5.0.0", "vite-hub": "catalog:" })
+    expect((await readJson<{ devDependencies: unknown }>(root, "cli/package.json")).devDependencies).toEqual({ "@vite-hub/cli": "0.1.0" })
+    expect(await readText(root, "pnpm-workspace.yaml")).toBe(`packages:
   - site
   - cli
 
@@ -110,9 +110,9 @@ minimumReleaseAgeExclude:
     expect(result.exitCode, result.stderr + result.stdout).toBe(0)
     expect(result.json.target).toEqual({ preview: sha })
     expect(requests.every(request => request.startsWith("HEAD https://pkg.pr.new/"))).toBe(true)
-    expect(JSON.parse(await readFile(join(root, "site/package.json"), "utf8")).dependencies["@vite-hub/agent"]).toBe(preview("@vite-hub/agent"))
-    expect(JSON.parse(await readFile(join(root, "cli/package.json"), "utf8")).devDependencies["@vite-hub/cli"]).toBe(preview("@vite-hub/cli"))
-    const yaml = await readFile(join(root, "pnpm-workspace.yaml"), "utf8")
+    expect((await readJson<{ dependencies: Record<string, string> }>(root, "site/package.json")).dependencies["@vite-hub/agent"]).toBe(preview("@vite-hub/agent"))
+    expect((await readJson<{ devDependencies: Record<string, string> }>(root, "cli/package.json")).devDependencies["@vite-hub/cli"]).toBe(preview("@vite-hub/cli"))
+    const yaml = await readText(root, "pnpm-workspace.yaml")
     expect(yaml).toContain(`  vite-hub: ${preview("vite-hub")}\n`)
     expect(yaml).toContain(`  "@vite-hub/kit": ${preview("@vite-hub/kit")}\n`)
     expect(yaml.endsWith("\n# pkg.pr.new builds depend on other pkg.pr.new builds.\nblockExoticSubdeps: false\n")).toBe(true)
@@ -128,7 +128,7 @@ minimumReleaseAgeExclude:
     expect(result.stdout).toContain("--- a/site/package.json\n+++ b/site/package.json")
     expect(result.stdout).toContain("-    \"@vite-hub/agent\": \"^0.0.4\",\n+    \"@vite-hub/agent\": \"^0.1.0\",")
     expect(result.stdout).toContain("Install: pnpm update --recursive vite-hub \"@vite-hub/*\"\n")
-    expect(await readFile(join(root, "pnpm-workspace.yaml"), "utf8")).toBe(workspaceYaml)
+    expect(await readText(root, "pnpm-workspace.yaml")).toBe(workspaceYaml)
   })
 
   it("changes nothing when a dependency is missing from the target", async () => {
@@ -139,7 +139,7 @@ minimumReleaseAgeExclude:
     expect(result.exitCode).toBe(1)
     expect(result.json.error.code).toBe("CLI_UPDATE_PACKAGE_MISSING")
     expect(result.json.error.why).toContain("@vite-hub/agent, which npm does not have")
-    expect(await readFile(join(root, "pnpm-workspace.yaml"), "utf8")).toBe(workspaceYaml)
+    expect(await readText(root, "pnpm-workspace.yaml")).toBe(workspaceYaml)
   })
 
   it("updates npm overrides to match their direct dependencies and runs npm install", async () => {
@@ -156,7 +156,7 @@ minimumReleaseAgeExclude:
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.stdout).toBe("Moved 4 ViteHub packages to 0.1.0. Changed package.json.\n")
     expect(spawn).toHaveBeenCalledWith("npm", ["install"], expect.any(Object))
-    expect(await readFile(join(root, "package.json"), "utf8")).toBe(`${JSON.stringify({
+    expect(await readText(root, "package.json")).toBe(`${JSON.stringify({
       dependencies: { "@vite-hub/kv": "~0.1.0", "vite-hub": "^0.1.0" },
       name: "app",
       overrides: { "@vite-hub/kv": "~0.1.0", "@vite-hub/runtime": "0.1.0", "vite-hub": { ".": "^0.1.0", "@vite-hub/env": "0.1.0" } },
@@ -173,7 +173,7 @@ minimumReleaseAgeExclude:
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.stdout).toBe("Moved 1 ViteHub package to 0.1.0. Changed package.json, pnpm-workspace.yaml.\nInstall the packages: pnpm update vite-hub \"@vite-hub/*\"\n")
     expect(spawn).not.toHaveBeenCalled()
-    expect(await readFile(join(root, "pnpm-workspace.yaml"), "utf8")).toBe("# Let new ViteHub releases install without waiting for minimumReleaseAge.\nminimumReleaseAgeExclude:\n  - 'vite-hub'\n  - '@vite-hub/*'\n")
+    expect(await readText(root, "pnpm-workspace.yaml")).toBe("# Let new ViteHub releases install without waiting for minimumReleaseAge.\nminimumReleaseAgeExclude:\n  - 'vite-hub'\n  - '@vite-hub/*'\n")
   })
 
   it("updates the whole workspace from a workspace package", async () => {
@@ -183,7 +183,7 @@ minimumReleaseAgeExclude:
 
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.json.root).toBe(root)
-    expect(JSON.parse(await readFile(join(root, "cli/package.json"), "utf8")).devDependencies["@vite-hub/cli"]).toBe("0.1.0")
+    expect((await readJson<{ devDependencies: Record<string, string> }>(root, "cli/package.json")).devDependencies["@vite-hub/cli"]).toBe("0.1.0")
   })
 
   it("updates the whole npm workspace from a workspace package", async () => {
@@ -212,7 +212,7 @@ minimumReleaseAgeExclude:
 
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.json.root).toBe(join(root, "tools/demo"))
-    expect(JSON.parse(await readFile(join(root, "package.json"), "utf8")).dependencies["vite-hub"]).toBe("^0.0.4")
+    expect((await readJson<{ dependencies: Record<string, string> }>(root, "package.json")).dependencies["vite-hub"]).toBe("^0.0.4")
   })
 
   it("reports a project that is already on the target and installs nothing", async () => {
@@ -245,7 +245,7 @@ minimumReleaseAgeExclude:
     expect(result.exitCode).toBe(1)
     expect(result.json.error.code).toBe("CLI_UPDATE_INSTALL_FAILED")
     expect(result.json.error.fix).toContain("then run `npm install`")
-    expect(JSON.parse(await readFile(join(root, "package.json"), "utf8")).dependencies).toEqual({ "vite-hub": "^0.1.0" })
+    expect((await readJson<{ dependencies: unknown }>(root, "package.json")).dependencies).toEqual({ "vite-hub": "^0.1.0" })
   })
 
   it("reports a registry that does not answer", async () => {
@@ -282,8 +282,8 @@ describe("update across 0.11", () => {
     ])
     const text = await runSetup(["update", "--dry-run"], root, {}, registry(latest))
     for (const change of result.json.breakingChanges) expect(text.stdout).toContain(`${change.path}:${change.line} ${change.message}`)
-    expect(await readFile(join(root, "package.json"), "utf8")).toBe(manifest)
-    expect(await readFile(join(root, "server/api.ts"), "utf8")).toBe(source)
+    expect(await readText(root, "package.json")).toBe(manifest)
+    expect(await readText(root, "server/api.ts")).toBe(source)
   })
 
   it("does not collapse distinct error branches, even with --fix", async () => {
@@ -300,7 +300,7 @@ describe("update across 0.11", () => {
     const root = await createProject({ "package.json": manifest, "server/api.ts": original })
     const preview = await runSetup<SetupUpdatePlan>(["update", "--fix", "--dry-run", "--json"], root, {}, registry(latest))
     expect(preview.exitCode, preview.stderr).toBe(0)
-    expect(await readFile(join(root, "server/api.ts"), "utf8")).toBe(original)
+    expect(await readText(root, "server/api.ts")).toBe(original)
     expect(preview.json.changes.map(change => change.path)).toEqual(["package.json"])
     expect(preview.json.breakingChanges).toMatchObject([
       { fixable: false, message: expect.stringContaining("RATE_LIMIT_R0009") },
@@ -309,7 +309,7 @@ describe("update across 0.11", () => {
     const apply = () => runSetup<SetupUpdatePlan>(["update", "--fix", "--no-install", "--json"], root, {}, registry(latest))
     const result = await apply()
     expect(result.json.changes).toEqual(preview.json.changes)
-    expect(await readFile(join(root, "server/api.ts"), "utf8")).toBe(original)
+    expect(await readText(root, "server/api.ts")).toBe(original)
     expect((await apply()).json).toMatchObject({ status: "unchanged", breakingChanges: [], changes: [] })
   })
 
@@ -325,7 +325,7 @@ describe("update across 0.11", () => {
       expect.objectContaining({ path: "broken.ts", fixable: false, message: expect.stringContaining("parse") }),
       expect.objectContaining({ path: "types.ts", fixable: false, message: expect.stringContaining("RateLimitCounter") }),
     ]))
-    expect(await readFile(join(root, "api.ts"), "utf8")).toBe(source)
+    expect(await readText(root, "api.ts")).toBe(source)
   })
 
   it.each(["vite-hub", "@vite-hub/rate-limit"])("attributes uses to the crossing dependency: %s", async (crossing) => {
