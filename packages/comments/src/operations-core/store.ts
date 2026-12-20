@@ -686,12 +686,11 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       return thread
     },
     async deleteScope(scope) {
-      const deleteFrom = async (target: CommentsDatabase) => {
-        const deleted = await target.delete(threads).where(eq(threads.scope, scope)).returning({ id: threads.id })
-        for (const part of chunks(deleted.map(row => row.id))) await target.delete(messages).where(inArray(messages.threadId, part))
-        return deleted
-      }
       let removed: Array<{ id: string }> = []
+      const deleteFrom = async (target: CommentsDatabase) => {
+        removed = await target.delete(threads).where(eq(threads.scope, scope)).returning({ id: threads.id })
+        for (const part of chunks(removed.map(row => row.id))) await target.delete(messages).where(inArray(messages.threadId, part))
+      }
       if (typeof driver.batch === "function") {
         // SAFETY: a batch answers each statement in order; the second one returns the ids of the deleted threads.
         removed = (await driver.batch([
@@ -699,7 +698,8 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
           db.delete(threads).where(eq(threads.scope, scope)).returning({ id: threads.id }),
         ]) as [unknown, Array<{ id: string }>])[1]
       }
-      else removed = typeof driver.transaction === "function" ? await driver.transaction(deleteFrom) : await deleteFrom(db)
+      else if (typeof driver.transaction === "function") await driver.transaction(deleteFrom)
+      else await deleteFrom(db)
       return removed.map(row => row.id)
     },
     async deleteUser(userId) {
