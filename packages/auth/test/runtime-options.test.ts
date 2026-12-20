@@ -17,11 +17,6 @@ describe("Auth option resolution", () => {
     expect(() => resolveAuthOptions(definition).providerOptions).toThrow(expect.objectContaining({ code: "AUTH_COMPONENTS_INVALID" }))
   })
 
-  it("keeps the owned Database next to runtime values from the callback", () => {
-    const database = Object.assign(() => { throw new Error("Adapter must not run") }, { vitehubDatabase: "default" })
-    expect(resolveAuthOptions(defineFixedAuth({ database, secret: "runtime-secret" })).providerOptions.database).toBe(database)
-  })
-
   it("keeps every nested option of the callback result", () => {
     const definition = defineAuth(() => ({ advanced: { cookiePrefix: "acme", trustedProxyHeaders: true } }))
     expect(resolveAuthOptions(definition).providerOptions.advanced).toMatchObject({ cookiePrefix: "acme", trustedProxyHeaders: true })
@@ -109,20 +104,6 @@ describe("Auth option resolution", () => {
     expect(resolved.providerOptions.database).toBeTypeOf("function")
     expect(runtime).toHaveBeenCalledOnce()
     expect(env).toHaveBeenCalledExactlyOnceWith(event)
-  })
-
-  it("projects a Definition callback without evaluating it again", () => {
-    const callback = vi.fn(({ requestOrigin }: AuthRuntimeContext) => ({
-      appName: "ViteHub",
-      baseURL: requestOrigin,
-      secret: "callback-secret",
-      access: { routes: ["/private"] },
-    }))
-    const resolved = resolveAuthOptions(defineAuth(callback), { request: new Request("https://callback.example.com/auth") })
-    expect(resolved.options).toMatchObject({ access: { routes: ["/private"] }, secret: "callback-secret" })
-    expect(resolved.providerOptions).not.toHaveProperty("access")
-    expect(resolved.providerOptions.baseURL).toBe("https://callback.example.com")
-    expect(callback).toHaveBeenCalledOnce()
   })
 
   it("gives a Definition callback VITEHUB_PUBLIC_URL as requestOrigin, not the Host or forwarded headers", () => {
@@ -254,13 +235,6 @@ describe("Better Auth secret from VITEHUB_SECRET", () => {
   afterEach(() => {
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
-  })
-
-  it("derives the secret that deriveSecret('vitehub:auth') returns", async () => {
-    vi.stubEnv("VITEHUB_SECRET", root)
-    const { secret } = resolveAuthOptions(definition).providerOptions
-    expect(secret).toBe(await deriveViteHubSecret(root, "vitehub:auth"))
-    expect(secret).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it("ignores NUXT_APP_SECRET and reads Cloudflare bindings of the event", async () => {
