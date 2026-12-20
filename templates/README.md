@@ -5,7 +5,7 @@ Starter apps that developers copy. Templates cover both Vite + Nitro 3 and Nuxt 
 | Template | Path | App |
 | --- | --- | --- |
 | Starter | `templates/vite/starter` | A minimal Vite + Nitro app with KV storage and API routes. |
-| CMS | [`templates/nuxt/cms`](nuxt/cms/README.md) | A journal with posts, pages, and an editor in the local Console. |
+| CMS | [`templates/nuxt/cms`](nuxt/cms/README.md) | A website with a home page, pricing, a changelog, and an editor in the local Console. |
 | Dashboard | `templates/nuxt/dashboard` | A SaaS app with a landing page, a blog, and a signed-in dashboard. |
 | Agent | `templates/nuxt/agent` | A chat assistant with tools, memory, and channels. |
 | Jobs | `templates/nuxt/jobs` | A nightly repository reviewer that runs on a schedule. |

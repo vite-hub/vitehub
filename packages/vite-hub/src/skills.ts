@@ -1,8 +1,10 @@
 import { revisionControl, skillRevisions } from "./skills/revisions.ts"
+import { tarEntry, tarGzip } from "@vite-hub/internal/tar"
 import { defineErrors } from "@vite-hub/runtime"
 import { files as sourceFiles } from "@vite-hub/source/internal/files"
 import { parseYAML } from "confbox/yaml"
 
+import type { TarEntry } from "@vite-hub/internal/tar"
 import type { MaybePromise, Result } from "@vite-hub/runtime"
 import type { FileSource, SourceContext } from "@vite-hub/source"
 
@@ -13,6 +15,10 @@ const skillErrors = /*#__PURE__*/ defineErrors({
     SKILL_FILE_MISSING: {
       why: ({ root }: { root: string }) => `The skill${root ? ` in ${JSON.stringify(root)}` : ""} has no \`SKILL.md\`.`,
       fix: "Add a `SKILL.md` file with `name` and `description` in its frontmatter.",
+    },
+    SKILL_INVALID_CACHE: {
+      why: ({ cache }: { cache: unknown }) => `The cache of skillsMcp() is ${JSON.stringify(cache)}, but MCP clients take only a \`ttlMs\` of 0 or more whole milliseconds and a \`cacheScope\` of "public" or "private".`,
+      fix: "Pass `skillsMcp(skills, { cache: { ttlMs: 300_000, cacheScope: \"public\" } })`, or leave out `cache` to keep the results private and uncached.",
     },
     SKILL_INVALID_FRONTMATTER: {
       why: ({ problem }: { problem: string }) => `The frontmatter of \`SKILL.md\` is not valid: ${problem}`,
@@ -44,7 +50,7 @@ const skillErrors = /*#__PURE__*/ defineErrors({
 })
 
 /** The codes of `vite-hub/skills`. Each has a row in the Errors table of https://vitehub.dev/docs/console/skills. */
-export type SkillErrorCode = "SKILL_DUPLICATE_NAME" | "SKILL_FILE_MISSING" | "SKILL_INVALID_FRONTMATTER" | "SKILL_INVALID_PATH" | "SKILL_NOT_FOUND" | "SKILL_REVISION_INVALID" | "SKILL_REVISION_MISMATCH" | "SKILL_SETTINGS_UNAVAILABLE"
+export type SkillErrorCode = "SKILL_DUPLICATE_NAME" | "SKILL_FILE_MISSING" | "SKILL_INVALID_CACHE" | "SKILL_INVALID_FRONTMATTER" | "SKILL_INVALID_PATH" | "SKILL_NOT_FOUND" | "SKILL_REVISION_INVALID" | "SKILL_REVISION_MISMATCH" | "SKILL_SETTINGS_UNAVAILABLE"
 
 /** One file of a skill. */
 export interface SkillFile {
@@ -105,21 +111,8 @@ function mimeTypeOf(path: string, text: boolean): string {
   return (extension && mimeTypes[extension]) ?? (text ? "text/plain" : "application/octet-stream")
 }
 
-function isSafePath(path: string): boolean {
-  return path !== "" && !path.includes("\\") && !path.includes("\0") && path.split("/").every(segment => segment !== "" && segment !== "." && segment !== "..")
-}
-
-function ustarPath(path: string): { prefix: Uint8Array, name: Uint8Array } | undefined {
-  const bytes = encoder.encode(path)
-  if (bytes.length <= 100) return { name: bytes, prefix: new Uint8Array() }
-  for (let slash = bytes.indexOf(0x2F); slash !== -1 && slash <= 155; slash = bytes.indexOf(0x2F, slash + 1)) {
-    if (bytes.length - slash - 1 <= 100) return { name: bytes.subarray(slash + 1), prefix: bytes.subarray(0, slash) }
-  }
-  return undefined
-}
-
 function toFile(path: string, content: string | Uint8Array): SkillFile {
-  if (!isSafePath(path) || !ustarPath(path)) throw skillErrors.SKILL_INVALID_PATH({ path })
+  if (!tarEntry(path, new Uint8Array())) throw skillErrors.SKILL_INVALID_PATH({ path })
   let text = typeof content === "string" ? content : undefined
   const bytes = typeof content === "string" ? encoder.encode(content) : new Uint8Array(content)
   if (text === undefined && (path === skillFile || path.endsWith(`/${skillFile}`))) {
@@ -306,38 +299,10 @@ function fileDigest(file: SkillFile): Promise<string> {
   return digest
 }
 
-const blockSize = 512
-
-function octal(value: number, length: number): Uint8Array {
-  return encoder.encode(value.toString(8).padStart(length - 1, "0"))
-}
-
-function tar(files: readonly SkillFile[]): Uint8Array<ArrayBuffer> {
-  const blocks = (size: number) => Math.ceil(size / blockSize) * blockSize
-  const archive = new Uint8Array(files.reduce((total, file) => total + blockSize + blocks(file.bytes.byteLength), 2 * blockSize))
-  let offset = 0
-  for (const file of files) {
-    const path = ustarPath(file.path)
-    if (!isSafePath(file.path) || !path) throw skillErrors.SKILL_INVALID_PATH({ path: file.path })
-    const header = archive.subarray(offset, offset + blockSize)
-    header.set(path.name, 0)
-    header.set(octal(0o644, 8), 100)
-    header.set(octal(0, 8), 108)
-    header.set(octal(0, 8), 116)
-    header.set(octal(file.bytes.byteLength, 12), 124)
-    header.set(octal(0, 12), 136)
-    header.set(encoder.encode("        0"), 148)
-    header.set(encoder.encode("ustar\u000000"), 257)
-    header.set(path.prefix, 345)
-    header.set(encoder.encode(`${header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0")}\u0000 `), 148)
-    archive.set(file.bytes, offset + blockSize)
-    offset += blockSize + blocks(file.bytes.byteLength)
-  }
-  return archive
-}
-
-async function tarGzip(skill: Skill): Promise<Uint8Array<ArrayBuffer>> {
-  return new Uint8Array(await new Response(new Response(tar(skill.files)).body!.pipeThrough(new CompressionStream("gzip"))).arrayBuffer())
+function archiveEntry(file: SkillFile): TarEntry {
+  const entry = tarEntry(file.path, file.bytes)
+  if (!entry) throw skillErrors.SKILL_INVALID_PATH({ path: file.path })
+  return entry
 }
 
 /**
@@ -346,7 +311,7 @@ async function tarGzip(skill: Skill): Promise<Uint8Array<ArrayBuffer>> {
  */
 export function skillArchive(skill: Skill): Promise<Uint8Array<ArrayBuffer>> {
   let archive = archives.get(skill)
-  if (!archive) archives.set(skill, archive = tarGzip(skill))
+  if (!archive) archives.set(skill, archive = Promise.resolve().then(() => tarGzip(skill.files.map(archiveEntry))))
   return archive
 }
 
@@ -528,11 +493,20 @@ export interface McpSkillResource {
   size: number
 }
 
-/** Completion and cache metadata for MCP skill results. Runtime selections are never cached. */
+/** Completion and cache metadata for MCP skill results. Defaults to `ttlMs: 0` and `cacheScope: "private"`. */
 export interface McpSkillResult {
   resultType: "complete"
   ttlMs: number
-  cacheScope: "private"
+  cacheScope: "public" | "private"
+}
+
+/** Options of {@link skillsMcp}. */
+export interface SkillsMcpOptions {
+  /**
+   * The cache hints of every result, such as `{ ttlMs: 300_000, cacheScope: "public" }` for a server without sign-in
+   * that serves the same skills to everyone. A skill that a list function turns off stays in client caches for `ttlMs`.
+   */
+  cache?: { ttlMs: number, cacheScope: "public" | "private" }
 }
 
 /** A child of a skill directory in `resources/directory/read`: a file, or a directory with `mimeType` `inode/directory`. */
@@ -565,7 +539,6 @@ export interface SkillsMcp {
 }
 
 const uriOf = (skill: Skill, path: string) => `skill://${skill.path ?? skill.name}/${path}`
-const mcpResult = { cacheScope: "private", resultType: "complete", ttlMs: 0 } as const
 
 async function mcpSkill(skill: Skill): Promise<McpSkill> {
   return {
@@ -587,7 +560,10 @@ function base64(bytes: Uint8Array & { toBase64?(): string }): string {
  * `skills/list`, `skills/get`, `resources/list`, and `resources/read` for `skill://<skill-path>/<path>`. Each call reads the
  * list again, serving only entries and files belonging to the current skills.
  */
-export function skillsMcp(skills: SkillList): SkillsMcp {
+export function skillsMcp(skills: SkillList, options: SkillsMcpOptions = {}): SkillsMcp {
+  const cache = options.cache
+  if (cache && !(Number.isSafeInteger(cache.ttlMs) && cache.ttlMs >= 0 && (cache.cacheScope === "public" || cache.cacheScope === "private"))) throw skillErrors.SKILL_INVALID_CACHE({ cache })
+  const mcpResult: McpSkillResult = { cacheScope: cache?.cacheScope ?? "private", resultType: "complete", ttlMs: cache?.ttlMs ?? 0 }
   return {
     extension: "io.modelcontextprotocol/skills",
     async directory(uri) {
