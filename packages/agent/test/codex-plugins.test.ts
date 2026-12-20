@@ -121,6 +121,29 @@ describe("codexDriver({ plugins })", () => {
     expect(argv).toContain("skills.bundled.enabled=false")
   })
 
+  posix("rejects conflicting manifest names before staging either plugin", async () => {
+    const home = await mkdtemp(join(scratch, "collision-"))
+    const stage = join(home, "stage")
+    const plugins = [await load("first", await pluginRoot("demo")), await load("second", await pluginRoot("demo"))]
+    await expect(installCodexPlugins({ codex: await fakeCodex(home), cwd: home, env: {}, home, plugins, stage }))
+      .rejects.toMatchObject({ code: "AGENT_PLUGIN_CODEX_INSTALL_FAILED" })
+    expect(existsSync(stage)).toBe(false)
+  })
+
+  posix("rejects a missing hook even when another plugin has a hook", async () => {
+    const home = await mkdtemp(join(scratch, "missing-"))
+    const root = await pluginRoot("demo")
+    await writeFile(join(root, "hooks.json"), JSON.stringify({ $schema: schema("hooks"), hooks: {
+      SessionStart: [{ command: "./bin/hook.mjs" }],
+      PreToolUse: [{ command: "./bin/hook.mjs" }],
+      Stop: [{ command: "./bin/hook.mjs" }],
+    } }))
+    const plugins = [await load("demo", root)]
+    await expect(installCodexPlugins({ codex: await fakeCodex(home), cwd: home, env: {}, home, plugins, stage: join(home, "stage") }))
+      .rejects.toMatchObject({ code: "AGENT_PLUGIN_CODEX_HOOKS_UNLISTED" })
+    expect(await readFile(join(home, "config.toml"), "utf8")).not.toContain("trusted_hash")
+  })
+
   posix("rejects a plugin that agentPlugins() did not load", async () => {
     const directory = await mkdtemp(join(scratch, "run-"))
     const agent = defineAgent({ runtime: false, driver: codexDriver({ isolated: true, plugins: ["missing"], providerSettings: { binaryPath: await fakeCodex(directory) } }) })
