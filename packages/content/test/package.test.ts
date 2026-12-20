@@ -34,6 +34,13 @@ async function startupImports(entry: string): Promise<Set<string>> {
 }
 
 describe("@vite-hub/content package contract", () => {
+  it("keeps the optional Workspace peer out of declaration side-effect imports", async () => {
+    for (const file of await readdir(dist)) {
+      if (!file.endsWith(".d.ts")) continue
+      expect(await readFile(new URL(file, dist), "utf8"), file).not.toMatch(/^import\s+["']@vite-hub\/workspace(?:\/|["'])/m)
+    }
+  })
+
   it("loads documented exports from built package targets", async () => {
     await verifyBuiltPackageExports(new URL("../", import.meta.url), "@vite-hub/content", [
       ".",
