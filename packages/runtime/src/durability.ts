@@ -1,3 +1,4 @@
+import { sqliteFileUrlParts } from "@vite-hub/internal/runtime/sqlite-url"
 import { defineDiagnostics } from "nostics"
 
 /**
@@ -79,11 +80,10 @@ export function collectDurability(entries: readonly DurabilityEntry[], env: Reco
 
 function isMemorySqliteUrl(url: string): boolean {
   if (!/^file:/i.test(url)) return url === ":memory:"
-  const file = url.slice(5)
-  const path = file.split(/[?#]/, 1)[0]!
-  if (file[path.length] === "?" && file.slice(path.length + 1).split("&").includes("mode=memory")) return true
+  const { file, memory } = sqliteFileUrlParts(url)
+  if (memory) return true
   try {
-    return decodeURIComponent(path) === ":memory:"
+    return decodeURIComponent(file.slice(5)) === ":memory:"
   }
   catch {
     return false
