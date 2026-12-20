@@ -1,26 +1,12 @@
 // @vitest-environment happy-dom
 
-import { mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
-import { defineComponent, h, nextTick, type PropType } from "vue";
+import { describe, expect, it } from "vitest";
+import { h, nextTick } from "vue";
 import { groupExamples, WorkspaceBar, type WorkspaceExample, WorkspaceExamples, WorkspaceSidebar, WorkspaceStart } from "../src/workspace.ts";
+import { mountTest, useBodyCleanup } from "./support/dom.ts";
+import { ButtonStub, createDropdownMenuStub, IconStub } from "./support/stubs.ts";
 
-type Item = { label: string, type?: string, checked?: boolean, description?: string, onSelect?: () => void };
-const ButtonStub = defineComponent({
-  props: { label: { default: undefined, type: String } },
-  setup: (props, { attrs, slots }) => () => h("button", { ...attrs, type: "button" }, slots.default?.() ?? props.label),
-});
-const DropdownMenuStub = defineComponent({
-  props: { items: { required: true, type: Array as PropType<Item[][]> } },
-  setup: (props, { slots }) => () => h("div", { class: "menu" }, [
-    slots.default?.(),
-    ...props.items.map(group => h("div", { role: "group" }, group.map(item => item.type === "label"
-      ? h("h4", item.label)
-      : h("button", { "aria-checked": String(!!item.checked), "data-item": item.label, role: "menuitemcheckbox", onClick: item.onSelect }, [item.label, item.description ? h("small", item.description) : null])))),
-  ]),
-});
-const IconStub = defineComponent(() => () => h("i"));
-const global = { stubs: { ViteHubButton: ButtonStub, ViteHubDropdownMenu: DropdownMenuStub, ViteHubIcon: IconStub } };
+const global = { stubs: { ViteHubButton: ButtonStub, ViteHubDropdownMenu: createDropdownMenuStub(true), ViteHubIcon: IconStub } };
 
 const examples: WorkspaceExample[] = [
   { description: "A greeting.", group: "Source language", id: "vue", label: "Vue", files: { "a.ts": "", "b.ts": "" } },
@@ -28,8 +14,6 @@ const examples: WorkspaceExample[] = [
   { group: "Recipes", id: "plurals", label: "Plurals" },
   { group: "Source language", id: "react", label: "React" },
 ];
-
-afterEach(() => { document.body.innerHTML = ""; });
 
 describe("groupExamples", () => {
   it("puts examples without a group first, then each group in the order of its first example", () => {
@@ -43,10 +27,10 @@ describe("groupExamples", () => {
 
 describe("WorkspaceBar", () => {
   it("shows the sidebar button only when `sidebar` is set, and puts the slots in order", async () => {
-    const plain = mount(WorkspaceBar, { global, slots: { actions: () => h("b", "actions") } });
+    const plain = mountTest(WorkspaceBar, { global, slots: { actions: () => h("b", "actions") } });
     expect(plain.find("[aria-controls]").exists()).toBe(false);
 
-    const bar = mount(WorkspaceBar, {
+    const bar = mountTest(WorkspaceBar, {
       global,
       props: { sidebar: false, sidebarId: "side", step: "Step 2 of 5" },
       slots: { lead: () => h("b", "lead"), examples: () => h("b", "examples"), default: () => h("b", "state"), actions: () => h("b", "actions") },
@@ -65,7 +49,7 @@ describe("WorkspaceBar", () => {
 
 describe("WorkspaceExamples", () => {
   it("lists the examples under their groups, checks the open one, and emits only a change", async () => {
-    const menu = mount(WorkspaceExamples, { global, props: { examples, modelValue: "react" } });
+    const menu = mountTest(WorkspaceExamples, { global, props: { examples, modelValue: "react" } });
     expect(menu.get("button").attributes("aria-label")).toBe("Example: React");
     expect(menu.findAll("h4").map(heading => heading.text())).toEqual(["Source language", "Recipes"]);
     expect(menu.findAll("[role='menuitemcheckbox']").map(item => [item.attributes("data-item"), item.attributes("aria-checked")])).toEqual([
@@ -79,19 +63,20 @@ describe("WorkspaceExamples", () => {
   });
 
   it("shows the first example when the model is not set", () => {
-    const menu = mount(WorkspaceExamples, { global, props: { examples, label: "Template" } });
+    const menu = mountTest(WorkspaceExamples, { global, props: { examples, label: "Template" } });
     expect(menu.get("button").attributes("aria-label")).toBe("Template: Vue");
   });
 });
 
 describe("WorkspaceSidebar", () => {
   function setup() {
+    useBodyCleanup();
     const toggle = document.createElement("button");
     toggle.setAttribute("aria-controls", "side");
     const outside = document.createElement("p");
     document.body.append(toggle, outside);
     toggle.focus();
-    const sidebar = mount(WorkspaceSidebar, {
+    const sidebar = mountTest(WorkspaceSidebar, {
       attachTo: document.body,
       global,
       props: { id: "side" },
@@ -111,14 +96,14 @@ describe("WorkspaceSidebar", () => {
     expect(sidebar.emitted("update:open")).toEqual([[false]]);
     await sidebar.setProps({ open: false });
     expect(document.activeElement).toBe(toggle);
-    sidebar.unmount();
   });
 
   it("moves focus in when it mounts open, and back to the button when it closes", async () => {
+    useBodyCleanup();
     const toggle = document.createElement("button");
     document.body.append(toggle);
     toggle.focus();
-    const sidebar = mount(WorkspaceSidebar, {
+    const sidebar = mountTest(WorkspaceSidebar, {
       attachTo: document.body,
       global,
       props: { id: "side", open: true },
@@ -128,15 +113,15 @@ describe("WorkspaceSidebar", () => {
     expect(document.activeElement?.textContent).toBe("Introduction");
     await sidebar.setProps({ open: false });
     expect(document.activeElement).toBe(toggle);
-    sidebar.unmount();
   });
 
   it("moves focus to its button when it mounts open with nothing focused, then closes", async () => {
+    useBodyCleanup();
     const toggle = document.createElement("button");
     toggle.setAttribute("aria-controls", "side");
     document.body.append(toggle);
     (document.activeElement as HTMLElement | null)?.blur();
-    const sidebar = mount(WorkspaceSidebar, {
+    const sidebar = mountTest(WorkspaceSidebar, {
       attachTo: document.body,
       global,
       props: { id: "side", open: true },
@@ -147,8 +132,6 @@ describe("WorkspaceSidebar", () => {
     await sidebar.get("aside").trigger("keydown", { key: "Escape" });
     await sidebar.setProps({ open: false });
     expect(document.activeElement).toBe(toggle);
-    sidebar.unmount();
-    toggle.remove();
   });
 
   it("closes on a pointer down outside, but not on the panel or its button", async () => {
@@ -159,11 +142,10 @@ describe("WorkspaceSidebar", () => {
     expect(sidebar.emitted("update:open")).toBeUndefined();
     outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
     expect(sidebar.emitted("update:open")).toEqual([[false]]);
-    sidebar.unmount();
   });
 
   it("puts Reset, Download, and Copy link at the bottom and emits them", async () => {
-    const sidebar = mount(WorkspaceSidebar, { global, props: { open: true } });
+    const sidebar = mountTest(WorkspaceSidebar, { global, props: { open: true } });
     const buttons = sidebar.findAll(".vh-ws-sidebar-footer button");
     expect(buttons.map(button => button.text())).toEqual(["Reset", "Download", "Copy link"]);
     for (const button of buttons) await button.trigger("click");
@@ -177,7 +159,7 @@ describe("WorkspaceSidebar", () => {
 
 describe("WorkspaceStart", () => {
   it("shows a card per example with its file count, and emits the pick", async () => {
-    const start = mount(WorkspaceStart, { global, props: { examples } });
+    const start = mountTest(WorkspaceStart, { global, props: { examples } });
     expect(start.get("section").attributes("aria-labelledby")).toBe(start.get("h2").attributes("id"));
     expect(start.get("h2").text()).toBe("Start from an example");
     expect(start.findAll(".vh-ws-start-card").map(card => card.text())).toEqual(["VueA greeting.2 files", "Empty1 file", "Plurals", "React"]);

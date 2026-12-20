@@ -105,7 +105,7 @@ export default defineEventHandler(event =>
 ```
 
 - **Blob + Database store only.** The GitHub store has one repository for all content, so `tenants` with `repo` throws `CONTENT_TENANTS_STORE_UNSUPPORTED`.
-- **A tenant starts empty.** `seed` fills only the base content, the content without a tenant. A tenant gets no files from `seed` or from the base. Reading a tenant that has no saves adds no rows.
+- **A tenant starts empty.** `seed` fills only the base content, the content without a tenant. A tenant gets no files from `seed` or from the base, except in collections with `tenants: 'override'`. Reading a tenant that has no saves adds no rows.
 - **Top-level calls use the base.** With `tenants: true`, `content.collection()` and the other methods on `content` read and write the base content. `content.base` is the same runtime. Set `resolve` to take the tenant from the request instead.
 - **Tenant ids** are 1 to 63 lower-case letters, digits, dots, and dashes, as in `acme.example-1`. They start and end with a letter or digit and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
 
@@ -130,6 +130,26 @@ ViteHub runs every request of the app in the tenant that `resolve` returns, once
 - **Previews stay on their tenant.** A preview frame or a share link signed on one tenant gets 403 with `CONTENT_TENANT_MISMATCH` on another tenant or on the base content, and a base one on a tenant. A preview cookie of another tenant counts as no cookie, so the request reads published content.
 - **An invalid id** from `resolve` answers 400 with `CONTENT_TENANT_ID_INVALID`.
 - **Live rooms stay in their tenant.** Editors of one tenant co-edit a document in one room. The server picks the room from the request's tenant, so the same document of another tenant is a separate room, and a room of another tenant gets 403 with `CONTENT_TENANT_MISMATCH`.
+
+### Base documents in every tenant
+
+Set `tenants: 'override'` on a collection to give every tenant the published documents of the base content. A tenant reads each base document until it saves its own at the same path:
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  tenants: { resolve: ({ request }) => request.headers.get('x-site') },
+  collections: {
+    pages: documents({ path: 'pages/*.md', fields: { title: z.string() }, tenants: 'override' }),
+  },
+})
+```
+
+- **Reads merge.** Inside a tenant, `list()`, `get()`, `resolve()`, search, and `/api/content/**` return the base document unless the tenant has one at the same path. A document only the tenant has is its own.
+- **A save overrides.** Saving a base document in a tenant writes the whole document to the tenant's draft. `ifDigest` takes the base digest. The file records the base digest it started from in its metadata `base`.
+- **`status()` names the origin.** Inside a tenant, each document of the collection has `origin`: `base`, `override`, or `own`.
+- **A base publish reaches every tenant.** Tenants read the new base documents on their next read. Content does not loop over tenants.
+- **Seed files follow the repository.** A changed seed file of the collection reaches the base, and so every tenant that does not override it, on the next deploy. An editor's change or deletion of the base file stays.
+- **`tenants` is required.** `tenants: 'override'` without `tenants` in `defineContent()` throws `CONTENT_OVERRIDES_TENANTS_REQUIRED`.
 
 ## GitHub store
 

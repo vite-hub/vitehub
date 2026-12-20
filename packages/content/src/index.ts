@@ -645,6 +645,7 @@ export function defineContent<
     if (!isContentCollectionDefinition(definition) || !documentsRuntimeOf(definition)) {
       throw contentErrorDiagnostics.CONTENT_COLLECTION_DEFINITION_INVALID({ name })
     }
+    if (tenants === undefined && definition.kind === "documents" && definition.tenants === "override") throw contentErrorDiagnostics.CONTENT_OVERRIDES_TENANTS_REQUIRED({ name })
   }
   for (let index = 0; index < collectionEntries.length; index++) {
     const [name, definition] = collectionEntries[index]!
@@ -955,7 +956,7 @@ export function defineContent<
   }
   const tenantRuntimes = createContentTenants(() => requireDocuments().partitions, (tenant) => {
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
-    const runtime = createCollections({ ...collectionsOptions, tenant, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => preview.frame() })
+    const runtime = createCollections({ ...collectionsOptions, tenant, base: requireDocuments().base, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => preview.frame() })
     let tenantHubs: CollectionHubs | undefined
     return {
       documents: runtime,

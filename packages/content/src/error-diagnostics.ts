@@ -344,6 +344,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass the collection and id of a document that `trash()` lists, or restore an earlier version with `restore(id, revision)`. A purged record is gone, but `revisions()` still lists the revisions that held the document.",
       why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} is not in the trash. It was never removed, is back on the draft, or was purged.`,
     },
+    CONTENT_OVERRIDES_TENANTS_REQUIRED: {
+      fix: "Add `tenants` to `defineContent()`, or remove `tenants: \"override\"` from the collection.",
+      why: ({ name }: { name: string }) => `[vitehub] Content collection ${JSON.stringify(name)} has tenants: "override", but defineContent() has no tenants to override it.`,
+    },
     CONTENT_PAGE_URL_MISSING: {
       fix: "Give the collection a page `url` in `defineContent()`, such as `url: \"/blog/:id\"`. When the call has no request origin, such as from an Agent, also set `defineContent({ seo: { site } })`.",
       why: ({ document, path }: { document: string, path?: string }) => path === undefined
