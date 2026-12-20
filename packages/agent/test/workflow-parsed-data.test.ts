@@ -20,6 +20,24 @@ vi.mock("@vite-hub/workspace/internal/workspace", async (importOriginal) => {
 
 vi.mock("#vitehub/agent/registry", () => ({ default: {}, loadAgentHost: async () => {} }))
 
+function dispatchWorkflowTo(id: string, capture: (started: unknown) => void) {
+  setAgentWorkflowRuntimeLoaders({
+    state: async () => ({
+      ...await import("@vite-hub/workflow/runtime/state"),
+      getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }),
+    }),
+    workflow: async () => ({
+      ...await import("@vite-hub/workflow"),
+      useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        start: async (started: unknown) => {
+          capture(started)
+          return [undefined, { id, driver: "openworkflow", status: "queued" }]
+        },
+      }) as never,
+    }),
+  })
+}
+
 afterEach(() => {
   setAgentWorkflowRuntimeLoaders({
     state: () => import("@vite-hub/workflow/runtime/state"),
@@ -34,20 +52,8 @@ describe("durable Agent data handoff", () => {
     const invocations = defineAgentInvocations({ metadataContent: ["input.prompt"], store: createMemoryAgentInvocationStore() })
     const createAgent = () => defineAgent({ driver: { run: () => "completed" }, invocations, runtime: agentWorkflow(`signal-${source}`) })
     let payload: AgentWorkflowInvocationPayload | undefined
-    setAgentWorkflowRuntimeLoaders({
-      state: async () => ({
-        ...await import("@vite-hub/workflow/runtime/state"),
-        getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }),
-      }),
-      workflow: async () => ({
-        ...await import("@vite-hub/workflow"),
-        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
-          start: async (input: AgentWorkflowInvocationPayload) => {
-            payload = JSON.parse(JSON.stringify(input))
-            return [undefined, { id: `signal-${source}`, driver: "openworkflow", status: "queued" }]
-          },
-        }) as never,
-      }),
+    dispatchWorkflowTo(`signal-${source}`, (started) => {
+      payload = JSON.parse(JSON.stringify(started))
     })
     const baseInput = { ...(source === "runtime-owned" ? { abortSignal: new AbortController().signal } : {}), prompt: "Original request." }
     const input = resolvedInvoker ? withResolvedAgentInvokerInput(baseInput, { id: "owner", kind: "person" }) : baseInput
@@ -88,14 +94,8 @@ describe("durable Agent data handoff", () => {
       invoker: { profiles: [{ id: "reviewer", kind: "user" }] }, runtime: agentWorkflow("prepared-profile"),
     })
     let payload: AgentWorkflowInvocationPayload | undefined
-    setAgentWorkflowRuntimeLoaders({
-      state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" }) }),
-      workflow: async () => ({ ...await import("@vite-hub/workflow"), useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
-        start: async (input: AgentWorkflowInvocationPayload) => {
-          payload = JSON.parse(JSON.stringify(input))
-          return [undefined, { id: "prepared-profile", driver: "openworkflow", status: "queued" }]
-        },
-      }) as never }),
+    dispatchWorkflowTo("prepared-profile", (started) => {
+      payload = JSON.parse(JSON.stringify(started))
     })
     const input = withResolvedAgentInvokerInput({ prompt: "Hi", context: {
       invokerProfileId: "reviewer",
@@ -128,20 +128,8 @@ describe("durable Agent data handoff", () => {
     const invocations = defineAgentInvocations({ metadataContent: ["input.prompt"], store: createMemoryAgentInvocationStore() })
     const createAgent = () => defineAgent({ driver: { run: () => "completed" }, invocations, runtime: agentWorkflow("replay-cancellation") })
     let payload: unknown
-    setAgentWorkflowRuntimeLoaders({
-      state: async () => ({
-        ...await import("@vite-hub/workflow/runtime/state"),
-        getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }),
-      }),
-      workflow: async () => ({
-        ...await import("@vite-hub/workflow"),
-        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
-          start: async (input: unknown) => {
-            payload = JSON.parse(JSON.stringify(input))
-            return [undefined, { id: "replay-cancellation-run", driver: "openworkflow", status: "queued" }]
-          },
-        }) as never,
-      }),
+    dispatchWorkflowTo("replay-cancellation-run", (started) => {
+      payload = JSON.parse(JSON.stringify(started))
     })
     await startAgentInvocation(createAgent(), { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }, {
       prompt: "Hi",
@@ -175,20 +163,8 @@ describe("durable Agent data handoff", () => {
     const directWorkspaceName = vi.mocked(useWorkspaceFacade).mock.calls.at(-1)?.[0]
     expect(directWorkspaceName).toBe(hostName ?? "discovered-agent")
     let payload: unknown
-    setAgentWorkflowRuntimeLoaders({
-      state: async () => ({
-        ...await import("@vite-hub/workflow/runtime/state"),
-        getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }),
-      }),
-      workflow: async () => ({
-        ...await import("@vite-hub/workflow"),
-        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
-          start: async (input: unknown) => {
-            payload = input
-            return [undefined, { id: "discovered-run", driver: "openworkflow", status: "queued" }]
-          },
-        }) as never,
-      }),
+    dispatchWorkflowTo("discovered-run", (started) => {
+      payload = started
     })
     await startAgentInvocation(agent, {
       memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn(),
@@ -213,20 +189,8 @@ describe("durable Agent data handoff", () => {
     const run = vi.fn(({ input }: { input: { data?: unknown } }) => input.data)
     const agent = defineAgent({ data, driver: { run }, runtime: agentWorkflow("parsed-data-preflight") })
     let payload: unknown
-    setAgentWorkflowRuntimeLoaders({
-      state: async () => ({
-        ...await import("@vite-hub/workflow/runtime/state"),
-        getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }),
-      }),
-      workflow: async () => ({
-        ...await import("@vite-hub/workflow"),
-        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
-          start: async (input: unknown) => {
-            payload = input
-            return [undefined, { id: "parsed-data-preflight", driver: "openworkflow", status: "queued" }]
-          },
-        }) as never,
-      }),
+    dispatchWorkflowTo("parsed-data-preflight", (started) => {
+      payload = started
     })
 
     await startAgentInvocation(agent, {
@@ -271,20 +235,8 @@ describe("durable Agent data handoff", () => {
     const run = vi.fn(({ input }: { input: { data?: unknown } }) => ({ isDate: input.data && typeof input.data === "object" && "date" in input.data && input.data.date instanceof Date }))
     const agent = defineAgent({ data, driver: { run }, runtime: agentWorkflow("nonportable-data") })
     let payload: unknown
-    setAgentWorkflowRuntimeLoaders({
-      state: async () => ({
-        ...await import("@vite-hub/workflow/runtime/state"),
-        getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }),
-      }),
-      workflow: async () => ({
-        ...await import("@vite-hub/workflow"),
-        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
-          start: async (input: unknown) => {
-            payload = input
-            return [undefined, { id: "nonportable-data", driver: "openworkflow", status: "queued" }]
-          },
-        }) as never,
-      }),
+    dispatchWorkflowTo("nonportable-data", (started) => {
+      payload = started
     })
 
     await startAgentInvocation(agent, {
