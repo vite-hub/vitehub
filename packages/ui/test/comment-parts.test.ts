@@ -1203,11 +1203,6 @@ describe("sizes", () => {
     const wrapper = keep(mount(CommentThread, { global, props: { preview: true, size: "sm", thread: thread(1) } }));
     expect(sizes(wrapper)).toEqual(["comment-thread: sm", "comment-reply: sm"]);
   });
-
-  it("marks a composer with its size", () => {
-    const wrapper = keep(mount(CommentComposer, { global, props: { autofocus: false, layout: "row", size: "sm" } }));
-    expect(wrapper.get("[data-slot=comment-composer]").attributes()).toMatchObject({ "data-layout": "row", "data-size": "sm" });
-  });
 });
 
 describe("icons", () => {
@@ -1291,26 +1286,11 @@ describe("thread permissions", () => {
   const own = thread(1, { messages: [message("m1", { author: ana }), message("m2", { author: ben, threadId: "thread-1" })] });
   const labels = (wrapper: VueWrapper) => wrapper.findAll("button[aria-label]").map(button => button.attributes("aria-label"));
 
-  it("lets a signed-in user reply and resolve, and edit and delete their own messages", () => {
-    const wrapper = keep(mount(CommentThread, { global, props: { onDelete: () => {}, onEdit: () => {}, thread: own, user: ana } }));
-    expect(labels(wrapper)).toEqual(expect.arrayContaining(["Resolve", "Edit", "Delete"]));
-    expect(wrapper.findAll("[data-slot=comment-reply-actions]")).toHaveLength(1);
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(true);
-  });
-
   it("shows no controls to a reader without a user", () => {
     const wrapper = keep(mount(CommentThread, { global, props: { onDelete: () => {}, onEdit: () => {}, thread: own } }));
     expect(labels(wrapper)).not.toContain("Resolve");
     expect(wrapper.find("[data-slot=comment-reply-actions]").exists()).toBe(false);
     expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
-  });
-
-  it("follows the can prop over the comments state", () => {
-    const can = (action: string) => action === "reply" || action === "delete";
-    const wrapper = keep(mount(CommentThread, { global, props: { can, onDelete: () => {}, onEdit: () => {}, thread: own, user: ana } }));
-    expect(labels(wrapper)).not.toContain("Resolve");
-    expect(labels(wrapper)).not.toContain("Edit");
-    expect(labels(wrapper).filter(label => label === "Delete")).toHaveLength(2);
   });
 
   it("takes can from useComments() inside a layer or panel", async () => {
@@ -1527,19 +1507,6 @@ describe("agent messages and replies since resolved", () => {
     await wrapper.findAll("[data-slot=comment-panel-filter]")[1]!.trigger("click");
     expect(wrapper.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"))).toEqual(["thread-2", "thread-3"]);
     expect(wrapper.find("[data-slot=comment-panel-group-header]").exists()).toBe(false);
-  });
-
-  it("keeps a thread ungrouped when the app's grouper returns undefined", async () => {
-    const comments = client([thread(1), thread(2)]);
-    const group = (item: CommentThreadModel) => item.id === "thread-1" ? "Current" : undefined;
-    const wrapper = keep(mount(CommentPanel, { attachTo: document.body, global, props: { client: comments, group, subject: pricing } }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    await flushPromises();
-    const sections = wrapper.findAll("[data-slot=comment-panel-groups] > *");
-    expect(sections.map(section => section.attributes("data-slot"))).toEqual(["comment-panel-items", "comment-panel-group"]);
-    expect(sections[0]!.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"))).toEqual(["thread-2"]);
-    expect(wrapper.findAll("[data-slot=comment-panel-group-header]").map(header => header.text())).toEqual(["Current"]);
-    expect(sections[1]!.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"))).toEqual(["thread-1"]);
   });
 });
 

@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs"
-import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 
@@ -8,6 +7,8 @@ import { describe, expect, it, vi } from "vitest"
 import { builtProject, fakeHosts } from "./setup-deploy-helpers.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { isolateProjectPackages, runSetup } from "./setup-helpers.ts"
+import { cloudflareEnv } from "./support/host.ts"
+import { readJson, readText } from "./support/temp.ts"
 
 import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { SetupDeployOutput, SetupError } from "../src/setup/index.ts"
@@ -17,7 +18,6 @@ type DeployJson = SetupDeployOutput & { error?: SetupError, rerun?: string }
 const terminal = vi.hoisted(() => ({ answer: "n" }))
 vi.mock("node:readline/promises", () => ({ createInterface: () => ({ close: () => {}, question: async () => terminal.answer }) }))
 
-const cloudflareEnv = { CLOUDFLARE_ACCOUNT_ID: "acc-1", CLOUDFLARE_API_TOKEN: "cf-token-1" }
 const remote = "https://docs.example.com"
 
 const fakeCheckoutModule = `import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -147,10 +147,6 @@ function workspaceApp(hosts: Awaited<ReturnType<typeof fakeHosts>>, workspace: W
   return { fetch, requests }
 }
 
-async function readLock(root: string): Promise<{ workspaces: Record<string, { head: string }> }> {
-  return JSON.parse(await readFile(join(root, "vitehub.lock"), "utf8")) as { workspaces: Record<string, { head: string }> }
-}
-
 describe("vitehub deploy with checkout folders in vitehub.lock", () => {
   it("builds pulled files, then pushes to the lock remote after the deploy and lists the files to commit", async () => {
     const root = await builtProject("cloudflare", { ...checkoutPackage, "content/guide.md": "# Guide\n", "vitehub.lock": lock() })
@@ -158,7 +154,7 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
     const app = workspaceApp(hosts, { changes: { files: [{ content: "# News\n", path: "news.md" }], head: "r2" } })
     const built: string[] = []
     const spawn: ViteHubCliSpawn = async () => {
-      built.push(await readFile(join(root, "content/news.md"), "utf8"))
+      built.push(await readText(root, "content/news.md"))
       expect(await hosts.calls()).toEqual([])
       expect(app.requests.map(request => request.operation)).toEqual(["workspace.changes"])
       return { exitCode: 0 }
@@ -180,8 +176,8 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
       expect(request.hostCallsBefore).toBe(deployCalls)
       expect(new URL(request.url).origin).toBe(remote)
     }
-    expect((await readLock(root)).workspaces.docs!.head).toBe("r3")
-    expect(await readFile(join(root, "content/news.md"), "utf8")).toBe("# News\n")
+    expect((await readJson<{ workspaces: Record<string, { head: string }> }>(root, "vitehub.lock")).workspaces.docs!.head).toBe("r3")
+    expect(await readText(root, "content/news.md")).toBe("# News\n")
   })
 
   it.each([false, true])("reports files inherited after the first push (json: %s)", async (json) => {
@@ -196,7 +192,7 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect(app.requests.map(request => request.operation)).toEqual(["workspace.changes", "workspace.changes", "workspace.commit", "workspace.changes"])
-    expect(await readFile(join(root, "content/inherited.md"), "utf8")).toBe("# Inherited\n")
+    expect(await readText(root, "content/inherited.md")).toBe("# Inherited\n")
     if (json) {
       expect(result.json.checkouts).toMatchObject({
         changed: ["vitehub.lock", "content/inherited.md"],
@@ -298,7 +294,7 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
 
   it.each([["--no-push"], ["--preview"], ["--preview", "--no-push"]])("skips the conflict check and the push with %s", async (...flags) => {
     const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock({ conflicts: ["guide.md"] }) })
-    const before = await readFile(join(root, "vitehub.lock"), "utf8")
+    const before = await readText(root, "vitehub.lock")
     const hosts = await fakeHosts(cloudflareEnv)
     const app = workspaceApp(hosts)
     const result = await runSetup<DeployJson>(["deploy", "--no-build", "--yes", "--json", ...flags], root, hosts.env, { fetch: app.fetch })
@@ -306,7 +302,7 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect(result.json.checkouts).toBeUndefined()
     expect(app.requests).toEqual([])
-    expect(await readFile(join(root, "vitehub.lock"), "utf8")).toBe(before)
+    expect(await readText(root, "vitehub.lock")).toBe(before)
   })
 
   it("deploys as before without a lock, without a checkout, or without the Workspace package", async () => {
