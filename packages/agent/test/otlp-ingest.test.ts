@@ -222,6 +222,19 @@ describe("ingestOtlpTraces", () => {
     expect((await readRun(store, `otlp_${traceId}`)).observations).toHaveLength(2)
   })
 
+  it("normalizes OTLP hex IDs before grouping traces and deduplicating spans", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const result = await ingestOtlpTraces(store, payload([
+      span({ name: "root", spanId: "aaaaaaaaaaaaaaaa" }),
+      span({ name: "root", spanId: "AAAAAAAAAAAAAAAA", traceId: traceId.toUpperCase() }),
+      span({ name: "child", parent: "AAAAAAAAAAAAAAAA", spanId: "Bb".repeat(8), traceId: traceId.toUpperCase() }),
+    ]))
+    expect(result).toMatchObject({ acceptedSpans: 2, ok: true, rejectedSpans: 0, runIds: [`otlp_${traceId}`] })
+    const run = await readRun(store, `otlp_${traceId}`)
+    const child = run.observations.find(item => item.attributes?.["otlp.span.id"] === "bbbbbbbbbbbbbbbb")
+    expect(child?.attributes?.["otlp.span.parent_id"]).toBe("aaaaaaaaaaaaaaaa")
+  })
+
   it("rejects malformed payloads and spans past the limits", async () => {
     const store = createMemoryAgentInvocationStore()
     expect(await ingestOtlpTraces(store, "{not json")).toMatchObject({ code: "invalid-json", ok: false })

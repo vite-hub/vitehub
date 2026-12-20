@@ -24,8 +24,8 @@ export type OtlpParseResult =
   | { ok: true, rejectedSpans: number, spans: OtlpSpan[] }
   | { code: OtlpParseFailure, message: string, ok: false }
 
-const traceIdPattern = /^(?!0{32}$)[0-9a-f]{32}$/
-const spanIdPattern = /^(?!0{16}$)[0-9a-f]{16}$/
+const traceIdPattern = /^(?!0{32}$)[0-9a-fA-F]{32}$/
+const spanIdPattern = /^(?!0{16}$)[0-9a-fA-F]{16}$/
 
 function failure(code: OtlpParseFailure, message: string): OtlpParseResult {
   return { code, message, ok: false }
@@ -87,15 +87,15 @@ function span(value: unknown, resource: Record<string, unknown>): OtlpSpan | und
     attributes: attributes(value.attributes),
     endTime,
     name: typeof value.name === "string" ? value.name.slice(0, OTLP_MAX_STRING_LENGTH) : "",
-    ...(typeof value.parentSpanId === "string" && spanIdPattern.test(value.parentSpanId) ? { parentSpanId: value.parentSpanId } : {}),
+    ...(typeof value.parentSpanId === "string" && spanIdPattern.test(value.parentSpanId) ? { parentSpanId: value.parentSpanId.toLowerCase() } : {}),
     resource,
-    spanId,
+    spanId: spanId.toLowerCase(),
     startTime,
     status: {
       code: statusCode(status.code),
       ...(typeof status.message === "string" ? { message: status.message.slice(0, OTLP_MAX_STRING_LENGTH) } : {}),
     },
-    traceId,
+    traceId: traceId.toLowerCase(),
   }
 }
 
