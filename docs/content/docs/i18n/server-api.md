@@ -8,10 +8,6 @@ icon: i-lucide-server
 
 Import the API from `vite-hub/i18n`. The same functions run in server routes, in Vue components, and in browser code. On the server they read the locale of the current request.
 
-```ts
-import { getLocale, getLocales, msg, plural, select, selectOrdinal, setLocale, t, translate } from "vite-hub/i18n"
-```
-
 `t`, `plural`, `select`, `selectOrdinal`, and `msg` are compiled by the build. They work only in files that Vite builds with `i18n` enabled. Without the build, they throw [`I18N_MACRO_NOT_COMPILED`](/docs/i18n/limits-and-errors#i18n_macro_not_compiled).
 
 ## How the server picks the locale
@@ -32,21 +28,7 @@ A response that reads the locale, translates a message, or comes from such a cac
 
 ## Translate in a route
 
-Call `t` in a route. You do not pass the event. Nitro 3 runs each request in an async context, and `t` reads the locale of the request that runs it. Code that a route calls, such as a function in `server/utils/`, also gets the locale of that request.
-
-```ts [server/api/receipt.ts]
-import { defineEventHandler } from "vite-hub/server"
-import { getLocale, plural, t } from "vite-hub/i18n"
-
-export default defineEventHandler(() => {
-  const items = 3
-  return {
-    locale: getLocale(),
-    title: t`Payment received`,
-    summary: plural(items, { one: "# item", other: "# items" }),
-  }
-})
-```
+Call `t` in a route as in [Write a server route](/docs/i18n/get-started#write-a-server-route). You do not pass the event. Nitro 3 runs each request in an async context, and `t` reads the locale of the request that runs it. Code that a route calls, such as a function in `server/utils/`, also gets the locale of that request.
 
 Concurrent requests in different locales do not share a locale. ViteHub turns on Nitro's `experimental.asyncContext` for this.
 
@@ -87,13 +69,6 @@ select(role, { admin: "Admin", other: "Member" })
 `select()` takes one form for each value, and `other` for every other value.
 
 ## msg and translate
-
-```ts
-import { msg, translate } from "vite-hub/i18n"
-
-const label = msg`Draft`
-translate(label)
-```
 
 `msg` declares a message and returns a `MessageDescriptor`. It does not translate. `translate(descriptor)` translates it in the active locale. Use them for a message at the top level of a module, where no request exists yet:
 

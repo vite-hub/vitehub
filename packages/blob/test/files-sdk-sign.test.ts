@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { memory } from "files-sdk/memory"
-import { beforeAll, describe, expect, it, vi } from "vitest"
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { createDriver as createCloudflareDriver } from "../src/drivers/cloudflare.ts"
 import { createFilesSdkDriver } from "../src/drivers/files-sdk.ts"
 import { createDriver as createGcsDriver } from "../src/drivers/gcs.ts"
@@ -95,37 +96,30 @@ describe("signed requests on files-sdk drivers", () => {
   it("signs a GCS read and upload with a service account key", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date("2026-01-01T00:00:00Z"))
-    try {
-      const storage = gcsStorage()
-
-      const [readError, read] = await storage.sign("users/a/source.mp3", { expiresIn: 600, method: "GET" })
-      expect(readError).toBeUndefined()
-      expect(new URL(read!.url).searchParams.get("X-Goog-Expires")).toBe("600")
-
-      const [uploadError, upload] = await storage.sign("users/a/source.mp3", { contentType: "audio/mpeg", expiresIn: 900, method: "PUT" })
-      expect(uploadError).toBeUndefined()
-      expect(upload?.method).toBe("PUT")
-      expect(new URL(upload!.url).searchParams.get("X-Goog-SignedHeaders")).toContain("content-type")
-    }
-    finally {
+    onTestFinished(() => {
       vi.useRealTimers()
-    }
+    })
+    const storage = gcsStorage()
+
+    const [readError, read] = await storage.sign("users/a/source.mp3", { expiresIn: 600, method: "GET" })
+    expect(readError).toBeUndefined()
+    expect(new URL(read!.url).searchParams.get("X-Goog-Expires")).toBe("600")
+
+    const [uploadError, upload] = await storage.sign("users/a/source.mp3", { contentType: "audio/mpeg", expiresIn: 900, method: "PUT" })
+    expect(uploadError).toBeUndefined()
+    expect(upload?.method).toBe("PUT")
+    expect(new URL(upload!.url).searchParams.get("X-Goog-SignedHeaders")).toContain("content-type")
   })
 
   it("returns unsupported for GCS user credentials without a signing identity", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "blob-gcs-credentials-"))
-    try {
-      const keyFilename = join(dir, "credentials.json")
-      await writeFile(keyFilename, JSON.stringify({ type: "authorized_user", client_id: "client", client_secret: "secret", refresh_token: "token" }))
-      const storage = createBlobStorage(createGcsDriver({ bucket: "private-audio", driver: "gcs", keyFilename, projectId: "project" }))
-      expect(storage.capabilities.signPut).toBe(true)
-      const [error] = await storage.sign("a.txt", { expiresIn: 60, method: "PUT" })
-      expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "gcs", operation: "signPut" } })
-      expect(storage.capabilities).toMatchObject({ signGet: false, signPut: false })
-    }
-    finally {
-      await rm(dir, { recursive: true, force: true })
-    }
+    const dir = await tempRoot("blob-gcs-credentials-", tmpdir())
+    const keyFilename = join(dir, "credentials.json")
+    await writeFile(keyFilename, JSON.stringify({ type: "authorized_user", client_id: "client", client_secret: "secret", refresh_token: "token" }))
+    const storage = createBlobStorage(createGcsDriver({ bucket: "private-audio", driver: "gcs", keyFilename, projectId: "project" }))
+    expect(storage.capabilities.signPut).toBe(true)
+    const [error] = await storage.sign("a.txt", { expiresIn: 60, method: "PUT" })
+    expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "gcs", operation: "signPut" } })
+    expect(storage.capabilities).toMatchObject({ signGet: false, signPut: false })
   })
 
   it("rejects a files-sdk adapter without signed URLs", async () => {

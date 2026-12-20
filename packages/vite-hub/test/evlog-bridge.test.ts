@@ -1,16 +1,16 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { evlogBridge, logFailure, setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
 import { executeStaticSchedule } from "@vite-hub/schedule/internal/runtime/static"
 import { createLogger, createRequestLogger, initLogger } from "evlog"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { evlogBridgeVitePlugin, renderEvlogBridgeNitroPlugin } from "../src/evlog-bridge-vite.ts"
+import { runConfigHook, tempDir, writeFiles } from "./support/temp-dir.ts"
 
 interface NitroAppStub {
   hooks: {
@@ -19,16 +19,14 @@ interface NitroAppStub {
   }
 }
 
-const roots: string[] = []
 const runtimeGlobal = globalThis as typeof globalThis & { __vitehubTestRuntimeConfig?: Record<string, unknown> }
 const pluginDir = fileURLToPath(new URL("../.vitest-tmp/evlog-bridge/", import.meta.url))
 
-afterEach(async () => {
+afterEach(() => {
   setEvlogBridge(undefined)
   delete runtimeGlobal.__vitehubTestRuntimeConfig
   initLogger({ enabled: true, silent: true, drain: () => {} })
   vi.restoreAllMocks()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 async function runBridge(runtimeConfig: Record<string, unknown>) {
@@ -38,7 +36,7 @@ async function runBridge(runtimeConfig: Record<string, unknown>) {
   await mkdir(pluginDir, { recursive: true })
   const file = join(pluginDir, `plugin-${crypto.randomUUID()}.mjs`)
   await writeFile(file, source)
-  roots.push(file)
+  onTestFinished(() => rm(file, { force: true, recursive: true }))
   const drained: Array<Record<string, unknown>> = []
   const closeHooks: Array<() => void> = []
   const nitroApp: NitroAppStub = {
@@ -73,17 +71,13 @@ describe("generated evlog bridge Nitro plugin", () => {
   it("registers the plugin only when the app installs evlog", async () => {
     const configure = async (root: string) => {
       const config: { root: string, nitro?: { plugins?: string[] } } = { root }
-      const hook = evlogBridgeVitePlugin().config as (config: object, env: object) => Promise<void>
-      await hook(config, { command: "build", mode: "production" })
+      await runConfigHook(evlogBridgeVitePlugin(), config)
       return config.nitro?.plugins ?? []
     }
-    const root = await mkdtemp(join(tmpdir(), "vitehub-evlog-bridge-"))
-    roots.push(root)
-    await writeFile(join(root, "package.json"), "{}")
+    const root = await tempDir("vitehub-evlog-bridge-", { "package.json": "{}" })
     expect(await configure(root)).toEqual([])
 
-    await mkdir(join(root, "node_modules", "evlog"), { recursive: true })
-    await writeFile(join(root, "node_modules", "evlog", "package.json"), "{}")
+    await writeFiles(root, { "node_modules/evlog/package.json": "{}" })
     expect(await configure(root)).toEqual([join(root, ".vitehub", "nitro", "evlog-bridge.mjs")])
   })
 })
@@ -121,8 +115,7 @@ describe("ViteHub failures with the real evlog", () => {
   it("keeps the last Blob transform failure's metadata together on the request", async () => {
     initLogger({ enabled: true, silent: true, drain: () => {} })
     await runBridge({ evlog: {} })
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-evlog-blob-"))
-    roots.push(directory)
+    const directory = await tempDir("vitehub-evlog-blob-")
     const driver = createDriver({ driver: "fs", base: directory })
     const storage = createBlobStorage(driver, "photos")
     const pathname = "passport.txt"

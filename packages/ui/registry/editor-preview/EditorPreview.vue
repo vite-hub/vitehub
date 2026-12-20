@@ -13,6 +13,7 @@ import type { EditorPreviewEmits, EditorPreviewExposed, EditorPreviewProps, Edit
 
 defineOptions({ name: "EditorPreview" });
 const props = withDefaults(defineProps<EditorPreviewProps>(), {
+  components: undefined,
   editorLabel: "Editor",
   previewLabel: "Preview",
   editLabel: "Edit",
@@ -230,7 +231,7 @@ defineExpose<EditorPreviewExposed>({ revealInPreview, focusInEditor });
         <section :aria-label="editorLabel" data-slot="editor-preview-editor">
           <div ref="editorPane" data-slot="editor-preview-editor-scroll" @focusin="syncActive" @focusout="onEditorFocusOut" @pointerleave="hover(undefined, 'editor')" @pointerover="onEditorOver">
             <slot name="editor" :connect="connect" :update="update" :value="value">
-              <MarkdownEditor v-slot="{ editor: current }" v-model="value" :accept="accept" :extensions="extensions" :upload="upload" @error="emit('error', $event)">
+              <MarkdownEditor v-slot="{ editor: current }" v-model="value" :accept="accept" :components="components" :extensions="extensions" :field="field" :upload="upload" @error="emit('error', $event)">
                 <Connect :editor="current" />
               </MarkdownEditor>
             </slot>
