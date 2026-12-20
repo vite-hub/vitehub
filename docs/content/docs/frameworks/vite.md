@@ -18,27 +18,7 @@ You need Node.js 24.15 or newer and pnpm.
 
 ### 1. Install
 
-Create a folder for the app. In an existing app, skip this step.
-
-```bash [Terminal]
-mkdir vitehub-app
-cd vitehub-app
-```
-
-Create `package.json`. In an existing app, set `"type": "module"` and add the scripts:
-
-```json [package.json]
-{
-  "name": "vitehub-app",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "vite --port 3000 --strictPort",
-    "build": "vite build",
-    "start": "node .output/server/index.mjs"
-  }
-}
-```
+In a new folder, create `package.json` with `"type": "module"` and scripts as in [Installation](/docs/getting-started/installation#set-up-the-app-by-hand).
 
 Install ViteHub, Nitro, Vite, and TypeScript. `nitro` is a peer of `vite-hub`, so ViteHub runs on your app's Nitro. It supports `3.0.261102-rc`, `^3.0.261103-rc`, and `^3.0.261211-rc`.
 
@@ -121,59 +101,12 @@ Each request to `GET /api/visits` writes the new count and returns it. On your c
 
 ## Types
 
-Create `tsconfig.json`, or add `vite-hub/tsconfig` to `extends` in yours. Your editor then gets the types of the features that you turn on:
-
-```json [tsconfig.json]
-{
-  "extends": ["vite-hub/tsconfig"],
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "strict": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "types": ["node"]
-  },
-  "include": ["server/**/*.ts", "vite.config.ts"]
-}
-```
-
-Generate the types:
-
-```bash [Terminal]
-pnpm vitehub types prepare
-```
-
-The command writes `.vitehub/types.d.ts`. `vite dev` and `vite build` refresh it. Add `"postinstall": "vitehub types prepare"` to `scripts` to also run it after each install.
-
-If your `tsconfig.json` sets `files`, add `.vitehub/types.d.ts` to that list. Your `files` list replaces the one from `vite-hub/tsconfig`.
+Extend `vite-hub/tsconfig` in `tsconfig.json` and run `pnpm vitehub types prepare`; see [Include generated types](/docs/development/generated-files#include-generated-types) for the full `tsconfig.json`, `postinstall`, and `files` notes.
 
 ## Hosts
 
-ViteHub detects the host when the build runs on Cloudflare Workers Builds, Vercel, Netlify, or Deno Deploy. Elsewhere, such as on your computer, it builds for Node. To build for one host everywhere, set `host`:
+ViteHub detects the host when the build runs on Cloudflare Workers Builds, Vercel, Netlify, or Deno Deploy. Elsewhere, such as on your computer, it builds for Node. To build for one host everywhere, set `host` in `vitehub()`, such as `vitehub({ host: "cloudflare" })`.
 
-```ts [vite.config.ts]
-import { defineConfig } from "vite"
-import { vitehub } from "vite-hub"
+`host` also sets the Nitro preset and the default provider of each feature. If you keep `host: "cloudflare"`, follow the [Cloudflare guide](/docs/hosts/cloudflare). To test a production build on your computer with Node, remove the host override or set `host: "node"`, then run `pnpm build` and `pnpm start`.
 
-export default defineConfig({
-  plugins: [vitehub({ host: "cloudflare" })],
-})
-```
-
-`host` also sets the Nitro preset and the default provider of each feature. If you keep `host: "cloudflare"`, follow the [Cloudflare guide](/docs/hosts/cloudflare). To test a production build on your computer with Node, remove the host override or set `host: "node"`, then build and start the Node output:
-
-```bash [Terminal]
-pnpm build
-pnpm start
-```
-
-See [Choose a host](/docs/hosts#choose-a-host) for the detection order and each host guide.
-
-## Next steps
-
-- Save and read a value in [First Server Primitive](/docs/getting-started/first-server-primitive).
-- Run an Agent in [First Agent](/docs/getting-started/first-agent).
-- Read [Generated files](/docs/development/generated-files) for the `.vitehub` folder.
-- Read [Nitro](/docs/frameworks/nitro) if the app already runs `nitro()`.
+See [Choose a host](/docs/hosts#choose-a-host) for the detection order and each host guide. Continue with [First Server Primitive](/docs/getting-started/first-server-primitive), [First Agent](/docs/getting-started/first-agent), or [Generated files](/docs/development/generated-files).

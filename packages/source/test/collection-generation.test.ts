@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { hubSource, inspectCollectionModule, inspectContentEntry, mergeGeneratedSourceNitroConfig, prepareSourceGeneration } from "../src/vite.ts"
 
 async function generatedRoutes(files: Record<string, string>) {
@@ -175,28 +176,23 @@ it.each([
 })
 
 it.each([true, false])("sends the pages of a push to the prewarm Queue when the app has Queue: %s", async (queue) => {
-  const projectRoot = await mkdtemp(join(tmpdir(), "source-routes-"))
-  try {
-    await mkdir(join(projectRoot, "server"), { recursive: true })
-    await writeFile(join(projectRoot, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nimport { github } from "vite-hub/source"\n\nexport default defineContent({ sources: { docs: github({ repo: "acme/docs" }) }, access: "public" })\n`)
-    const plugin = hubSource({ contentImportBase: "vite-hub/content", queue, queueImport: "vite-hub/queue" })
-    await plugin.api.prepareSources({ projectRoot })
-    const webhook = await readFile(join(projectRoot, ".vitehub/content/github-webhook.mjs"), "utf8")
-    const queues = await plugin.vitehub.queues({ projectRoot, root: projectRoot })
-    if (!queue) {
-      expect(webhook).toContain("export default defineContentGitHubWebhookHandler(content)\n")
-      expect(queues).toEqual([])
-      return
-    }
-    expect(webhook).toContain("defineContentGitHubWebhookHandler(content, { prewarm: job => useQueue(\"vitehub-content-prewarm\").send(job) })")
-    expect(webhook).toContain("import { useQueue } from \"vite-hub/queue\"")
-    const module = join(projectRoot, ".vitehub/content/prewarm-queue.mjs")
-    expect(queues).toEqual([{ name: "vitehub-content-prewarm", definition: { module }, reason: expect.stringContaining("GitHub push") }])
-    expect(await readFile(module, "utf8")).toContain("export default defineQueue({ run: job => prewarmContentPage(content, job.payload) })")
+  const projectRoot = await tempRoot("source-routes-", tmpdir())
+  await mkdir(join(projectRoot, "server"), { recursive: true })
+  await writeFile(join(projectRoot, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nimport { github } from "vite-hub/source"\n\nexport default defineContent({ sources: { docs: github({ repo: "acme/docs" }) }, access: "public" })\n`)
+  const plugin = hubSource({ contentImportBase: "vite-hub/content", queue, queueImport: "vite-hub/queue" })
+  await plugin.api.prepareSources({ projectRoot })
+  const webhook = await readFile(join(projectRoot, ".vitehub/content/github-webhook.mjs"), "utf8")
+  const queues = await plugin.vitehub.queues({ projectRoot, root: projectRoot })
+  if (!queue) {
+    expect(webhook).toContain("export default defineContentGitHubWebhookHandler(content)\n")
+    expect(queues).toEqual([])
+    return
   }
-  finally {
-    await rm(projectRoot, { recursive: true, force: true })
-  }
+  expect(webhook).toContain("defineContentGitHubWebhookHandler(content, { prewarm: job => useQueue(\"vitehub-content-prewarm\").send(job) })")
+  expect(webhook).toContain("import { useQueue } from \"vite-hub/queue\"")
+  const module = join(projectRoot, ".vitehub/content/prewarm-queue.mjs")
+  expect(queues).toEqual([{ name: "vitehub-content-prewarm", definition: { module }, reason: expect.stringContaining("GitHub push") }])
+  expect(await readFile(module, "utf8")).toContain("export default defineQueue({ run: job => prewarmContentPage(content, job.payload) })")
 })
 
 it.each([
@@ -205,71 +201,56 @@ it.each([
   ["previews: false", false],
   ["route: true", false],
 ])("generates the preview routes plugin for %s", async (option, generated) => {
-  const projectRoot = await mkdtemp(join(tmpdir(), "source-routes-"))
-  try {
-    await mkdir(join(projectRoot, "server"), { recursive: true })
-    await writeFile(join(projectRoot, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nimport { github } from "vite-hub/source"\n\nexport default defineContent({ sources: { docs: github({ repo: "acme/docs" }) }, ${option} })\n`)
-    const handlers = await prepareSourceGeneration({ projectRoot, contentImportBase: "vite-hub/content" })
-    const plugin = join(projectRoot, ".vitehub/content/preview-routes.mjs")
-    expect(handlers.some(handler => handler.plugin && handler.handler === plugin)).toBe(generated)
-    expect(handlers.flatMap(handler => handler.route ?? [])).toEqual(["/_vitehub/content/github", "/api/content/**"])
-    const config = mergeGeneratedSourceNitroConfig({ plugins: ["async.mjs"] }, handlers)
-    const preview = join(projectRoot, ".vitehub/content/preview.mjs")
-    expect(config.plugins!.slice(0, generated ? 3 : 2)).toEqual(generated ? [plugin, preview, "async.mjs"] : [preview, "async.mjs"])
-    expect(mergeGeneratedSourceNitroConfig(config, handlers).plugins).toEqual(config.plugins)
-    if (generated) {
-      const source = await readFile(plugin, "utf8")
-      expect(source).toContain('import { defineContentPreviewRoutesPlugin } from "vite-hub/content/preview"')
-      expect(source).toContain(".then(module => module.default), { app: useRuntimeConfig().app })")
-    }
-    else await expect(access(plugin)).rejects.toMatchObject({ code: "ENOENT" })
+  const projectRoot = await tempRoot("source-routes-", tmpdir())
+  await mkdir(join(projectRoot, "server"), { recursive: true })
+  await writeFile(join(projectRoot, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nimport { github } from "vite-hub/source"\n\nexport default defineContent({ sources: { docs: github({ repo: "acme/docs" }) }, ${option} })\n`)
+  const handlers = await prepareSourceGeneration({ projectRoot, contentImportBase: "vite-hub/content" })
+  const plugin = join(projectRoot, ".vitehub/content/preview-routes.mjs")
+  expect(handlers.some(handler => handler.plugin && handler.handler === plugin)).toBe(generated)
+  expect(handlers.flatMap(handler => handler.route ?? [])).toEqual(["/_vitehub/content/github", "/api/content/**"])
+  const config = mergeGeneratedSourceNitroConfig({ plugins: ["async.mjs"] }, handlers)
+  const preview = join(projectRoot, ".vitehub/content/preview.mjs")
+  expect(config.plugins!.slice(0, generated ? 3 : 2)).toEqual(generated ? [plugin, preview, "async.mjs"] : [preview, "async.mjs"])
+  expect(mergeGeneratedSourceNitroConfig(config, handlers).plugins).toEqual(config.plugins)
+  if (generated) {
+    const source = await readFile(plugin, "utf8")
+    expect(source).toContain('import { defineContentPreviewRoutesPlugin } from "vite-hub/content/preview"')
+    expect(source).toContain(".then(module => module.default), { app: useRuntimeConfig().app })")
   }
-  finally {
-    await rm(projectRoot, { recursive: true, force: true })
-  }
+  else await expect(access(plugin)).rejects.toMatchObject({ code: "ENOENT" })
 })
 
 it("keeps preview interception, RSS, and LLMs routes together, then removes both artifacts", async () => {
-  const projectRoot = await mkdtemp(join(tmpdir(), "source-routes-"))
-  try {
-    await mkdir(join(projectRoot, "server"), { recursive: true })
-    const entry = join(projectRoot, "server/content.ts")
-    await writeFile(entry, 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ previews: true, seo: { rss: true, llms: true } })')
-    const handlers = await prepareSourceGeneration({ projectRoot })
-    const plugin = join(projectRoot, ".vitehub/content/preview-routes.mjs")
-    const llms = join(projectRoot, ".vitehub/content/llms.mjs")
-    expect(mergeGeneratedSourceNitroConfig({ plugins: ["async.mjs"] }, handlers).plugins![0]).toBe(plugin)
-    expect(handlers.filter(handler => handler.handler === llms).map(handler => handler.route)).toEqual(["/:locale/llms-full.txt", "/llms-full.txt", "/llms.txt", "/sitemap.md"])
-    expect(handlers.some(handler => handler.handler === join(projectRoot, ".vitehub/content/markdown.mjs"))).toBe(true)
-    await access(plugin)
-    await access(llms)
-    expect(handlers.some(handler => handler.route === "/rss.xml")).toBe(true)
-    await access(join(projectRoot, ".vitehub/content/rss.mjs"))
-    await rm(entry)
-    await prepareSourceGeneration({ projectRoot })
-    await expect(access(plugin)).rejects.toMatchObject({ code: "ENOENT" })
-    await expect(access(llms)).rejects.toMatchObject({ code: "ENOENT" })
-    await expect(access(join(projectRoot, ".vitehub/content/rss.mjs"))).rejects.toMatchObject({ code: "ENOENT" })
-  }
-  finally {
-    await rm(projectRoot, { recursive: true, force: true })
-  }
+  const projectRoot = await tempRoot("source-routes-", tmpdir())
+  await mkdir(join(projectRoot, "server"), { recursive: true })
+  const entry = join(projectRoot, "server/content.ts")
+  await writeFile(entry, 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ previews: true, seo: { rss: true, llms: true } })')
+  const handlers = await prepareSourceGeneration({ projectRoot })
+  const plugin = join(projectRoot, ".vitehub/content/preview-routes.mjs")
+  const llms = join(projectRoot, ".vitehub/content/llms.mjs")
+  expect(mergeGeneratedSourceNitroConfig({ plugins: ["async.mjs"] }, handlers).plugins![0]).toBe(plugin)
+  expect(handlers.filter(handler => handler.handler === llms).map(handler => handler.route)).toEqual(["/:locale/llms-full.txt", "/llms-full.txt", "/llms.txt", "/sitemap.md"])
+  expect(handlers.some(handler => handler.handler === join(projectRoot, ".vitehub/content/markdown.mjs"))).toBe(true)
+  await access(plugin)
+  await access(llms)
+  expect(handlers.some(handler => handler.route === "/rss.xml")).toBe(true)
+  await access(join(projectRoot, ".vitehub/content/rss.mjs"))
+  await rm(entry)
+  await prepareSourceGeneration({ projectRoot })
+  await expect(access(plugin)).rejects.toMatchObject({ code: "ENOENT" })
+  await expect(access(llms)).rejects.toMatchObject({ code: "ENOENT" })
+  await expect(access(join(projectRoot, ".vitehub/content/rss.mjs"))).rejects.toMatchObject({ code: "ENOENT" })
 })
 
 it("leaves /sitemap.xml and /robots.txt to the app when it serves them with appSeo", async () => {
-  const projectRoot = await mkdtemp(join(tmpdir(), "source-routes-"))
-  try {
-    await mkdir(join(projectRoot, "server"), { recursive: true })
-    await writeFile(join(projectRoot, "server/content.ts"), 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ access: "public", seo: { sitemap: true, robots: true, rss: true } })')
-    const routes = async (appSeo?: { sitemap?: boolean, robots?: boolean }) => (await prepareSourceGeneration({ projectRoot, ...appSeo ? { appSeo } : {} })).flatMap(handler => handler.route ?? []).filter(route => ["/robots.txt", "/rss.xml", "/sitemap.xml"].includes(route)).sort()
-    expect(await routes()).toEqual(["/robots.txt", "/rss.xml", "/sitemap.xml"])
-    expect(await routes({ robots: true })).toEqual(["/rss.xml", "/sitemap.xml"])
-    expect(await routes({ sitemap: true, robots: true })).toEqual(["/rss.xml"])
-    await expect(access(join(projectRoot, ".vitehub/content/sitemap.mjs"))).rejects.toMatchObject({ code: "ENOENT" })
-  }
-  finally {
-    await rm(projectRoot, { recursive: true, force: true })
-  }
+  const projectRoot = await tempRoot("source-routes-", tmpdir())
+  await mkdir(join(projectRoot, "server"), { recursive: true })
+  await writeFile(join(projectRoot, "server/content.ts"), 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ access: "public", seo: { sitemap: true, robots: true, rss: true } })')
+  const routes = async (appSeo?: { sitemap?: boolean, robots?: boolean }) => (await prepareSourceGeneration({ projectRoot, ...appSeo ? { appSeo } : {} })).flatMap(handler => handler.route ?? []).filter(route => ["/robots.txt", "/rss.xml", "/sitemap.xml"].includes(route)).sort()
+  expect(await routes()).toEqual(["/robots.txt", "/rss.xml", "/sitemap.xml"])
+  expect(await routes({ robots: true })).toEqual(["/rss.xml", "/sitemap.xml"])
+  expect(await routes({ sitemap: true, robots: true })).toEqual(["/rss.xml"])
+  await expect(access(join(projectRoot, ".vitehub/content/sitemap.mjs"))).rejects.toMatchObject({ code: "ENOENT" })
 })
 
 it("adds no GitHub push webhook route without a github() Source", async () => {
@@ -283,70 +264,50 @@ it.each([
   [false, "export default defineContentHandler(content)"],
   [true, "export default defineContentHandler(content, { user: async request => (await useAuth(request).api.getSession({ headers: request.headers }))?.user ?? null })"],
 ])("passes the Auth session user to the Content route when auth is %s", async (auth, line) => {
-  const projectRoot = await mkdtemp(join(tmpdir(), "source-routes-"))
-  try {
-    await mkdir(join(projectRoot, "server"), { recursive: true })
-    await writeFile(join(projectRoot, "server/content.ts"), `import { defineContent } from "vite-hub/content"\n\nexport default defineContent({ authorize: ({ user }) => user !== null })\n`)
-    await prepareSourceGeneration({ projectRoot, auth, contentImportBase: "vite-hub/content" })
-    const route = await readFile(join(projectRoot, ".vitehub/content/route.mjs"), "utf8")
-    expect(route).toContain(line)
-    expect(route.includes('import { useAuth } from "#vitehub/auth/server"')).toBe(auth)
-  }
-  finally {
-    await rm(projectRoot, { recursive: true, force: true })
-  }
+  const projectRoot = await tempRoot("source-routes-", tmpdir())
+  await mkdir(join(projectRoot, "server"), { recursive: true })
+  await writeFile(join(projectRoot, "server/content.ts"), `import { defineContent } from "vite-hub/content"\n\nexport default defineContent({ authorize: ({ user }) => user !== null })\n`)
+  await prepareSourceGeneration({ projectRoot, auth, contentImportBase: "vite-hub/content" })
+  const route = await readFile(join(projectRoot, ".vitehub/content/route.mjs"), "utf8")
+  expect(route).toContain(line)
+  expect(route.includes('import { useAuth } from "#vitehub/auth/server"')).toBe(auth)
 })
 
 it("passes the Auth session user to every Content reader except robots.txt", async () => {
-  const projectRoot = await mkdtemp(join(tmpdir(), "source-routes-"))
-  try {
-    await mkdir(join(projectRoot, "server"), { recursive: true })
-    await writeFile(join(projectRoot, "server/content.ts"), `import { defineContent } from "vite-hub/content"\n\nexport default defineContent({ authorize: ({ user }) => user !== null, previews: true, seo: { sitemap: true, robots: true, rss: true, mcp: true, llms: true } })\n`)
-    await prepareSourceGeneration({ projectRoot, auth: true, contentImportBase: "vite-hub/content" })
-    const read = (name: string) => readFile(join(projectRoot, ".vitehub/content", name), "utf8")
-    const user = "{ user: async request => (await useAuth(request).api.getSession({ headers: request.headers }))?.user ?? null }"
-    for (const [name, helper] of [["sitemap.mjs", "defineContentSitemapHandler"], ["rss.mjs", "defineContentRssHandler"], ["mcp.mjs", "defineContentMcpHandler"], ["llms.mjs", "defineContentLlmsHandler"]]) {
-      const file = await read(name!)
-      expect(file, name).toContain(`export default ${helper}(content, ${user})`)
-      expect(file, name).toContain('import { useAuth } from "#vitehub/auth/server"')
-    }
-    expect(await read("robots.mjs")).toContain("export default defineContentRobotsHandler(content)")
-    expect(await read("robots.mjs")).not.toContain("useAuth")
-    const lazyUser = '{ user: async request => (await (await import("#vitehub/auth/server")).useAuth(request).api.getSession({ headers: request.headers }))?.user ?? null }'
-    expect(await read("markdown.mjs")).toContain(`.then(module => module.default), { render: request => serverFetch(request), ${lazyUser.slice(2)})`)
-    expect(await read("preview-routes.mjs")).toContain(`.then(module => module.default), { app: useRuntimeConfig().app, ${lazyUser.slice(2)})`)
-    expect(await read("markdown.mjs")).not.toContain("import { useAuth }")
+  const projectRoot = await tempRoot("source-routes-", tmpdir())
+  await mkdir(join(projectRoot, "server"), { recursive: true })
+  await writeFile(join(projectRoot, "server/content.ts"), `import { defineContent } from "vite-hub/content"\n\nexport default defineContent({ authorize: ({ user }) => user !== null, previews: true, seo: { sitemap: true, robots: true, rss: true, mcp: true, llms: true } })\n`)
+  await prepareSourceGeneration({ projectRoot, auth: true, contentImportBase: "vite-hub/content" })
+  const read = (name: string) => readFile(join(projectRoot, ".vitehub/content", name), "utf8")
+  const user = "{ user: async request => (await useAuth(request).api.getSession({ headers: request.headers }))?.user ?? null }"
+  for (const [name, helper] of [["sitemap.mjs", "defineContentSitemapHandler"], ["rss.mjs", "defineContentRssHandler"], ["mcp.mjs", "defineContentMcpHandler"], ["llms.mjs", "defineContentLlmsHandler"]]) {
+    const file = await read(name!)
+    expect(file, name).toContain(`export default ${helper}(content, ${user})`)
+    expect(file, name).toContain('import { useAuth } from "#vitehub/auth/server"')
   }
-  finally {
-    await rm(projectRoot, { recursive: true, force: true })
-  }
+  expect(await read("robots.mjs")).toContain("export default defineContentRobotsHandler(content)")
+  expect(await read("robots.mjs")).not.toContain("useAuth")
+  const lazyUser = '{ user: async request => (await (await import("#vitehub/auth/server")).useAuth(request).api.getSession({ headers: request.headers }))?.user ?? null }'
+  expect(await read("markdown.mjs")).toContain(`.then(module => module.default), { render: request => serverFetch(request), ${lazyUser.slice(2)})`)
+  expect(await read("preview-routes.mjs")).toContain(`.then(module => module.default), { app: useRuntimeConfig().app, ${lazyUser.slice(2)})`)
+  expect(await read("markdown.mjs")).not.toContain("import { useAuth }")
 })
 
 it("reports malformed Content before checking for generated route conflicts", async () => {
-  const projectRoot = await mkdtemp(join(tmpdir(), "source-routes-"))
-  try {
-    await mkdir(join(projectRoot, "server"), { recursive: true })
-    await writeFile(join(projectRoot, "server/content.ts"), 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ seo: {')
-    const configureRoutes = async () => mergeGeneratedSourceNitroConfig({
-      handlers: [{ route: "/sitemap.xml", handler: "app-sitemap.mjs" }],
-    }, await prepareSourceGeneration({ projectRoot }))
-    await expect(configureRoutes()).rejects.toMatchObject({ code: "PARSE_ERROR" })
-    await expect(access(join(projectRoot, ".vitehub/content/sitemap.mjs"))).rejects.toMatchObject({ code: "ENOENT" })
-  }
-  finally {
-    await rm(projectRoot, { recursive: true, force: true })
-  }
+  const projectRoot = await tempRoot("source-routes-", tmpdir())
+  await mkdir(join(projectRoot, "server"), { recursive: true })
+  await writeFile(join(projectRoot, "server/content.ts"), 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ seo: {')
+  const configureRoutes = async () => mergeGeneratedSourceNitroConfig({
+    handlers: [{ route: "/sitemap.xml", handler: "app-sitemap.mjs" }],
+  }, await prepareSourceGeneration({ projectRoot }))
+  await expect(configureRoutes()).rejects.toMatchObject({ code: "PARSE_ERROR" })
+  await expect(access(join(projectRoot, ".vitehub/content/sitemap.mjs"))).rejects.toMatchObject({ code: "ENOENT" })
 })
 
 it("counts a Content module that does not parse as defining every handler, and fails on one it cannot read", async () => {
-  const projectRoot = await mkdtemp(join(tmpdir(), "source-routes-"))
-  try {
-    const file = join(projectRoot, "content.ts")
-    await writeFile(file, 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ seo: {')
-    expect(await inspectContentEntry(file)).toEqual({ route: true, collections: true, sitemap: true, robots: true, markdown: true, rss: true, mcp: "unknown", llms: true, live: true, previews: true, sqlite: false, github: false })
-    await expect(inspectContentEntry(join(projectRoot, "missing.ts"))).rejects.toMatchObject({ code: "ENOENT" })
-  }
-  finally {
-    await rm(projectRoot, { recursive: true, force: true })
-  }
+  const projectRoot = await tempRoot("source-routes-", tmpdir())
+  const file = join(projectRoot, "content.ts")
+  await writeFile(file, 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ seo: {')
+  expect(await inspectContentEntry(file)).toEqual({ route: true, collections: true, sitemap: true, robots: true, markdown: true, rss: true, mcp: "unknown", llms: true, live: true, previews: true, sqlite: false, github: false })
+  await expect(inspectContentEntry(join(projectRoot, "missing.ts"))).rejects.toMatchObject({ code: "ENOENT" })
 })

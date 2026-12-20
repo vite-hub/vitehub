@@ -17,8 +17,4 @@ Every operation takes `id` (the app id from `list_apps`), an optional `stage` (`
 | `app-env.delete` | `delete_app_env` | `vitehub app-env delete <id> <name>` | Owners and admins | Destructive: `confirm: true`, or `--yes` in a script |
 | `app-env.reveal` | none | `vitehub app-env reveal <id> [--names A --names B]` | Owners and admins | Read |
 
-## Why there is no MCP tool to reveal values
-
-`app-env.reveal` returns secret values. A value that an MCP tool returns stays in the context and the logs of the model. So the ViteHub MCP has no tool for it. Reveal values in the Console, or run `vitehub app-env reveal` in a terminal. The Console records each reveal. `list_app_env` never returns a value.
-
-`set_app_env` takes the value as input, so the model sees a value that you ask it to set. Prefer `vitehub app-env set` for a secret.
+`app-env.reveal` has no MCP tool because revealed secrets would enter model context and logs (see [Console actions without a tool or command](/docs/console/mcp#console-actions-and-operations-without-a-tool-or-command)); the Console records each reveal, and `list_app_env` never returns values. Prefer `vitehub app-env set` over `set_app_env` for secrets so the model does not see the input value.

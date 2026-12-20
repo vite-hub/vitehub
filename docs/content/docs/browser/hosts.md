@@ -84,7 +84,7 @@ Limits:
 - A blocked connection is a network error in the page. The sidecar logs it, but the app does not get `BROWSER_NETWORK_BLOCKED` for it. ViteHub still checks the page URL before `page.goto()`.
 - All sessions share one Chromium. Each session has its own Browser Context.
 
-Off Cloudflare, `useBrowser()` runs every action in `capabilities.actions` in a page session. `json()` asks a model for the data, so it needs Browser Run and returns `BROWSER_OPERATION_UNSUPPORTED` on the other drivers. An action accepts the portable options `timeout`, `viewport`, `userAgent`, `waitForSelector`, `screenshotOptions`, and `elements`. Other Browser Run options fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. See [Browser actions](/docs/browser/server-api#browser-actions).
+Off Cloudflare, `useBrowser()` runs every action in `capabilities.actions` in a page session with the portable options documented in [Browser actions](/docs/browser/server-api#browser-actions); `json()` needs Browser Run (`BROWSER_OPERATION_UNSUPPORTED`) and non-portable options fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`.
 
 ## Cloudflare
 
@@ -130,8 +130,4 @@ export default defineEventHandler(async () => {
 
 `isBrowserAvailable()` checks that the build enables Browser and that Browser Run has a binding or a remote-only host has `BROWSER_CDP_URL`. On a local Chromium host, it returns `true` before looking for Chromium. If it cannot find Chromium when you open a session, the call gives `BROWSER_CHROMIUM_NOT_FOUND`.
 
-## Related guides
-
-Read [Cloudflare Browser Run](/docs/browser/cloudflare-browser) for binding setup and a rendered HTML check.
-
-[vitehub.fyi](https://github.com/vite-hub/vitehub-fyi) takes Chromium screenshots on Browser Run, a CDP URL, a sidecar, or local Chromium.
+Read [Cloudflare Browser Run](/docs/browser/cloudflare-browser) for binding setup and a rendered HTML check. [vitehub.fyi](https://github.com/vite-hub/vitehub-fyi) takes Chromium screenshots on Browser Run, a CDP URL, a sidecar, or local Chromium.
