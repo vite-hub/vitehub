@@ -229,7 +229,7 @@ export async function loadPack(json: unknown, options: LoadPackOptions): Promise
   if (actual !== options.expectedHash || actual !== hash || setupActual !== setupHash) {
     throw agentDiagnostics.AGENT_PACK_HASH_MISMATCH({ expected: options.expectedHash, actual })
   }
-  if (options.host === "trusted-host" && (options.origin ?? "third-party") === "third-party") {
+  if (options.host === "trusted-host" && options.origin !== "first-party") {
     throw agentDiagnostics.AGENT_PACK_UNTRUSTED_HOST({ name: pack.agent.name })
   }
   const capabilities = (pack.agent.capabilities ?? []).map((ref) => {

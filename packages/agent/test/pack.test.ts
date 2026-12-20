@@ -108,6 +108,8 @@ describe("agent pack", () => {
 
     await expect(loadPack(pack, { expectedHash: pack.hash, host: "trusted-host" })).rejects.toMatchObject({ code: "AGENT_PACK_UNTRUSTED_HOST" })
     await expect(loadPack(pack, { expectedHash: pack.hash, host: "trusted-host", origin: "third-party" })).rejects.toMatchObject({ code: "AGENT_PACK_UNTRUSTED_HOST" })
+    // @ts-expect-error JavaScript callers can supply an unknown origin.
+    await expect(loadPack(pack, { expectedHash: pack.hash, host: "trusted-host", origin: "unknown" })).rejects.toMatchObject({ code: "AGENT_PACK_UNTRUSTED_HOST" })
     await expect(loadPack(pack, { expectedHash: pack.hash, host: "trusted-host", origin: "first-party" })).resolves.toBeDefined()
   })
 
