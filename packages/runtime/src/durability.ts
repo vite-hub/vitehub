@@ -79,11 +79,11 @@ export function collectDurability(entries: readonly DurabilityEntry[], env: Reco
 
 function isMemorySqliteUrl(url: string): boolean {
   if (!/^file:/i.test(url)) return url === ":memory:"
-  const file = url.slice(5).split("#", 1)[0]!
-  const query = file.indexOf("?")
-  if (query !== -1 && new URLSearchParams(file.slice(query + 1)).get("mode") === "memory") return true
+  const file = url.slice(5)
+  const path = file.split(/[?#]/, 1)[0]!
+  if (file[path.length] === "?" && file.slice(path.length + 1).split("&").includes("mode=memory")) return true
   try {
-    return decodeURIComponent(query === -1 ? file : file.slice(0, query)) === ":memory:"
+    return decodeURIComponent(path) === ":memory:"
   }
   catch {
     return false
@@ -91,8 +91,8 @@ function isMemorySqliteUrl(url: string): boolean {
 }
 
 /**
- * Where a SQLite or libSQL URL keeps its data: `:memory:` or `file:` with `mode=memory` in this process, `libsql:`, `http(s):`, or `ws(s):` on a
- * remote server, and anything else, such as `file:`, on this host.
+ * SQLite keeps `:memory:` in this process. SQLite WASM also keeps named databases with `mode=memory` in memory.
+ * A `libsql:`, `http(s):`, or `ws(s):` URL points to a remote server. Other files stay on this host.
  */
 export function classifySqliteUrl(url: string): Pick<Durability, "reason" | "scope" | "store"> {
   if (isMemorySqliteUrl(url)) return { store: "sqlite", scope: "process", reason: "SQLite in the memory of this process." }
