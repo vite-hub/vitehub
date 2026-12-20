@@ -1718,26 +1718,27 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         }
       }
       let approvalPending = false
-      const captureOriginalStep = async (event: unknown) => {
-        approvalPending ||= hasPendingToolApproval(event)
-        await usageCapture.onStepEnd(event)
-        fallbackCapture?.collect(event)
-      }
-      const originalCallInput = {
-        ...callInput,
-        onEnd: usageCapture.onEnd,
-        onLanguageModelCallEnd: usageCapture.onLanguageModelCallEnd,
-        onStepEnd: captureOriginalStep,
-      }
+      const generationCallbacks = (capture: ReturnType<typeof createUsageCapture>) => ({
+        onEnd: capture.onEnd,
+        onLanguageModelCallEnd: capture.onLanguageModelCallEnd,
+        async onStepEnd(event: unknown) {
+          approvalPending ||= hasPendingToolApproval(event)
+          await capture.onStepEnd(event)
+          fallbackCapture?.collect(event)
+        },
+      })
+      const originalCallInput = { ...callInput, ...generationCallbacks(usageCapture) }
+      const continuationCaptures: Array<ReturnType<typeof createUsageCapture>> = []
       let generated: GenerateTextResult<ToolSet, never, never>
       let originalGenerated: GenerateTextResult<ToolSet, never, never> | undefined
       let repaired = false
       const synthesizedOutput = async (synthesized: { result: unknown, text: string }, original?: unknown, repairResult?: unknown) => {
-        const captures = [usageCapture, ...toolRepairUsageCaptures, ...repairUsageCaptures, fallbackUsageCapture]
+        const captures = [usageCapture, ...continuationCaptures, ...toolRepairUsageCaptures, ...repairUsageCaptures, fallbackUsageCapture]
         let usageRecord: AgentUsageRecord | undefined
         if (fallbackUsageCapture.captured) {
           const calls = [
             { capture: usageCapture, result: originalGenerated ?? original },
+            ...continuationCaptures.map(capture => ({ capture })),
             ...toolRepairUsageCaptures.map(capture => ({ capture })),
             { capture: fallbackUsageCapture, result: synthesized.result },
             ...repairUsageCaptures.map((capture, index) => ({
@@ -1785,8 +1786,12 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         // SAFETY: each input is the call input that AI SDK built for this agent, and generate() resolves to the result of that call.
         const generate = async (input: Record<string, unknown>) => await agent.generate(input as never) as GenerateTextResult<ToolSet, never, never>
         generated = await generate(originalCallInput)
-        if (turn.plugins) generated = await continueAfterStop(turn.plugins, originalCallInput, generated, generate)
         originalGenerated = generated
+        if (turn.plugins) generated = await continueAfterStop(turn.plugins, originalCallInput, generated, (input) => {
+          const capture = createUsageCapture(context.executionBudget)
+          continuationCaptures.push(capture)
+          return generate({ ...input, ...generationCallbacks(capture) })
+        })
       }
       catch (error) {
         if (approvalPending) return await normalizeNativeAgentOutputError(context.output, error)
@@ -1821,7 +1826,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           }, repairCallInput) as GenerateTextResult<ToolSet, never, never>
         }
       }
-      const auxiliaryUsageCaptures = [...toolRepairUsageCaptures, ...repairUsageCaptures]
+      const auxiliaryUsageCaptures = [...continuationCaptures, ...toolRepairUsageCaptures, ...repairUsageCaptures]
       const usageRecord = auxiliaryUsageCaptures.some(capture => capture.captured)
         ? await combinedUsageRecord([
             { capture: usageCapture, result: originalGenerated },
