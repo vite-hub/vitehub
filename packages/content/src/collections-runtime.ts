@@ -2003,6 +2003,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           const digest = typeof recorded === "string" ? recorded : current
           if (current !== undefined && digest !== undefined) status.base = { digest, changed: digest !== current }
         }
+        else if (overridable && options.base) status.origin = "own"
         return status
       }
       if (id !== undefined) return statusOf(id)

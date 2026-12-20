@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 
-import { expect, it } from "vitest"
+import { expect, it, onTestFinished } from "vitest"
 
 import { packedWorkspacePackages, syncPackedWorkspaceDependencies } from "../../internal/test-utils/published-types.js"
 
@@ -79,22 +79,29 @@ async function requestWhenReady(url: string): Promise<Response> {
 
 it("packages optional Agent runtimes into immutable Nuxt output", { timeout: 360_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-agent-nuxt-runtime-"))
-  try {
-    await mkdir(join(root, "server", "api"), { recursive: true })
-    await writeFile(join(root, "package.json"), `${JSON.stringify({
-      dependencies: {
-        "@vite-hub/agent": "file:./vite-hub-agent-0.0.1.tgz",
-        "drizzle-orm": "1.0.0-rc.6",
-        nuxt: "npm:nuxt-nightly@5.0.0-2611052317-a04317f",
-        vite: "8.2.2",
-      },
-      packageManager: "pnpm@12.21.0",
-      private: true,
-      type: "module",
-    }, null, 2)}\n`, "utf8")
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages:\n  - .\n\nblockExoticSubdeps: false\n", "utf8")
-    await writeFile(join(root, "app.vue"), "<template><div>ViteHub runtime proof</div></template>\n", "utf8")
-    await writeFile(join(root, "server", "api", "proof.get.ts"), `
+  onTestFinished(async () => {
+    await rm(root, {
+      force: true,
+      maxRetries: 5,
+      recursive: true,
+      retryDelay: 100,
+    })
+  })
+  await mkdir(join(root, "server", "api"), { recursive: true })
+  await writeFile(join(root, "package.json"), `${JSON.stringify({
+    dependencies: {
+      "@vite-hub/agent": "file:./vite-hub-agent-0.0.1.tgz",
+      "drizzle-orm": "1.0.0-rc.6",
+      nuxt: "npm:nuxt-nightly@5.0.0-2611052317-a04317f",
+      vite: "8.2.2",
+    },
+    packageManager: "pnpm@12.21.0",
+    private: true,
+    type: "module",
+  }, null, 2)}\n`, "utf8")
+  await writeFile(join(root, "pnpm-workspace.yaml"), "packages:\n  - .\n\nblockExoticSubdeps: false\n", "utf8")
+  await writeFile(join(root, "app.vue"), "<template><div>ViteHub runtime proof</div></template>\n", "utf8")
+  await writeFile(join(root, "server", "api", "proof.get.ts"), `
 import { defineHandler } from "nitro/h3"
 import { codexDriver, defineAgent, runAgent } from "@vite-hub/agent"
 import { gmail, mcp } from "@vite-hub/agent/capabilities"
@@ -130,52 +137,41 @@ export default defineHandler(async () => {
 })
 `, "utf8")
 
-    await syncPackedWorkspaceDependencies(
-      root,
-      workspaceRoot,
-      packedPackages.map(name => `@vite-hub/${name}`),
-    )
-    await Promise.all(packedPackages.map(name =>
-      runPnpm(["pack", "--pack-destination", root], join(workspaceRoot, "packages", name))))
-    await runPnpm(["install", "--prefer-offline", "--ignore-scripts", "--no-frozen-lockfile"], root, 180_000)
-    await runPnpm(["exec", "nuxt", "build"], root)
+  await syncPackedWorkspaceDependencies(
+    root,
+    workspaceRoot,
+    packedPackages.map(name => `@vite-hub/${name}`),
+  )
+  await Promise.all(packedPackages.map(name =>
+    runPnpm(["pack", "--pack-destination", root], join(workspaceRoot, "packages", name))))
+  await runPnpm(["install", "--prefer-offline", "--ignore-scripts", "--no-frozen-lockfile"], root, 180_000)
+  await runPnpm(["exec", "nuxt", "build"], root)
 
-    const outputServer = join(root, ".output", "server")
-    const output = await readTree(outputServer)
-    expect(output).toContain("createMCPClient")
-    expect(output).not.toContain('["@ai-sdk", "mcp"].join("/")')
+  const outputServer = join(root, ".output", "server")
+  const output = await readTree(outputServer)
+  expect(output).toContain("createMCPClient")
+  expect(output).not.toContain('["@ai-sdk", "mcp"].join("/")')
 
-    await rename(join(root, "node_modules"), join(root, "source-node_modules"))
-    const port = await availablePort()
-    const child = spawn(process.execPath, [join(outputServer, "index.mjs")], {
-      cwd: root,
-      env: { ...process.env, NITRO_PORT: String(port) },
-      stdio: ["ignore", "ignore", "pipe"],
-    })
-    let stderr = ""
-    child.stderr.setEncoding("utf8")
-    child.stderr.on("data", chunk => stderr += chunk)
-    const exited = once(child, "exit")
-    try {
-      const response = await requestWhenReady(`http://127.0.0.1:${port}/api/proof`)
-      expect(response.status, `${await response.clone().text()}\n${stderr}`).toBe(200)
-      await expect(response.json()).resolves.toEqual({
-        gmail: "gmail",
-        mcp: "loaded-before-transport-error",
-        provider: "loaded-before-cli-error",
-      })
-    }
-    finally {
-      child.kill()
-      await exited
-    }
-  }
-  finally {
-    await rm(root, {
-      force: true,
-      maxRetries: 5,
-      recursive: true,
-      retryDelay: 100,
-    })
-  }
+  await rename(join(root, "node_modules"), join(root, "source-node_modules"))
+  const port = await availablePort()
+  const child = spawn(process.execPath, [join(outputServer, "index.mjs")], {
+    cwd: root,
+    env: { ...process.env, NITRO_PORT: String(port) },
+    stdio: ["ignore", "ignore", "pipe"],
+  })
+  let stderr = ""
+  child.stderr.setEncoding("utf8")
+  child.stderr.on("data", chunk => stderr += chunk)
+  const exited = once(child, "exit")
+  onTestFinished(async () => {
+    child.kill()
+    await exited
+  })
+  const response = await requestWhenReady(`http://127.0.0.1:${port}/api/proof`)
+  expect(response.status, `${await response.clone().text()}\n${stderr}`).toBe(200)
+  await expect(response.json()).resolves.toEqual({
+    gmail: "gmail",
+    mcp: "loaded-before-transport-error",
+    provider: "loaded-before-cli-error",
+  })
 })

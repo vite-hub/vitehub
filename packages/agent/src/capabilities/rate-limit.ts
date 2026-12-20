@@ -195,6 +195,7 @@ function isCompleteLimiter(limiter: RateLimitCapabilityLimiter): limiter is Rate
   return typeof limiter.peek === "function" && typeof limiter.reset === "function"
     && typeof limiter.capabilities.peek === "boolean" && typeof limiter.capabilities.refund === "boolean"
     && typeof limiter.capabilities.reset === "boolean" && typeof limiter.capabilities.exactCost === "boolean"
+    && typeof limiter.capabilities.keyLimit === "boolean"
 }
 
 async function resolveLimiter(
@@ -211,6 +212,7 @@ async function resolveLimiter(
       ...resolved.capabilities,
       algorithms: resolved.capabilities.algorithms ?? ["fixed-window"],
       exactCost: resolved.capabilities.exactCost ?? false,
+      keyLimit: resolved.capabilities.keyLimit ?? false,
       peek: resolved.capabilities.peek ?? Boolean(resolved.peek),
       refund: resolved.capabilities.refund ?? false,
       reset: resolved.capabilities.reset ?? Boolean(resolved.reset),

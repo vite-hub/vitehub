@@ -43,6 +43,13 @@ async function setup() {
 }
 
 describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
+  it("reports a tenant document as own before the base first publishes", async () => {
+    const content = site(await historyWorkspace(cleanup))
+    const pages = content.tenant("a").collection("pages")
+    await pages.save("team", { data: { title: "Team" } })
+    expect(await pages.status("team")).toMatchObject({ state: "draft", origin: "own" })
+  })
+
   it("lists, gets, resolves, and searches the base documents in a tenant that never wrote them", async () => {
     const { content } = await setup()
     const a = content.tenant("a")
