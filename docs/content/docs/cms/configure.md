@@ -88,6 +88,26 @@ export default defineContent({
 
 Set `tenants` to keep separate content for each site or customer of one app, in the same Blob store and Database. `content.tenant(id)` opens one tenant, and `tenants.resolve` takes the tenant from each request. [Tenants](/docs/cms/tenants) covers the setup, roles per tenant, and the Console tenant picker.
 
+### Base documents in every tenant
+
+Set `tenants: 'override'` on a collection to give every tenant the published documents of the base content. A tenant reads each base document until it saves its own at the same path:
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  tenants: { resolve: ({ request }) => request.headers.get('x-site') },
+  collections: {
+    pages: documents({ path: 'pages/*.md', fields: { title: z.string() }, tenants: 'override' }),
+  },
+})
+```
+
+- **Reads merge.** Inside a tenant, `list()`, `get()`, `resolve()`, search, and `/api/content/**` return the base document unless the tenant has one at the same path. A document only the tenant has is its own.
+- **A save overrides.** Saving a base document in a tenant writes the whole document to the tenant's draft. `ifDigest` takes the base digest. The file records the base digest it started from in its metadata `base`.
+- **`status()` names the origin.** Inside a tenant, each document of the collection has `origin`: `base`, `override`, or `own`.
+- **A base publish reaches every tenant.** Tenants read the new base documents on their next read. Content does not loop over tenants.
+- **Seed files follow the repository.** A changed seed file of the collection reaches the base, and so every tenant that does not override it, on the next deploy. An editor's change or deletion of the base file stays.
+- **`tenants` is required.** `tenants: 'override'` without `tenants` in `defineContent()` throws `CONTENT_OVERRIDES_TENANTS_REQUIRED`.
+
 ## GitHub store
 
 Set `repo` to keep documents in a Git repository instead of Blob and the Database. Published content and drafts live on separate branches, and a publish is a commit. Use this store when someone edits content files in a checkout, so local and online edits meet in Git. Without `repo`, the Blob + Database store holds the content, not the files on collection paths. It needs no GitHub access.

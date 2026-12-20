@@ -1,11 +1,10 @@
 ---
 title: Tenants
-description: "Keep separate content for each site or customer of one app, take the tenant from each request, give each user a role per tenant, and pick a tenant in the Console."
+description: "Keep content separate for each site, select a tenant from each request or in the Console, and assign user roles per tenant."
 navigation.title: Tenants
-navigation.order: 4
+navigation.order: 10
 icon: i-lucide-building-2
 ---
-
 
 Set `tenants` to keep separate content for each customer of one app. Each tenant has its own files, history, schedules, and editor sessions in the same Blob store and Database. `content.tenant(id)` opens one tenant:
 
@@ -26,7 +25,7 @@ export default defineEventHandler(event =>
 ```
 
 - **Blob + Database store only.** The GitHub store has one repository for all content, so `tenants` with `repo` throws `CONTENT_TENANTS_STORE_UNSUPPORTED`.
-- **A tenant starts empty.** `seed` fills only the base content, the content without a tenant. A tenant gets no files from `seed` or from the base. Reading a tenant that has no saves adds no rows.
+- **A tenant starts empty by default.** `seed` fills only the base content. Reading a tenant that has no saves adds no rows.
 - **Top-level calls use the base.** With `tenants: true`, `content.collection()` and the other methods on `content` read and write the base content. `content.base` is the same runtime. Set `resolve` to take the tenant from the request instead.
 - **Tenant ids** are 1 to 63 lower-case letters, digits, dots, and dashes, as in `acme.example-1`. They start and end with a letter or digit and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
 
@@ -66,7 +65,7 @@ pnpm vitehub content list posts --tenant acme
 
 ## Base documents in a tenant
 
-A tenant reads no base documents: `seed` and edits through `content.base` fill only the base content. To start a tenant from the base, copy the documents you need with `content.tenant(id).collection(name).save()`.
+By default, a tenant reads only its own documents. Set [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant) on a collection to share published base documents. Each tenant reads the base version until it saves its own at the same path.
 
 ## Roles per tenant
 
