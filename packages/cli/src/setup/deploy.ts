@@ -1,11 +1,9 @@
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
-import process from "node:process"
-import { createInterface } from "node:readline/promises"
 import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 
-import { withStdoutOnStderr } from "@vite-hub/internal/cli"
+import { askOnTerminal, withStdoutOnStderr } from "@vite-hub/internal/cli"
 import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { resolveHostCredentials } from "@vite-hub/internal/host-credentials"
@@ -246,16 +244,6 @@ function credentialsMissing(host: DeployHost, credentials: Extract<HostCredentia
   })
 }
 
-async function confirmDeploy(name: string, host: DeployHost, preview: boolean): Promise<boolean> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/iu.test((await terminal.question(`Deploy ${name} to ${host}${preview ? " as a preview" : " production"}? [y/N] `)).trim())
-  }
-  finally {
-    terminal.close()
-  }
-}
-
 async function hostAdapter(host: DeployHost, context: DeployContext): Promise<DeployAdapter> {
   switch (host) {
     case "cloudflare": return await cloudflareAdapter(context)
@@ -322,7 +310,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
     if (!interactive) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub deploy` publishes the app and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, { rerun: rerunCommand(args) })
     }
-    if (!await confirmDeploy(link?.project.name ?? basename(project.root), host, args.preview)) {
+    if (!await askOnTerminal(`Deploy ${link?.project.name ?? basename(project.root)} to ${host}${args.preview ? " as a preview" : " production"}? [y/N] `)) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The deploy was not confirmed. Nothing was deployed." }), setupExitCodes.error)
     }
   }

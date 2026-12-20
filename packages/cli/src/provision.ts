@@ -309,13 +309,20 @@ export function writeProvisionActions(actions: readonly PlannedProvisionAction[]
   }
 }
 
-async function runProvision(args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision): Promise<number> {
-  const parsed = parseArgs("run", args)
-  const resolved = await resolveHost("run", parsed, cliContext)
-  if ("exitCode" in resolved) return resolved.exitCode
+async function loadProvisionContext(command: ProvisionCommand, args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision) {
+  const parsed = parseArgs(command, args)
+  const resolved = await resolveHost(command, parsed, cliContext)
+  if ("exitCode" in resolved) return resolved
   const { host: provider } = resolved
   const { env = cliContext.env, rootDir, steps } = await load(provider)
   const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
+  return { context, parsed, provider, steps }
+}
+
+async function runProvision(args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision): Promise<number> {
+  const loaded = await loadProvisionContext("run", args, cliContext, load)
+  if ("exitCode" in loaded) return loaded.exitCode
+  const { context, parsed, provider, steps } = loaded
 
   if (!parsed.dryRun && !hasHostCredentials(provider, context.env)) {
     context.stderr.write(`Provision requires ${HOST_CREDENTIALS[provider]}. Dry-run preview does not require credentials (--dry-run).\n`)
@@ -369,12 +376,9 @@ async function runProvision(args: string[], cliContext: ProvisionFeatureContext,
 }
 
 async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureContext, load: LoadProvision): Promise<number> {
-  const parsed = parseArgs("status", args)
-  const resolved = await resolveHost("status", parsed, cliContext)
-  if ("exitCode" in resolved) return resolved.exitCode
-  const { host: provider } = resolved
-  const { env = cliContext.env, rootDir, steps } = await load(provider)
-  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
+  const loaded = await loadProvisionContext("status", args, cliContext, load)
+  if ("exitCode" in loaded) return loaded.exitCode
+  const { context, parsed, provider, steps } = loaded
 
   const recorded = (await readProvisionState(context.rootDir))[provider] ?? {}
   const stateFile = provisionStateFile(context.rootDir, context.cwd)

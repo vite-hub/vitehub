@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import process from "node:process"
-import { createInterface } from "node:readline/promises"
+
+import { askOnTerminal } from "@vite-hub/internal/cli"
 
 import { i18nLocaleListProblem, mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
 import { featureIds, features, featureSupport, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
@@ -723,13 +723,7 @@ function writeResult(plan: SetupAddPlan, context: ViteHubCliContext): void {
 
 /** Asks on the terminal whether to apply the changes. */
 export async function confirmSetupChange(): Promise<boolean> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/iu.test((await terminal.question("Apply these changes? [y/N] ")).trim())
-  }
-  finally {
-    terminal.close()
-  }
+  return await askOnTerminal("Apply these changes? [y/N] ")
 }
 
 async function runAdd(args: string[], context: ViteHubCliContext): Promise<number> {
