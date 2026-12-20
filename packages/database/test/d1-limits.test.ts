@@ -1,12 +1,11 @@
 import { VITEHUB_DEPLOYMENT_HOST } from "@vite-hub/internal/build/vite"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { runInNewContext } from "node:vm"
 
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { defineRelations, inArray, sql } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { d1DatabaseCapabilities, readDatabaseCapabilities } from "../src/runtime/capabilities.ts"
 import { createCloudflareD1HttpResolver } from "../src/runtime/d1-http.ts"
@@ -14,6 +13,7 @@ import { assertD1Statement } from "../src/runtime/d1-limits.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { localLibsql } from "../src/runtime/local-client.ts"
 import { hubDatabase } from "../src/vite.ts"
+import { tempDir, vitestTmpDir, writeProjectFile } from "./support/temp.ts"
 
 import type { BatchItem } from "drizzle-orm/batch"
 import type { RuntimeDrizzleDatabaseConfig } from "../src/types.ts"
@@ -176,22 +176,13 @@ describe("D1 limits on D1 HTTP", () => {
 })
 
 describe("the Vite databases module", () => {
-  const roots: string[] = []
-  afterEach(async () => {
-    await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-  })
-
   async function databasesModule(config: Record<string, unknown>): Promise<string | undefined> {
-    await mkdir(join(import.meta.dirname, "../../../.vitest-tmp"), { recursive: true })
-    const root = await mkdtemp(join(import.meta.dirname, "../../../.vitest-tmp/d1-limits-"))
-    roots.push(root)
-    await mkdir(join(root, "server/databases"), { recursive: true })
-    await writeFile(join(root, "server/databases/default.ts"), [
+    const root = await tempDir("d1-limits-", vitestTmpDir)
+    await writeProjectFile(join(root, "server/databases/default.ts"), [
       "import { defineDatabase } from '@vite-hub/database'",
       "import { sqliteTable, text } from 'drizzle-orm/sqlite-core'",
       "export default defineDatabase({ schema: { notes: sqliteTable('notes', { title: text('title') }) } })",
-      "",
-    ].join("\n"))
+    ])
     const plugin = hubDatabase({ driver: "cloudflare" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root, ...config })
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined }).handler
