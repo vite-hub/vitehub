@@ -415,7 +415,12 @@ async function createSignInResponse(
   return new Response(null, { headers, status: 302 })
 }
 
-const sessionReads = new WeakMap<object, WeakMap<AuthDefinition, Promise<RequestSessionRead>>>()
+interface RequestSessionReads {
+  cached?: Promise<RequestSessionRead>
+  live?: Promise<RequestSessionRead>
+}
+
+const sessionReads = new WeakMap<object, WeakMap<AuthDefinition, RequestSessionReads>>()
 
 interface RequestSessionRead {
   refusal?: AuthenticationRefusal
@@ -437,17 +442,34 @@ function cachesSessions(options: Record<string, unknown>): boolean {
   return options.preset === undefined && isRecord(session) && isRecord(session.cookieCache) && session.cookieCache.enabled === true
 }
 
-async function readRequestSession(input: AuthRequestInput, definition: AuthDefinition, logSession = true) {
+async function readRequestSession(
+  input: AuthRequestInput,
+  definition: AuthDefinition,
+  options?: {
+    disableCookieCache?: boolean
+    logSession?: boolean
+    resolved?: ReturnType<typeof resolveAuthOptions>
+  },
+) {
   const request = unwrapAuthRequest(input)
   const event = authRequestEvent(input)
-  const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
+  const resolved = options?.resolved ?? resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
   const auth = requestProvider(definition, resolved, request)
   let reads = sessionReads.get(request)
   if (!reads) sessionReads.set(request, reads = new WeakMap())
-  let read = reads.get(definition)
-  if (!read) reads.set(definition, read = readSession(input, auth, request.headers))
+  let entry = reads.get(definition)
+  if (!entry) reads.set(definition, entry = {})
+  const disableCookieCache = options?.disableCookieCache === true
+  let read: Promise<RequestSessionRead>
+  if (disableCookieCache) {
+    read = entry.live ??= readSession(input, auth, request.headers, { disableCookieCache: true })
+    entry.cached ??= read
+  }
+  else {
+    read = entry.cached ??= readSession(input, auth, request.headers)
+  }
   const result = await read
-  if (logSession) setSessionUser(input, result)
+  if (options?.logSession !== false) setSessionUser(input, result)
   return { auth, event, options: resolved.options, request, read: result, ...result }
 }
 
@@ -513,7 +535,18 @@ async function checkAuthRequest(
   signInURLs?: AuthSignInURLs,
   requiredRoleRouteIndexes: number[] = [],
 ): Promise<AuthCheck> {
-  const { auth, event, options, read, refusal: providerRefusal, request, session } = await readRequestSession(input, definition, routeIndexes === undefined)
+  const request = unwrapAuthRequest(input)
+  const event = authRequestEvent(input)
+  const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
+  const hasRoleRoute = routeIndexes !== undefined && routeIndexes.some((routeIndex) => {
+    const route = accessConfiguration(resolved.options)?.routes?.[routeIndex]
+    return typeof route === "object" && route !== null && route.role !== undefined
+  })
+  const { auth, options, read, refusal: providerRefusal, session } = await readRequestSession(input, definition, {
+    disableCookieCache: hasRoleRoute && cachesSessions(resolved.options),
+    logSession: routeIndexes === undefined,
+    resolved,
+  })
   if (providerRefusal) return reject(input, createProviderRefusalResponse(providerRefusal))
   const identity = await resolveIdentity?.(toRequest(request), input, Boolean(session))
   if (isRuntimeResponse(identity)) {
@@ -528,15 +561,9 @@ async function checkAuthRequest(
     const requiredAuthorizeRoutes = new Set(requiredAuthorizeRouteIndexes)
     const requiredRoleRoutes = new Set(requiredRoleRouteIndexes)
     const routes = authAccessRoutes(options, routeIndexes)
-    let selected = read
-    const checksSessionRole = !identity && routes.some(route => typeof route === "object" && route.role !== undefined)
-    if (checksSessionRole && cachesSessions(options)) {
-      selected = await readSession(input, auth, request.headers, { disableCookieCache: true })
-    }
-    setSessionUser(input, selected, checksSessionRole)
-    if (selected.refusal) return reject(input, createProviderRefusalResponse(selected.refusal))
-    if (!identity && !selected.session) return reject(input, createRefusalResponse("SIGNED_OUT"))
-    const authorization = checkedAuthorization(request, identity ? {} : selected.session!.session, identity ?? selected.session!.user)
+    const checksSessionRole = !identity && hasRoleRoute
+    setSessionUser(input, read, checksSessionRole)
+    const authorization = checkedAuthorization(request, identity ? {} : read.session!.session, identity ?? read.session!.user)
     for (const [index, route] of routes.entries()) {
       const authorize = typeof route === "object" && route !== null ? route.authorize : undefined
       const role = typeof route === "object" && route !== null ? route.role : undefined
@@ -551,6 +578,8 @@ async function checkAuthRequest(
     }
     return { authorization }
   }
+
+  if (hasRoleRoute) setSessionUser(input, read, true)
 
   if (!wantsHtml(request)) {
     return reject(input, createRefusalResponse("SIGNED_OUT"))

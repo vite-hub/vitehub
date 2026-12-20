@@ -191,8 +191,8 @@ describe("Auth access handlers", () => {
     Object.assign(request, { context: { log } })
     await expect(handler(request)).resolves.toBeUndefined()
     expect(log.set.mock.calls).toEqual([[{ user: { id: "user", role: "admin" } }]])
-    expect(provider.getSession).toHaveBeenCalledTimes(2)
-    expect(provider.getSession).toHaveBeenLastCalledWith(expect.objectContaining({ query: { disableCookieCache: true } }))
+    expect(provider.getSession).toHaveBeenCalledOnce()
+    expect(provider.getSession).toHaveBeenCalledWith(expect.objectContaining({ query: { disableCookieCache: true } }))
   })
 
   it("does not log the cached user when the stored session has ended", async () => {
@@ -206,7 +206,26 @@ describe("Auth access handlers", () => {
     Object.assign(request, { context: { log } })
     expect((await handler(request))?.status).toBe(401)
     expect(log.set.mock.calls).toEqual([[{ auth: { outcome: "refused", status: 401, code: "SIGNED_OUT" } }]])
-    expect(provider.getSession).toHaveBeenCalledTimes(2)
+    expect(provider.getSession).toHaveBeenCalledOnce()
+    expect(provider.getSession).toHaveBeenCalledWith(expect.objectContaining({ query: { disableCookieCache: true } }))
+  })
+
+  it("reuses the single live role-check session read for downstream requireAuth() on cookie-cached routes", async () => {
+    const definition = defineAuth({
+      session: { cookieCache: { enabled: true } },
+      access: { routes: [{ route: "/admin/**", role: "admin" }] },
+    })
+    const handler = createAuthAccessHandler([{ route: "/admin/**", role: true }], definition)
+    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => ({
+      ...session,
+      user: { id: "user", role: input.query?.disableCookieCache ? "admin" : "user" },
+    }))
+    const request = new Request("https://app.example/admin/users")
+    await expect(handler(request)).resolves.toBeUndefined()
+    const auth = await requireAuth(request, definition)
+    expect(auth.user).toEqual({ id: "user", role: "admin" })
+    expect(provider.getSession).toHaveBeenCalledOnce()
+    expect(provider.getSession).toHaveBeenCalledWith(expect.objectContaining({ query: { disableCookieCache: true } }))
   })
 
   it.each([null, { ...session, user: { id: "stored-user", role: "admin" } }])("names only the stored session after requireAuth() read the cached one (stored: %j)", async (stored) => {

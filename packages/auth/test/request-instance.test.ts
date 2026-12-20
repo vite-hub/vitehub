@@ -1,4 +1,5 @@
 import { H3 } from "h3"
+import { admin } from "better-auth/plugins"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineAuth } from "../src/index.ts"
@@ -71,6 +72,99 @@ describe("Auth request instances", () => {
     await guard(request("https://app.example/one"))
     await guard(request("https://app.example/two"))
     expect(provider.betterAuth).toHaveBeenCalledOnce()
+  })
+
+  it("reuses the instance of a callback that constructs plugins and closures, and isolates changed inputs", async () => {
+    const resolver = vi.fn(({ env, requestOrigin }: { env: Record<string, unknown>, requestOrigin: string }) => ({
+      appName: "ViteHub",
+      baseURL: requestOrigin,
+      secret: String(env.SECRET ?? "default-secret-at-least-32-characters"),
+      emailAndPassword: { enabled: true, sendResetPassword: async () => {} },
+      databaseHooks: { user: { create: { before: async (user: Record<string, unknown>) => ({ data: user }) } } },
+      plugins: [admin({ defaultRole: String(env.DEFAULT_ROLE ?? "user") })],
+      access: { routes: [{ route: "/private/**", authorize: () => true }] },
+    }))
+    const definition = defineAuth(resolver)
+    let currentEnv: Record<string, unknown> = { SECRET: "first-secret-at-least-32-characters", DEFAULT_ROLE: "user" }
+    setAuthRuntimeEnvResolver(() => currentEnv, definition)
+
+    try {
+      const first = authForRequest(request("https://app.example/one"), undefined, definition)
+      await first.$context
+      expect(authForRequest(request("https://app.example/two"), undefined, definition)).toBe(first)
+      expect(resolver).toHaveBeenCalledOnce()
+      expect(provider.betterAuth).toHaveBeenCalledOnce()
+
+      const guard = withAuth(() => "ok", definition)
+      expect(await guard(request("https://app.example/three"))).toBe("ok")
+      expect((await handleAuthRequest(definition, request("https://app.example/api/auth/ok"))).status).toBe(200)
+      expect(provider.betterAuth).toHaveBeenCalledOnce()
+
+      // Spoofed X-Forwarded-Host without trustedProxyHeaders still reuses the ready provider.
+      const spoofed = authForRequest(new Request("https://app.example/four", { headers: { "x-forwarded-host": "evil.example" } }), undefined, definition)
+      expect(spoofed).toBe(first)
+      expect(provider.betterAuth).toHaveBeenCalledOnce()
+
+      // Different requestOrigin creates a separate provider.
+      const otherOrigin = authForRequest(request("https://other.example/one"), undefined, definition)
+      await otherOrigin.$context
+      expect(otherOrigin).not.toBe(first)
+      expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+
+      // Different env value (including plugin-only option) creates a separate provider.
+      currentEnv = { SECRET: "first-secret-at-least-32-characters", DEFAULT_ROLE: "member" }
+      const otherRole = authForRequest(request("https://app.example/five"), undefined, definition)
+      await otherRole.$context
+      expect(otherRole).not.toBe(first)
+      expect(provider.betterAuth).toHaveBeenCalledTimes(3)
+
+      // Different secret in env creates a separate provider.
+      currentEnv = { SECRET: "second-secret-at-least-32-characters", DEFAULT_ROLE: "member" }
+      const otherSecret = authForRequest(request("https://app.example/six"), undefined, definition)
+      await otherSecret.$context
+      expect(otherSecret).not.toBe(otherRole)
+      expect(provider.betterAuth).toHaveBeenCalledTimes(4)
+    }
+    finally {
+      setAuthRuntimeEnvResolver(undefined, definition)
+    }
+  })
+
+  it("isolates per-request bindings wrapped in adapter closures and Cloudflare event bindings", async () => {
+    class D1Binding {}
+    const definition = defineAuth(({ env }) => ({
+      appName: "ViteHub",
+      database: (() => env.DB) as never,
+      plugins: [admin()],
+    }))
+    setAuthRuntimeEnvResolver(() => ({ DB: new D1Binding() }), definition)
+    try {
+      const first = authForRequest(request("https://app.example/one"), undefined, definition)
+      await first.$context
+      const second = authForRequest(request("https://app.example/two"), undefined, definition)
+      await second.$context
+      expect(second).not.toBe(first)
+      expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      setAuthRuntimeEnvResolver(undefined, definition)
+    }
+
+    const cfDefinition = defineAuth(() => ({ appName: "ViteHub", plugins: [admin()] }))
+    const cfFirst = authForRequest(
+      request("https://app.example/one"),
+      requestEvent(request("https://app.example/one"), { DB: new D1Binding() }),
+      cfDefinition,
+    )
+    await cfFirst.$context
+    const cfSecond = authForRequest(
+      request("https://app.example/two"),
+      requestEvent(request("https://app.example/two"), { DB: new D1Binding() }),
+      cfDefinition,
+    )
+    await cfSecond.$context
+    expect(cfSecond).not.toBe(cfFirst)
+    expect(provider.betterAuth).toHaveBeenCalledTimes(4)
   })
 
   it("reuses the instance of a callback that calls authDatabase()", async () => {
