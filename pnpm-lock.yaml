@@ -971,6 +971,9 @@ importers:
       h3:
         specifier: catalog:unjs
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
+      markshape:
+        specifier: catalog:markdown-ui
+        version: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(8bd6a498e994b977e6dcf3be1576dc6e))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
       nuxt:
         specifier: catalog:nuxt
         version: nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a)
