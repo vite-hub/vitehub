@@ -17,36 +17,17 @@ ViteHub errors have `code`, `why`, `fix`, `docs`, and `cause`. `error.docs` link
 - A config error throws when code first uses the database, for example when a binding or a connection URL is missing.
 - A D1 HTTP error rejects the Drizzle query. Drizzle can wrap it, so read `error.cause`.
 
-This route reads the `notes` table of the default Database:
+With the `notes` table from [Save your first Database row](/docs/database/get-started), catch query errors and inspect `error.cause`:
 
-```ts [server/databases/default.ts]
-import { defineDatabase } from 'vite-hub/database'
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-
-export default defineDatabase({
-  schema: {
-    notes: sqliteTable('notes', {
-      id: integer('id').primaryKey({ autoIncrement: true }),
-      title: text('title').notNull(),
-    }),
-  },
-})
-```
-
-```ts [server/api/notes.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { useDatabase } from 'vite-hub/database'
-
-export default defineEventHandler(async () => {
-  const { db, schema } = useDatabase('default')
-  try {
-    return await db.select().from(schema.notes)
-  }
-  catch (error) {
-    console.error(error) // Read `error.cause` for `DATABASE_D1_REQUEST_FAILED` and other ViteHub codes.
-    throw error
-  }
-})
+```ts [server/api/notes.get.ts] fragment
+const { db, schema } = useDatabase('default')
+try {
+  return await db.select().from(schema.notes)
+}
+catch (error) {
+  console.error(error) // Read `error.cause` for `DATABASE_D1_REQUEST_FAILED` and other ViteHub codes.
+  throw error
+}
 ```
 
 `JSON.stringify()` of a ViteHub error keeps only `name`, `code`, `why`, `fix`, and `docs`, not `cause` or `stack`.

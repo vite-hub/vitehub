@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises"
 
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { filesSdkDriverPeers, findMissingFilesSdkPeers, getFilesSdkPeerInstall } from "../src/internal/files-sdk-peers.ts"
 import { importOptionalPeer } from "../src/internal/optional-peer.ts"
@@ -97,22 +97,18 @@ describe("optional peer imports", () => {
   it("randomizes Vercel retry delays by default and supports deterministic delays", async () => {
     const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
     let attempts = 0
-    try {
-      await retry(() => {
-        if (attempts++ === 0) throw new Error("retry")
-      }, { minTimeout: 0, retries: 1 })
-      expect(random).toHaveBeenCalledOnce()
+    onTestFinished(() => random.mockRestore())
+    await retry(() => {
+      if (attempts++ === 0) throw new Error("retry")
+    }, { minTimeout: 0, retries: 1 })
+    expect(random).toHaveBeenCalledOnce()
 
-      random.mockClear()
-      attempts = 0
-      await retry(() => {
-        if (attempts++ === 0) throw new Error("retry")
-      }, { minTimeout: 0, randomize: false, retries: 1 })
-      expect(random).not.toHaveBeenCalled()
-    }
-    finally {
-      random.mockRestore()
-    }
+    random.mockClear()
+    attempts = 0
+    await retry(() => {
+      if (attempts++ === 0) throw new Error("retry")
+    }, { minTimeout: 0, randomize: false, retries: 1 })
+    expect(random).not.toHaveBeenCalled()
   })
 
   it("starts the first Vercel attempt synchronously", async () => {
@@ -172,21 +168,19 @@ describe("optional peer imports", () => {
   it("throttles Vercel callbacks with a leading call and the latest trailing call", () => {
     vi.useFakeTimers()
     vi.setSystemTime(1_000)
-    try {
-      const calls: string[] = []
-      const throttled = throttle((value: string) => calls.push(value), 100)
-
-      throttled("first")
-      throttled("stale")
-      throttled("latest")
-      expect(calls).toEqual(["first"])
-
-      vi.advanceTimersByTime(100)
-      expect(calls).toEqual(["first", "latest"])
-    }
-    finally {
+    onTestFinished(() => {
       vi.useRealTimers()
-    }
+    })
+    const calls: string[] = []
+    const throttled = throttle((value: string) => calls.push(value), 100)
+
+    throttled("first")
+    throttled("stale")
+    throttled("latest")
+    expect(calls).toEqual(["first"])
+
+    vi.advanceTimersByTime(100)
+    expect(calls).toEqual(["first", "latest"])
   })
 
   it("ships the patched Vercel Blob runtime through the public driver", async () => {
@@ -240,21 +234,19 @@ describe("optional peer imports", () => {
 
     vi.useFakeTimers()
     vi.setSystemTime(1_000)
-    try {
-      const calls: string[] = []
-      const throttled = throttle((value: string) => calls.push(value), 100)
-
-      throttled("first")
-      throttled("stale")
-      throttled("latest")
-      expect(calls).toEqual(["first"])
-
-      vi.advanceTimersByTime(100)
-      expect(calls).toEqual(["first", "latest"])
-    }
-    finally {
+    onTestFinished(() => {
       vi.useRealTimers()
-    }
+    })
+    const calls: string[] = []
+    const throttled = throttle((value: string) => calls.push(value), 100)
+
+    throttled("first")
+    throttled("stale")
+    throttled("latest")
+    expect(calls).toEqual(["first"])
+
+    vi.advanceTimersByTime(100)
+    expect(calls).toEqual(["first", "latest"])
   })
 
   it("keeps the Cloudflare-native R2 driver free of HTTP fallback peers", async () => {

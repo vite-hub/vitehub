@@ -8,6 +8,7 @@ import { createBuilder, resolveConfig } from "vite"
 import { createStorage } from "unstorage"
 import memoryDriver from "unstorage/drivers/memory"
 import { describe, expect, it } from "vitest"
+import { KV_VIRTUAL_CONFIG_ID, hubKV, hubKVOptionalPeerResolver, kvStorageDriver } from "../src/vite.ts"
 
 async function resolveConfigWithNitro<T extends object>(config: Parameters<typeof resolveConfig>[0] & { nitro: T }) {
   return await resolveConfig(config, "build") as Awaited<ReturnType<typeof resolveConfig>> & { nitro: T }
@@ -38,7 +39,6 @@ describe("package surface", () => {
 
 describe("hubKV", () => {
   it.each(["redis", "upstash"])("scopes the disabled KV %s optional-peer resolver to ViteHub's own imports", async (driver) => {
-    const { hubKVOptionalPeerResolver } = await import("../src/vite.ts")
     const plugin = hubKVOptionalPeerResolver()
     const resolveId = testHook(plugin.resolveId, (
       _id: string,
@@ -58,7 +58,6 @@ describe("hubKV", () => {
   })
 
   it("filters the resolveId and load hooks to the ids that they handle", async () => {
-    const { hubKV, hubKVOptionalPeerResolver } = await import("../src/vite.ts")
     const plugin = hubKV({ driver: "fs-lite" })
     const idFilter = (hook: unknown) => Reflect.get(Object(Reflect.get(Object(hook), "filter")), "id") as RegExp
     const matches = (pattern: RegExp, ids: string[]) => ids.filter(id => pattern.test(id))
@@ -73,7 +72,6 @@ describe("hubKV", () => {
   })
 
   it("resolves KV config from the Vite layer", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const plugin = hubKV({ driver: "fs-lite", base: ".cache/kv" })
 
     expect(plugin.api.getConfig()).toEqual({
@@ -87,7 +85,6 @@ describe("hubKV", () => {
   })
 
   it("reads only the plugin options, not a top-level Vite key", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const plugin = hubKV({ driver: "fs-lite", base: ".inline/kv" })
     const configResolved = testHook(plugin.configResolved, (_config: unknown): void | Promise<void> => undefined)
 
@@ -110,7 +107,6 @@ describe("hubKV", () => {
   })
 
   it("exposes resolved config through a stable ViteHub import path", async () => {
-    const { KV_VIRTUAL_CONFIG_ID, hubKV } = await import("../src/vite.ts")
     const plugin = hubKV({ driver: "fs-lite", base: ".virtual/kv" })
     const virtualHookContract = (_id: string): string | undefined | Promise<string | undefined> => undefined
     const resolveId = testHook(plugin.resolveId, virtualHookContract)
@@ -123,7 +119,6 @@ describe("hubKV", () => {
   })
 
   it("externalizes only the unused package-owned Upstash driver in server builds", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const plugin = hubKV({ driver: "fs-lite" })
     const resolveId = testHook(plugin.resolveId, (
       _id: string,
@@ -148,7 +143,6 @@ describe("hubKV", () => {
   })
 
   it("anchors generated Cloudflare runtime imports to the KV package", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
     const virtualHookContract = (_id: string): string | undefined | Promise<string | undefined> => undefined
     const resolveId = testHook(plugin.resolveId, virtualHookContract)
@@ -162,7 +156,6 @@ describe("hubKV", () => {
   })
 
   it("contributes ID-less Cloudflare KV bindings to Nitro-owned output", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
     const config = {
       nitro: {
@@ -184,7 +177,6 @@ describe("hubKV", () => {
   })
 
   it("registers the Cloudflare request env middleware once, before other middleware", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const middleware = resolve(import.meta.dirname, "../dist/runtime/cloudflare-request-env.js")
     const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
     const config = { nitro: { handlers: [{ handler: "server/middleware/auth.ts", middleware: true }] } }
@@ -201,7 +193,6 @@ describe("hubKV", () => {
   })
 
   it("mounts the default store at `kv` and named stores at `kv-<name>` in Nitro storage", async () => {
-    const { hubKV, kvStorageDriver } = await import("../src/vite.ts")
     const plugin = hubKV({ stores: { default: { driver: "fs-lite" }, sessions: { driver: "fs-lite" } } })
     const options: { kv?: Record<string, unknown> } = {}
 
@@ -215,7 +206,6 @@ describe("hubKV", () => {
   })
 
   it("keeps arbitrary store names in distinct, isolated mount segments", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const names = ["default", "a", "a/b", "a:b", "a\\b", "?", "%", "", "%3F"]
     const stores = Object.fromEntries(names.map(name => [name, { driver: "fs-lite" as const }]))
     const options: { kv?: Record<string, { store?: string }> } = {}
@@ -235,7 +225,6 @@ describe("hubKV", () => {
   })
 
   it("keeps a `kv` mount that the app set, in `kv` or the deprecated `storage` option", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const appMount = { driver: "redis", url: "redis://localhost" }
     const own = { kv: { kv: appMount } }
     const legacy: { kv?: Record<string, unknown>, storage: Record<string, unknown> } = { storage: { kv: appMount } }
@@ -246,14 +235,12 @@ describe("hubKV", () => {
   })
 
   it("adds no storage mount when KV is disabled", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const options: { kv?: Record<string, unknown> } = {}
     hubKV(false).nitro.setup({ options })
     expect(options.kv).toBeUndefined()
   })
 
   it("does not register the Cloudflare request env middleware for a local store", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const plugin = hubKV({ driver: "fs-lite" })
     const config: { nitro: { handlers?: unknown[] } } = { nitro: {} }
     const configure = testHook(plugin.config, (_value: typeof config): void | Promise<void> => undefined)
@@ -264,7 +251,6 @@ describe("hubKV", () => {
   })
 
   it.each(["before", "after"])("reconciles the request env middleware when Nitro setup runs %s config resolution", async (setupOrder) => {
-    const { hubKV } = await import("../src/vite.ts")
     const middleware = resolve(import.meta.dirname, "../dist/runtime/cloudflare-request-env.js")
     const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
     const auth = { handler: "server/middleware/auth.ts", middleware: true }
@@ -284,7 +270,6 @@ describe("hubKV", () => {
   })
 
   it("reads provisioned Cloudflare KV namespace ids into Nitro-owned output", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-nitro-provision-"))
     try {
       await mkdir(join(root, ".vitehub"), { recursive: true })
@@ -303,7 +288,6 @@ describe("hubKV", () => {
   })
 
   it("contributes the Cloudflare KV provision step with the configured KV options", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const plugin = hubKV({ driver: "cloudflare", namespaceName: "app-cache" })
     const config = { root: "/app" }
     const configure = testHook(plugin.config, (_value: typeof config): void | Promise<void> => undefined)
@@ -325,7 +309,6 @@ describe("hubKV", () => {
   })
 
   it("preserves a later manual namespace with the same binding", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const nitro = {}
 
     const resolved = await resolveConfigWithNitro({
@@ -352,7 +335,6 @@ describe("hubKV", () => {
   })
 
   it("preserves a later manual same-binding namespace in Nitro output", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const { nitro }: { nitro: () => unknown } = await import("nitro/vite" as string)
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-nitro-manual-override-"))
 
@@ -394,7 +376,6 @@ describe("hubKV", () => {
   }, 30_000)
 
   it("contributes bindings after late Nitro ownership becomes mutable", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
     const configure = testHook(plugin.config, (_value: { plugins: Array<{ name: string }> }): void | Promise<void> => undefined)
     const configureResolved = testHook(plugin.configResolved, (_value: {
@@ -413,7 +394,6 @@ describe("hubKV", () => {
   })
 
   it("contributes bindings to a resolved Nitro config supplied by ViteHub", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
     const configure = testHook(plugin.config, (_value: Record<string, unknown>): void | Promise<void> => undefined)
     const configureResolved = testHook(plugin.configResolved, (_value: {
@@ -431,7 +411,6 @@ describe("hubKV", () => {
   })
 
   it("cleans prior standalone bindings when Nitro takes output ownership", async () => {
-    const { hubKV } = await import("../src/vite.ts")
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-nitro-transition-"))
     const runCloseBundle = async (plugin: ReturnType<typeof hubKV>) => {
       const lifecycleContract = (): Promise<void> | void => undefined

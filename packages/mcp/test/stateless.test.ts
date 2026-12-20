@@ -126,6 +126,12 @@ describe("MCP 2026-07-28 requests", () => {
     })
   })
 
+  it("names the server in the _meta of every result", async () => {
+    const serverInfo = { "io.modelcontextprotocol/serverInfo": { name: "drops", title: "drops", version: "1" } }
+    expect((await post(server(), "tools/list")).body.result?._meta).toEqual(serverInfo)
+    expect((await post(server(), "prompts/get", { name: "héllo" }, { "mcp-name": `=?base64?${Buffer.from("héllo").toString("base64")}?=` })).body.result?._meta).toEqual(serverInfo)
+  })
+
   it.each([
     ["no _meta", { _meta: undefined }, {}, -32602, 400],
     ["no client capabilities", { _meta: { "io.modelcontextprotocol/protocolVersion": version } }, {}, -32602, 400],
@@ -139,6 +145,33 @@ describe("MCP 2026-07-28 requests", () => {
     const { body, response } = await post(server(), "tools/list", params, headers)
     expect(body.error?.code).toBe(code)
     expect(response.status).toBe(status)
+  })
+
+  it("answers browser requests from its own origin and allowedOrigins, and 403 for any other origin", async () => {
+    const allowed = server({ allowedOrigins: ["https://docs.example.com"] })
+    expect((await post(server(), "tools/list", {}, { origin })).response.status).toBe(200)
+    expect((await post(allowed, "tools/list", {}, { origin: "https://docs.example.com" })).response.status).toBe(200)
+    const denied = await post(allowed, "tools/list", {}, { origin: "https://evil.example.com" })
+    expect(denied.response.status).toBe(403)
+    expect(denied.body.error?.code).toBe(-32600)
+    expect((await post(server(), "tools/list", {}, { origin: "https://docs.example.com" })).response.status).toBe(403)
+  })
+
+  it("marks the lists public for cacheTtlMs on a route without sign-in, and private on a route that checks tokens", async () => {
+    const verify = async () => [undefined, { user: { id: "sam" }, clientId: "app", scopes: [] }]
+    const hints = async (options: Partial<McpHandlerOptions>, method: string, params: Record<string, unknown> = {}) => {
+      const { result } = (await post(server(options), method, params, typeof params.uri === "string" ? { "mcp-name": params.uri } : {})).body
+      return { cacheScope: result?.cacheScope, ttlMs: result?.ttlMs }
+    }
+    for (const method of ["server/discover", "tools/list", "prompts/list", "resources/list"]) {
+      expect(await hints({ cacheTtlMs: 300_000 }, method)).toEqual({ cacheScope: "public", ttlMs: 300_000 })
+    }
+    expect(await hints({ cacheTtlMs: 300_000 }, "resources/read", { uri: "notes://mine" })).toEqual({ cacheScope: "public", ttlMs: 300_000 })
+    expect(await hints({ cacheTtlMs: 300_000, verify: verify as unknown as NonNullable<McpHandlerOptions["verify"]> }, "tools/list")).toEqual({ cacheScope: "private", ttlMs: 300_000 })
+    expect(await hints({ cacheTtlMs: 300_000, hooks: { resolveTools: ({ tools }) => tools } }, "tools/list")).toEqual({ cacheScope: "private", ttlMs: 300_000 })
+    expect(await hints({ cacheTtlMs: 300_000, hooks: { resolveCaller: () => undefined } }, "tools/list")).toEqual({ cacheScope: "private", ttlMs: 300_000 })
+    expect(await hints({}, "tools/list")).toEqual({ cacheScope: "private", ttlMs: 0 })
+    expect(await hints({ cacheTtlMs: 300_000 }, "prompts/get", { name: "héllo" })).toEqual({ cacheScope: undefined, ttlMs: undefined })
   })
 
   it("names its revisions for an unknown one", async () => {
