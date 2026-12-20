@@ -33,6 +33,34 @@ function gitSession(options: { remotes?: string, status?: string } = {}) {
   return session
 }
 
+function mockExec(
+  session: ReturnType<typeof gitSession>,
+  respond: (command: string, args: string[]) => { exitCode?: number, stderr?: string, stdout?: string },
+) {
+  session.exec.mockImplementation(async (command: string, args: string[] = []) => ({
+    args,
+    command,
+    exitCode: 0,
+    stderr: "",
+    stdout: "",
+    ...respond(command, args),
+  }))
+}
+
+function pullRequestContext(pullRequest: Record<string, unknown> = {}) {
+  return {
+    pullRequest: {
+      pullRequest: {
+        head: { sha: pullRequestHeadSha },
+        number: 42,
+        source: { mount: "vitehub", ref: "refs/pull/42/head", repo: "vite-hub/vitehub" },
+        ...pullRequest,
+      },
+      repository: { fullName: "vite-hub/vitehub", name: "vitehub" },
+    },
+  }
+}
+
 async function capabilityTools(
   capability = git(),
   session = gitSession(),
@@ -263,31 +291,14 @@ describe("git capability", () => {
 
   it("prepares pull request checkout and defaults cwd to the source mount", async () => {
     const session = gitSession()
-    session.exec.mockImplementation(async (command: string, args: string[] = []) => ({
-      args,
-      command,
+    mockExec(session, (command, args) => ({
       exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
-      stderr: "",
       stdout: command === "git" && args.join(" ") === "status --short" ? "ok\n" : "",
     }))
-    const { startSession, tools } = await capabilityTools(git(), session, {
-      pullRequest: {
-        pullRequest: {
-          base: { ref: "main" },
-          head: { ref: "feature", repo: "vite-hub/vitehub", sha: pullRequestHeadSha },
-          number: 42,
-          source: {
-            mount: "vitehub",
-            ref: "refs/pull/42/head",
-            repo: "vite-hub/vitehub",
-          },
-        },
-        repository: {
-          fullName: "vite-hub/vitehub",
-          name: "vitehub",
-        },
-      },
-    })
+    const { startSession, tools } = await capabilityTools(git(), session, pullRequestContext({
+      base: { ref: "main" },
+      head: { ref: "feature", repo: "vite-hub/vitehub", sha: pullRequestHeadSha },
+    }))
 
     await expect(tools.shell!.execute?.({ command: "git status --short" })).resolves.toMatchObject({
       cwd: "/workspace/vitehub",
@@ -302,24 +313,14 @@ describe("git capability", () => {
 
   it("uses the Agent forge access for the pull request checkout and fetch", async () => {
     const session = gitSession()
-    session.exec.mockImplementation(async (command: string, args: string[] = []) => ({
-      args,
-      command,
+    mockExec(session, (command, args) => ({
       exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
-      stderr: "",
       stdout: command === "git" && args[0] === "remote" ? "origin\n" : "",
     }))
     const access = vi.fn(async () => ({ token: "installation-token" }))
-    const { tools } = await capabilityTools(git({ mode: "write" }), session, {
-      pullRequest: {
-        pullRequest: {
-          head: { ref: "feature", repo: "vite-hub/vitehub", sha: pullRequestHeadSha },
-          number: 42,
-          source: { mount: "vitehub", ref: "refs/pull/42/head", repo: "vite-hub/vitehub" },
-        },
-        repository: { fullName: "vite-hub/vitehub", name: "vitehub" },
-      },
-    }, access)
+    const { tools } = await capabilityTools(git({ mode: "write" }), session, pullRequestContext({
+      head: { ref: "feature", repo: "vite-hub/vitehub", sha: pullRequestHeadSha },
+    }), access)
 
     await tools.shell!.execute?.({ command: "git fetch origin main" })
 
@@ -367,30 +368,13 @@ describe("git capability", () => {
 
   it("prepares explicit root pull request checkouts without deleting Workspace artifacts", async () => {
     const session = gitSession()
-    session.exec.mockImplementation(async (command: string, args: string[] = []) => ({
-      args,
-      command,
+    mockExec(session, (command, args) => ({
       exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
-      stderr: "",
       stdout: command === "git" && args.join(" ") === "status --short" ? "ok\n" : "",
     }))
-    const { startSession, tools } = await capabilityTools(git(), session, {
-      pullRequest: {
-        pullRequest: {
-          head: { sha: pullRequestHeadSha },
-          number: 42,
-          source: {
-            mount: "",
-            ref: "refs/pull/42/head",
-            repo: "vite-hub/vitehub",
-          },
-        },
-        repository: {
-          fullName: "vite-hub/vitehub",
-          name: "vitehub",
-        },
-      },
-    })
+    const { startSession, tools } = await capabilityTools(git(), session, pullRequestContext({
+      source: { mount: "", ref: "refs/pull/42/head", repo: "vite-hub/vitehub" },
+    }))
 
     await expect(tools.shell!.execute?.({ command: "git status --short" })).resolves.toMatchObject({
       cwd: "/workspace",
@@ -407,24 +391,10 @@ describe("git capability", () => {
 
   it("does not prepare a pull request checkout when the channel disables it", async () => {
     const session = gitSession()
-    const { startSession, tools } = await capabilityTools(git(), session, {
-      pullRequest: {
-        pullRequest: {
-          head: { ref: "feature", sha: pullRequestHeadSha },
-          number: 42,
-          source: {
-            checkout: false,
-            mount: "vitehub",
-            ref: "refs/pull/42/head",
-            repo: "vite-hub/vitehub",
-          },
-        },
-        repository: {
-          fullName: "vite-hub/vitehub",
-          name: "vitehub",
-        },
-      },
-    })
+    const { startSession, tools } = await capabilityTools(git(), session, pullRequestContext({
+      head: { ref: "feature", sha: pullRequestHeadSha },
+      source: { checkout: false, mount: "vitehub", ref: "refs/pull/42/head", repo: "vite-hub/vitehub" },
+    }))
 
     await expect(tools.shell!.execute?.({ command: "git status --short" })).resolves.toMatchObject({
       cwd: "/workspace",
@@ -437,55 +407,21 @@ describe("git capability", () => {
   })
 
   it("requires an exact pull request head SHA", async () => {
-    await expect(capabilityTools(git(), gitSession(), {
-      pullRequest: {
-        pullRequest: {
-          head: { ref: "feature" },
-          number: 42,
-          source: {
-            mount: "vitehub",
-            ref: "refs/pull/42/head",
-            repo: "vite-hub/vitehub",
-          },
-        },
-        repository: {
-          fullName: "vite-hub/vitehub",
-          name: "vitehub",
-        },
-      },
-    })).rejects.toThrow("requires an exact head SHA")
+    await expect(capabilityTools(git(), gitSession(), pullRequestContext({
+      head: { ref: "feature" },
+    }))).rejects.toThrow("requires an exact head SHA")
   })
 
   it("verifies an existing pull request checkout against the exact head SHA", async () => {
     const session = gitSession()
-    session.exec.mockImplementation(async (command: string, args: string[] = []) => ({
-      args,
-      command,
-      exitCode: 0,
-      stderr: "",
+    mockExec(session, (command, args) => ({
       stdout: command === "git" && args.join(" ") === "rev-parse HEAD"
         ? `${pullRequestHeadSha}\n`
         : command === "git" && args.join(" ") === "remote get-url origin"
           ? "https://github.com/vite-hub/vitehub.git\n"
           : "",
     }))
-    const { tools } = await capabilityTools(git(), session, {
-      pullRequest: {
-        pullRequest: {
-          head: { sha: pullRequestHeadSha },
-          number: 42,
-          source: {
-            mount: "vitehub",
-            ref: "refs/pull/42/head",
-            repo: "vite-hub/vitehub",
-          },
-        },
-        repository: {
-          fullName: "vite-hub/vitehub",
-          name: "vitehub",
-        },
-      },
-    })
+    const { tools } = await capabilityTools(git(), session, pullRequestContext())
 
     await expect(tools.shell!.execute?.({ command: "git status --short" })).resolves.toMatchObject({
       cwd: "/workspace/vitehub",
@@ -495,30 +431,10 @@ describe("git capability", () => {
 
   it("rejects an existing pull request checkout at a different head", async () => {
     const session = gitSession()
-    session.exec.mockImplementation(async (command: string, args: string[] = []) => ({
-      args,
-      command,
-      exitCode: 0,
-      stderr: "",
+    mockExec(session, (command, args) => ({
       stdout: command === "git" && args.join(" ") === "rev-parse HEAD" ? `${"b".repeat(40)}\n` : "",
     }))
-    const { tools } = await capabilityTools(git(), session, {
-      pullRequest: {
-        pullRequest: {
-          head: { sha: pullRequestHeadSha },
-          number: 42,
-          source: {
-            mount: "vitehub",
-            ref: "refs/pull/42/head",
-            repo: "vite-hub/vitehub",
-          },
-        },
-        repository: {
-          fullName: "vite-hub/vitehub",
-          name: "vitehub",
-        },
-      },
-    })
+    const { tools } = await capabilityTools(git(), session, pullRequestContext())
 
     await expect(tools.shell!.execute?.({ command: "git status --short" })).rejects.toThrow("does not match the expected SHA")
     expect(session.close).toHaveBeenCalledOnce()
@@ -526,30 +442,11 @@ describe("git capability", () => {
 
   it("closes pull request sessions when checkout preparation fails", async () => {
     const session = gitSession()
-    session.exec.mockImplementation(async (command: string, args: string[] = []) => ({
-      args,
-      command,
+    mockExec(session, (command, args) => ({
       exitCode: command === "sh" || args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
       stderr: command === "sh" ? "fetch failed" : "",
-      stdout: "",
     }))
-    const { tools } = await capabilityTools(git(), session, {
-      pullRequest: {
-        pullRequest: {
-          head: { sha: pullRequestHeadSha },
-          number: 42,
-          source: {
-            mount: "vitehub",
-            ref: "refs/pull/42/head",
-            repo: "vite-hub/vitehub",
-          },
-        },
-        repository: {
-          fullName: "vite-hub/vitehub",
-          name: "vitehub",
-        },
-      },
-    })
+    const { tools } = await capabilityTools(git(), session, pullRequestContext())
 
     await expect(tools.shell!.execute?.({ command: "git status --short" })).rejects.toThrow("fetch failed")
     expect(session.close).toHaveBeenCalledOnce()
@@ -557,30 +454,10 @@ describe("git capability", () => {
 
   it("does not guess a base branch when preparing pull request checkout", async () => {
     const session = gitSession()
-    session.exec.mockImplementation(async (command: string, args: string[] = []) => ({
-      args,
-      command,
+    mockExec(session, (command, args) => ({
       exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
-      stderr: "",
-      stdout: "",
     }))
-    const { tools } = await capabilityTools(git(), session, {
-      pullRequest: {
-        pullRequest: {
-          head: { sha: pullRequestHeadSha },
-          number: 42,
-          source: {
-            mount: "vitehub",
-            ref: "refs/pull/42/head",
-            repo: "vite-hub/vitehub",
-          },
-        },
-        repository: {
-          fullName: "vite-hub/vitehub",
-          name: "vitehub",
-        },
-      },
-    })
+    const { tools } = await capabilityTools(git(), session, pullRequestContext())
 
     await expect(tools.shell!.execute?.({ command: "git status --short" })).resolves.toMatchObject({
       cwd: "/workspace/vitehub",
@@ -594,31 +471,10 @@ describe("git capability", () => {
 
   it("keeps internally prepared pull request checkouts out of write commits", async () => {
     const session = gitSession()
-    session.exec.mockImplementation(async (command: string, args: string[] = []) => ({
-      args,
-      command,
+    mockExec(session, (command, args) => ({
       exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
-      stderr: "",
-      stdout: "",
     }))
-    const { tools } = await capabilityTools(git({ mode: "write" }), session, {
-      pullRequest: {
-        pullRequest: {
-          base: { ref: "main" },
-          head: { sha: pullRequestHeadSha },
-          number: 42,
-          source: {
-            mount: "vitehub",
-            ref: "refs/pull/42/head",
-            repo: "vite-hub/vitehub",
-          },
-        },
-        repository: {
-          fullName: "vite-hub/vitehub",
-          name: "vitehub",
-        },
-      },
-    })
+    const { tools } = await capabilityTools(git({ mode: "write" }), session, pullRequestContext({ base: { ref: "main" } }))
 
     await expect(tools.shell!.execute?.({ command: "git switch vitehub-base" })).resolves.toMatchObject({
       args: ["switch", "vitehub-base"],

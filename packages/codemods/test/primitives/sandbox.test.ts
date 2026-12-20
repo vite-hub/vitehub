@@ -1,17 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import { runCodemod } from "../../src/index.ts"
 import { planRenames } from "../../src/primitives/index.ts"
 
 import { renames } from "@vite-hub/internal/renames"
 
-import { scratchApps } from "./helpers.ts"
-
-const createApp = scratchApps("sandbox")
+import { runPrimitives } from "./helpers.ts"
 
 describe("primitives: sandbox", () => {
   it("applies the Sandbox table", async () => {
-    const cwd = await createApp({
+    const run = await runPrimitives({
       "server/api/build.ts": [
         "import { resolveSandbox, useSandbox } from \"vite-hub/sandbox\"",
         "export const old = () => resolveSandbox({ runtime: \"vercel\" }, {})",
@@ -20,7 +17,6 @@ describe("primitives: sandbox", () => {
         "",
       ].join("\n"),
     })
-    const run = await runCodemod("primitives", { cwd, dryRun: true })
     expect(run.result.edits[0]?.after).toContain("{ timeout: \"5s\" }")
     expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`resolveSandbox` no longer exists in `vite-hub/sandbox`")
   })
