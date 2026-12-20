@@ -15,12 +15,7 @@ icon: i-lucide-shield-check
 
 ## Run it in CI
 
-An error makes the command exit with 1. A warning keeps exit code 0. Run the command after the build:
-
-```bash [Terminal]
-pnpm build
-pnpm vitehub bundle
-```
+An error makes `vitehub bundle` exit with 1, while a warning keeps exit code 0. Run `pnpm build && pnpm vitehub bundle` in CI.
 
 The report counts only JavaScript. The host also counts other files, such as WebAssembly, so a build under the limit can still fail to deploy.
 

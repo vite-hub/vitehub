@@ -48,7 +48,7 @@ const markdown = ref("# Hello\n\nWrite here.");
 </template>
 ```
 
-`url` is the address of the preview. `window-url` draws one desktop window around both sides, with that address. `viewport`, `rulers`, `extensions`, `upload`, and `accept` go to the frame and the editor.
+`url` is the address of the preview. `window-url` draws one desktop window around both sides, with that address. `viewport`, `rulers`, `components`, `field`, `extensions`, `upload`, and `accept` go to the frame and the editor.
 
 ## Link the render to the source
 
@@ -140,6 +140,8 @@ Renders a `div` with `data-slot="editor-preview"`, and `data-window` when `windo
 | `defaultViewport` | `"desktop" \| "mobile"` | `"desktop"` | The first size, when there is no `v-model:viewport`. |
 | `rulers` | `boolean` | | Shows the rulers of the preview, for `v-model:rulers`. |
 | `defaultRulers` | `boolean` | `false` | Shows the rulers at first, when there is no `v-model:rulers`. |
+| `components` | `Record<string, ComponentInfo> \| false` | | The label and typed props of each Comark block in the editor. See [Markdown Editor](/docs/ui/markdown-editor#comark-blocks). |
+| `field` | `(field) => VNode \| undefined` | | Draws the field of a typed prop of a Comark block. |
 | `extensions` | `Extensions` | | Tiptap extensions of the editor. |
 | `upload` | `string \| MarkdownEditorUpload` | | Where the editor uploads files. |
 | `accept` | `(file: File) => boolean` | | The files the editor takes. |
