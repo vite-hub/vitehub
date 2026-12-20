@@ -1,17 +1,18 @@
 import { spawnSync } from "node:child_process"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
 import * as v from "valibot"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { type ViteHubCliCommandNamespace, type ViteHubCliContext, writeViteHubDevServerFile } from "@vite-hub/internal/cli"
 import { consoleBodySha256, createConsoleKeyPair, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 import { type AnyOperation, type Failure, callOperationFromCli, createOperationRegistry, defineOperation, operationExpectedRootsHeader, operationRootHeader, projectRootHash } from "@vite-hub/internal/operations"
 
-import { runViteHubCli } from "../src/index.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { runCli } from "./support/cli.ts"
+import { createProject, tempDir } from "./support/temp.ts"
 
 const cliPrivateKey = (await createConsoleKeyPair()).privateKey
 
@@ -93,17 +94,6 @@ const trigger = defineOperation({
   section: "triggers",
 })
 
-const cleanup: string[] = []
-
-afterEach(async () => {
-  for (const dir of cleanup.splice(0)) await rm(dir, { force: true, recursive: true })
-})
-
-function stream() {
-  let value = ""
-  return { output: () => value, write: (chunk: string | Uint8Array) => { value += String(chunk); return true } }
-}
-
 const operationList = [list, remove, failing, rich, digest]
 
 function server(origin = "http://localhost:5173", headers: Record<string, string> = {}, operations: readonly AnyOperation[] = operationList) {
@@ -119,25 +109,19 @@ function server(origin = "http://localhost:5173", headers: Record<string, string
 }
 
 async function run(args: string[], options: { cwd?: string, env?: NodeJS.ProcessEnv, fetch?: ReturnType<typeof server>, namespaces?: ViteHubCliCommandNamespace[], operations?: unknown[], root?: string } = {}) {
-  const stdout = stream()
-  const stderr = stream()
   const fetch = options.fetch ?? server()
   const plugin = { name: "fixture", vitehub: { cli: { namespaces: options.namespaces ?? [] }, operations: [{ export: "ops", load: async () => options.operations ?? operationList, module: "fixture/operations" }] } }
   const root = options.root ?? "/app"
   const env = { XDG_CONFIG_HOME: join(tmpdir(), "vitehub-cli-ops-no-login"), ...options.env ?? { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" } }
-  const code = await runViteHubCli({ args, cwd: options.cwd ?? root, env, fetch: fetch as unknown as typeof globalThis.fetch, loadConfig: async () => ({ plugins: [plugin], root }), loadNuxtViteConfig: async () => undefined, stderr, stdout })
-  return { ...resultOf(stdout.output()), code, fetch, stderr: stderr.output(), stdout: stdout.output() }
+  const result = await runCli({ args, cwd: options.cwd ?? root, env, fetch: fetch as unknown as typeof globalThis.fetch, loadConfig: async () => ({ plugins: [plugin], root }), loadNuxtViteConfig: async () => undefined })
+  return { ...resultOf(result.stdout), code: result.exitCode, fetch, stderr: result.stderr, stdout: result.stdout }
 }
 
 function resultOf(stdout: string): { failure?: Failure, output?: unknown } {
   return stdout.startsWith("{") ? JSON.parse(stdout) : {}
 }
 
-async function project() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-cli-ops-"))
-  cleanup.push(root)
-  return root
-}
+const project = () => tempDir("vitehub-cli-ops-")
 
 describe("generated operation commands", () => {
   it.each([
@@ -173,18 +157,16 @@ describe("generated operation commands", () => {
   it("skips the default CLI deadline for a long-running operation", async () => {
     const slow = defineOperation({ cli: { positional: ["name"] }, longRunning: true, description: "Run a job.", input: v.strictObject({ name: v.string() }), kind: "write", mcp: { catalog: true }, name: "jobs.run", report: ({ name }) => `Ran the job ${name}.`, run: ({ name }) => ({ name }), section: "jobs" })
     const timeout = vi.spyOn(AbortSignal, "timeout")
-    try {
-      expect((await run(["jobs", "run", "nightly"], { operations: [slow], fetch: server(undefined, {}, [slow]) })).code).toBe(0)
-      expect(timeout).not.toHaveBeenCalled()
-      expect((await run(["jobs", "run", "nightly", "--timeout", "500"], { operations: [slow], fetch: server(undefined, {}, [slow]) })).code).toBe(0)
-      expect(timeout).toHaveBeenCalledWith(500)
-      timeout.mockClear()
-      expect((await run(["reports", "list", "acme"])).code).toBe(0)
-      expect(timeout).toHaveBeenCalledWith(30_000)
-    }
-    finally {
+    onTestFinished(() => {
       timeout.mockRestore()
-    }
+    })
+    expect((await run(["jobs", "run", "nightly"], { operations: [slow], fetch: server(undefined, {}, [slow]) })).code).toBe(0)
+    expect(timeout).not.toHaveBeenCalled()
+    expect((await run(["jobs", "run", "nightly", "--timeout", "500"], { operations: [slow], fetch: server(undefined, {}, [slow]) })).code).toBe(0)
+    expect(timeout).toHaveBeenCalledWith(500)
+    timeout.mockClear()
+    expect((await run(["reports", "list", "acme"])).code).toBe(0)
+    expect(timeout).toHaveBeenCalledWith(30_000)
   })
 
   it("turns a contributed operation into a command with a positional and typed flags", async () => {
@@ -359,8 +341,6 @@ describe("generated operation commands", () => {
   })
 
   it("sends the credentials to the deployed app named by --url", async () => {
-    const stdout = stream()
-    const stderr = stream()
     const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       expect(String(url)).toBe("https://app.example.com/_vitehub/rpc/reports.list")
       expect(new Headers(init?.headers).get("x-vitehub-signature")).toContain("key=CI")
@@ -368,9 +348,9 @@ describe("generated operation commands", () => {
       return operationRpcResponse(url, { ok: true, output: { deployed: true } })
     })
     const plugin = { name: "fixture", vitehub: { operations: [{ export: "ops", load: async () => [list], module: "fixture/operations" }] } }
-    const code = await runViteHubCli({ args: ["reports", "list", "acme", "--url", "https://app.example.com"], cwd: "/app", env: { VITEHUB_CONSOLE_PRIVATE_KEY_CI: cliPrivateKey }, fetch: fetch as unknown as typeof globalThis.fetch, loadConfig: async () => ({ plugins: [plugin], root: "/app" }), loadNuxtViteConfig: async () => undefined, stderr, stdout })
-    expect(code).toBe(0)
-    expect(resultOf(stdout.output()).output).toEqual({ deployed: true })
+    const result = await runCli({ args: ["reports", "list", "acme", "--url", "https://app.example.com"], cwd: "/app", env: { VITEHUB_CONSOLE_PRIVATE_KEY_CI: cliPrivateKey }, fetch: fetch as unknown as typeof globalThis.fetch, loadConfig: async () => ({ plugins: [plugin], root: "/app" }), loadNuxtViteConfig: async () => undefined })
+    expect(result.exitCode).toBe(0)
+    expect(resultOf(result.stdout).output).toEqual({ deployed: true })
   })
 
   describe("after vitehub login", () => {
@@ -407,26 +387,24 @@ describe("generated operation commands", () => {
     it("keeps the Console discovery deadline for a long-running operation", async () => {
       const operations = [{ ...list, longRunning: true }]
       const timeout = vi.spyOn(AbortSignal, "timeout")
-      try {
-        const args = ["reports", "list", "acme", "--url", app.url]
-        const fetch = consoleServer()
-        const result = await run(args, { env, fetch, operations })
-        expect(result.code, result.stderr).toBe(0)
-        expect(timeout.mock.calls).toEqual([[30_000]])
-        expect(fetch.mock.calls[0]?.[1]?.signal).toBe(timeout.mock.results[0]?.value)
-        expect(fetch.mock.calls[1]?.[1]?.signal).not.toBe(fetch.mock.calls[0]?.[1]?.signal)
-
-        timeout.mockClear()
-        fetch.mockClear()
-        const explicit = await run([...args, "--timeout", "5000"], { env, fetch, operations })
-        expect(explicit.code, explicit.stderr).toBe(0)
-        expect(timeout.mock.calls).toEqual([[5000]])
-        expect(fetch.mock.calls[0]?.[1]?.signal).toBe(timeout.mock.results[0]?.value)
-        expect(fetch.mock.calls[1]?.[1]?.signal).toBe(fetch.mock.calls[0]?.[1]?.signal)
-      }
-      finally {
+      onTestFinished(() => {
         timeout.mockRestore()
-      }
+      })
+      const args = ["reports", "list", "acme", "--url", app.url]
+      const fetch = consoleServer()
+      const result = await run(args, { env, fetch, operations })
+      expect(result.code, result.stderr).toBe(0)
+      expect(timeout.mock.calls).toEqual([[30_000]])
+      expect(fetch.mock.calls[0]?.[1]?.signal).toBe(timeout.mock.results[0]?.value)
+      expect(fetch.mock.calls[1]?.[1]?.signal).not.toBe(fetch.mock.calls[0]?.[1]?.signal)
+
+      timeout.mockClear()
+      fetch.mockClear()
+      const explicit = await run([...args, "--timeout", "5000"], { env, fetch, operations })
+      expect(explicit.code, explicit.stderr).toBe(0)
+      expect(timeout.mock.calls).toEqual([[5000]])
+      expect(fetch.mock.calls[0]?.[1]?.signal).toBe(timeout.mock.results[0]?.value)
+      expect(fetch.mock.calls[1]?.[1]?.signal).toBe(fetch.mock.calls[0]?.[1]?.signal)
     })
 
     it("uses the selected Console team for both discovery and dispatch", async () => {
@@ -461,16 +439,13 @@ describe("generated operation commands", () => {
           return result.ok ? 0 : 1
         },
       }
-      const stderr = stream()
-      const code = await runViteHubCli({ args: ["reports", "show"], cwd, env: { XDG_CONFIG_HOME: configHome }, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }], stderr, stdout: stream() })
-      expect(code, stderr.output()).toBe(0)
+      const result = await runCli({ args: ["reports", "show"], cwd, env: { XDG_CONFIG_HOME: configHome }, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }] })
+      expect(result.exitCode, result.stderr).toBe(0)
       expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc/reports.list`])
     })
 
     it("sends a package command on --url through the Console, as kv and blob commands call it", async () => {
       const fetch = consoleServer()
-      const stdout = stream()
-      const stderr = stream()
       const show = {
         name: "show",
         async run(args: string[], context: ViteHubCliContext) {
@@ -479,9 +454,9 @@ describe("generated operation commands", () => {
           return result.ok ? 0 : 1
         },
       }
-      const code = await runViteHubCli({ args: ["reports", "show", "acme", "https://app.example.com"], cwd: "/app", env, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }], stderr, stdout })
-      expect(code, stdout.output() + stderr.output()).toBe(0)
-      expect(JSON.parse(stdout.output())).toEqual(expect.objectContaining({ ok: true, output: { limit: null, team: "acme" } }))
+      const result = await runCli({ args: ["reports", "show", "acme", "https://app.example.com"], cwd: "/app", env, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }] })
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+      expect(JSON.parse(result.stdout)).toEqual(expect.objectContaining({ ok: true, output: { limit: null, team: "acme" } }))
       expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/a1b2c3d4-0/_vitehub/rpc/reports.list`])
     })
 
@@ -511,18 +486,15 @@ describe("generated operation commands", () => {
           return result.ok ? 0 : 1
         },
       }))
-      const stderr = stream()
-      const code = await runViteHubCli({
+      const result = await runCli({
         args: ["seed", "kv", "blob", "--remote", "--stage", "production", "--url", app.url],
         cwd: root,
         env,
         fetch: fetch as unknown as typeof globalThis.fetch,
         loadConfig: async () => ({ plugins: [{ vitehub: { cli: { namespaces: [], seeds } } }], root }),
-        stderr,
-        stdout: stream(),
       })
       expect(discovery).not.toHaveBeenCalled()
-      expect(code, stderr.output()).toBe(0)
+      expect(result.exitCode, result.stderr).toBe(0)
       expect(fetch.mock.calls.map(([url, init]) => [String(url), operationRpcRequest(url, init?.body).operation])).toEqual([
         [`${app.url}/_vitehub/rpc/kv.set`, "kv.set"],
         [`${app.url}/_vitehub/rpc/blob.put`, "blob.put"],
@@ -600,23 +572,16 @@ describe("generated operation commands", () => {
     })
 
     it("falls back on corrupt saved credentials without printing their contents", async () => {
-      const home = await mkdtemp(join(tmpdir(), "vitehub-cli-console-"))
-      try {
-        await mkdir(join(home, "vitehub"))
-        await writeFile(join(home, "vitehub", "credentials.json"), '"vhk_secret')
-        const fetch = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
-          expect(String(url)).toBe(`${app.url}/_vitehub/rpc/reports.list`)
-          return operationRpcResponse(url, { ok: true, output: {} })
-        })
-        const result = await run(["reports", "list", "acme", "--url", app.url, "--json"], { env: { XDG_CONFIG_HOME: home }, fetch })
-        expect(result.code, result.stderr).toBe(0)
-        expect(result.stderr).toContain("Console discovery failed")
-        expect(result.stderr).not.toContain("vhk_secret")
-        expect(fetch).toHaveBeenCalledOnce()
-      }
-      finally {
-        await rm(home, { force: true, recursive: true })
-      }
+      const home = await createProject({ "vitehub/credentials.json": '"vhk_secret' }, "vitehub-cli-console-")
+      const fetch = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+        expect(String(url)).toBe(`${app.url}/_vitehub/rpc/reports.list`)
+        return operationRpcResponse(url, { ok: true, output: {} })
+      })
+      const result = await run(["reports", "list", "acme", "--url", app.url, "--json"], { env: { XDG_CONFIG_HOME: home }, fetch })
+      expect(result.code, result.stderr).toBe(0)
+      expect(result.stderr).toContain("Console discovery failed")
+      expect(result.stderr).not.toContain("vhk_secret")
+      expect(fetch).toHaveBeenCalledOnce()
     })
   })
 
@@ -669,11 +634,9 @@ describe("generated operation commands", () => {
 
   describe("signed calls", () => {
     async function runTrigger(env: NodeJS.ProcessEnv, fetch: ReturnType<typeof vi.fn>, url = "https://app.example.com", args: string[] = []) {
-      const stdout = stream()
-      const stderr = stream()
       const plugin = { name: "fixture", vitehub: { operations: [{ export: "ops", load: async () => [trigger], module: "fixture/operations" }] } }
-      const code = await runViteHubCli({ args: ["triggers", "run", "nightly", "--url", url, "--yes", ...args], cwd: "/app", env, fetch: fetch as unknown as typeof globalThis.fetch, loadConfig: async () => ({ plugins: [plugin], root: "/app" }), loadNuxtViteConfig: async () => undefined, stderr, stdout })
-      return { ...resultOf(stdout.output()), code, stderr: stderr.output(), stdout: stdout.output() }
+      const result = await runCli({ args: ["triggers", "run", "nightly", "--url", url, "--yes", ...args], cwd: "/app", env, fetch: fetch as unknown as typeof globalThis.fetch, loadConfig: async () => ({ plugins: [plugin], root: "/app" }), loadNuxtViteConfig: async () => undefined })
+      return { ...resultOf(result.stdout), code: result.exitCode, stderr: result.stderr, stdout: result.stdout }
     }
 
     it("signs the RPC call with VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>, and the public key verifies it", async () => {
@@ -838,13 +801,8 @@ describe("operation modules", () => {
   ].join("\n")
 
   async function app(files: Record<string, string>): Promise<string> {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-operation-modules-"))
-    cleanup.push(root)
+    const root = await createProject({ "package.json": "{\"type\":\"module\"}\n", "vite.config.ts": appConfig(), ...files }, "vitehub-cli-operation-modules-")
     await symlink(join(import.meta.dirname, "../node_modules"), join(root, "node_modules"), "junction")
-    for (const [file, contents] of Object.entries({ "package.json": "{\"type\":\"module\"}\n", "vite.config.ts": appConfig(), ...files })) {
-      await mkdir(dirname(join(root, file)), { recursive: true })
-      await writeFile(join(root, file), contents)
-    }
     return root
   }
 
