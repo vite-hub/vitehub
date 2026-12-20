@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url"
 const root = fileURLToPath(new URL("../", import.meta.url))
 const cli = resolve(root, "node_modules/vite-doctor/dist/cli.mjs")
 const hasHeapLimit = /(?:^|\s)--max-old-space-size(?:=|\s|$)/.test(process.env.NODE_OPTIONS ?? "")
-const nodeArgs = hasHeapLimit ? [] : ["--max-old-space-size=1024"]
 const codemodInputApps = ["packages/codemods/examples/nuxt-safe-runtime-config"]
 const appRoots = globSync([
   "fixtures/tutorials/*/package.json",
@@ -22,6 +21,7 @@ function writeNuxtDoctorManifest(app) {
 }
 
 function scan(project, config, baseline) {
+  const nodeArgs = hasHeapLimit ? [] : [project === "." ? "--max-old-space-size=8192" : "--max-old-space-size=1024"]
   const { status, error, signal } = spawnSync(process.execPath, [
     ...nodeArgs, cli, project, "--config", resolve(root, config), "--baseline", resolve(root, baseline),
     "--strict", "--no-cache", "--max-warnings", "0", "--new-only", ...process.argv.slice(2),
