@@ -691,6 +691,29 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect((await run("revisions", "posts", "new-id")).stdout).toContain("rename  Rename posts/old-id to posts/new-id\n")
   })
 
+  it("lists the trash, restores without a revision and purges", async () => {
+    const { content, posts } = await setup()
+    await posts.save("hello", hello)
+    await posts.save("other", hello)
+    await posts.remove("hello")
+    await posts.remove("other")
+    const { run } = cli(content)
+
+    const listed = await run("trash")
+    expect(listed.code).toBe(0)
+    expect(listed.stdout).toMatch(/^posts\/hello  \S+  draft only\nposts\/other  \S+  draft only\n/)
+    const restored = await run("restore", "posts", "hello")
+    expect(restored.code).toBe(0)
+    expect(restored.stdout).toMatch(/^Restored posts\/hello from the trash to the draft as [0-9a-f]{12}\. Publish to put it on the site\.\n$/)
+    expect(await posts.get("hello", { ref: "draft" })).toMatchObject({ data: { title: "Hello" } })
+    expect((await run("restore", "posts", "hello")).code).toBe(1)
+
+    expect((await run("purge", "posts", "other")).stdout).toBe("Dropped 1 trash record. The revisions keep the text.\n")
+    expect((await run("trash", "--json")).stdout).toContain('"entries": []')
+    expect((await run("purge")).code).toBe(1)
+    expect((await run("purge", "--older-than", "0s")).stdout).toBe("Dropped 0 trash records. The revisions keep the text.\n")
+  })
+
   it("restores a document from an earlier revision as a draft", async () => {
     const { content, posts } = await setup()
     await posts.save("hello", hello)
@@ -698,7 +721,6 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     await posts.save("hello", { ...hello, data: { ...hello.data, title: "Second" } })
     const { run } = cli(content)
 
-    expect((await run("restore", "posts", "hello")).stderr).toContain("Missing --revision.")
     const restored = await run("restore", "posts", "hello", "--revision", first!.id)
     expect(restored.code).toBe(0)
     expect(restored.stdout).toMatch(new RegExp(`^Restored posts/hello from revision ${first!.id} to the draft as [0-9a-f]{12}\\. Publish to put it on the site\\.\\n$`))
@@ -927,10 +949,10 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--tenant <id>] [--json] [--url <url>]")
     expect(help.stdout).toContain("With --url it calls a deployed app")
-    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, tenants, list, get, status, diff, share, revisions, edit, delete, rename, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check, infer, import, export, load\n")
+    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, tenants, list, get, status, diff, share, revisions, edit, delete, rename, trash, purge, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check, infer, import, export, load\n")
     const [namespace] = createContentCliContributor().namespaces
     expect(namespace?.name).toBe("content")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "tenants", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check", "infer", "import", "export", "load"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "tenants", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "trash", "purge", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check", "infer", "import", "export", "load"])
   })
 })
 

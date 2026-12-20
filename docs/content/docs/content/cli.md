@@ -28,7 +28,9 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | `vitehub content edit <collection> [id]` | Edit the draft of one document in your editor, or save it from a file. |
 | `vitehub content delete <collection> [id]` | Delete one document from the draft. The next publish removes it from the site. |
 | `vitehub content rename <collection> <id> <to>` | Move one document and its translations to a new id on the draft. The site keeps the old URL until you publish. |
-| `vitehub content restore <collection> [id] --revision <id>` | Save one document's version from an earlier revision as its draft. |
+| `vitehub content trash [collection]` | List the documents deleted from the draft and not restored. |
+| `vitehub content restore <collection> [id] [--revision <id>]` | Save one document's version from an earlier revision as its draft, or without `--revision` its last version from the trash. |
+| `vitehub content purge [collection] [id] [--older-than <time>]` | Drop the trash record of one document, or of every document deleted longer ago than `--older-than`. |
 | `vitehub content publish` | Publish the listed drafts, exactly as listed, in one revision. |
 | `vitehub content schedule --at <time>` | Publish the listed drafts, exactly as listed, later. |
 | `vitehub content scheduled [collection] [id]` | List pending, overdue, and failed schedules. |
@@ -157,6 +159,21 @@ pnpm vitehub content restore posts hello --revision 01JB8Z7Q4M3T5V2X9K6N8P1R0S
 `rm` reads the draft, asks `Delete? [y/N]`, and deletes it pinned to the digest it read. If someone saves in between, nothing is deleted. `--yes` skips the prompt and is required without a terminal. The document stays on the site until you publish. `status` shows it as `deleted`, and `publish` lists it as a `delete`.
 
 `restore` saves the `--revision` version as the draft and publishes nothing. It also brings back a deleted draft. Like `edit`, it fails if the draft changed after the read. Get revision ids from `vitehub content revisions`, with `--ref published` for a published version.
+
+### The trash
+
+`delete` also records the document in the trash, and the record stays after the deletion is published. `trash` lists the records, and `restore` without `--revision` saves the last version of one as the draft:
+
+```bash [Terminal]
+pnpm vitehub content trash
+pnpm vitehub content restore posts hello
+pnpm vitehub content purge posts hello
+pnpm vitehub content purge --older-than 30d
+```
+
+Use `restore posts hello --locale es` to restore only the Spanish version from the trash.
+
+`purge` drops the record for all locales, so `restore` without `--revision` then answers `CONTENT_NOT_IN_TRASH`. The revisions keep the text. It needs the permission to publish the document. With the GitHub store, which keeps no trash, `trash` and `purge` fail with `CONTENT_TRASH_UNSUPPORTED`.
 
 ## Rename
 

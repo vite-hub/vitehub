@@ -40,6 +40,8 @@ export interface ContentTrashEntry {
 export interface ContentPurgeTrashOptions {
   /** Drop the records of documents removed longer ago than this, such as `"30d"`. */
   olderThan: Duration
+  /** Throw to stop the purge before it commits. Runs again if the trash changes. */
+  authorize?: (collection: string, id: string) => Promise<void>
 }
 
 const entrySchema = v.pipe(v.string(), v.parseJson(), v.object({
@@ -168,6 +170,9 @@ export function createContentTrash(host: ContentTrashHost): ContentTrashRuntime 
       let dropped: ContentTrashEntry[] = []
       await commit(async (load) => {
         dropped = (await load()).filter(entry => Date.parse(entry.removedAt) < cutoff)
+        if (options.authorize) {
+          for (const entry of dropped) await options.authorize(entry.collection, entry.id)
+        }
         return dropped.length ? { delete: dropped, message: `Purge ${dropped.length} trashed Content documents older than ${options.olderThan}` } : undefined
       })
       return dropped.sort((left, right) => left.path.localeCompare(right.path))

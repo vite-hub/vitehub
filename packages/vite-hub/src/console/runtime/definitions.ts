@@ -197,7 +197,7 @@ function parseConsoleDocumentComponents(value: unknown): ConsoleDocumentComponen
 }
 
 /** A view that the Console renders for a section page. It mirrors `ViteHubConsoleSectionPageView`. */
-export type ConsoleSectionPageView = { kind: "console-app" } | { kind: "document-dashboard" } | { kind: "document-settings" } | { kind: "media-library" }
+export type ConsoleSectionPageView = { kind: "console-app" } | { kind: "document-dashboard" } | { kind: "document-settings" } | { kind: "document-trash" } | { kind: "media-library" }
 
 /**
  * A page next to the main view of a section. It mirrors `ViteHubConsoleSectionPage` after the host dropped the pages
@@ -387,7 +387,7 @@ function parseConsoleSectionView(value: unknown, section: string): ConsoleSectio
   return { columns, kind: "record-table", notice: view.notice }
 }
 
-const pageViewKinds: ReadonlySet<unknown> = new Set<ConsoleSectionPageView["kind"]>(["console-app", "document-dashboard", "document-settings", "media-library"])
+const pageViewKinds: ReadonlySet<unknown> = new Set<ConsoleSectionPageView["kind"]>(["console-app", "document-dashboard", "document-settings", "document-trash", "media-library"])
 const pageIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 
 function parseConsoleSectionPages(value: unknown, kind: ConsoleSectionView["kind"]): ConsoleSectionPage[] {
