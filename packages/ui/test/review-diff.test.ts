@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
-import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { h } from "vue";
 import { ReviewDiff } from "../src/components/review-diff.ts";
 import type { ReviewDiffFile } from "../src/components/review-diff.ts";
+import { mountTest } from "./support/dom.ts";
 
 const big = `@@ -1,3 +1,3 @@\n${"-old\n".repeat(3)}${"+new\n".repeat(3)}`;
 const files: ReviewDiffFile[] = [
@@ -13,13 +13,13 @@ const files: ReviewDiffFile[] = [
   { path: "logo.png", status: "added" },
 ];
 
-function patches(wrapper: ReturnType<typeof mount>): string[] {
+function patches(wrapper: ReturnType<typeof mountTest>): string[] {
   return wrapper.findAllComponents({ name: "PatchDiff" }).map((diff) => diff.props("patch"));
 }
 
 describe("ReviewDiff", () => {
   it("lists each file as a disclosure and starts a large file closed", async () => {
-    const wrapper = mount(ReviewDiff, { props: { files, collapseAbove: 5 }, attachTo: document.body });
+    const wrapper = mountTest(ReviewDiff, { props: { files, collapseAbove: 5 }, attachTo: document.body });
 
     expect(wrapper.attributes("data-slot")).toBe("review-diff");
     expect(wrapper.find("h3").exists()).toBe(false);
@@ -36,7 +36,6 @@ describe("ReviewDiff", () => {
     await headers[0]!.trigger("click");
     expect(headers[0]!.attributes("aria-expanded")).toBe("false");
     expect(patches(wrapper)).toHaveLength(1);
-    wrapper.unmount();
   });
 
   it("shows the groups in order, then every hunk that no group cites", () => {
@@ -44,7 +43,7 @@ describe("ReviewDiff", () => {
       { id: "first", title: "First", summary: "Why it comes first.", files: [{ path: "src/a.ts", hunks: [1] }, { path: "missing.ts" }, { path: "src/a.ts", hunks: [1, 9] }] },
       { id: "second", title: "Second", files: [{ path: "src/a.ts" }] },
     ];
-    const wrapper = mount(ReviewDiff, { props: { files, groups, otherLabel: "The rest" } });
+    const wrapper = mountTest(ReviewDiff, { props: { files, groups, otherLabel: "The rest" } });
 
     expect(wrapper.findAll("section h3").map((heading) => heading.text())).toEqual(["First", "Second", "The rest"]);
     expect(wrapper.find('[data-slot="review-diff-group-summary"]').text()).toBe("Why it comes first.");
@@ -52,11 +51,10 @@ describe("ReviewDiff", () => {
     expect(shown).toEqual([["src/a.ts"], ["src/a.ts"], ["src/big.ts", "logo.png"]]);
     const hunks = patches(wrapper).flatMap((patch) => patch.match(/^@@ .* @@/gm) ?? []);
     expect(hunks.sort()).toEqual(["@@ -1,2 +1,2 @@", "@@ -1,3 +1,3 @@", "@@ -10,2 +10,3 @@"]);
-    wrapper.unmount();
   });
 
   it("renders the header slots", () => {
-    const wrapper = mount(ReviewDiff, {
+    const wrapper = mountTest(ReviewDiff, {
       props: { files, groups: [{ id: "g", title: "Group", files: [{ path: "src/a.ts" }] }] },
       slots: {
         "file-header": ({ file, additions, deletions }) => `${file.path} ${additions}/${deletions}`,
@@ -67,13 +65,12 @@ describe("ReviewDiff", () => {
     expect(wrapper.find("h3").html()).toContain("<em>g!</em>");
     expect(wrapper.find('button[data-slot="review-diff-file-header"]').text()).toBe("src/a.ts 2/1");
     expect(wrapper.find('[data-slot="review-diff-chevron"] svg').exists()).toBe(true);
-    wrapper.unmount();
   });
 
   it("renders a comment on its line through the annotation slot", async () => {
     const annotations = { "src/a.ts": [{ side: "additions" as const, lineNumber: 11, metadata: "Why eleven?" }] };
     const groups = [{ id: "g", title: "Group", files: [{ path: "src/a.ts", hunks: [0] }] }];
-    const wrapper = mount(ReviewDiff, {
+    const wrapper = mountTest(ReviewDiff, {
       props: { files: files.slice(0, 1), groups, annotations },
       slots: { annotation: ({ file, annotation }) => h("p", { "data-comment": "" }, `${file.path}: ${String(annotation.metadata)}`) },
       attachTo: document.body,
@@ -86,16 +83,15 @@ describe("ReviewDiff", () => {
     expect(comment.element.closest("[slot]")!.getAttribute("slot")).toBe("annotation-additions-11");
     expect(host.shadowRoot!.textContent).toContain("eleven");
     expect(host.closest('[data-slot="review-diff-group"]')!.querySelector("h3")!.textContent).toBe("Other changes");
-    wrapper.unmount();
   });
 
   it("selects the lines of the gutter button for a new comment", async () => {
-    const plain = mount(ReviewDiff, { props: { files } });
+    const plain = mountTest(ReviewDiff, { props: { files } });
     expect(plain.findComponent({ name: "PatchDiff" }).props("options").enableGutterUtility).toBeUndefined();
     expect(plain.findComponent({ name: "PatchDiff" }).props("selectedLines")).toBeUndefined();
     plain.unmount();
 
-    const wrapper = mount(ReviewDiff, { props: { files, selectedLines: {} } });
+    const wrapper = mountTest(ReviewDiff, { props: { files, selectedLines: {} } });
     const diff = wrapper.findComponent({ name: "PatchDiff" });
     expect(diff.props("options").enableGutterUtility).toBe(true);
     const range = { start: 10, end: 11, side: "additions" as const };
@@ -104,6 +100,5 @@ describe("ReviewDiff", () => {
     expect(diff.props("selectedLines")).toBeNull();
     await wrapper.setProps({ selectedLines: { "src/a.ts": range } });
     expect(diff.props("selectedLines")).toEqual(range);
-    wrapper.unmount();
   });
 });
