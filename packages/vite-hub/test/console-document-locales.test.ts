@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { consoleTranslationsToDo, createConsoleDocumentsClient } from "../src/console/runtime/client/documents"
 import { setConsoleProject } from "../src/console/runtime/client/project"
+import { pickConsoleTenant } from "../src/console/runtime/client/tenant"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { parseConsoleDocumentCollections } from "../src/console/runtime/definitions"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
@@ -62,6 +63,16 @@ function sent(): Array<[unknown, unknown]> {
 }
 
 describe("Console documents client with a locale", () => {
+  it("keeps a pending edit in its original tenant after a switch", async ({ onTestFinished }) => {
+    onTestFinished(() => pickConsoleTenant("content", undefined))
+    pickConsoleTenant("content", "a")
+    const editor = createConsoleDocumentsClient("/documents", "content", "es")
+    pickConsoleTenant("content", "b")
+    await editor.save("docs", "guide", { body: "Hola.", data: {}, ifDigest: null, session: "tab" })
+    await createConsoleDocumentsClient("/documents", "content").list("docs")
+    expect(requestConsole.mock.calls.map(([, options]) => options.query?.tenant)).toEqual(["a", "b"])
+  })
+
   it("reads and writes one document in its locale, and leaves lists and schedules alone", async () => {
     const client = createConsoleDocumentsClient("/_vitehub/console/documents", "content", "es")
     await client.get("docs", "guide")

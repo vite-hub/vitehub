@@ -2,6 +2,8 @@ import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { invariantError } from "./invariant.ts"
 import { checkConsoleViewSpec, type ConsoleViewSpec } from "./console-view-spec.ts"
 
+export { createViteHubConsoleActionError, readViteHubConsoleActionFailure, type ViteHubConsoleActionFailure } from "./console-action-failure.ts"
+
 import type { ViteHubDefinitionField, ViteHubDefinitionSummary } from "./inspect.ts"
 
 const consoleContentAccess = Symbol.for("vitehub.console.content-access")
@@ -371,7 +373,7 @@ export type ViteHubConsoleSectionContent =
   | { kind: "webhooks" }
   | { definitions: readonly ViteHubDefinitionSummary[], kind: "definition-catalog" }
   | { kind: "record-table", records: readonly ViteHubConsoleRecord[] }
-  | { collections: readonly ViteHubConsoleDocumentCollection[], kind: "document-editor", setup?: ViteHubConsoleDocumentSetup }
+  | { collections: readonly ViteHubConsoleDocumentCollection[], kind: "document-editor", setup?: ViteHubConsoleDocumentSetup, tenants?: readonly string[] }
 
 /** What the signed-in user may do with one collection, as the owner policy decides. */
 export interface ViteHubConsoleDocumentAccess {
@@ -908,6 +910,8 @@ export interface ViteHubConsoleDocumentResolved {
 /** The signed-in Console user, or `null` when the Console access mode has no user. */
 export interface ViteHubConsoleDocumentActionContext {
   user: Record<string, unknown> | null
+  /** The tenant that the editor picked from the `tenants` action, if any. */
+  tenant?: string
 }
 
 /**
@@ -922,6 +926,8 @@ export interface ViteHubConsoleDocumentActions {
    * `collections` and merges it with the build-time result of the section `inspect`.
    */
   setup?(context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocumentSetup>
+  /** The tenants whose documents the user may read. The editor sends the picked one as `context.tenant` with each action. */
+  tenants?(context: ViteHubConsoleDocumentActionContext): MaybePromise<readonly string[]>
   list(input: ViteHubConsoleDocumentListInput, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocumentPage>
   /** Reads the draft, or the published version with `ref: "published"`. Returns null when that ref has no such document. */
   get(input: { collection: string, id: string, ref?: "draft" | "published", locale?: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocument | null>
@@ -995,41 +1001,12 @@ export interface ViteHubConsoleDocumentActions {
   mediaAccess(context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleMediaAccess>
 }
 
-export type ViteHubConsoleDocumentActionName = Exclude<keyof ViteHubConsoleDocumentActions, "collections" | "mediaAccess" | "setup">
+export type ViteHubConsoleDocumentActionName = Exclude<keyof ViteHubConsoleDocumentActions, "collections" | "mediaAccess" | "setup" | "tenants">
 
 export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentActionName[] = ["get", "list", "overview", "preview", "publish", "purge", "raw", "references", "remove", "rename", "resolve", "restore", "revisions", "save", "schedule", "search", "session", "sessions", "trash", "unschedule"]
 
 /** Creates the document actions from the namespace of the application module that `entry` found. */
 export type ViteHubConsoleDocumentActionsFactory = (module: Record<string, unknown>) => ViteHubConsoleDocumentActions
-
-/** A failure that the Console returns to the editor with its status, code, and details. */
-export interface ViteHubConsoleActionFailure {
-  status: 400 | 403 | 404 | 409 | 413 | 422
-  code: string
-  message: string
-  /** JSON-safe details, such as `{ issues }` for invalid fields or `{ actual }` for a conflict. */
-  details?: Record<string, unknown>
-}
-
-const consoleActionFailureKey: unique symbol = Symbol.for("vitehub.console.action-failure")
-
-/**
- * Creates an error that the Console returns as-is. Every other error thrown by an owner action becomes a `500` with a
- * fixed message, so runtime details stay on the server.
- */
-export function createViteHubConsoleActionError(failure: ViteHubConsoleActionFailure): Error {
-  const error = new Error(failure.message)
-  Object.defineProperty(error, consoleActionFailureKey, { value: Object.freeze({ ...failure }) })
-  return error
-}
-
-/** Returns the failure of an error created by {@link createViteHubConsoleActionError}. */
-export function readViteHubConsoleActionFailure(error: unknown): ViteHubConsoleActionFailure | undefined {
-  if (error === null || Object(error) !== error) return
-  const failure: unknown = Reflect.get(Object(error), consoleActionFailureKey)
-  // SAFETY: Only createViteHubConsoleActionError() defines this non-enumerable symbol property.
-  return failure === undefined ? undefined : failure as ViteHubConsoleActionFailure
-}
 
 const sectionIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const runtimeModulePattern = /^@vite-hub\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/
