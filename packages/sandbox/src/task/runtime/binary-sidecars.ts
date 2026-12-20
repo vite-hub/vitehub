@@ -1,4 +1,4 @@
-import { deserializeResponse, isSerializedResponse } from '@vite-hub/runtime/internal/response'
+import { tryDeserializeResponse } from '@vite-hub/runtime/internal/response'
 import { isSandboxTaskError, sandboxTaskError } from '../sandbox-task/errors'
 import type { TaskSandbox } from './task-sandbox'
 import { isPlainRecord } from "@vite-hub/internal/object"
@@ -281,9 +281,10 @@ export async function decodeSandboxTaskValue(
       throw serializationError(`Sandbox ${label} contains an invalid binary sidecar descriptor.`, { label })
 
     if (descriptor.tag === 'response') {
-      if (!isSerializedResponse(descriptor.value))
+      const response = tryDeserializeResponse(descriptor.value)
+      if (!response)
         throw serializationError(`Sandbox ${label} contains an invalid response descriptor.`, { label })
-      return deserializeResponse(descriptor.value)
+      return response
     }
 
     if (descriptor.tag === 'object') {

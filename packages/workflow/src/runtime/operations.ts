@@ -2,7 +2,7 @@ import { redactInspectionText, redactInspectionValue } from "@vite-hub/internal/
 import { isRecord } from "@vite-hub/internal/object"
 
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
-import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
+import { tryDeserializeResponse } from "@vite-hub/runtime/internal/response"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
@@ -350,7 +350,7 @@ function devRunView(record: WorkflowDevRunRecord): WorkflowRun<unknown, unknown>
     id: record.id,
     ...(record.status === "failed" ? { error: toWorkflowRunError(record.error) } : {}),
     driver: record.driver,
-    ...(record.status === "completed" ? { result: isSerializedResponse(record.result) ? deserializeResponse(record.result) : record.result } : {}),
+    ...(record.status === "completed" ? { result: tryDeserializeResponse(record.result) ?? record.result } : {}),
     ...(record.startedAt ? { startedAt: record.startedAt } : {}),
     status: record.status,
   }

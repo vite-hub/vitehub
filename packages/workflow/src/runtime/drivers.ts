@@ -1,4 +1,4 @@
-import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
+import { tryDeserializeResponse } from "@vite-hub/runtime/internal/response"
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -117,7 +117,7 @@ function normalizeCloudflareStatus(status: unknown): WorkflowRunStatus {
 function cloudflareRunResult(metadata: unknown): unknown {
   if (typeof metadata !== "object" || metadata === null || !Object.hasOwn(metadata, "output")) return undefined
   const output: unknown = Reflect.get(metadata, "output")
-  return isSerializedResponse(output) ? deserializeResponse(output) : output
+  return tryDeserializeResponse(output) ?? output
 }
 
 function ownStatusError(metadata: unknown): unknown {
