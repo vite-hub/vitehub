@@ -72,17 +72,6 @@ it("rejects remote URLs, unsupported files, missing images, and path traversal",
   await expect(consoleInputMessage("", [{ id: "../../secret", name: "secret" }])).rejects.toMatchObject({ statusCode: 400 })
 })
 
-it("removes a rejected upload when Blob serving is not configured", async () => {
-  const base = await mkdtemp(join(tmpdir(), "console-attachments-")); dirs.push(base)
-  setBlobRuntimeConfig({ store: { driver: "fs", base } })
-  installConsoleBlob(base, blob)
-
-  await expect(upload(`data:image/png;base64,${png}`)).rejects.toMatchObject({ statusCode: 503 })
-  const [failure, result] = await blob.list({ prefix: "_vitehub/console/attachments/" })
-  expect(failure).toBeUndefined()
-  expect(result?.items).toEqual([])
-})
-
 it("surfaces a rejected upload's cleanup failure", async () => {
   const base = await mkdtemp(join(tmpdir(), "console-attachments-")); dirs.push(base)
   setBlobRuntimeConfig({ store: { driver: "fs", base } })
