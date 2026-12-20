@@ -109,24 +109,22 @@ import { defineCapability } from 'vite-hub/agent'
 import * as v from 'valibot'
 
 export function docsReader(root: string) {
+  const path = resolve(root, 'README.md')
   return defineCapability({
     id: 'docs-reader',
     tools: {
       read_doc: {
         name: 'read_doc',
-        description: 'Read a documentation file by relative path.',
-        inputSchema: v.object({ path: v.string() }),
+        description: 'Read the documentation README.',
+        inputSchema: v.object({}),
         pluginProfile: {
           name: 'file.read',
-          input: (input: unknown) => {
-            const path = (input as { path?: unknown }).path
-            return typeof path === 'string' ? { path: resolve(root, path) } : undefined
-          },
+          input: () => ({ path }),
           result: (output: unknown) => typeof output === 'string'
             ? { content: [{ type: 'text', text: output }] }
             : undefined,
         },
-        execute: async ({ path }) => await readFile(resolve(root, path), 'utf8'),
+        execute: async () => await readFile(path, 'utf8'),
       },
     },
   })
