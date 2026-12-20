@@ -27,6 +27,7 @@ import {
   lifecycleTerminalNames,
   slowestTraceSpan,
   standaloneSuccessfulLifecycleSequences,
+  isRunRoot,
   traceDurationMs,
   traceEventId,
   traceSpanEndMs,
@@ -241,6 +242,8 @@ function buildSpans(invocation: AgentInvocationView): TraceSpan[] {
           ? "Stream recovered"
           : humanize(observation.name),
       operation: recovered ? "recovery" : operation,
+      parentSpanId: stringValue(observation.attributes?.["otlp.span.parent_id"]),
+      spanId: stringValue(observation.attributes?.["otlp.span.id"]),
       sequence: observation.sequence,
       startMs: at - durationMs,
       status: deniedApproval
@@ -255,7 +258,7 @@ function buildSpans(invocation: AgentInvocationView): TraceSpan[] {
     });
   }
 
-  if (!result.some((span) => span.operation === "invoke_agent"))
+  if (!result.some(isRunRoot))
     result.unshift(invocationSpan(invocation, observations));
   return result;
 }
@@ -305,20 +308,19 @@ function pairedSpan(
   const attributes = Object.assign({}, ...events.map((event) => event.attributes ?? {}));
   const startMs = timestamp(start.timestamp);
   const operation = operationName(start, attributes);
-  const persistedEnd =
-    operation === "invoke_agent"
-      ? invocationOutcomeTimestamp(invocation.status, invocation)
-      : undefined;
+  const parentSpanId = stringValue(attributes["otlp.span.parent_id"]);
+  const root = isRunRoot({ operation, parentSpanId });
+  const persistedEnd = root ? invocationOutcomeTimestamp(invocation.status, invocation) : undefined;
   const observedEndMs = timestamp(persistedEnd || finish?.timestamp || invocation.updatedAt);
   const target = operationTarget(operation, attributes, invocation);
-  const status = spanStatus(finish, attributes, invocation, operation);
+  const status = root ? invocationSpanStatus(invocation.status) : spanStatus(finish, attributes, operation);
   const durationMs = Math.max(0, traceDurationMs(operation, attributes, observedEndMs - startMs));
   const endMs = traceSpanEndMs(startMs, observedEndMs, durationMs);
   return {
     activityId: activityId(start),
     attributes,
     cacheReadTokens: numeric(attributes["gen_ai.usage.cache_read.input_tokens"]),
-    depth: operation === "invoke_agent" ? 0 : 1,
+    depth: root ? 0 : 1,
     description: spanDescription(attributes),
     durationMs,
     endMs,
@@ -330,7 +332,7 @@ function pairedSpan(
     name: target ? `${operation} ${target}` : operation,
     operation,
     outputTokens: numeric(attributes["gen_ai.usage.output_tokens"]),
-    parentSpanId: stringValue(attributes["otlp.span.parent_id"]),
+    parentSpanId,
     sequence: start.sequence,
     spanId: stringValue(attributes["otlp.span.id"]),
     startMs,
@@ -409,7 +411,11 @@ function operationTarget(
   attributes: Record<string, unknown>,
   invocation: AgentInvocationView,
 ) {
-  if (operation === "invoke_agent") return invocation.agentName || "agent";
+  if (operation === "invoke_agent") {
+    return stringValue(attributes["otlp.span.parent_id"])
+      ? stringValue(attributes["gen_ai.agent.name"]) || "agent"
+      : invocation.agentName || "agent";
+  }
   const keys =
     operation === "execute_tool"
       ? ["gen_ai.tool.name", "tool.name"]
@@ -425,11 +431,9 @@ function operationTarget(
 function spanStatus(
   finish: Observation | undefined,
   attributes: Record<string, unknown>,
-  invocation: AgentInvocationView,
   operation: string,
 ): SpanStatus {
   if (isDeniedApproval(operation, attributes)) return "failed";
-  if (operation === "invoke_agent") return invocationSpanStatus(invocation.status);
   if (finish?.name.endsWith(".error")) return "failed";
   if (finish?.name.endsWith(".failed")) return "failed";
   if (
