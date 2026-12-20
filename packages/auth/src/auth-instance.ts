@@ -145,5 +145,6 @@ export function authForRequest(
     // SAFETY: Both paths construct the registered provider from the same Auth Definition.
     return requestProvider(definition, resolved, request) as RegisteredAuth
   }
+  // SAFETY: resolveAuthOptions uses the same registered Definition that supplies the provider type.
   return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) }), request) as RegisteredAuth
 }

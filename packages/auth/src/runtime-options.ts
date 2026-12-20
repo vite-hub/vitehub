@@ -268,7 +268,6 @@ export function authRequestInputKey(input: {
   const publicOrigin = configuredAppOrigin(client)
   const clientUrlOrigin = publicOrigin ?? new URL(client.url).origin
   const proxiedOrigin = publicOrigin ?? forwardedRequestOrigin(client)
-  // Resolve proxy trust before sharing an instance across forwarded hosts.
   if (input.trusted === undefined && proxiedOrigin !== clientUrlOrigin) return undefined
   return optionsKey([
     input.env,

@@ -146,7 +146,6 @@ describe("Auth request instances", () => {
     class D1Binding {}
     const definition = defineAuth(({ env }) => ({
       appName: "ViteHub",
-      // SAFETY: The mock provider only captures this adapter and never calls it.
       database: (() => env.DB) as never,
       plugins: [admin()],
     }), { cacheByInput: true })
