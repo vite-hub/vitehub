@@ -760,16 +760,24 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
   context: AgentTraceContext<TRuntimeConfig>,
   toolDefaults?: ReadonlyMap<string, Pick<AgentToolDefinition, "activity" | "title">>,
 ): Telemetry {
-  const modelAttributes = (event: unknown) => ({
-    "model.id": firstString(valueFromPath(event, ["model", "modelId"]), valueFromPath(event, ["model", "id"]), valueFromPath(event, ["modelId"])),
-    "model.provider": firstString(valueFromPath(event, ["model", "provider"]), valueFromPath(event, ["provider"])),
-    "model.call.id": firstString(valueFromPath(event, ["id"]), valueFromPath(event, ["callId"]), valueFromPath(event, ["requestId"])) || "model",
-  })
+  const modelCalls = new Map<string, number>()
+  const modelAttributes = (event: unknown, started = false) => {
+    const generationId = firstString(valueFromPath(event, ["id"]), valueFromPath(event, ["callId"]), valueFromPath(event, ["requestId"])) || "model"
+    const call = (modelCalls.get(generationId) || 0) + (started ? 1 : 0)
+    modelCalls.set(generationId, call)
+    return {
+      "model.id": firstString(valueFromPath(event, ["model", "modelId"]), valueFromPath(event, ["model", "id"]), valueFromPath(event, ["modelId"])),
+      "model.provider": firstString(valueFromPath(event, ["model", "provider"]), valueFromPath(event, ["provider"])),
+      "model.call.id": `${generationId}:${call}`,
+    }
+  }
   const toolAttributes = (event: unknown) => {
     const name = firstString(valueFromPath(event, ["toolCall", "toolName"]), valueFromPath(event, ["toolName"]), valueFromPath(event, ["name"]), valueFromPath(event, ["tool", "name"]))
     const defaults = name ? toolDefaults?.get(name) : undefined
     const activity = defaults?.activity
     return {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": name,
       "step.id": firstString(valueFromPath(event, ["toolCall", "toolCallId"]), valueFromPath(event, ["toolCallId"]), valueFromPath(event, ["id"]), valueFromPath(event, ["tool", "id"])) || "tool",
       "tool.id": firstString(valueFromPath(event, ["toolCall", "toolCallId"]), valueFromPath(event, ["toolCallId"]), valueFromPath(event, ["id"]), valueFromPath(event, ["tool", "id"])),
       "tool.name": name,
@@ -781,15 +789,32 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
 
   return {
     async onLanguageModelCallEnd(event) {
+      const attributes = modelAttributes(event)
+      const finishReason = valueFromPath(event, ["finishReason"])
       await traceAgentEvent(context, {
-        attributes: modelAttributes(event),
+        attributes: {
+          ...attributes,
+          "gen_ai.response.finish_reasons": typeof finishReason === "string" ? [finishReason] : undefined,
+          "gen_ai.response.id": valueFromPath(event, ["responseId"]),
+          "gen_ai.response.model": attributes["model.id"],
+          "gen_ai.usage.cache_creation.input_tokens": valueFromPath(event, ["usage", "inputTokenDetails", "cacheWriteTokens"]),
+          "gen_ai.usage.cache_read.input_tokens": valueFromPath(event, ["usage", "inputTokenDetails", "cacheReadTokens"]),
+          "gen_ai.usage.input_tokens": valueFromPath(event, ["usage", "inputTokens"]),
+          "gen_ai.usage.output_tokens": valueFromPath(event, ["usage", "outputTokens"]),
+        },
         name: "agent.model.call.finish",
         type: "run",
       })
     },
     async onLanguageModelCallStart(event) {
+      const attributes = modelAttributes(event, true)
       await traceAgentEvent(context, {
-        attributes: modelAttributes(event),
+        attributes: {
+          ...attributes,
+          "gen_ai.operation.name": "chat",
+          "gen_ai.provider.name": attributes["model.provider"],
+          "gen_ai.request.model": attributes["model.id"],
+        },
         name: "agent.model.call.start",
         type: "run",
       })
