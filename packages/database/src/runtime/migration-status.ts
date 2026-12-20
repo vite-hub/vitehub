@@ -17,7 +17,7 @@ import { isD1HttpClient, postgresLedgerHasNames, postgresTarget, readLibsqlAppli
 import type { D1Query } from "../internal/d1-ledger.ts"
 import type { LedgerMigration } from "../internal/migration-ledger.ts"
 import type { DataLossStatement } from "../internal/migration-sql.ts"
-import type { EnsureMigrationsContext, StartMigration, StartMigrationDatabase } from "./migrate-on-start.ts"
+import type { EnsureMigrationsContext, ShippedDatabaseMigrations, ShippedStatusMigration } from "./migrate-on-start.ts"
 
 export interface MigrationStatusEntry {
   /** What `vitehub database migrate` would refuse to apply. Only on a pending migration. */
@@ -38,7 +38,7 @@ export interface DatabaseMigrationStatus {
   problem?: string
 }
 
-type ShippedDatabase = Pick<StartMigrationDatabase, "d1" | "dialect" | "migrations" | "migrationsSchema" | "sqliteHistory">
+type ShippedDatabase = ShippedDatabaseMigrations
 
 function literal(value: unknown): string {
   return sqlString(String(value))
@@ -77,13 +77,15 @@ async function readPostgresApplied(db: unknown, name: string, shipped: ShippedDa
   return new Set([...applied, ...history.adopted])
 }
 
-function ledgerMigrations(migrations: readonly StartMigration[]): LedgerMigration[] {
+function ledgerMigrations(migrations: readonly ShippedStatusMigration[]): LedgerMigration[] {
   return migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when }))
 }
 
 function listPending(shipped: ShippedDatabase, applied: ReadonlySet<string>): Map<string, DataLossStatement[]> {
-  const sources = shipped.d1?.files.map(file => ({ dataLoss: file.dataLoss, name: file.tag, statements: file.statements })) ?? shipped.migrations
+  const sources = shipped.d1?.files.map(file => ({ dataLoss: "dataLoss" in file ? file.dataLoss : [], name: file.tag, statements: "statements" in file ? file.statements : [] }))
+    ?? shipped.migrations.map(migration => ({ dataLoss: "dataLoss" in migration ? migration.dataLoss : [], name: migration.name, statements: "statements" in migration ? migration.statements : [] }))
   const pending = sources.filter(source => !applied.has(source.name))
+  if (pending.every(source => !source.dataLoss.length)) return new Map(pending.map(migration => [migration.name, []]))
   const checked = withoutNewTableDataLoss(pending, shipped.dialect)
   return new Map(checked.map(migration => [migration.name, migration.dataLoss]))
 }
