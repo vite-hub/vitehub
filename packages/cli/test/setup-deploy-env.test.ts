@@ -1,17 +1,20 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { chmod, link, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, link, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { constants } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
 import { parseEnv } from "node:util"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { readBuildOutput } from "../src/setup/build-output.ts"
 import { checkDeployEnv } from "../src/setup/env.ts"
 import { buildOutput, builtProject, cliProcess, expectNoLeak, fakeHosts } from "./setup-deploy-helpers.ts"
 import { runSetup } from "./setup-helpers.ts"
+import { createCliContext } from "./support/cli.ts"
+import { cloudflareEnv, seedHostState, vercelEnv } from "./support/host.ts"
+import { readLink, readText } from "./support/temp.ts"
 
 import type { SetupDeployOutput, SetupError, SetupMissing } from "../src/setup/index.ts"
 
@@ -20,11 +23,8 @@ type Host = "cloudflare" | "vercel"
 
 const canary = "canary-5e1d9b7c3a"
 const previewCanary = "preview-canary-8b2f4d"
-const tokens = ["cf-token-1", "vercel-token-1"]
-const hostEnv: Record<Host, NodeJS.ProcessEnv> = {
-  cloudflare: { CLOUDFLARE_ACCOUNT_ID: "acc-1", CLOUDFLARE_API_TOKEN: "cf-token-1" },
-  vercel: { VERCEL_TEAM_ID: "team_1", VERCEL_TOKEN: "vercel-token-1" },
-}
+const tokens = [cloudflareEnv.CLOUDFLARE_API_TOKEN, vercelEnv.VERCEL_TOKEN]
+const hostEnv: Record<Host, NodeJS.ProcessEnv> = { cloudflare: cloudflareEnv, vercel: vercelEnv }
 const outputDirs: Record<Host, string> = { cloudflare: ".output", vercel: ".vercel/output" }
 const links = {
   cloudflare: { account: { id: "acc-1" }, project: { name: "my-app" }, verified: true, linkedAt: "" },
@@ -43,10 +43,6 @@ async function project(host: Host, env: readonly object[], options: { linked?: b
     ...(options.linked === false ? {} : { ".vitehub/link.json": JSON.stringify({ default: host, schemaVersion: 2, targets: { [host]: links[host] } }) }),
     ...options.files,
   })
-}
-
-async function seed(env: NodeJS.ProcessEnv, state: object): Promise<void> {
-  await writeFile(env.FAKE_HOST_STATE!, JSON.stringify({ deploys: 0, secrets: {}, ...state }))
 }
 
 function deploy(args: string[], root: string, env: NodeJS.ProcessEnv) {
@@ -74,14 +70,7 @@ describe("vitehub deploy checks Server Env", () => {
     const hosts = await fakeHosts({ ...hostEnv.vercel, VERCEL_PROJECT_ID: "prj_cli" })
     const written: string[] = []
     const output = await checkDeployEnv({
-      context: {
-        cwd: root,
-        env: hosts.env,
-        rootDir: root,
-        async spawn(command) { throw new Error(`Unexpected spawn: ${command}`) },
-        stderr: { write() {} },
-        stdout: { write() {} },
-      },
+      context: createCliContext(root, { env: hosts.env }).context,
       entries: build.env,
       envDir: build.envDir,
       host: "vercel",
@@ -133,7 +122,7 @@ describe("vitehub deploy checks Server Env", () => {
   it("refuses unsafe Cloudflare inheritance, then re-supplies the stage value and warns once for an optional name", async () => {
     const root = await project("cloudflare", [apiKey, sentry])
     const hosts = await fakeHosts(hostEnv.cloudflare)
-    await seed(hosts.env, { secrets: { API_KEY: "x" } })
+    await seedHostState(hosts.env, { secrets: { API_KEY: "x" } })
     const unsafe = await deploy([], root, hosts.env)
     expect(unsafe.exitCode).toBe(2)
     expect(unsafe.json.error?.code).toBe("SETUP_DEPLOY_ENV_STAGE_UNSAFE")
@@ -163,7 +152,7 @@ describe("vitehub deploy checks Server Env", () => {
     for (const entries of [[sentry], [apiKey, sentry]]) {
       const root = await project("cloudflare", entries)
       const hosts = await fakeHosts(hostEnv.cloudflare)
-      await seed(hosts.env, { secrets: { UNDECLARED_TOKEN: canary } })
+      await seedHostState(hosts.env, { secrets: { UNDECLARED_TOKEN: canary } })
       const result = await deploy(["--preview"], root, hosts.env)
       expect(result.json.error?.code).toBe("SETUP_DEPLOY_ENV_STAGE_UNSAFE")
       expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"]])
@@ -173,7 +162,7 @@ describe("vitehub deploy checks Server Env", () => {
   it("redeploys a linked Worker that was deleted on Cloudflare, and still fails on another secret list error", async () => {
     const root = await project("cloudflare", [apiKey])
     const hosts = await fakeHosts(hostEnv.cloudflare)
-    await seed(hosts.env, { missingWorker: true })
+    await seedHostState(hosts.env, { missingWorker: true })
     const result = await deploy([], root, { ...hosts.env, API_KEY: canary })
 
     expect(result.exitCode, result.stderr).toBe(0)
@@ -212,23 +201,7 @@ describe("vitehub deploy checks Server Env", () => {
     const cli = cliProcess(["deploy", "--no-build", "--no-provision", "--yes", "--json"], root, hosts.env)
     let call: Awaited<ReturnType<typeof hosts.calls>>[number] | undefined
     let ended: Awaited<typeof cli.exited> | undefined
-    void cli.exited.then(result => { ended = result })
-    for (let tries = 0; !call && !ended && tries < 100; tries++) {
-      call = (await hosts.calls()).find(item => item.argv[0] === "deploy")
-      if (!call) await new Promise(resolve => setTimeout(resolve, 50))
-    }
-    try {
-      expect(call?.secretsFile, JSON.stringify(ended)).toMatchObject({ mode: 0o600, values: { API_KEY: canary } })
-      process.kill(cli.pid, signal)
-      const exited = await cli.exited
-
-      expect(exited.code, exited.stderr).toBe(128 + constants.signals[signal])
-      expect(existsSync(call!.secretsFile!.path)).toBe(false)
-      expect(existsSync(dirname(call!.secretsFile!.path))).toBe(false)
-      expect(() => process.kill(call!.pid, 0)).toThrow()
-      expectNoLeak(await hosts.calls(), exited.stdout + exited.stderr, [canary])
-    }
-    finally {
+    onTestFinished(async () => {
       for (const pid of [cli.pid, call?.pid]) {
         try {
           if (pid) process.kill(pid, "SIGKILL")
@@ -236,7 +209,21 @@ describe("vitehub deploy checks Server Env", () => {
         catch {}
       }
       if (call?.secretsFile) await rm(dirname(call.secretsFile.path), { force: true, recursive: true })
+    })
+    void cli.exited.then(result => { ended = result })
+    for (let tries = 0; !call && !ended && tries < 100; tries++) {
+      call = (await hosts.calls()).find(item => item.argv[0] === "deploy")
+      if (!call) await new Promise(resolve => setTimeout(resolve, 50))
     }
+    expect(call?.secretsFile, JSON.stringify(ended)).toMatchObject({ mode: 0o600, values: { API_KEY: canary } })
+    process.kill(cli.pid, signal)
+    const exited = await cli.exited
+
+    expect(exited.code, exited.stderr).toBe(128 + constants.signals[signal])
+    expect(existsSync(call!.secretsFile!.path)).toBe(false)
+    expect(existsSync(dirname(call!.secretsFile!.path))).toBe(false)
+    expect(() => process.kill(call!.pid, 0)).toThrow()
+    expectNoLeak(await hosts.calls(), exited.stdout + exited.stderr, [canary])
   })
 
   it("uploads the preview stage of a Worker with OIDC bindings with `wrangler preview --secrets-file`", async () => {
@@ -287,7 +274,7 @@ describe("vitehub deploy checks Server Env", () => {
   it("sets missing names from local values, and --push-env also replaces names the host has, before the deploy", async () => {
     const root = await project("vercel", [apiKey, sentry], { files: { ".env.production": `API_KEY=${canary}\nSENTRY_DSN=https://sentry.example\n` } })
     const hosts = await fakeHosts(hostEnv.vercel)
-    await seed(hosts.env, { vercel: { production: { API_KEY: "old" } } })
+    await seedHostState(hosts.env, { vercel: { production: { API_KEY: "old" } } })
     const result = await deploy([], root, hosts.env)
 
     expect(result.exitCode, result.stderr).toBe(0)
@@ -295,7 +282,7 @@ describe("vitehub deploy checks Server Env", () => {
     expect(result.json.env.pushed).toEqual(["SENTRY_DSN"])
 
     const replaced = await fakeHosts(hostEnv.vercel)
-    await seed(replaced.env, { vercel: { production: { API_KEY: "old" } } })
+    await seedHostState(replaced.env, { vercel: { production: { API_KEY: "old" } } })
     const pushed = await deploy(["--push-env"], root, replaced.env)
 
     expect(pushed.exitCode, pushed.stderr).toBe(0)
@@ -402,7 +389,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
     expect(JSON.stringify(result.json)).not.toContain(value)
     expect((await hosts.state()).secrets.VITEHUB_SECRET).toBe(value)
     const kept = join(root, ".env.production.local")
-    expect(parseEnv(await readFile(kept, "utf8"))).toEqual({ VITEHUB_SECRET: value })
+    expect(parseEnv(await readText(root, ".env.production.local"))).toEqual({ VITEHUB_SECRET: value })
     expect((await stat(kept)).mode & 0o777).toBe(0o600)
 
     const second = await deploy([], root, hosts.env)
@@ -429,7 +416,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
 
     expect(result.exitCode).toBe(3)
     expect(result.json.error).toMatchObject({ code: "SETUP_ENV_FILE_UNSAFE" })
-    expect(await readFile(target, "utf8")).toBe(contents)
+    expect(await readText(root, "shared.env")).toBe(contents)
     expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"]])
   })
 
@@ -443,7 +430,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
 
     expect(result.exitCode, result.stderr).toBe(0)
     expect((await stat(kept)).mode & 0o777).toBe(0o600)
-    expect(parseEnv(await readFile(kept, "utf8"))).toEqual({ OTHER: "value", VITEHUB_SECRET: (await hosts.state()).secrets.VITEHUB_SECRET })
+    expect(parseEnv(await readText(root, ".env.production.local"))).toEqual({ OTHER: "value", VITEHUB_SECRET: (await hosts.state()).secrets.VITEHUB_SECRET })
   })
 
   it.each([true, false])("verifies Git ignores the file in an initially missing envDir (ignored: %s)", async (ignored) => {
@@ -460,7 +447,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
 
     if (ignored) {
       expect(result.exitCode, result.stderr).toBe(0)
-      expect(parseEnv(await readFile(kept, "utf8"))).toEqual({ VITEHUB_SECRET: (await hosts.state()).secrets.VITEHUB_SECRET })
+      expect(parseEnv(await readText(root, "config/nested/.env.production.local"))).toEqual({ VITEHUB_SECRET: (await hosts.state()).secrets.VITEHUB_SECRET })
       return
     }
 
@@ -474,7 +461,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
     const prefixed = { names: [], prefix: "CFG_", required: true, secret: true, hasDefault: false, owners: ["config"] }
     const root = await project("vercel", [prefixed], { files: { ".env.production": `CFG_B=${canary}\n` } })
     const hosts = await fakeHosts(hostEnv.vercel)
-    await seed(hosts.env, { vercel: { production: { CFG_A: "on-host" } } })
+    await seedHostState(hosts.env, { vercel: { production: { CFG_A: "on-host" } } })
     const result = await deploy([], root, hosts.env)
 
     expect(result.exitCode, result.stderr).toBe(0)
@@ -488,7 +475,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
     const aliased = { path: "env.server.github.token", names: ["VITEHUB_GITHUB_TOKEN", "GITHUB_TOKEN"], required: true, secret: true, hasDefault: false }
     const aliasRoot = await project("vercel", [aliased], { files: { ".env.production": `VITEHUB_GITHUB_TOKEN=${canary}\n` } })
     const alias = await fakeHosts(hostEnv.vercel)
-    await seed(alias.env, { vercel: { production: { GITHUB_TOKEN: "on-host" } } })
+    await seedHostState(alias.env, { vercel: { production: { GITHUB_TOKEN: "on-host" } } })
     const kept = await deploy([], aliasRoot, alias.env)
     expect(kept.exitCode, kept.stderr).toBe(0)
     expect(kept.json.env.pushed).toEqual([])
@@ -522,7 +509,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
   it("keeps plain vars that were set in the Cloudflare dashboard", async () => {
     const root = await project("cloudflare", [sentry])
     const hosts = await fakeHosts(hostEnv.cloudflare)
-    await seed(hosts.env, { vars: { FEATURE_FLAG: "on" } })
+    await seedHostState(hosts.env, { vars: { FEATURE_FLAG: "on" } })
     const result = await deploy([], root, hosts.env)
     expect(result.exitCode, result.stderr).toBe(0)
     expect((await hosts.calls())[1]!.argv).toContain("--keep-vars")
@@ -540,7 +527,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
       ".vitehub/link.json": JSON.stringify({ default: "netlify", schemaVersion: 2, targets: { netlify: { account: { id: "acct-1" }, project: { id: "site-1", name: "my-app" }, verified: true, linkedAt: "" } } }),
     })
     const hosts = await fakeHosts({ NETLIFY_AUTH_TOKEN: "netlify-token-1" })
-    await seed(hosts.env, { netlify: { production: { API_KEY: "build-only" } }, netlifyScopes: { API_KEY: ["builds"] } })
+    await seedHostState(hosts.env, { netlify: { production: { API_KEY: "build-only" } }, netlifyScopes: { API_KEY: ["builds"] } })
     const result = await deploy([], root, hosts.env)
 
     expect(result.exitCode).toBe(2)
@@ -586,7 +573,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
   it("stops on a lookup outage instead of assuming the Vercel project is missing", async () => {
     const root = await project("vercel", [apiKey], { files: { ".env.production": `API_KEY=${canary}\n` }, linked: false })
     const hosts = await fakeHosts()
-    await seed(hosts.env, { vercelInspectError: "Error: Service unavailable (503)", vercel: { production: { API_KEY: "on-host" } } })
+    await seedHostState(hosts.env, { vercelInspectError: "Error: Service unavailable (503)", vercel: { production: { API_KEY: "on-host" } } })
     const result = await loginDeploy(root, hosts.env)
     expect(result.exitCode).not.toBe(0)
     expect(result.json.error?.why).toContain("Service unavailable (503)")
@@ -596,7 +583,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
   it("rechecks Vercel Env when project creation can reuse a concurrent project", async () => {
     const root = await project("vercel", [apiKey], { files: { ".env.production": `API_KEY=${canary}\n` }, linked: false })
     const hosts = await fakeHosts()
-    await seed(hosts.env, { vercelOnCreate: { production: { API_KEY: "on-host" } } })
+    await seedHostState(hosts.env, { vercelOnCreate: { production: { API_KEY: "on-host" } } })
     const result = await loginDeploy(root, hosts.env)
     expect(result.exitCode, JSON.stringify(result.json)).toBe(0)
     expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["project", "inspect"], ["project", "add"], ["env", "ls"], ["deploy", "--prebuilt"]])
@@ -611,7 +598,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
       ".vitehub/link.json": JSON.stringify(loginLink),
     }, linked: false })
     const hosts = await fakeHosts()
-    await seed(hosts.env, { vercel: { production: { API_KEY: "on-host" } } })
+    await seedHostState(hosts.env, { vercel: { production: { API_KEY: "on-host" } } })
     const result = await loginDeploy(root, hosts.env)
     expect(result.exitCode, JSON.stringify(result.json)).toBe(0)
     const argv = (await hosts.calls()).map(call => call.argv)
@@ -631,7 +618,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
   it("explicitly targets Preview on an existing Vercel project", async () => {
     const root = await project("vercel", [apiKey])
     const hosts = await fakeHosts(hostEnv.vercel)
-    await seed(hosts.env, { vercel: { preview: { API_KEY: "on-host" } } })
+    await seedHostState(hosts.env, { vercel: { preview: { API_KEY: "on-host" } } })
     const result = await deploy(["--preview"], root, hosts.env)
     expect(result.exitCode, result.stderr).toBe(0)
     expect((await hosts.calls()).map(call => call.argv)).toEqual([
@@ -662,12 +649,12 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
       ["--environment", "production", "--sensitive", "--yes", "--project", "my-app", "--scope", "team_1"],
     ])
     expect(deployed.stderr).toContain("Creating the my-app project on vercel, so deploy can set its variables.")
-    expect(JSON.parse(await readFile(join(root, ".vitehub", "link.json"), "utf8")).targets.vercel.project.name).toBe("my-app")
+    expect((await readLink(root)).targets.vercel?.project.name).toBe("my-app")
     expectNoLeak(await hosts.calls(), deployed.stdout + deployed.stderr, [canary])
 
     const existingRoot = await project("vercel", [apiKey], { files, linked: false })
     const existing = await fakeHosts(login)
-    await seed(existing.env, { vercel: { production: { API_KEY: "on-host" } }, vercelProjects: ["my-app"] })
+    await seedHostState(existing.env, { vercel: { production: { API_KEY: "on-host" } }, vercelProjects: ["my-app"] })
     const reused = await loginDeploy(existingRoot, existing.env)
     expect(reused.exitCode, JSON.stringify(reused.json)).toBe(0)
     expect((await existing.calls()).map(call => call.argv.slice(0, 2))).toEqual([["project", "inspect"], ["env", "ls"], ["deploy", "--prebuilt"]])
