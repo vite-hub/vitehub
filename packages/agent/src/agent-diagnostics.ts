@@ -1358,6 +1358,14 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "[vitehub] Provider Agent Drivers (codexDriver() and claudeCodeDriver()) cannot run in a Cloudflare Worker. A server module in this Worker build calls one.",
       fix: "Use a { model } or { run } Driver in Worker builds, or deploy Agents that use provider Drivers to a Node.js host.",
     },
+    AGENT_CLOUDFLARE_TRACING_BINDING: {
+      why: ({ binding }: { binding: string }) => `[vitehub] cloudflareTracing() found no otlp binding named ${binding} in the Worker env.`,
+      fix: 'Add `"otlp": { "binding": "OTLP" }` to the Worker config (Wrangler 4.172.0 or later), or pass the binding name as cloudflareTracing({ binding }).',
+    },
+    AGENT_CLOUDFLARE_TRACING_REJECTED: {
+      why: ({ status }: { status: number }) => `[vitehub] The Cloudflare otlp binding rejected the agent spans with status ${status}.`,
+      fix: "Turn on agent tracing in the Observability settings of the Cloudflare account. The binding accepts agent spans only.",
+    },
     AGENT_INVOCATIONS_NO_DEV_SERVER: {
       why: ({ root }: { root: string }) => `[vitehub] No dev server is running for ${root}, so \`vitehub agent invocations\` has no app to call.`,
       fix: "Start the dev server of this project, such as with pnpm dev. To read another app, pass --url with its app URL. To read the journal file without the app, pass --database .vitehub/data/agent-invocations.sqlite.",
