@@ -1,28 +1,22 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { defineRelations, defineRelationsPart, sql } from "drizzle-orm"
 import { integer as pgInteger, pgTable, serial, text as pgText } from "drizzle-orm/pg-core"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { resolveDBViteConfig } from "../src/config.ts"
 import { defineDatabase } from "../src/definition.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
 import { createDefinitionRuntime } from "../src/runtime/definition-local.ts"
 import { mergeDatabaseRelations } from "../src/runtime/relations.ts"
+import { tempDir, testDir } from "./support/temp.ts"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { CollectedDatabaseContribution } from "../src/contributions.ts"
 import type { MergeDatabaseRelations } from "../src/types.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
 
 const users = sqliteTable("users", { id: integer("id").primaryKey(), name: text("name").notNull() })
 const posts = sqliteTable("posts", { id: integer("id").primaryKey(), authorId: integer("author_id").notNull(), title: text("title").notNull() })
@@ -33,8 +27,7 @@ const relations = defineRelations(schema, r => ({
 }))
 
 async function tempDatabaseUrl() {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-relations-"))
-  tempDirs.push(dir)
+  const dir = await tempDir("vitehub-relations-")
   return `file:${join(dir, "app.db")}`
 }
 
@@ -228,8 +221,7 @@ async function writeProjectFile(rootDir: string, path: string, contents: string[
 
 describe("relations of contributed tables", () => {
   it("merges the relations of a contribution and of the app into the generated schema", async () => {
-    const rootDir = await mkdtemp(join(import.meta.dirname, ".relations-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir(".relations-", testDir)
     const tags = await writeProjectFile(rootDir, "vendor/tags.ts", [
       "import { defineRelationsPart } from 'drizzle-orm'",
       "import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'",
