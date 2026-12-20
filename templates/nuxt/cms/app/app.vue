@@ -17,7 +17,6 @@ useHead({ link: [{ rel: "icon", href: base + "favicon.svg" }] })
       </NuxtLink>
       <nav class="flex flex-wrap gap-x-6 gap-y-3 font-sans text-sm">
         <NuxtLink v-for="page in site.pages" :key="page.url" :to="page.url">{{ page.title }}</NuxtLink>
-        <a :href="base + 'rss.xml'">RSS</a>
       </nav>
     </header>
     <main class="flex-1 py-9 md:py-14">
