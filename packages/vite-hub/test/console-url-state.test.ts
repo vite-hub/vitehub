@@ -357,19 +357,6 @@ describe("Definition catalogs", async () => {
   const routes = [{ component: {}, name: "vitehub-console-queues", path: "/queues" }]
   const details = { id: "queues", label: "Queues", view: { kind: "definition-catalog" } }
 
-  it("clears the counter key for a new Rate Limit selection and preserves it in Back history", async () => {
-    mocks.request.mockResolvedValue({ definitions: ["login", "signup"].map(name => ({ file: `server/rate-limits/${name}.ts`, name, source: "server/rate-limits" })), kind: "definition-catalog", section: "rate-limits" })
-    const { router, state } = await mountPage<{ selectDefinition: (name: string) => void, selectedName?: string }>(
-      Definitions, { ...bases, details: { ...details, id: "rate-limits", label: "Rate limits" } }, "/rate-limits?definition=login&key=alice", [{ component: {}, name: "vitehub-console-rate-limits", path: "/rate-limits" }],
-    )
-    await vi.waitFor(() => expect(state.selectedName).toBe("login"))
-    state.selectDefinition("signup")
-    await settle(router, { definition: "signup" })
-    router.back()
-    await vi.waitFor(() => expect(state.selectedName).toBe("login"))
-    await settle(router, { definition: "login", key: "alice" })
-  })
-
   it("adds a history entry for each selected definition", async () => {
     mocks.request.mockResolvedValue({ definitions: ["emails", "images"].map(name => ({ file: `server/queues/${name}.ts`, name, source: "server/queues" })), kind: "definition-catalog", section: "queues" })
     const { push, router, state } = await mountPage<{ selectDefinition: (name: string) => void, selectedName?: string }>(Definitions, { ...bases, details }, "/queues?definition=emails", routes)

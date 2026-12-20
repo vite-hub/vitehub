@@ -593,7 +593,7 @@ describe("Agent telemetry", () => {
     await host.settle()
 
     const events = telemetry.mock.calls[0]![0].spans
-      .filter((span: { name: string }) => span.name === "agent.tool")
+      .filter((span: { name: string }) => span.name.startsWith("execute_tool "))
       .flatMap((span: { events?: Array<{ attributes: Record<string, unknown>, name: string }> }) => span.events || [])
     expect(events.map((event: { attributes: Record<string, unknown>, name: string }) => ({
       capabilityId: event.attributes["capability.id"],
@@ -609,6 +609,95 @@ describe("Agent telemetry", () => {
     expect(JSON.stringify(events)).not.toContain("private report")
     expect(JSON.stringify(events)).not.toContain("private failure")
     expect(JSON.stringify(events)).not.toContain('"capability.id":"unused"')
+  })
+
+  it("exports chat spans with call tokens and nests a subagent under the tool span that started it", async () => {
+    const { MockLanguageModelV3 } = await import("ai/test")
+    const fetch = stubFetch()
+    const host = hostRuntime()
+    const exporter = otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })
+    const usage = (total: number, output: number, cacheRead: number) => ({
+      inputTokens: { cacheRead, cacheWrite: 1, noCache: total - cacheRead - 1, total },
+      outputTokens: { reasoning: 0, text: output, total: output },
+    })
+    const child = defineAgent({ capabilities: [telemetryCapability(exporter)], driver: { run: () => "child done" }, name: "researcher" })
+    const parent = defineAgent({
+      capabilities: [
+        telemetryCapability(exporter),
+        defineCapability({
+          id: "delegation",
+          tools: {
+            delegate: {
+              description: "Ask the researcher.",
+              execute: async () => await runAgentWithContext(child, host.context(), { prompt: "look it up" }),
+              name: "delegate",
+            },
+          },
+        }),
+      ],
+      driver: {
+        model: new MockLanguageModelV3({
+          doGenerate: [
+            {
+              content: [{ input: "{}", toolCallId: "call-1", toolName: "delegate", type: "tool-call" }],
+              finishReason: { raw: "tool_use", unified: "tool-calls" },
+              usage: usage(10, 4, 6),
+              warnings: [],
+            },
+            {
+              content: [{ text: "all done", type: "text" }],
+              finishReason: { raw: "end_turn", unified: "stop" },
+              usage: usage(20, 7, 12),
+              warnings: [],
+            },
+          ],
+          modelId: "test-model",
+          provider: "test-provider",
+        }),
+      },
+      name: "lead",
+    })
+
+    await runAgentWithContext(parent, host.context({ run: { runId: "run-lead" } }), { prompt: "research it" })
+    await host.settle()
+
+    type Span = { attributes: Array<{ key: string, value: Record<string, string> }>, name: string, parentSpanId?: string, spanId: string }
+    const spans: Span[] = fetch.mock.calls.flatMap((_call, index) => postedBody(fetch, index).resourceSpans[0].scopeSpans[0].spans)
+    const tree = (parentSpanId?: string): unknown[] => spans.filter(span => span.parentSpanId === parentSpanId)
+      .map(span => ({ children: tree(span.spanId), name: span.name }))
+    expect(tree(undefined)).toEqual([{
+      children: [
+        { children: [], name: "chat test-model" },
+        { children: [{ children: [], name: "vitehub.run" }], name: "execute_tool delegate" },
+        { children: [], name: "chat test-model" },
+      ],
+      name: "vitehub.run",
+    }])
+    const chats = spans.filter(span => span.name === "chat test-model")
+    expect(chats.map(span => Object.fromEntries(span.attributes
+      .filter(item => item.key.startsWith("gen_ai."))
+      .map(item => [item.key, Object.values(item.value)[0]])))).toMatchObject([
+      {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": "test-provider",
+        "gen_ai.request.model": "test-model",
+        "gen_ai.response.model": "test-model",
+        "gen_ai.usage.cache_creation.input_tokens": "1",
+        "gen_ai.usage.cache_read.input_tokens": "6",
+        "gen_ai.usage.input_tokens": "10",
+        "gen_ai.usage.output_tokens": "4",
+      },
+      {
+        "gen_ai.usage.cache_read.input_tokens": "12",
+        "gen_ai.usage.input_tokens": "20",
+        "gen_ai.usage.output_tokens": "7",
+      },
+    ])
+    expect(chats.map(span => span.attributes.find(item => item.key === "gen_ai.response.finish_reasons")?.value))
+      .toEqual([
+        { arrayValue: { values: [{ stringValue: "tool-calls" }] } },
+        { arrayValue: { values: [{ stringValue: "stop" }] } },
+      ])
   })
 
   it("opts into input and output trace content independently", async () => {
