@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { defineComponent, h, Suspense } from "vue";
 
 import { Markdown } from "../src/components/markdown.ts";
+import { mountTest } from "./support/dom.ts";
 
 const katex = vi.hoisted(() => ({ loads: 0 }));
 
@@ -14,13 +15,13 @@ vi.mock("katex", async (importOriginal) => {
 });
 
 function render(value: string) {
-  return mount(defineComponent({
+  return mountTest(defineComponent({
     setup() { return () => h(Suspense, null, { default: () => h(Markdown, { value }) }); },
   }));
 }
 
 function renderDirect(value: string) {
-  return mount(Markdown, { props: { value } });
+  return mountTest(Markdown, { props: { value } });
 }
 
 describe("Markdown KaTeX loading", () => {
@@ -33,13 +34,10 @@ describe("Markdown KaTeX loading", () => {
     const math = render("Inline $x^2$ and $y^2$.");
     await vi.waitFor(() => expect(math.findAll(".katex")).toHaveLength(2));
     expect(katex.loads).toBe(1);
-    plain.unmount();
-    math.unmount();
   });
 
   it("renders math without a parent Suspense boundary", async () => {
     const wrapper = renderDirect("Inline $x^2$.");
     await vi.waitFor(() => expect(wrapper.find(".katex").exists()).toBe(true));
-    wrapper.unmount();
   });
 });
