@@ -31,6 +31,17 @@ describe("blob.get with maxBytes", () => {
     expect(await file?.text()).toBe("12345")
   })
 
+  it.each([0, 512 * 1024 + 1])("returns all %i bytes at the exact filesystem limit", async (size) => {
+    const storage = await fsStorage()
+    const bytes = Buffer.alloc(size, 17)
+    if (size) bytes[size - 1] = 42
+    await storage.put("data.bin", bytes, { contentType: "application/octet-stream" })
+    const [error, file] = await storage.get("data.bin", { maxBytes: size })
+    expect(error).toBeUndefined()
+    expect(file?.type).toBe("application/octet-stream")
+    expect(bytes.equals(new Uint8Array(await file!.arrayBuffer()))).toBe(true)
+  })
+
   it("refuses an object over the limit on the fs driver", async () => {
     const storage = await fsStorage()
     await storage.put("a.txt", "123456")
