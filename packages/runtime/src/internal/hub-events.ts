@@ -15,7 +15,7 @@ export interface BuiltinHubEvents {
   "auth.event": { type: string, user?: string }
   "blob.upload": { store: string, pathname: string, size: number, contentType?: string }
   "comments.comment": { thread: string, message: string }
-  "content.publish": { path: string }
+  "content.publish": { path: string, tenant: string | null, collection: string, id: string }
   "forms.submit": { form: string, submission: string }
 }
 
