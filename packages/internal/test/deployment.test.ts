@@ -1,9 +1,8 @@
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { readFile } from "node:fs/promises"
+import { resolve } from "node:path"
 
-import { afterAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { collectDeploymentEnv, finalizeDeploymentPlanOutput, mergeDeploymentEnv } from "../src/build/deployment-plan-output.ts"
 import {
@@ -13,17 +12,19 @@ import {
   resolveDeploymentPlan,
 } from "../src/deployment.ts"
 import { getHostingProvider } from "../src/hosting.ts"
+import { readJson, tempDir, writeText } from "./support/temp.ts"
 
-const temporaryDirectories: string[] = []
-
-afterAll(async () => {
-  await Promise.all(temporaryDirectories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
-})
-
-async function temporaryDirectory(prefix: string) {
-  const directory = await mkdtemp(join(tmpdir(), prefix))
-  temporaryDirectories.push(directory)
-  return directory
+async function stagePlan(
+  host: Parameters<typeof resolveDeploymentPlan>[0],
+  prefix: string,
+  customOutputDir?: string,
+) {
+  const rootDir = await tempDir(prefix)
+  const plan = resolveDeploymentPlan(host)
+  const outputDir = customOutputDir ? resolve(rootDir, customOutputDir) : resolve(rootDir, plan.output.directory)
+  await writeText(resolve(outputDir, plan.output.entry!), "export {}\n")
+  const manifestPath = resolve(outputDir, "deployment.json")
+  return { manifestPath, outputDir, plan, readManifest: () => readJson(manifestPath), rootDir }
 }
 
 describe("built-in deployment plans", () => {
@@ -93,50 +94,27 @@ describe("built-in deployment plans", () => {
   })
   it("validates and records the whole output contract", async () => {
     for (const preset of ["cloudflare", "netlify", "vercel", "deno", "node"] as const) {
-      const rootDir = await temporaryDirectory("vitehub-plan-output-")
-      const plan = resolveDeploymentPlan(preset)
-      const entry = resolve(rootDir, plan.output.directory, plan.output.entry!)
-      await mkdir(dirname(entry), { recursive: true })
-      await writeFile(entry, "export {}\n", "utf8")
+      const { plan, readManifest, rootDir } = await stagePlan(preset, "vitehub-plan-output-")
       await finalizeDeploymentPlanOutput({ plan, rootDir })
-      const manifest = JSON.parse(await readFile(resolve(rootDir, plan.output.directory, "deployment.json"), "utf8"))
-      expect(manifest).toMatchObject({ host: preset, output: plan.output, runtime: plan.runtime, services: plan.services })
+      expect(await readManifest()).toMatchObject({ host: preset, output: plan.output, runtime: plan.runtime, services: plan.services })
     }
   })
   it("validates and records a resolved custom output directory", async () => {
-    const rootDir = await temporaryDirectory("vitehub-plan-custom-output-")
-    const outputDir = resolve(rootDir, "custom-output")
-    const plan = resolveDeploymentPlan("node")
-    const entry = resolve(outputDir, plan.output.entry!)
-    await mkdir(dirname(entry), { recursive: true })
-    await writeFile(entry, "export {}\n", "utf8")
-
+    const { outputDir, plan, readManifest, rootDir } = await stagePlan("node", "vitehub-plan-custom-output-", "custom-output")
     await finalizeDeploymentPlanOutput({ outputDir, plan, rootDir })
-
-    const manifest = JSON.parse(await readFile(resolve(outputDir, "deployment.json"), "utf8"))
-    expect(manifest.output).toEqual({ ...plan.output, directory: "custom-output" })
+    expect((await readManifest()).output).toEqual({ ...plan.output, directory: "custom-output" })
   })
   it("records caller-resolved identity and service metadata", async () => {
-    const rootDir = await temporaryDirectory("vitehub-plan-services-")
-    const plan = resolveDeploymentPlan("node")
-    const entry = resolve(rootDir, plan.output.directory, plan.output.entry!)
+    const { plan, readManifest, rootDir } = await stagePlan("node", "vitehub-plan-services-")
     const identity = { name: "example-app", source: "package.json" }
     const services = { ...plan.services, blob: { configured: true, supported: true } }
-    await mkdir(dirname(entry), { recursive: true })
-    await writeFile(entry, "export {}\n", "utf8")
-
     await finalizeDeploymentPlanOutput({ identity, plan, rootDir, services })
-
-    const manifest = JSON.parse(await readFile(resolve(rootDir, plan.output.directory, "deployment.json"), "utf8"))
+    const manifest = await readManifest()
     expect(manifest.identity).toEqual(identity)
     expect(manifest.services).toEqual(services)
   })
   it("records Server Env names and copies no other field", async () => {
-    const rootDir = await temporaryDirectory("vitehub-plan-env-")
-    const plan = resolveDeploymentPlan("node")
-    const entry = resolve(rootDir, plan.output.directory, plan.output.entry!)
-    await mkdir(dirname(entry), { recursive: true })
-    await writeFile(entry, "export {}\n", "utf8")
+    const { manifestPath, plan, rootDir } = await stagePlan("node", "vitehub-plan-env-")
     const env = [
       { path: "env.server.token", names: ["VITEHUB_TOKEN", "VENDOR_TOKEN"], required: true, secret: true, hasDefault: false },
       { names: ["DIRECT_URL"], required: false, secret: false, hasDefault: true },
@@ -145,33 +123,24 @@ describe("built-in deployment plans", () => {
 
     await finalizeDeploymentPlanOutput({ env: [leaked, env[1]!], plan, rootDir })
 
-    const text = await readFile(resolve(rootDir, plan.output.directory, "deployment.json"), "utf8")
+    const text = await readFile(manifestPath, "utf8")
     expect(JSON.parse(text).env).toEqual(env)
     expect(text).not.toContain("canary-value-91b0")
   })
   it("records the resolved envDir relative to the manifest, so the CLI reads the env files that the app reads", async () => {
-    const rootDir = await temporaryDirectory("vitehub-plan-env-dir-")
-    const plan = resolveDeploymentPlan("node")
-    const entry = resolve(rootDir, plan.output.directory, plan.output.entry!)
-    await mkdir(dirname(entry), { recursive: true })
-    await writeFile(entry, "export {}\n", "utf8")
-    const manifest = async () => JSON.parse(await readFile(resolve(rootDir, plan.output.directory, "deployment.json"), "utf8"))
+    const { plan, readManifest, rootDir } = await stagePlan("node", "vitehub-plan-env-dir-")
 
     await finalizeDeploymentPlanOutput({ envDir: resolve(rootDir, "config"), plan, rootDir })
-    expect((await manifest()).envDir).toBe("../config")
+    expect((await readManifest()).envDir).toBe("../config")
     await finalizeDeploymentPlanOutput({ envDir: false, plan, rootDir })
-    expect((await manifest()).envDir).toBe(false)
+    expect((await readManifest()).envDir).toBe(false)
     await finalizeDeploymentPlanOutput({ plan, rootDir })
-    expect(await manifest()).not.toHaveProperty("envDir")
+    expect(await readManifest()).not.toHaveProperty("envDir")
   })
   it("omits env when the app has no Env plugin", async () => {
-    const rootDir = await temporaryDirectory("vitehub-plan-no-env-")
-    const plan = resolveDeploymentPlan("node")
-    const entry = resolve(rootDir, plan.output.directory, plan.output.entry!)
-    await mkdir(dirname(entry), { recursive: true })
-    await writeFile(entry, "export {}\n", "utf8")
+    const { plan, readManifest, rootDir } = await stagePlan("node", "vitehub-plan-no-env-")
     await finalizeDeploymentPlanOutput({ plan, rootDir })
-    expect(JSON.parse(await readFile(resolve(rootDir, plan.output.directory, "deployment.json"), "utf8"))).not.toHaveProperty("env")
+    expect(await readManifest()).not.toHaveProperty("env")
   })
   it("collects the names that plugins contribute for the host and joins repeated names", () => {
     const hosts: string[] = []
@@ -203,11 +172,7 @@ describe("built-in deployment plans", () => {
     expect(mergeDeploymentEnv([declared, primitive])).toEqual([declared, primitive])
   })
   it("records prefixes and owners, and drops names that are not host variable names", async () => {
-    const rootDir = await temporaryDirectory("vitehub-plan-env-prefix-")
-    const plan = resolveDeploymentPlan("node")
-    const entry = resolve(rootDir, plan.output.directory, plan.output.entry!)
-    await mkdir(dirname(entry), { recursive: true })
-    await writeFile(entry, "export {}\n", "utf8")
+    const { manifestPath, plan, rootDir } = await stagePlan("node", "vitehub-plan-env-prefix-")
 
     await finalizeDeploymentPlanOutput({
       env: [
@@ -219,7 +184,7 @@ describe("built-in deployment plans", () => {
       rootDir,
     })
 
-    const text = await readFile(resolve(rootDir, plan.output.directory, "deployment.json"), "utf8")
+    const text = await readFile(manifestPath, "utf8")
     expect(JSON.parse(text).env).toEqual([
       { names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] },
       { names: ["TURSO_AUTH_TOKEN"], required: false, secret: true, hasDefault: false },
@@ -227,15 +192,14 @@ describe("built-in deployment plans", () => {
     expect(text).not.toContain("canary")
   })
   it("uses Netlify's deployment root above its Nitro output directory", async () => {
-    const rootDir = await temporaryDirectory("vitehub-plan-netlify-v1-")
+    const rootDir = await tempDir("vitehub-plan-netlify-v1-")
     const outputDir = resolve(rootDir, "custom-netlify", "v1", "functions")
     const plan = resolveDeploymentPlan("netlify")
-    await mkdir(resolve(outputDir, "server"), { recursive: true })
-    await writeFile(resolve(outputDir, "server", "server.mjs"), "export {}\n", "utf8")
+    await writeText(resolve(outputDir, "server", "server.mjs"), "export {}\n")
 
     await finalizeDeploymentPlanOutput({ outputDir, plan, rootDir })
 
-    const manifest = JSON.parse(await readFile(resolve(rootDir, "custom-netlify", "deployment.json"), "utf8"))
+    const manifest = await readJson(resolve(rootDir, "custom-netlify", "deployment.json"))
     expect(manifest.output).toEqual({ ...plan.output, directory: "custom-netlify", entry: "v1/functions/server/server.mjs" })
     expect(existsSync(resolve(rootDir, "custom-netlify", "functions"))).toBe(false)
   })
