@@ -217,6 +217,34 @@ function context(threadId: string, overrides: Record<string, unknown> = {}) {
   }
 }
 
+async function temporaryDirectory(prefix: string, parent = tmpdir()) {
+  const directory = await mkdtemp(join(parent, prefix))
+  onTestFinished(() => rm(directory, { force: true, recursive: true }))
+  return directory
+}
+
+function fakeTimers(config?: Parameters<typeof vi.useFakeTimers>[0]) {
+  vi.useFakeTimers(config)
+  onTestFinished(() => void vi.useRealTimers())
+}
+
+function mockChatGPTGateway(accessToken: string, { api = "https://api.openai.com/v1", expiresAt = Date.now() + 60_000 } = {}) {
+  const resolve = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
+    accessToken, api, expiresAt,
+    clientInfo: { name: "App", title: "App", version: "1" },
+  }))
+  onTestFinished(() => resolve.mockRestore())
+}
+
+async function rejection(promise: unknown) {
+  try {
+    await promise
+  }
+  catch (error) {
+    return error
+  }
+}
+
 function codexProfileHome(prefix: string) {
   const profile = `${prefix}-${crypto.randomUUID()}`
   const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
@@ -233,7 +261,7 @@ function privateCodexOptions(profilePrefix: string) {
 }
 
 async function abandonedCredentialRoot(owner: { pid?: number, startedAt: string } = { pid: 2_147_483_647, startedAt: "stale process identity" }) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
+  const root = await temporaryDirectory("vitehub-codex-process-")
   const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
   await writeFile(join(root, ".vitehub-owner.json"), `${JSON.stringify({ hostname: hostname(), processNamespace, ...owner })}\n`, { mode: 0o600 })
   await mkdir(join(root, "home"), { mode: 0o700 })
@@ -365,16 +393,12 @@ describe("Provider Agent Driver", () => {
   it("rejects provisioned Codex credentials on Windows before resolving them", async () => {
     const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32")
     const credentials = vi.fn(() => JSON.stringify({ OPENAI_API_KEY: "private" }))
-    try {
-      await expect(createProviderAgentAdapter({
-        credentials,
-        provider: "codex",
-      }).generate(context("thread-windows-credentials") as never)).rejects.toThrow("provisioned credentials are not supported on Windows")
-      expect(credentials).not.toHaveBeenCalled()
-    }
-    finally {
-      platform.mockRestore()
-    }
+    onTestFinished(() => platform.mockRestore())
+    await expect(createProviderAgentAdapter({
+      credentials,
+      provider: "codex",
+    }).generate(context("thread-windows-credentials") as never)).rejects.toThrow("provisioned credentials are not supported on Windows")
+    expect(credentials).not.toHaveBeenCalled()
   })
 
   it("resolves object-form Codex credentials with the invocation context", async () => {
@@ -416,21 +440,13 @@ describe("Provider Agent Driver", () => {
 
   it("reports token expiry before starting a ChatGPT provider", async () => {
     const runtimeCalls = connectHarness.mock.calls.length
-    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
-      accessToken: "expired-test-token", api: "https://api.openai.com/v1", expiresAt: Date.now() - 1,
-      clientInfo: { name: "App", title: "App", version: "1" },
-    }))
-    try {
-      await expect(createProviderAgentAdapter({ provider: "codex", gateway: chatgpt() }).generate(context("thread-chatgpt-expired") as never)).rejects.toMatchObject({
-        code: "AGENT_R1024",
-        message: "The ChatGPT access token expired during this Invocation.",
-        fix: expect.stringContaining("new Invocation"),
-      })
-      expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls)
-    }
-    finally {
-      gateway.mockRestore()
-    }
+    mockChatGPTGateway("expired-test-token", { expiresAt: Date.now() - 1 })
+    await expect(createProviderAgentAdapter({ provider: "codex", gateway: chatgpt() }).generate(context("thread-chatgpt-expired") as never)).rejects.toMatchObject({
+      code: "AGENT_R1024",
+      message: "The ChatGPT access token expired during this Invocation.",
+      fix: expect.stringContaining("new Invocation"),
+    })
+    expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls)
   })
 
   it("reports ChatGPT as unavailable when installed Codex cannot be resolved", async () => {
@@ -438,16 +454,14 @@ describe("Provider Agent Driver", () => {
       agent: "assistant", provider: "codex", checkedAt: new Date().toISOString(), stale: false, authenticated: true, readiness: "ready",
     })
     resolveInstalledProviderExecutable.mockReturnValueOnce(undefined)
-    try {
-      await expect(inspectAgentProvider({ provider: "codex", gateway: chatgpt() }, context("thread-chatgpt-status") as never)).resolves.toMatchObject({
-        authenticated: true, readiness: "unavailable", reason: expect.stringContaining("@openai/codex"),
-      })
-    }
-    finally { inspection.mockRestore() }
+    onTestFinished(() => inspection.mockRestore())
+    await expect(inspectAgentProvider({ provider: "codex", gateway: chatgpt() }, context("thread-chatgpt-status") as never)).resolves.toMatchObject({
+      authenticated: true, readiness: "unavailable", reason: expect.stringContaining("@openai/codex"),
+    })
   })
 
   it("excludes startup injection from both credential-bearing ChatGPT processes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-chatgpt-startup-"))
+    const root = await temporaryDirectory("vitehub-chatgpt-startup-")
     const probe = join(root, "preload.cjs")
     const marker = join(root, "preload-ran")
     const executable = join(root, "codex.cjs")
@@ -459,10 +473,7 @@ describe("Provider Agent Driver", () => {
     }
     await writeFile(probe, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, process.env.VITEHUB_CHATGPT_ACCESS_TOKEN || "ran")`)
     await writeFile(executable, `require("node:fs").writeFileSync(${JSON.stringify(output)}, JSON.stringify(process.env)); require("node:child_process").spawnSync("git", ["--version"])`)
-    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
-      accessToken: "startup-test-token", api: "https://api.openai.com/v1", expiresAt: Date.now() + 60_000,
-      clientInfo: { name: "App", title: "App", version: "1" },
-    }))
+    mockChatGPTGateway("startup-test-token")
     resolveInstalledProviderExecutable.mockReturnValueOnce(executable)
     const threadId = "thread-chatgpt-startup"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
@@ -472,43 +483,34 @@ describe("Provider Agent Driver", () => {
         expect(launched.status, launched.stderr).toBe(0)
       },
     })
-    try {
-      await createProviderAgentAdapter({
-        provider: "codex", gateway: chatgpt(),
-        env: { NODE_OPTIONS: `--require=${probe}`, NODE_PATH: root, LD_PRELOAD: "", LD_LIBRARY_PATH: root, DYLD_INSERT_LIBRARIES: "", BASH_ENV: probe, PATH: root, PATHEXT: ".CALLER", VITEHUB_MCP_BEARER_TOKEN: "capability-token" },
-      }).generate(context(threadId) as never)
-      await expect(readFile(gitMarker, "utf8")).rejects.toThrow()
-      await expect(access(marker)).rejects.toThrow()
-      const options = connectHarness.mock.lastCall?.[0]
-      const environment = JSON.parse(await readFile(output, "utf8"))
-      expect(environment).toMatchObject({ VITEHUB_CHATGPT_ACCESS_TOKEN: "", VITEHUB_BROWSER_ACTIVE: "0", VITEHUB_MCP_BEARER_TOKEN: "" })
-      expect(environment.VITEHUB_CHATGPT_ACCESS_TOKEN).not.toBe("startup-test-token")
-      expect(options?.environment?.PATH).toBe((process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter))
-      expect(environment.PATH).toBe((process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter))
-      expect(options?.environment?.PATHEXT).toBe(process.env.PATHEXT)
-      expect(options?.settings?.launchArgs).toContain(codexConfigArg("shell_environment_policy.set.PATH", JSON.stringify(root)))
-      for (const key of ["NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "BASH_ENV"]) {
-        expect(options?.environment).not.toHaveProperty(key)
-        expect(environment).not.toHaveProperty(key)
-      }
-    }
-    finally {
-      gateway.mockRestore()
-      await rm(root, { force: true, recursive: true })
+    await createProviderAgentAdapter({
+      provider: "codex", gateway: chatgpt(),
+      env: { NODE_OPTIONS: `--require=${probe}`, NODE_PATH: root, LD_PRELOAD: "", LD_LIBRARY_PATH: root, DYLD_INSERT_LIBRARIES: "", BASH_ENV: probe, PATH: root, PATHEXT: ".CALLER", VITEHUB_MCP_BEARER_TOKEN: "capability-token" },
+    }).generate(context(threadId) as never)
+    await expect(readFile(gitMarker, "utf8")).rejects.toThrow()
+    await expect(access(marker)).rejects.toThrow()
+    const options = connectHarness.mock.lastCall?.[0]
+    const environment = JSON.parse(await readFile(output, "utf8"))
+    expect(environment).toMatchObject({ VITEHUB_CHATGPT_ACCESS_TOKEN: "", VITEHUB_BROWSER_ACTIVE: "0", VITEHUB_MCP_BEARER_TOKEN: "" })
+    expect(environment.VITEHUB_CHATGPT_ACCESS_TOKEN).not.toBe("startup-test-token")
+    expect(options?.environment?.PATH).toBe((process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter))
+    expect(environment.PATH).toBe((process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter))
+    expect(options?.environment?.PATHEXT).toBe(process.env.PATHEXT)
+    expect(options?.settings?.launchArgs).toContain(codexConfigArg("shell_environment_policy.set.PATH", JSON.stringify(root)))
+    for (const key of ["NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "BASH_ENV"]) {
+      expect(options?.environment).not.toHaveProperty(key)
+      expect(environment).not.toHaveProperty(key)
     }
   })
 
   it.runIf(process.platform === "linux")("keeps the ChatGPT grant out of same-user readable process environments", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-chatgpt-proc-"))
+    const root = await temporaryDirectory("vitehub-chatgpt-proc-")
     const executable = join(root, "codex.cjs")
     const ready = join(root, "ready.json")
     const token = "proc-test-chatgpt-grant"
     let inspectedEnvironment = ""
     await writeFile(executable, `require("node:fs").writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ pid: process.pid, launcher: process.ppid })); setInterval(() => {}, 1000)`)
-    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
-      accessToken: token, api: "https://api.openai.com/v1", expiresAt: Date.now() + 60_000,
-      clientInfo: { name: "App", title: "App", version: "1" },
-    }))
+    mockChatGPTGateway(token)
     resolveInstalledProviderExecutable.mockReturnValueOnce(executable)
     const threadId = "thread-chatgpt-proc"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
@@ -531,17 +533,11 @@ describe("Provider Agent Driver", () => {
         }
       },
     })
-    try {
-      await createProviderAgentAdapter({ provider: "codex", gateway: chatgpt() }).generate(context(threadId) as never)
-      expect(inspectedEnvironment).toContain("VITEHUB_CHATGPT_ACCESS_TOKEN=")
-      expect(inspectedEnvironment).not.toContain(token)
-      expect(connectHarness.mock.lastCall?.[0].environment?.VITEHUB_CHATGPT_ACCESS_TOKEN).toBe("")
-      expect(JSON.stringify(connectHarness.mock.lastCall?.[0])).not.toContain(token)
-    }
-    finally {
-      gateway.mockRestore()
-      await rm(root, { force: true, recursive: true })
-    }
+    await createProviderAgentAdapter({ provider: "codex", gateway: chatgpt() }).generate(context(threadId) as never)
+    expect(inspectedEnvironment).toContain("VITEHUB_CHATGPT_ACCESS_TOKEN=")
+    expect(inspectedEnvironment).not.toContain(token)
+    expect(connectHarness.mock.lastCall?.[0].environment?.VITEHUB_CHATGPT_ACCESS_TOKEN).toBe("")
+    expect(JSON.stringify(connectHarness.mock.lastCall?.[0])).not.toContain(token)
   })
 
   it.each([false, true])("closes the ChatGPT transport after a provider failure: %s", async (fail) => {
@@ -555,10 +551,7 @@ describe("Provider Agent Driver", () => {
     await once(server, "listening")
     const address = server.address()
     if (!address || typeof address === "string") throw new Error("Expected a test port")
-    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
-      accessToken: token, api: `http://127.0.0.1:${address.port}/v1`, expiresAt: Date.now() + 60_000,
-      clientInfo: { name: "App", title: "App", version: "1" },
-    }))
+    mockChatGPTGateway(token, { api: `http://127.0.0.1:${address.port}/v1` })
     let url = ""
     let key = ""
     const threadId = `thread-chatgpt-transport-${fail}`
@@ -573,24 +566,21 @@ describe("Provider Agent Driver", () => {
         if (fail) throw new Error("provider failed")
       },
     })
-    try {
-      const run = createProviderAgentAdapter({ provider: "codex", gateway: chatgpt() }).generate(context(threadId) as never)
-      if (fail) await expect(run).rejects.toThrow()
-      else await run
-      expect(authorization).toBe(`Bearer ${token}`)
-      await expect(fetch(`${url}/models`, { headers: { authorization: `Bearer ${key}` } })).rejects.toThrow()
-    }
-    finally {
-      gateway.mockRestore()
+    onTestFinished(async () => {
       const closed = once(server, "close")
       server.close()
       server.closeAllConnections()
       await closed
-    }
+    })
+    const run = createProviderAgentAdapter({ provider: "codex", gateway: chatgpt() }).generate(context(threadId) as never)
+    if (fail) await expect(run).rejects.toThrow()
+    else await run
+    expect(authorization).toBe(`Bearer ${token}`)
+    await expect(fetch(`${url}/models`, { headers: { authorization: `Bearer ${key}` } })).rejects.toThrow()
   })
 
   it.each([false, true])("passes ChatGPT and Capability authentication only through the private protocol pipe (tools: %s)", async (tools) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-chatgpt-pipe-"))
+    const root = await temporaryDirectory("vitehub-chatgpt-pipe-")
     const executable = join(root, "codex.cjs")
     const token = "pipe-test-durable-grant"
     const received: string[] = []
@@ -602,10 +592,7 @@ describe("Provider Agent Driver", () => {
     await once(server, "listening")
     const address = server.address()
     if (!address || typeof address === "string") throw new Error("Expected a test port")
-    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
-      accessToken: token, api: `http://127.0.0.1:${address.port}/v1`, expiresAt: Date.now() + 60_000,
-      clientInfo: { name: "App", title: "App", version: "1" },
-    }))
+    mockChatGPTGateway(token, { api: `http://127.0.0.1:${address.port}/v1` })
     resolveInstalledProviderExecutable.mockReturnValueOnce(executable)
     const threadId = `thread-chatgpt-pipe-${tools}`
     const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
@@ -650,25 +637,18 @@ describe("Provider Agent Driver", () => {
         expect((await fetch(`${url}/responses`, { method: "POST", headers: { authorization: `Bearer ${options?.environment?.VITEHUB_CHATGPT_ACCESS_TOKEN}` } })).status).toBe(401)
       },
     })
-    try {
-      await createProviderAgentAdapter({ provider: "codex", gateway: chatgpt(), permissions: "allow-edits-unattended" }).generate(context(threadId, tools ? {
-        tools: { "release:check": { execute: async () => "ok", inputSchema: z.object({}) } },
-      } : {}) as never)
-      expect(provider.open).toHaveBeenCalledOnce()
-      expect(received).toEqual([`Bearer ${token}`])
-    }
-    finally {
-      gateway.mockRestore()
-      await rm(root, { force: true, recursive: true })
+    onTestFinished(async () => {
       await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections() })
-    }
+    })
+    await createProviderAgentAdapter({ provider: "codex", gateway: chatgpt(), permissions: "allow-edits-unattended" }).generate(context(threadId, tools ? {
+      tools: { "release:check": { execute: async () => "ok", inputSchema: z.object({}) } },
+    } : {}) as never)
+    expect(provider.open).toHaveBeenCalledOnce()
+    expect(received).toEqual([`Bearer ${token}`])
   })
 
   it("passes managed Chromium settings to ChatGPT shell tools without exposing loaders to Codex", async () => {
-    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
-      accessToken: "browser-test-token", api: "https://api.openai.com/v1", expiresAt: Date.now() + 60_000,
-      clientInfo: { name: "App", title: "App", version: "1" },
-    }))
+    mockChatGPTGateway("browser-test-token")
     const threadId = "thread-chatgpt-browser"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const runContext = context(threadId)
@@ -676,24 +656,21 @@ describe("Provider Agent Driver", () => {
       PATH: "/managed/bin", LD_LIBRARY_PATH: "/managed/lib", FONTCONFIG_PATH: "/managed/fonts",
       AGENT_BROWSER_SESSION: "managed-session", VITEHUB_BROWSER_ACTIVE: "1",
     })
-    try {
-      await createProviderAgentAdapter({
-        provider: "codex", gateway: chatgpt(),
-        env: { PATH: "/caller/bin", LD_LIBRARY_PATH: "/caller/lib", FONTCONFIG_PATH: "/caller/fonts" },
-      }).generate(runContext as never)
-      const options = connectHarness.mock.lastCall?.[0]
-      for (const [key, value] of Object.entries({
-        LD_LIBRARY_PATH: "/managed/lib", FONTCONFIG_PATH: "/managed/fonts",
-        PATH: `/managed/bin${process.platform === "win32" ? ";" : ":"}/caller/bin`,
-      })) {
-        expect(options?.settings?.launchArgs).toContain(codexConfigArg(`shell_environment_policy.set.${key}`, JSON.stringify(value)))
-      }
-      expect(options?.environment?.PATH).toBe((process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter))
-      expect(options?.environment).not.toHaveProperty("LD_LIBRARY_PATH")
-      expect(options?.environment).not.toHaveProperty("FONTCONFIG_PATH")
-      expect(options?.settings?.launchArgs).toContain(codexConfigArg("shell_environment_policy.set.VITEHUB_CHATGPT_ACCESS_TOKEN", '""'))
+    await createProviderAgentAdapter({
+      provider: "codex", gateway: chatgpt(),
+      env: { PATH: "/caller/bin", LD_LIBRARY_PATH: "/caller/lib", FONTCONFIG_PATH: "/caller/fonts" },
+    }).generate(runContext as never)
+    const options = connectHarness.mock.lastCall?.[0]
+    for (const [key, value] of Object.entries({
+      LD_LIBRARY_PATH: "/managed/lib", FONTCONFIG_PATH: "/managed/fonts",
+      PATH: `/managed/bin${process.platform === "win32" ? ";" : ":"}/caller/bin`,
+    })) {
+      expect(options?.settings?.launchArgs).toContain(codexConfigArg(`shell_environment_policy.set.${key}`, JSON.stringify(value)))
     }
-    finally { gateway.mockRestore() }
+    expect(options?.environment?.PATH).toBe((process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter))
+    expect(options?.environment).not.toHaveProperty("LD_LIBRARY_PATH")
+    expect(options?.environment).not.toHaveProperty("FONTCONFIG_PATH")
+    expect(options?.settings?.launchArgs).toContain(codexConfigArg("shell_environment_policy.set.VITEHUB_CHATGPT_ACCESS_TOKEN", '""'))
   })
 
   it("adds the Agent forge access environment to the Driver environment", async () => {
@@ -1297,7 +1274,7 @@ describe("Provider Agent Driver", () => {
 
   it("resolves provider environment once and launches through an isolated executable", async () => {
     const threadId = "thread-dynamic-launch"
-    const outputRoot = await mkdtemp(join(tmpdir(), "vitehub-launch-test-"))
+    const outputRoot = await temporaryDirectory("vitehub-launch-test-")
     const outputPath = join(outputRoot, "args.json")
     let launcherPath: string | undefined
     const env = vi.fn(() => ({ LAUNCH_OUTPUT: outputPath, PATH: undefined, PROVIDER_SELECTED: "selected" }))
@@ -1327,16 +1304,11 @@ describe("Provider Agent Driver", () => {
         expect(launched.status, launched.stderr).toBe(0)
       },
     })
-    try {
-      await createProviderAgentAdapter({ env, launch, provider: "codex" }).generate(context(threadId) as never)
-      expect(env).toHaveBeenCalledOnce()
-      expect(launch).toHaveBeenCalledOnce()
-      expect(JSON.parse(await readFile(outputPath, "utf8"))).toEqual(["app-server", "--flag"])
-      await expect(access(launcherPath!)).rejects.toThrow()
-    }
-    finally {
-      await rm(outputRoot, { force: true, recursive: true })
-    }
+    await createProviderAgentAdapter({ env, launch, provider: "codex" }).generate(context(threadId) as never)
+    expect(env).toHaveBeenCalledOnce()
+    expect(launch).toHaveBeenCalledOnce()
+    expect(JSON.parse(await readFile(outputPath, "utf8"))).toEqual(["app-server", "--flag"])
+    await expect(access(launcherPath!)).rejects.toThrow()
   })
 
   it("declares late framework environment required by provider tools", async () => {
@@ -1374,21 +1346,15 @@ describe("Provider Agent Driver", () => {
       },
     })
 
-    let failure: unknown
-    try {
-      await createProviderAgentAdapter({
-        env: { SHORT_TOKEN: shortSecret },
-        gateway: defineAiGateway({ name: "proxy", baseURL: { codex: "http://127.0.0.1:8317/v1" }, apiKey: "gateway-proxy-secret" }),
-        launch: {
-          args: ["-e", 'process.stderr.write(`runner failed token=${process.env.VITEHUB_MCP_BEARER_TOKEN} short=${process.env.SHORT_TOKEN} label=ordinary-value proxy=${process.env.VITEHUB_GATEWAY_API_KEY}\\n`);process.exit(5)'],
-          command: process.execPath,
-        },
-        provider: "codex",
-      }).generate(context(threadId, { tools: { lookup: { execute: vi.fn(), inputSchema: {} } } }) as never)
-    }
-    catch (error) {
-      failure = error
-    }
+    const failure = await rejection(createProviderAgentAdapter({
+      env: { SHORT_TOKEN: shortSecret },
+      gateway: defineAiGateway({ name: "proxy", baseURL: { codex: "http://127.0.0.1:8317/v1" }, apiKey: "gateway-proxy-secret" }),
+      launch: {
+        args: ["-e", 'process.stderr.write(`runner failed token=${process.env.VITEHUB_MCP_BEARER_TOKEN} short=${process.env.SHORT_TOKEN} label=ordinary-value proxy=${process.env.VITEHUB_GATEWAY_API_KEY}\\n`);process.exit(5)'],
+        command: process.execPath,
+      },
+      provider: "codex",
+    }).generate(context(threadId, { tools: { lookup: { execute: vi.fn(), inputSchema: {} } } }) as never))
 
     const shape = getViteHubErrorShape(failure)
     expect(shape).toMatchObject({
@@ -1432,20 +1398,14 @@ describe("Provider Agent Driver", () => {
     const stderrLimit = 16_384
     const repeatedCredentials = 100
     const trailingBytes = stderrLimit + databaseUrl.length - leakedSuffix.length - databaseUrl.length * repeatedCredentials
-    let failure: unknown
-    try {
-      await createProviderAgentAdapter({
-        env: { DATABASE_URL: databaseUrl },
-        launch: {
-          args: ["-e", `process.stderr.write("x".repeat(128)+process.env.DATABASE_URL+process.env.DATABASE_URL.repeat(${repeatedCredentials})+"y".repeat(${trailingBytes}));process.exit(5)`],
-          command: process.execPath,
-        },
-        provider: "codex",
-      }).generate(context(threadId) as never)
-    }
-    catch (error) {
-      failure = error
-    }
+    const failure = await rejection(createProviderAgentAdapter({
+      env: { DATABASE_URL: databaseUrl },
+      launch: {
+        args: ["-e", `process.stderr.write("x".repeat(128)+process.env.DATABASE_URL+process.env.DATABASE_URL.repeat(${repeatedCredentials})+"y".repeat(${trailingBytes}));process.exit(5)`],
+        command: process.execPath,
+      },
+      provider: "codex",
+    }).generate(context(threadId) as never))
 
     const shape = getViteHubErrorShape(failure)
     expect(shape).toMatchObject({
@@ -1467,19 +1427,13 @@ describe("Provider Agent Driver", () => {
       },
     })
 
-    let failure: unknown
-    try {
-      await createProviderAgentAdapter({
-        launch: {
-          args: ["-e", 'process.stderr.write("launcher stopped before handshake\\n")'],
-          command: process.execPath,
-        },
-        provider: "codex",
-      }).generate(context(threadId) as never)
-    }
-    catch (error) {
-      failure = error
-    }
+    const failure = await rejection(createProviderAgentAdapter({
+      launch: {
+        args: ["-e", 'process.stderr.write("launcher stopped before handshake\\n")'],
+        command: process.execPath,
+      },
+      provider: "codex",
+    }).generate(context(threadId) as never))
 
     expect(getViteHubErrorShape(failure)).toMatchObject({
       code: "PROVIDER_LAUNCH_FAILED",
@@ -1493,7 +1447,7 @@ describe("Provider Agent Driver", () => {
 
   it("launches a provider again when it exits before its first event", async () => {
     const threadId = "thread-launch-retry"
-    const root = await mkdtemp(join(tmpdir(), "vitehub-session-log-"))
+    const root = await temporaryDirectory("vitehub-session-log-")
     const logPath = join(root, "events.ndjson")
     const sessionLog = vi.fn(() => logPath)
     const failedLaunch = {
@@ -1512,31 +1466,28 @@ describe("Provider Agent Driver", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
     const launches = connectHarness.mock.calls.length
     providerLaunchRetry.delaysMs = [1, 1]
-    try {
-      const adapter = createProviderAgentAdapter({
-        gateway: cliproxy({ apiKey: ["key-a", "key-b"], url: "https://proxy.example" }),
-        launch: {
-          args: ["-e", 'require("node:fs").writeSync(2, "failed to initialize sqlite state runtime\\n");process.exit(1)'],
-          command: process.execPath,
-        },
-        provider: "codex",
-        sessionLog,
-      })
-      const result = await adapter.generate(context(threadId) as never)
-
-      expect(result).toMatchObject({ text: "ready", sessionLog: logPath })
-      expect(sessionLog).toHaveBeenCalledOnce()
-      expect((await readFile(logPath, "utf8")).match(/"type":"meta"/g)).toHaveLength(1)
-      expect(connectHarness.mock.calls.length - launches).toBe(3)
-      expect(connectHarness.mock.calls.slice(launches).map(([options]) => options.environment?.VITEHUB_GATEWAY_API_KEY)).toEqual(["key-a", "key-a", "key-a"])
-      expect(warn).toHaveBeenCalledTimes(2)
-      expect(warn.mock.calls[0]?.[1]).toBe("failed to initialize sqlite state runtime")
-    }
-    finally {
+    onTestFinished(() => {
       providerLaunchRetry.delaysMs = []
       warn.mockRestore()
-      await rm(root, { force: true, recursive: true })
-    }
+    })
+    const adapter = createProviderAgentAdapter({
+      gateway: cliproxy({ apiKey: ["key-a", "key-b"], url: "https://proxy.example" }),
+      launch: {
+        args: ["-e", 'require("node:fs").writeSync(2, "failed to initialize sqlite state runtime\\n");process.exit(1)'],
+        command: process.execPath,
+      },
+      provider: "codex",
+      sessionLog,
+    })
+    const result = await adapter.generate(context(threadId) as never)
+
+    expect(result).toMatchObject({ text: "ready", sessionLog: logPath })
+    expect(sessionLog).toHaveBeenCalledOnce()
+    expect((await readFile(logPath, "utf8")).match(/"type":"meta"/g)).toHaveLength(1)
+    expect(connectHarness.mock.calls.length - launches).toBe(3)
+    expect(connectHarness.mock.calls.slice(launches).map(([options]) => options.environment?.VITEHUB_GATEWAY_API_KEY)).toEqual(["key-a", "key-a", "key-a"])
+    expect(warn).toHaveBeenCalledTimes(2)
+    expect(warn.mock.calls[0]?.[1]).toBe("failed to initialize sqlite state runtime")
   })
 
   it("bounds diagnostics while forwarding high-volume provider stderr", async () => {
@@ -1552,19 +1503,13 @@ describe("Provider Agent Driver", () => {
       },
     })
 
-    let failure: unknown
-    try {
-      await createProviderAgentAdapter({
-        launch: {
-          args: ["-e", `process.stderr.write("x".repeat(${stderrBytes}),()=>process.exit(9))`],
-          command: process.execPath,
-        },
-        provider: "codex",
-      }).generate(context(threadId) as never)
-    }
-    catch (error) {
-      failure = error
-    }
+    const failure = await rejection(createProviderAgentAdapter({
+      launch: {
+        args: ["-e", `process.stderr.write("x".repeat(${stderrBytes}),()=>process.exit(9))`],
+        command: process.execPath,
+      },
+      provider: "codex",
+    }).generate(context(threadId) as never))
 
     expect(getViteHubErrorShape(failure)).toMatchObject({
       code: "PROVIDER_LAUNCH_FAILED",
@@ -1600,15 +1545,7 @@ describe("Provider Agent Driver", () => {
         await expect(readFile(heartbeatPath, "utf8")).resolves.toBe(stoppedAt)
       },
     })
-    try {
-      const invocationContext = context(threadId) as never
-      await createProviderAgentAdapter({
-        env: { HEARTBEAT_PATH: heartbeatPath, WRAPPER_PID_PATH: wrapperPidPath },
-        launch: { args: ["-e", wrapper], command: process.execPath },
-        provider: "codex",
-      }).generate(invocationContext)
-    }
-    finally {
+    onTestFinished(async () => {
       if (wrapperPid) {
         try {
           process.kill(-wrapperPid, "SIGKILL")
@@ -1619,7 +1556,13 @@ describe("Provider Agent Driver", () => {
         rm(heartbeatPath, { force: true }),
         rm(wrapperPidPath, { force: true }),
       ])
-    }
+    })
+    const invocationContext = context(threadId) as never
+    await createProviderAgentAdapter({
+      env: { HEARTBEAT_PATH: heartbeatPath, WRAPPER_PID_PATH: wrapperPidPath },
+      launch: { args: ["-e", wrapper], command: process.execPath },
+      provider: "codex",
+    }).generate(invocationContext)
   })
 
   it.skipIf(process.platform !== "linux")("stops tool processes that left the provider process group when the pass ends", async () => {
@@ -1635,19 +1578,17 @@ describe("Provider Agent Driver", () => {
       },
     })
     const running = (pid: number) => readFile(`/proc/${pid}/stat`, "utf8").then(stat => !/\) Z /.test(stat), () => false)
-    try {
-      await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
-      expect(leftover).toBeGreaterThan(0)
-      await expect.poll(() => running(leftover!)).toBe(false)
-    }
-    finally {
+    onTestFinished(() => {
       if (leftover) {
         try {
           process.kill(leftover, "SIGKILL")
         }
         catch {}
       }
-    }
+    })
+    await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
+    expect(leftover).toBeGreaterThan(0)
+    await expect.poll(() => running(leftover!)).toBe(false)
   })
 
   it.each([false, true])("captures provider files before cleanup (callback failure: %s)", async (fail) => {
@@ -1691,64 +1632,54 @@ describe("Provider Agent Driver", () => {
   })
 
   it("gives exit evidence a full deadline after slow shutdown", async () => {
-    vi.useFakeTimers()
-    try {
-      const threadId = "thread-exit-slow-shutdown"
-      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      let closing!: () => void
-      const closeStarted = new Promise<void>(resolve => closing = resolve)
-      provider.close.mockImplementationOnce(async () => {
-        closing()
-        await new Promise(resolve => setTimeout(resolve, 9_000))
-      })
-      let started!: () => void
-      const exitStarted = new Promise<void>(resolve => started = resolve)
-      const onExit = vi.fn(async ({ cwd, abortSignal }: { cwd: string, abortSignal: AbortSignal }) => {
-        started()
-        await new Promise(resolve => setTimeout(resolve, 2_000))
-        expect(abortSignal.aborted).toBe(false)
-        await access(cwd)
-      })
-      const result = createProviderAgentAdapter({ launch: { command: process.execPath, onExit }, provider: "codex" }).generate(context(threadId) as never)
-      await closeStarted
-      await vi.advanceTimersByTimeAsync(9_000)
-      await exitStarted
-      await vi.advanceTimersByTimeAsync(2_000)
-      await result
-      expect(onExit).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    fakeTimers()
+    const threadId = "thread-exit-slow-shutdown"
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    let closing!: () => void
+    const closeStarted = new Promise<void>(resolve => closing = resolve)
+    provider.close.mockImplementationOnce(async () => {
+      closing()
+      await new Promise(resolve => setTimeout(resolve, 9_000))
+    })
+    let started!: () => void
+    const exitStarted = new Promise<void>(resolve => started = resolve)
+    const onExit = vi.fn(async ({ cwd, abortSignal }: { cwd: string, abortSignal: AbortSignal }) => {
+      started()
+      await new Promise(resolve => setTimeout(resolve, 2_000))
+      expect(abortSignal.aborted).toBe(false)
+      await access(cwd)
+    })
+    const result = createProviderAgentAdapter({ launch: { command: process.execPath, onExit }, provider: "codex" }).generate(context(threadId) as never)
+    await closeStarted
+    await vi.advanceTimersByTimeAsync(9_000)
+    await exitStarted
+    await vi.advanceTimersByTimeAsync(2_000)
+    await result
+    expect(onExit).toHaveBeenCalledOnce()
   })
 
   it("bounds an exit callback and fails instead of reporting successful evidence", async () => {
-    vi.useFakeTimers()
-    try {
-      const threadId = "thread-exit-timeout"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      let root = ""
-      let exitSignal: AbortSignal | undefined
-      let started!: () => void
-      const exitStarted = new Promise<void>(resolve => started = resolve)
-      const onExit = vi.fn(({ cwd, abortSignal }: { cwd: string, abortSignal: AbortSignal }) => {
-        root = cwd
-        exitSignal = abortSignal
-        started()
-        return new Promise<void>(() => {})
-      })
-      const result = createProviderAgentAdapter({ launch: { command: process.execPath, onExit }, provider: "codex" }).generate(context(threadId) as never)
-      const rejected = expect(result).rejects.toThrow("cleanup failed")
-      await exitStarted
-      await vi.advanceTimersByTimeAsync(10_000)
-      await rejected
-      expect(exitSignal?.aborted).toBe(true)
-      expect(onExit).toHaveBeenCalledOnce()
-      await vi.waitFor(async () => await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" }))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    fakeTimers()
+    const threadId = "thread-exit-timeout"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    let root = ""
+    let exitSignal: AbortSignal | undefined
+    let started!: () => void
+    const exitStarted = new Promise<void>(resolve => started = resolve)
+    const onExit = vi.fn(({ cwd, abortSignal }: { cwd: string, abortSignal: AbortSignal }) => {
+      root = cwd
+      exitSignal = abortSignal
+      started()
+      return new Promise<void>(() => {})
+    })
+    const result = createProviderAgentAdapter({ launch: { command: process.execPath, onExit }, provider: "codex" }).generate(context(threadId) as never)
+    const rejected = expect(result).rejects.toThrow("cleanup failed")
+    await exitStarted
+    await vi.advanceTimersByTimeAsync(10_000)
+    await rejected
+    expect(exitSignal?.aborted).toBe(true)
+    expect(onExit).toHaveBeenCalledOnce()
+    await vi.waitFor(async () => await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" }))
   })
 
   it("captures exit evidence after a failed provider turn", async () => {
@@ -1834,28 +1765,20 @@ describe("Provider Agent Driver", () => {
     const threadId = "thread-ambient-codex-home"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     vi.stubEnv("CODEX_HOME", "/var/lib/ambient-codex")
-    try {
-      await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
+    onTestFinished(() => void vi.unstubAllEnvs())
+    await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
-      expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
-        environment: expect.objectContaining({ CODEX_HOME: "/var/lib/ambient-codex" }),
-      }))
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
+      environment: expect.objectContaining({ CODEX_HOME: "/var/lib/ambient-codex" }),
+    }))
   })
 
   it("rejects local isolated Codex on Windows before starting the runtime", async () => {
     const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32")
-    try {
-      await expect(createProviderAgentAdapter({ provider: "codex", isolated: true }).generate(context("windows-isolation") as never))
-        .rejects.toMatchObject({ code: "AGENT_CODEX_ISOLATION_WINDOWS" })
-      expect(connectHarness).not.toHaveBeenCalled()
-    }
-    finally {
-      platform.mockRestore()
-    }
+    onTestFinished(() => platform.mockRestore())
+    await expect(createProviderAgentAdapter({ provider: "codex", isolated: true }).generate(context("windows-isolation") as never))
+      .rejects.toMatchObject({ code: "AGENT_CODEX_ISOLATION_WINDOWS" })
+    expect(connectHarness).not.toHaveBeenCalled()
   })
 
   describe.skipIf(process.platform === "win32")("isolated Codex runs", () => {
@@ -1922,16 +1845,11 @@ describe("Provider Agent Driver", () => {
     })
 
     it("lets driver.env set HOME and CODEX_HOME", async () => {
-      const home = await mkdtemp(join(tmpdir(), "isolated-codex-env-"))
-      try {
-        const { environment, settings } = await launchIsolated("thread-isolated-codex-env", { env: { CODEX_HOME: home, HOME: home } })
+      const home = await temporaryDirectory("isolated-codex-env-")
+      const { environment, settings } = await launchIsolated("thread-isolated-codex-env", { env: { CODEX_HOME: home, HOME: home } })
 
-        expect(environment).toMatchObject({ CODEX_HOME: home, HOME: home })
-        expect(settings.homePath).toBeUndefined()
-      }
-      finally {
-        await rm(home, { force: true, recursive: true })
-      }
+      expect(environment).toMatchObject({ CODEX_HOME: home, HOME: home })
+      expect(settings.homePath).toBeUndefined()
     })
 
     it("approves the tools of mcp() servers in an unattended run", async () => {
@@ -1951,16 +1869,12 @@ describe("Provider Agent Driver", () => {
         runtimeConfig: {},
         waitUntil: vi.fn(),
       } as never, {})
-      try {
-        expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_docs_search"])
-        const { provider, settings } = await launchIsolated("thread-isolated-codex-mcp", { permissions: "allow-edits-unattended" }, { tools: resolved.tools })
+      onTestFinished(() => resolved.close())
+      expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_docs_search"])
+      const { provider, settings } = await launchIsolated("thread-isolated-codex-mcp", { permissions: "allow-edits-unattended" }, { tools: resolved.tools })
 
-        expect(String(settings.launchArgs)).toContain('mcp_servers.vitehub-invocation.tools={"mcp_docs_search"={approval_mode="approve"}}')
-        expect(provider.open).toHaveBeenCalledWith(expect.objectContaining({ approvalPolicy: "never", runtimeMode: "auto-accept-edits" }))
-      }
-      finally {
-        await resolved.close()
-      }
+      expect(String(settings.launchArgs)).toContain('mcp_servers.vitehub-invocation.tools={"mcp_docs_search"={approval_mode="approve"}}')
+      expect(provider.open).toHaveBeenCalledWith(expect.objectContaining({ approvalPolicy: "never", runtimeMode: "auto-accept-edits" }))
     })
   })
 
@@ -1969,22 +1883,18 @@ describe("Provider Agent Driver", () => {
     const profile = `provider-profile-${crypto.randomUUID()}`
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     vi.stubEnv("CODEX_HOME", join(tmpdir(), `ambient-codex-${crypto.randomUUID()}`))
-    try {
-      await createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
-        provider: "codex",
-      }).generate(context(threadId) as never)
+    onTestFinished(() => void vi.unstubAllEnvs())
+    await createProviderAgentAdapter({
+      credentialProfile: profile,
+      credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
+      provider: "codex",
+    }).generate(context(threadId) as never)
 
-      expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
-        settings: expect.objectContaining({
-          homePath: resolve(process.cwd(), ".vitehub", "data", "codex", profile),
-        }),
-      }))
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
+      settings: expect.objectContaining({
+        homePath: resolve(process.cwd(), ".vitehub", "data", "codex", profile),
+      }),
+    }))
   })
 
   it("preserves explicit provider runtime settings until ViteHub owns them", async () => {
@@ -2542,28 +2452,21 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("rejects a symlinked named-profile config without changing its target", async () => {
-    const profile = `provider-config-symlink-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
-    const externalRoot = await mkdtemp(join(tmpdir(), "vitehub-codex-config-target-"))
+    const { homePath, profile } = codexProfileHome("provider-config-symlink")
+    const externalRoot = await temporaryDirectory("vitehub-codex-config-target-")
     const externalConfig = join(externalRoot, "config.toml")
     await mkdir(homePath, { recursive: true })
     await writeFile(externalConfig, 'cli_auth_credentials_store = "file"\n', { mode: 0o644 })
     await symlink(externalConfig, join(homePath, "config.toml"))
 
-    try {
-      await expect(createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context("thread-symlinked-profile-config") as never)).rejects.toThrow("profile config must not be a symbolic link")
+    await expect(createProviderAgentAdapter({
+      credentialProfile: profile,
+      credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
+      provider: "codex",
+    }).generate(context("thread-symlinked-profile-config") as never)).rejects.toThrow("profile config must not be a symbolic link")
 
-      expect((await stat(externalConfig)).mode & 0o777).toBe(0o644)
-      await expect(readFile(externalConfig, "utf8")).resolves.toBe('cli_auth_credentials_store = "file"\n')
-    }
-    finally {
-      await rm(homePath, { force: true, recursive: true })
-      await rm(externalRoot, { force: true, recursive: true })
-    }
+    expect((await stat(externalConfig)).mode & 0o777).toBe(0o644)
+    await expect(readFile(externalConfig, "utf8")).resolves.toBe('cli_auth_credentials_store = "file"\n')
   })
 
   it.each([
@@ -2571,28 +2474,21 @@ cli_auth_credentials_store = "keyring"
     ["auth", "auth.json", '{"OPENAI_API_KEY":"external"}\n'],
     ["seed", ".vitehub-seed.sha256", "external\n"],
   ])("rejects a hard-linked named-profile %s without changing its target", async (kind, name, contents) => {
-    const profile = `provider-${kind}-hard-link-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
+    const { homePath, profile } = codexProfileHome(`provider-${kind}-hard-link`)
     await mkdir(homePath, { recursive: true })
-    const externalRoot = await mkdtemp(join(homePath, "..", `vitehub-codex-${kind}-target-`))
+    const externalRoot = await temporaryDirectory(`vitehub-codex-${kind}-target-`, join(homePath, ".."))
     const externalFile = join(externalRoot, name)
     await writeFile(externalFile, contents, { mode: 0o644 })
     await link(externalFile, join(homePath, name))
 
-    try {
-      await expect(createProviderAgentAdapter({
-        credentialProfile: profile,
-        credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
-        provider: "codex",
-      }).generate(context(`thread-hard-linked-profile-${kind}`) as never)).rejects.toThrow(`profile ${kind} must be a singly linked file`)
+    await expect(createProviderAgentAdapter({
+      credentialProfile: profile,
+      credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
+      provider: "codex",
+    }).generate(context(`thread-hard-linked-profile-${kind}`) as never)).rejects.toThrow(`profile ${kind} must be a singly linked file`)
 
-      expect((await stat(externalFile)).mode & 0o777).toBe(0o644)
-      await expect(readFile(externalFile, "utf8")).resolves.toBe(contents)
-    }
-    finally {
-      await rm(homePath, { force: true, recursive: true })
-      await rm(externalRoot, { force: true, recursive: true })
-    }
+    expect((await stat(externalFile)).mode & 0o777).toBe(0o644)
+    await expect(readFile(externalFile, "utf8")).resolves.toBe(contents)
   })
 
   it("rejects an oversized named-profile seed before reading it", async () => {
@@ -2768,8 +2664,7 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("does not retain a named profile lock while credentials are resolving", async () => {
-    const profile = `provider-resolver-${crypto.randomUUID()}`
-    const homePath = `${process.cwd()}/.vitehub/data/codex/${profile}`
+    const { profile } = codexProfileHome("provider-resolver")
     const controller = new AbortController()
     let finishFirstResolution: ((credentials: string) => void) | undefined
     const credentials = vi.fn()
@@ -2789,16 +2684,13 @@ cli_auth_credentials_store = "keyring"
     runtime(nextThreadId, [{ type: "terminal", outcome: "completed" }])
     const runtimeCalls = connectHarness.mock.calls.length
     const next = adapter.generate(context(nextThreadId) as never)
-    try {
-      await vi.waitFor(() => expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 1))
-      await expect(next).resolves.toBeDefined()
-      expect(credentials).toHaveBeenCalledTimes(2)
-    }
-    finally {
+    onTestFinished(async () => {
       finishFirstResolution?.(JSON.stringify({ tokens: { access_token: "shared" } }))
       await Promise.allSettled([next])
-      await rm(homePath, { force: true, recursive: true })
-    }
+    })
+    await vi.waitFor(() => expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 1))
+    await expect(next).resolves.toBeDefined()
+    expect(credentials).toHaveBeenCalledTimes(2)
   })
 
   it("preserves named profile invocation order across credential resolution", async () => {
@@ -2948,23 +2840,18 @@ cli_auth_credentials_store = "keyring"
 
   it("keeps a TMPDIR that driver.env supplies", async () => {
     const threadId = "thread-configured-tmpdir"
-    const configured = await mkdtemp(join(tmpdir(), "vitehub-configured-tmpdir-test-"))
-    try {
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const configured = await temporaryDirectory("vitehub-configured-tmpdir-test-")
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
-      await createProviderAgentAdapter({ env: { TMPDIR: configured }, provider: "codex" }).generate(context(threadId) as never)
+    await createProviderAgentAdapter({ env: { TMPDIR: configured }, provider: "codex" }).generate(context(threadId) as never)
 
-      expect(connectHarness.mock.lastCall?.[0].environment?.TMPDIR).toBe(configured)
-      await expect(access(configured)).resolves.toBeUndefined()
-    }
-    finally {
-      await rm(configured, { force: true, recursive: true })
-    }
+    expect(connectHarness.mock.lastCall?.[0].environment?.TMPDIR).toBe(configured)
+    await expect(access(configured)).resolves.toBeUndefined()
   })
 
   it("removes a private TMPDIR only after its owner process stops", async () => {
     const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
-    const stale = await mkdtemp(join(tmpdir(), "vitehub-provider-tmp-"))
+    const stale = await temporaryDirectory("vitehub-provider-tmp-")
     await writeFile(join(stale, ".vitehub-owner.json"), `${JSON.stringify({
       hostname: hostname(),
       pid: 2_147_483_647,
@@ -2972,20 +2859,14 @@ cli_auth_credentials_store = "keyring"
       startedAt: "stale process identity",
     })}\n`, { mode: 0o600 })
     await mkdir(join(stale, "tmp", "vitehub-fixture"), { recursive: true })
-    const unknown = await mkdtemp(join(tmpdir(), "vitehub-provider-tmp-"))
-    try {
-      const threadId = "thread-scavenge-private-tmpdir"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const unknown = await temporaryDirectory("vitehub-provider-tmp-")
+    const threadId = "thread-scavenge-private-tmpdir"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
-      await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId) as never)
+    await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId) as never)
 
-      await vi.waitFor(async () => await expect(access(stale)).rejects.toMatchObject({ code: "ENOENT" }))
-      await expect(access(unknown)).resolves.toBeUndefined()
-    }
-    finally {
-      await rm(stale, { force: true, recursive: true })
-      await rm(unknown, { force: true, recursive: true })
-    }
+    await vi.waitFor(async () => await expect(access(stale)).rejects.toMatchObject({ code: "ENOENT" }))
+    await expect(access(unknown)).resolves.toBeUndefined()
   })
 
   it("scavenges an invocation-private credential root abandoned by a dead process", async () => {
@@ -3026,19 +2907,16 @@ cli_auth_credentials_store = "keyring"
     const liveProcess = spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000)"])
     await once(liveProcess, "spawn")
     const staleRoot = await abandonedCredentialRoot({ pid: liveProcess.pid, startedAt: "reused process identity" })
-    try {
-      const threadId = "thread-scavenge-reused-private-credentials-pid"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-
-      await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
-
-      await expect(access(staleRoot)).rejects.toMatchObject({ code: "ENOENT" })
-    }
-    finally {
+    onTestFinished(async () => {
       liveProcess.kill()
       await once(liveProcess, "close")
-      await rm(staleRoot, { force: true, recursive: true })
-    }
+    })
+    const threadId = "thread-scavenge-reused-private-credentials-pid"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+
+    await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
+
+    await expect(access(staleRoot)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("preserves a live credential root when the scavenger locale differs", async () => {
@@ -3047,7 +2925,7 @@ cli_auth_credentials_store = "keyring"
       env: { ...process.env, LC_ALL: "C", LANG: "C" },
     }).stdout.trim()
     expect(startedAt).not.toBe("")
-    const liveRoot = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
+    const liveRoot = await temporaryDirectory("vitehub-codex-process-")
     const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
     await writeFile(join(liveRoot, ".vitehub-owner.json"), `${JSON.stringify({
       hostname: hostname(),
@@ -3058,25 +2936,22 @@ cli_auth_credentials_store = "keyring"
     await mkdir(join(liveRoot, "home"), { mode: 0o700 })
     const previousLocale = process.env.LC_ALL
     process.env.LC_ALL = "fr_FR.UTF-8"
-    try {
-      const threadId = "thread-live-private-credentials-different-locale"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-
-      await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
-
-      await expect(access(liveRoot)).resolves.toBeUndefined()
-    }
-    finally {
+    onTestFinished(() => {
       if (previousLocale === undefined) delete process.env.LC_ALL
       else process.env.LC_ALL = previousLocale
-      await rm(liveRoot, { force: true, recursive: true })
-    }
+    })
+    const threadId = "thread-live-private-credentials-different-locale"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+
+    await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
+
+    await expect(access(liveRoot)).resolves.toBeUndefined()
   })
 
   it("preserves a credential root owned by another PID namespace", async () => {
     const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
     if (processNamespace === undefined) return
-    const liveRoot = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
+    const liveRoot = await temporaryDirectory("vitehub-codex-process-")
     await writeFile(join(liveRoot, ".vitehub-owner.json"), `${JSON.stringify({
       hostname: hostname(),
       pid: 2_147_483_647,
@@ -3084,21 +2959,16 @@ cli_auth_credentials_store = "keyring"
       startedAt: "foreign namespace process identity",
     })}\n`, { mode: 0o600 })
     await mkdir(join(liveRoot, "home"), { mode: 0o700 })
-    try {
-      const threadId = "thread-live-private-credentials-foreign-pid-namespace"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const threadId = "thread-live-private-credentials-foreign-pid-namespace"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
-      await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
+    await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
-      await expect(access(liveRoot)).resolves.toBeUndefined()
-    }
-    finally {
-      await rm(liveRoot, { force: true, recursive: true })
-    }
+    await expect(access(liveRoot)).resolves.toBeUndefined()
   })
 
   it("ignores an abandoned credential root with a linked owner file", async () => {
-    const staleRoot = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
+    const staleRoot = await temporaryDirectory("vitehub-codex-process-")
     const ownerTarget = join(tmpdir(), `vitehub-codex-owner-${crypto.randomUUID()}.json`)
     await writeFile(ownerTarget, `${JSON.stringify({
       hostname: hostname(),
@@ -3106,40 +2976,30 @@ cli_auth_credentials_store = "keyring"
       startedAt: 1,
     })}\n`, { mode: 0o600 })
     await symlink(ownerTarget, join(staleRoot, ".vitehub-owner.json"))
-    try {
-      const threadId = "thread-linked-private-credential-owner"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    onTestFinished(() => rm(ownerTarget, { force: true }))
+    const threadId = "thread-linked-private-credential-owner"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
-      await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
+    await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
-      await expect(access(staleRoot)).resolves.toBeUndefined()
-    }
-    finally {
-      await rm(staleRoot, { force: true, recursive: true })
-      await rm(ownerTarget, { force: true })
-    }
+    await expect(access(staleRoot)).resolves.toBeUndefined()
   })
 
   it("ignores an abandoned credential root not owned by the current OS user", async () => {
     if (!process.getuid) return
-    const staleRoot = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
+    const staleRoot = await temporaryDirectory("vitehub-codex-process-")
     await writeFile(join(staleRoot, ".vitehub-owner.json"), `${JSON.stringify({
       hostname: hostname(),
       pid: 2_147_483_647,
       startedAt: 1,
     })}\n`, { mode: 0o600 })
     const getuid = vi.spyOn(process, "getuid").mockReturnValue(process.getuid() + 1)
-    try {
-      const threadId = "thread-foreign-private-credentials"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
+    onTestFinished(() => getuid.mockRestore())
+    const threadId = "thread-foreign-private-credentials"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
-      await expect(access(staleRoot)).resolves.toBeUndefined()
-    }
-    finally {
-      getuid.mockRestore()
-      await rm(staleRoot, { force: true, recursive: true })
-    }
+    await expect(access(staleRoot)).resolves.toBeUndefined()
   })
 
   it("fails closed before creating a named Codex Home for invalid credentials", async () => {
@@ -3237,38 +3097,33 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("gives Codex edit sandboxes the network and package caches that driver.workspaceWrite grants", async () => {
-    const home = await mkdtemp(join(tmpdir(), "vitehub-workspace-write-"))
+    const home = await temporaryDirectory("vitehub-workspace-write-")
     const store = join(home, "store")
-    try {
-      for (const [permissions, expected] of [["allow-edits-unattended", true], ["allow-edits", true], ["allow-all", false], ["ask", false]] as const) {
-        const threadId = `thread-workspace-write-${permissions}`
-        const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-        await createProviderAgentAdapter({
-          provider: "codex",
-          permissions,
-          env: { HOME: home, npm_config_store_dir: store },
-          workspaceWrite: { network: true, packageCaches: true },
-        }).generate(context(threadId) as never)
-        const session = provider.open.mock.calls[0]?.[0]
-        if (!expected) {
-          expect(session).not.toHaveProperty("sandboxPolicy")
-          continue
-        }
-        expect(session).toHaveProperty("sandboxPolicy", {
-          type: "workspaceWrite",
-          networkAccess: true,
-          writableRoots: [store, join(home, ".local/share/pnpm"), join(home, ".cache/pnpm"), join(home, ".cache/node/corepack"), join(home, ".npm")],
-        })
-        await expect(stat(join(home, ".cache/node/corepack"))).resolves.toMatchObject({})
-      }
-      const threadId = "thread-workspace-write-network-only"
+    for (const [permissions, expected] of [["allow-edits-unattended", true], ["allow-edits", true], ["allow-all", false], ["ask", false]] as const) {
+      const threadId = `thread-workspace-write-${permissions}`
       const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      await createProviderAgentAdapter({ provider: "codex", permissions: "allow-edits-unattended", workspaceWrite: { network: true } }).generate(context(threadId) as never)
-      expect(provider.open.mock.calls[0]?.[0]).toHaveProperty("sandboxPolicy", { type: "workspaceWrite", networkAccess: true, writableRoots: [] })
+      await createProviderAgentAdapter({
+        provider: "codex",
+        permissions,
+        env: { HOME: home, npm_config_store_dir: store },
+        workspaceWrite: { network: true, packageCaches: true },
+      }).generate(context(threadId) as never)
+      const session = provider.open.mock.calls[0]?.[0]
+      if (!expected) {
+        expect(session).not.toHaveProperty("sandboxPolicy")
+        continue
+      }
+      expect(session).toHaveProperty("sandboxPolicy", {
+        type: "workspaceWrite",
+        networkAccess: true,
+        writableRoots: [store, join(home, ".local/share/pnpm"), join(home, ".cache/pnpm"), join(home, ".cache/node/corepack"), join(home, ".npm")],
+      })
+      await expect(stat(join(home, ".cache/node/corepack"))).resolves.toMatchObject({})
     }
-    finally {
-      await rm(home, { recursive: true, force: true })
-    }
+    const threadId = "thread-workspace-write-network-only"
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    await createProviderAgentAdapter({ provider: "codex", permissions: "allow-edits-unattended", workspaceWrite: { network: true } }).generate(context(threadId) as never)
+    expect(provider.open.mock.calls[0]?.[0]).toHaveProperty("sandboxPolicy", { type: "workspaceWrite", networkAccess: true, writableRoots: [] })
   })
 
   it("preauthorizes only the Claude Code Invocation's MCP tools and leaves auxiliary turns without tools", async () => {
@@ -4386,12 +4241,16 @@ cli_auth_credentials_store = "keyring"
   ] as const)("gives $provider the Agent's Skills in its private gateway Home", async ({ provider, homeEnv, skillRoot, model }) => {
     const threadId = `thread-${provider}-gateway-skills`
     const apiKey = "private-gateway-key"
-    const userHome = await mkdtemp(join(tmpdir(), `vitehub-${provider}-user-home-`))
+    const userHome = await temporaryDirectory(`vitehub-${provider}-user-home-`)
     await mkdir(join(userHome, skillRoot, "user-skill"), { recursive: true })
     await writeFile(join(userHome, skillRoot, "user-skill/SKILL.md"), "# User skill\n")
     await writeFile(join(userHome, "oauth_creds.json"), "{\"token\":\"user-token\"}")
     const previousHome = process.env[homeEnv]
     process.env[homeEnv] = userHome
+    onTestFinished(() => {
+      if (previousHome === undefined) delete process.env[homeEnv]
+      else process.env[homeEnv] = previousHome
+    })
     let home = ""
     let homeFiles: Record<string, string> = {}
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
@@ -4409,15 +4268,8 @@ cli_auth_credentials_store = "keyring"
     })
     const invocation = context(threadId)
     invocation.context.set(colocatedAgentSkillsContextKey, Reflect.get(agent, colocatedAgentSkillsSymbol))
-    try {
-      const adapter = createProviderAgentAdapter({ gateway: cliproxy({ url: "https://proxy.example", apiKey }), model, permissions: "allow-all", provider })
-      await adapter.generate(invocation as never)
-    }
-    finally {
-      if (previousHome === undefined) delete process.env[homeEnv]
-      else process.env[homeEnv] = previousHome
-      await rm(userHome, { force: true, recursive: true })
-    }
+    const adapter = createProviderAgentAdapter({ gateway: cliproxy({ url: "https://proxy.example", apiKey }), model, permissions: "allow-all", provider })
+    await adapter.generate(invocation as never)
     expect(home).not.toBe("")
     expect(home).not.toBe(userHome)
     expect(homeFiles[`${skillRoot}/review/SKILL.md`]).toContain("# Review")
@@ -5767,14 +5619,8 @@ cli_auth_credentials_store = "keyring"
       },
     })
 
-    const gateway = useChatGPT ? vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
-      accessToken: "workspace-test-token", api: "https://api.openai.com/v1", expiresAt: Date.now() + 60_000,
-      clientInfo: { name: "App", title: "App", version: "1" },
-    })) : undefined
-    try {
-      await createProviderAgentAdapter({ provider: "codex", ...(useChatGPT ? { gateway: chatgpt(), permissions: "allow-edits-unattended" as const } : {}), env: { DRIVER_COMMAND_VALUE: "custom" } }).generate(runContext as never)
-    }
-    finally { gateway?.mockRestore() }
+    if (useChatGPT) mockChatGPTGateway("workspace-test-token")
+    await createProviderAgentAdapter({ provider: "codex", ...(useChatGPT ? { gateway: chatgpt(), permissions: "allow-edits-unattended" as const } : {}), env: { DRIVER_COMMAND_VALUE: "custom" } }).generate(runContext as never)
     expect(session.exec).toHaveBeenCalledWith("agent-browser", [], expect.objectContaining({ env: expect.objectContaining({
       AGENT_BROWSER_SESSION: "managed",
       AGENT_BROWSER_SOCKET_DIR: "/managed/socket",
@@ -5822,65 +5668,60 @@ cli_auth_credentials_store = "keyring"
   })
 
   it.each(["codex", "claude-code"] as const)("prepares the %s checkout merge before injecting instructions", async provider => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-instruction-merge-"))
+    const root = await temporaryDirectory("vitehub-instruction-merge-")
     const threadId = `thread-instruction-merge-${provider}`
     const git = (...args: string[]) => {
       const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" })
       if (result.status !== 0) throw new Error(result.stderr)
       return result.stdout
     }
-    try {
-      git("init", "-q", "-b", "target")
-      git("config", "user.name", "Test")
-      git("config", "user.email", "test@localhost")
-      await writeFile(join(root, "AGENTS.md"), "original instructions")
-      await writeFile(join(root, "CLAUDE.md"), "original Claude instructions")
-      git("add", "-A")
-      git("commit", "-qm", "initial")
-      git("branch", "feature")
-      await writeFile(join(root, "AGENTS.md"), "updated source instructions")
-      await writeFile(join(root, "CLAUDE.md"), "updated source Claude instructions")
-      git("add", "-A")
-      git("commit", "-qm", "update target instructions")
-      git("checkout", "-q", "feature")
-      await writeFile(join(root, "feature.txt"), "feature")
-      git("add", "-A")
-      git("commit", "-qm", "feature")
-      const originalFlags = git("ls-files", "-v", "--", "AGENTS.md", "CLAUDE.md")
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
-        async onSendTurn() {
-          expect(git("rev-parse", "MERGE_HEAD").trim()).toBe(git("rev-parse", "target").trim())
-          expect(git("show", ":AGENTS.md")).toBe("updated source instructions")
-          expect(git("show", ":CLAUDE.md")).toBe("updated source Claude instructions")
-          if (provider === "codex") {
-            expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe("")
-            expect(launchedCodexDeveloperInstructions()).toBe("generated repair instructions")
-          }
-          else expect(await readFile(join(root, ".claude/vitehub-system-prompt.md"), "utf8")).toBe("generated repair instructions")
-          await writeFile(join(root, "repair.txt"), "repair")
-          git("add", "-A")
-          git("commit", "-qm", "finish repair merge")
-          expect(git("show", "HEAD:AGENTS.md")).toBe("updated source instructions")
-          expect(git("show", "HEAD:CLAUDE.md")).toBe("updated source Claude instructions")
-        },
-      })
-      await createProviderAgentAdapter({
-        cwd: root,
-        instructions: "generated repair instructions",
-        launch: ({ command }) => {
-          git("merge", "--no-commit", "--no-ff", "target")
-          return { command }
-        },
-        provider,
-      }).generate(context(threadId) as never)
-      expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe("updated source instructions")
-      expect(await readFile(join(root, "CLAUDE.md"), "utf8")).toBe("updated source Claude instructions")
-      expect(git("ls-files", "-v", "--", "AGENTS.md", "CLAUDE.md")).toBe(originalFlags)
-      expect(git("status", "--porcelain")).toBe("")
-    }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    git("init", "-q", "-b", "target")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@localhost")
+    await writeFile(join(root, "AGENTS.md"), "original instructions")
+    await writeFile(join(root, "CLAUDE.md"), "original Claude instructions")
+    git("add", "-A")
+    git("commit", "-qm", "initial")
+    git("branch", "feature")
+    await writeFile(join(root, "AGENTS.md"), "updated source instructions")
+    await writeFile(join(root, "CLAUDE.md"), "updated source Claude instructions")
+    git("add", "-A")
+    git("commit", "-qm", "update target instructions")
+    git("checkout", "-q", "feature")
+    await writeFile(join(root, "feature.txt"), "feature")
+    git("add", "-A")
+    git("commit", "-qm", "feature")
+    const originalFlags = git("ls-files", "-v", "--", "AGENTS.md", "CLAUDE.md")
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      async onSendTurn() {
+        expect(git("rev-parse", "MERGE_HEAD").trim()).toBe(git("rev-parse", "target").trim())
+        expect(git("show", ":AGENTS.md")).toBe("updated source instructions")
+        expect(git("show", ":CLAUDE.md")).toBe("updated source Claude instructions")
+        if (provider === "codex") {
+          expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe("")
+          expect(launchedCodexDeveloperInstructions()).toBe("generated repair instructions")
+        }
+        else expect(await readFile(join(root, ".claude/vitehub-system-prompt.md"), "utf8")).toBe("generated repair instructions")
+        await writeFile(join(root, "repair.txt"), "repair")
+        git("add", "-A")
+        git("commit", "-qm", "finish repair merge")
+        expect(git("show", "HEAD:AGENTS.md")).toBe("updated source instructions")
+        expect(git("show", "HEAD:CLAUDE.md")).toBe("updated source Claude instructions")
+      },
+    })
+    await createProviderAgentAdapter({
+      cwd: root,
+      instructions: "generated repair instructions",
+      launch: ({ command }) => {
+        git("merge", "--no-commit", "--no-ff", "target")
+        return { command }
+      },
+      provider,
+    }).generate(context(threadId) as never)
+    expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe("updated source instructions")
+    expect(await readFile(join(root, "CLAUDE.md"), "utf8")).toBe("updated source Claude instructions")
+    expect(git("ls-files", "-v", "--", "AGENTS.md", "CLAUDE.md")).toBe(originalFlags)
+    expect(git("status", "--porcelain")).toBe("")
   })
 
   it.each(["codex", "claude-code"] as const)("keeps %s generated root checkout files out of Agent commits", async (provider) => {
@@ -5989,39 +5830,31 @@ cli_auth_credentials_store = "keyring"
   it("reports executable modes while listing local Workspace files", async () => {
     const root = `/tmp/vitehub-provider-file-modes-${crypto.randomUUID()}`
     await mkdir(root, { recursive: true })
-    try {
-      await writeFile(`${root}/README.md`, "docs")
-      await writeFile(`${root}/group.sh`, "#!/bin/sh\n")
-      await writeFile(`${root}/run.sh`, "#!/bin/sh\n")
-      await chmod(`${root}/group.sh`, 0o010)
-      await chmod(`${root}/run.sh`, 0o755)
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    await writeFile(`${root}/README.md`, "docs")
+    await writeFile(`${root}/group.sh`, "#!/bin/sh\n")
+    await writeFile(`${root}/run.sh`, "#!/bin/sh\n")
+    await chmod(`${root}/group.sh`, 0o010)
+    await chmod(`${root}/run.sh`, 0o755)
 
-      await expect(localWorkspaceHost().fs.list(root)).resolves.toEqual(expect.arrayContaining([
-        expect.objectContaining({ executable: false, path: `${root}/group.sh`, type: "file" }),
-        expect.objectContaining({ executable: false, path: `${root}/README.md`, type: "file" }),
-        expect.objectContaining({ executable: true, path: `${root}/run.sh`, type: "file" }),
-      ]))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    await expect(localWorkspaceHost().fs.list(root)).resolves.toEqual(expect.arrayContaining([
+      expect.objectContaining({ executable: false, path: `${root}/group.sh`, type: "file" }),
+      expect.objectContaining({ executable: false, path: `${root}/README.md`, type: "file" }),
+      expect.objectContaining({ executable: true, path: `${root}/run.sh`, type: "file" }),
+    ]))
   })
 
   it("stops local Workspace traversal when cleanup is aborted", async () => {
     const root = `/tmp/vitehub-provider-aborted-traversal-${crypto.randomUUID()}`
     await mkdir(root, { recursive: true })
-    try {
-      await writeFile(`${root}/README.md`, "docs")
-      const controller = new AbortController()
-      const reason = new DOMException("cleanup deadline", "TimeoutError")
-      controller.abort(reason)
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    await writeFile(`${root}/README.md`, "docs")
+    const controller = new AbortController()
+    const reason = new DOMException("cleanup deadline", "TimeoutError")
+    controller.abort(reason)
 
-      await expect(localWorkspaceHost().fs.list(root, { recursive: true, signal: controller.signal })).rejects.toBe(reason)
-      await expect(localWorkspaceHost().fs.readFile(`${root}/README.md`, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    await expect(localWorkspaceHost().fs.list(root, { recursive: true, signal: controller.signal })).rejects.toBe(reason)
+    await expect(localWorkspaceHost().fs.readFile(`${root}/README.md`, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" })
   })
 
   it("binds Workspace command directory variables to the active root", async () => {
@@ -6039,18 +5872,16 @@ cli_auth_credentials_store = "keyring"
     process.env.VITEHUB_PROVIDER_HOST_SECRET = "host-secret"
     vi.stubEnv("CLIPROXY_BASE_URL", "http://127.0.0.1:8317/v1")
     vi.stubEnv("CLIPROXY_API_KEY", "proxy-test-key")
-    try {
-      const result = await localWorkspaceHost().exec(process.execPath, ["-e", "process.stdout.write(JSON.stringify({ explicit: process.env.EXPLICIT_VALUE, secret: process.env.VITEHUB_PROVIDER_HOST_SECRET, proxyKey: process.env.CLIPROXY_API_KEY, proxyEndpoint: process.env.CLIPROXY_BASE_URL }))"], {
-        env: { EXPLICIT_VALUE: "selected" },
-      })
-
-      expect(JSON.parse(result.stdout)).toEqual({ explicit: "selected" })
-    }
-    finally {
+    onTestFinished(() => {
       vi.unstubAllEnvs()
       if (previousSecret === undefined) delete process.env.VITEHUB_PROVIDER_HOST_SECRET
       else process.env.VITEHUB_PROVIDER_HOST_SECRET = previousSecret
-    }
+    })
+    const result = await localWorkspaceHost().exec(process.execPath, ["-e", "process.stdout.write(JSON.stringify({ explicit: process.env.EXPLICIT_VALUE, secret: process.env.VITEHUB_PROVIDER_HOST_SECRET, proxyKey: process.env.CLIPROXY_API_KEY, proxyEndpoint: process.env.CLIPROXY_BASE_URL }))"], {
+      env: { EXPLICIT_VALUE: "selected" },
+    })
+
+    expect(JSON.parse(result.stdout)).toEqual({ explicit: "selected" })
   })
 
   it("keeps a one-shot host alive until process-group escalation settles", async () => {
@@ -6464,7 +6295,7 @@ cli_auth_credentials_store = "keyring"
 
   it("runs in driver.cwd without a temporary root or Workspace session and keeps the directory", async () => {
     const threadId = "thread-provider-cwd"
-    const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-test-"))
+    const cwd = await temporaryDirectory("vitehub-cwd-test-")
     await writeFile(join(cwd, "checkout.txt"), "local checkout")
     let launchCwd = ""
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
@@ -6480,31 +6311,26 @@ cli_auth_credentials_store = "keyring"
       launchCwd = launchContext.cwd
       return { command: process.execPath }
     })
-    try {
-      await createProviderAgentAdapter({ cwd: resolveCwd, launch, provider: "codex" }).generate(context(threadId, {
-        workspace,
-        workspaceAutoCommit: true,
-        workspaceDefinition: { commit: "chore: save provider work", name: "docs" },
-        workspaceMode: "write",
-      }) as never)
+    await createProviderAgentAdapter({ cwd: resolveCwd, launch, provider: "codex" }).generate(context(threadId, {
+      workspace,
+      workspaceAutoCommit: true,
+      workspaceDefinition: { commit: "chore: save provider work", name: "docs" },
+      workspaceMode: "write",
+    }) as never)
 
-      expect(resolveCwd).toHaveBeenCalledOnce()
-      expect((connectHarness.mock.lastCall![0] as { cwd: string }).cwd).toBe(cwd)
-      expect(launchCwd).toBe(cwd)
-      expect(materializeSources).toHaveBeenCalledOnce()
-      expect(workspace.startSession).not.toHaveBeenCalled()
-      expect(session.exec).not.toHaveBeenCalled()
-      expect(session.commit).not.toHaveBeenCalled()
-      expect(await readFile(join(cwd, "checkout.txt"), "utf8")).toBe("local checkout")
-    }
-    finally {
-      await rm(cwd, { force: true, recursive: true })
-    }
+    expect(resolveCwd).toHaveBeenCalledOnce()
+    expect((connectHarness.mock.lastCall![0] as { cwd: string }).cwd).toBe(cwd)
+    expect(launchCwd).toBe(cwd)
+    expect(materializeSources).toHaveBeenCalledOnce()
+    expect(workspace.startSession).not.toHaveBeenCalled()
+    expect(session.exec).not.toHaveBeenCalled()
+    expect(session.commit).not.toHaveBeenCalled()
+    expect(await readFile(join(cwd, "checkout.txt"), "utf8")).toBe("local checkout")
   })
 
   it("keeps generated instructions out of commits in a driver.cwd Git checkout", async () => {
     const threadId = "thread-provider-cwd-git"
-    const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-git-test-"))
+    const cwd = await temporaryDirectory("vitehub-cwd-git-test-")
     const git = (...args: string[]) => {
       const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" })
       if (result.status !== 0) throw new Error(result.stderr)
@@ -6528,16 +6354,11 @@ cli_auth_credentials_store = "keyring"
         expect(git("show", "HEAD:result.txt")).toBe("Agent repair")
       },
     })
-    try {
-      await createProviderAgentAdapter({ cwd, instructions: "generated invocation instructions", provider: "codex" }).generate(context(threadId) as never)
-      expect(await readFile(join(cwd, "AGENTS.md"), "utf8")).toBe("native instructions")
-      expect(git("ls-files", "-v", "--", "AGENTS.md")).toBe(originalFlags)
-      expect(await readFile(join(cwd, ".git/info/exclude"), "utf8")).toBe(originalExclude)
-      expect(git("rev-list", "--count", "HEAD")).toBe("2\n")
-    }
-    finally {
-      await rm(cwd, { force: true, recursive: true })
-    }
+    await createProviderAgentAdapter({ cwd, instructions: "generated invocation instructions", provider: "codex" }).generate(context(threadId) as never)
+    expect(await readFile(join(cwd, "AGENTS.md"), "utf8")).toBe("native instructions")
+    expect(git("ls-files", "-v", "--", "AGENTS.md")).toBe(originalFlags)
+    expect(await readFile(join(cwd, ".git/info/exclude"), "utf8")).toBe(originalExclude)
+    expect(git("rev-list", "--count", "HEAD")).toBe("2\n")
   })
 
   it("rejects a driver.cwd that is not an existing directory before the provider starts", async () => {
@@ -6551,19 +6372,14 @@ cli_auth_credentials_store = "keyring"
 
   it("keeps a disposable root for auxiliary runs when driver.cwd is set", async () => {
     const threadId = "thread-provider-cwd-auxiliary"
-    const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-test-"))
+    const cwd = await temporaryDirectory("vitehub-cwd-test-")
     runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-    try {
-      await createProviderAgentAdapter({ cwd, provider: "codex" }).generate(markAuxiliaryMessageChannelInstructionContext(context(threadId)) as never)
-      const root = (connectHarness.mock.lastCall![0] as { cwd: string }).cwd
-      expect(root).not.toBe(cwd)
-      expect(root).toContain("vitehub-provider-")
-      await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" })
-      await access(cwd)
-    }
-    finally {
-      await rm(cwd, { force: true, recursive: true })
-    }
+    await createProviderAgentAdapter({ cwd, provider: "codex" }).generate(markAuxiliaryMessageChannelInstructionContext(context(threadId)) as never)
+    const root = (connectHarness.mock.lastCall![0] as { cwd: string }).cwd
+    expect(root).not.toBe(cwd)
+    expect(root).toContain("vitehub-provider-")
+    await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" })
+    await access(cwd)
   })
 
   it.each([
@@ -6861,19 +6677,15 @@ cli_auth_credentials_store = "keyring"
       workspaceDefinition: { mode: "write", name: "docs" },
       workspaceMode: "write",
     })
-    const agentRoot = await mkdtemp(join(tmpdir(), "vitehub-discovered-skills-"))
-    try {
-      await mkdir(join(agentRoot, "skills/review/references"), { recursive: true })
-      await writeFile(join(agentRoot, "agent.ts"), "export default {}")
-      await writeFile(join(agentRoot, "skills/README.md"), "Skill documentation")
-      await writeFile(join(agentRoot, "skills/review/SKILL.md"), "# Review\n")
-      await writeFile(join(agentRoot, "skills/review/references/checklist.md"), "- tests\n")
-      runContext.context.set("agent.colocatedSkills", decodeColocatedAgentSkills(readColocatedAgentSkills(join(agentRoot, "agent.ts"))))
+    const agentRoot = await temporaryDirectory("vitehub-discovered-skills-")
+    await mkdir(join(agentRoot, "skills/review/references"), { recursive: true })
+    await writeFile(join(agentRoot, "agent.ts"), "export default {}")
+    await writeFile(join(agentRoot, "skills/README.md"), "Skill documentation")
+    await writeFile(join(agentRoot, "skills/review/SKILL.md"), "# Review\n")
+    await writeFile(join(agentRoot, "skills/review/references/checklist.md"), "- tests\n")
+    runContext.context.set("agent.colocatedSkills", decodeColocatedAgentSkills(readColocatedAgentSkills(join(agentRoot, "agent.ts"))))
 
-      await createProviderAgentAdapter({ provider }).generate(runContext as never)
-    } finally {
-      await rm(agentRoot, { force: true, recursive: true })
-    }
+    await createProviderAgentAdapter({ provider }).generate(runContext as never)
 
     expect(session.diff).toHaveBeenCalledOnce()
     expect(session.commit).not.toHaveBeenCalled()
@@ -7000,7 +6812,7 @@ cli_auth_credentials_store = "keyring"
 
   it("does not discover Skills through a linked provider directory", async () => {
     const threadId = "thread-workspace-linked-provider-skills"
-    const external = await mkdtemp(join(tmpdir(), "vitehub-provider-skills-"))
+    const external = await temporaryDirectory("vitehub-provider-skills-")
     await mkdir(`${external}/skills/escaped`, { recursive: true })
     await writeFile(`${external}/skills/escaped/SKILL.md`, "# External\n")
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
@@ -7014,19 +6826,14 @@ cli_auth_credentials_store = "keyring"
         return session
       }))
 
-    try {
-      await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId, { workspace }) as never)
-      await expect(readdir(external)).resolves.toEqual(["skills"])
-      await expect(readdir(`${external}/skills`)).resolves.toEqual(["escaped"])
-    }
-    finally {
-      await rm(external, { force: true, recursive: true })
-    }
+    await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId, { workspace }) as never)
+    await expect(readdir(external)).resolves.toEqual(["skills"])
+    await expect(readdir(`${external}/skills`)).resolves.toEqual(["escaped"])
   })
 
   it("does not write colocated Skills through a linked Workspace directory", async () => {
     const threadId = "thread-workspace-symlinked-skills"
-    const external = await mkdtemp(join(tmpdir(), "vitehub-provider-skill-parent-"))
+    const external = await temporaryDirectory("vitehub-provider-skill-parent-")
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession(input) {
         await expect(readFile(join(input.skillRoots![0]!, "review/SKILL.md"), "utf8")).resolves.toBe("# Review\n")
@@ -7042,14 +6849,9 @@ cli_auth_credentials_store = "keyring"
       review: { content: "# Review\n", workspacePath: ".agents/skills/review/SKILL.md" },
     })
 
-    try {
-      await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
-      await expect(readdir(external)).resolves.toEqual([])
-      expect(session.close).toHaveBeenCalledOnce()
-    }
-    finally {
-      await rm(external, { force: true, recursive: true })
-    }
+    await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
+    await expect(readdir(external)).resolves.toEqual([])
+    expect(session.close).toHaveBeenCalledOnce()
   })
 
   it("clears a provider cursor when Workspace write-back fails", async () => {
@@ -7358,22 +7160,18 @@ cli_auth_credentials_store = "keyring"
     const listen = vi.spyOn(HttpServer.prototype, "listen").mockImplementation(function (this: HttpServer) {
       return this
     })
-    try {
-      const result = createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
-        input: { abortSignal: controller.signal, prompt: "hello" },
-        tools: { stalled: { execute: vi.fn(), name: "stalled" } },
-      }) as never)
+    onTestFinished(() => listen.mockRestore())
+    const result = createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
+      input: { abortSignal: controller.signal, prompt: "hello" },
+      tools: { stalled: { execute: vi.fn(), name: "stalled" } },
+    }) as never)
 
-      await vi.waitFor(() => expect(listen).toHaveBeenCalledOnce())
-      controller.abort("cancelled")
+    await vi.waitFor(() => expect(listen).toHaveBeenCalledOnce())
+    controller.abort("cancelled")
 
-      await expect(result).rejects.toBe("cancelled")
-      expect(provider.close).toHaveBeenCalledOnce()
-      expect(provider.open).not.toHaveBeenCalled()
-    }
-    finally {
-      listen.mockRestore()
-    }
+    await expect(result).rejects.toBe("cancelled")
+    expect(provider.close).toHaveBeenCalledOnce()
+    expect(provider.open).not.toHaveBeenCalled()
   })
 
   it("retains an already-aborted late provider close before deleting its root", async () => {
@@ -7405,140 +7203,120 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("times out a provider turn and releases its resources", async () => {
-    vi.useFakeTimers()
-    try {
-      const threadId = "thread-timeout"
-      let reportTurnStarted!: () => void
-      const turnStarted = new Promise<void>((resolve) => { reportTurnStarted = resolve })
-      const provider = runtime(threadId, [], {
-        afterEvents: () => new Promise(() => {}),
-        onSendTurn: async () => { reportTurnStarted() },
-      })
-      const adapter = createProviderAgentAdapter({ provider: "codex" })
-      const result = adapter.generate(context(threadId, {
-        input: { prompt: "hello", timeout: 250 },
-      }) as never)
+    fakeTimers()
+    const threadId = "thread-timeout"
+    let reportTurnStarted!: () => void
+    const turnStarted = new Promise<void>((resolve) => { reportTurnStarted = resolve })
+    const provider = runtime(threadId, [], {
+      afterEvents: () => new Promise(() => {}),
+      onSendTurn: async () => { reportTurnStarted() },
+    })
+    const adapter = createProviderAgentAdapter({ provider: "codex" })
+    const result = adapter.generate(context(threadId, {
+      input: { prompt: "hello", timeout: 250 },
+    }) as never)
 
-      const rejected = expect(result).rejects.toMatchObject({ name: "TimeoutError" })
-      await turnStarted
-      await vi.advanceTimersByTimeAsync(250)
-      await rejected
-      expect(provider.interrupt).toHaveBeenCalledOnce()
-      expect(provider.close).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const rejected = expect(result).rejects.toMatchObject({ name: "TimeoutError" })
+    await turnStarted
+    await vi.advanceTimersByTimeAsync(250)
+    await rejected
+    expect(provider.interrupt).toHaveBeenCalledOnce()
+    expect(provider.close).toHaveBeenCalledOnce()
   })
 
   it("keeps a completed turn successful when provider cleanup stalls", async () => {
-    vi.useFakeTimers()
-    try {
-      const threadId = "thread-cleanup-timeout"
-      const onExit = vi.fn()
-      let resolveClose!: () => void
-      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      let reportCloseStarted!: () => void
-      const closeStarted = new Promise<void>((resolve) => { reportCloseStarted = resolve })
-      provider.close.mockImplementationOnce(() => {
-        reportCloseStarted()
-        return new Promise<undefined>(resolve => resolveClose = () => resolve(undefined))
-      })
-      const adapter = createProviderAgentAdapter({
-        credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
-        provider: "codex",
-        launch: { command: process.execPath, onExit },
-      })
-      const stream = await adapter.stream!(context(threadId) as never)
-      const result = collect(stream)
+    fakeTimers()
+    const threadId = "thread-cleanup-timeout"
+    const onExit = vi.fn()
+    let resolveClose!: () => void
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    let reportCloseStarted!: () => void
+    const closeStarted = new Promise<void>((resolve) => { reportCloseStarted = resolve })
+    provider.close.mockImplementationOnce(() => {
+      reportCloseStarted()
+      return new Promise<undefined>(resolve => resolveClose = () => resolve(undefined))
+    })
+    const adapter = createProviderAgentAdapter({
+      credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
+      provider: "codex",
+      launch: { command: process.execPath, onExit },
+    })
+    const stream = await adapter.stream!(context(threadId) as never)
+    const result = collect(stream)
 
-      await closeStarted
-      expect(provider.close).toHaveBeenCalledOnce()
-      const runtimeCall = connectHarness.mock.lastCall
-      expect(runtimeCall).toBeDefined()
-      const home = (runtimeCall![0].settings as { homePath: string }).homePath
-      await expect(access(home)).resolves.toBeUndefined()
-      await vi.advanceTimersByTimeAsync(10_000)
+    await closeStarted
+    expect(provider.close).toHaveBeenCalledOnce()
+    const runtimeCall = connectHarness.mock.lastCall
+    expect(runtimeCall).toBeDefined()
+    const home = (runtimeCall![0].settings as { homePath: string }).homePath
+    await expect(access(home)).resolves.toBeUndefined()
+    await vi.advanceTimersByTimeAsync(10_000)
 
-      await expect(result).resolves.toEqual(expect.arrayContaining([
-        expect.objectContaining({ recoverable: true, type: "error" }),
-      ]))
-      await expect(access(home)).rejects.toMatchObject({ code: "ENOENT" })
-      expect(onExit).not.toHaveBeenCalled()
-      resolveClose()
-      await vi.advanceTimersByTimeAsync(0)
-      expect(onExit).not.toHaveBeenCalled()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await expect(result).resolves.toEqual(expect.arrayContaining([
+      expect.objectContaining({ recoverable: true, type: "error" }),
+    ]))
+    await expect(access(home)).rejects.toMatchObject({ code: "ENOENT" })
+    expect(onExit).not.toHaveBeenCalled()
+    resolveClose()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onExit).not.toHaveBeenCalled()
   })
 
   it("quarantines a named credential profile when provider cleanup stalls", async () => {
-    vi.useFakeTimers()
-    try {
-      const threadId = "thread-profile-cleanup-timeout"
-      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      let reportCloseStarted!: () => void
-      const closeStarted = new Promise<void>((resolve) => { reportCloseStarted = resolve })
-      provider.close.mockImplementationOnce(() => {
-        reportCloseStarted()
-        return new Promise(() => {})
-      })
-      const options = privateCodexOptions("cleanup-timeout")
-      const result = createProviderAgentAdapter(options).generate(context(threadId) as never)
+    fakeTimers()
+    const threadId = "thread-profile-cleanup-timeout"
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    let reportCloseStarted!: () => void
+    const closeStarted = new Promise<void>((resolve) => { reportCloseStarted = resolve })
+    provider.close.mockImplementationOnce(() => {
+      reportCloseStarted()
+      return new Promise(() => {})
+    })
+    const options = privateCodexOptions("cleanup-timeout")
+    const result = createProviderAgentAdapter(options).generate(context(threadId) as never)
 
-      await closeStarted
-      expect(provider.close).toHaveBeenCalledOnce()
-      await vi.advanceTimersByTimeAsync(10_000)
-      await expect(result).resolves.toBeDefined()
+    await closeStarted
+    expect(provider.close).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await expect(result).resolves.toBeDefined()
 
-      await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
 
   it.each([
     { credentialProfile: undefined, name: "invocation-private credential Home", quarantined: false },
     { credentialProfile: `cancelled-cleanup-${crypto.randomUUID()}`, name: "named credential profile", quarantined: true },
   ])("finalizes the $name when cancelled provider cleanup stalls", async ({ credentialProfile, quarantined }) => {
-    vi.useFakeTimers()
-    try {
-      const threadId = `thread-cancelled-cleanup-${crypto.randomUUID()}`
-      const provider = runtime(threadId, [], { afterEvents: () => new Promise(() => {}) })
-      provider.close.mockImplementationOnce(() => new Promise(() => {}))
-      const controller = new AbortController()
-      const options = {
-        credentialProfile,
-        credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
-        provider: "codex" as const,
-      }
-      const result = createProviderAgentAdapter(options).generate(context(threadId, {
-        input: { abortSignal: controller.signal, prompt: "hello" },
-      }) as never)
-
-      await vi.waitFor(() => expect(provider.start).toHaveBeenCalledOnce())
-      const runtimeCall = connectHarness.mock.lastCall
-      expect(runtimeCall).toBeDefined()
-      const home = (runtimeCall![0].settings as { homePath: string }).homePath
-      controller.abort(new DOMException("cancelled", "AbortError"))
-      await expect(result).rejects.toMatchObject({ name: "AbortError" })
-      await expect(access(home)).resolves.toBeUndefined()
-
-      await vi.advanceTimersByTimeAsync(10_000)
-      if (quarantined) {
-        await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
-      }
-      else {
-        await vi.waitFor(async () => {
-          await expect(access(home)).rejects.toMatchObject({ code: "ENOENT" })
-        })
-      }
+    fakeTimers()
+    const threadId = `thread-cancelled-cleanup-${crypto.randomUUID()}`
+    const provider = runtime(threadId, [], { afterEvents: () => new Promise(() => {}) })
+    provider.close.mockImplementationOnce(() => new Promise(() => {}))
+    const controller = new AbortController()
+    const options = {
+      credentialProfile,
+      credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
+      provider: "codex" as const,
     }
-    finally {
-      vi.useRealTimers()
+    const result = createProviderAgentAdapter(options).generate(context(threadId, {
+      input: { abortSignal: controller.signal, prompt: "hello" },
+    }) as never)
+
+    await vi.waitFor(() => expect(provider.start).toHaveBeenCalledOnce())
+    const runtimeCall = connectHarness.mock.lastCall
+    expect(runtimeCall).toBeDefined()
+    const home = (runtimeCall![0].settings as { homePath: string }).homePath
+    controller.abort(new DOMException("cancelled", "AbortError"))
+    await expect(result).rejects.toMatchObject({ name: "AbortError" })
+    await expect(access(home)).resolves.toBeUndefined()
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    if (quarantined) {
+      await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
+    }
+    else {
+      await vi.waitFor(async () => {
+        await expect(access(home)).rejects.toMatchObject({ code: "ENOENT" })
+      })
     }
   })
 
@@ -7563,255 +7341,233 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("releases a named credential profile when only Capability cleanup stalls", async () => {
-    vi.useFakeTimers()
+    fakeTimers()
     let client: McpClient | undefined
     const toolCallController = new AbortController()
     let resolveExecute: (() => void) | undefined
     let toolCall: Promise<unknown> | undefined
-    try {
-      const threadId = "thread-profile-tool-cleanup-timeout"
-      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
-        async onSendTurn(mcp) {
-          client = await connectMcpClient(mcp!)
-          toolCall = client.callTool({ arguments: {}, name: "stalled" }, undefined, { signal: toolCallController.signal }).catch(() => undefined)
-          await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
-        },
-      })
-      const execute = vi.fn(() => new Promise<void>(resolve => resolveExecute = resolve))
-      const options = privateCodexOptions("tool-cleanup-timeout")
-      const result = createProviderAgentAdapter(options).generate(context(threadId, {
-        tools: { stalled: { execute, name: "stalled" } },
-      }) as never)
-
-      await vi.waitFor(() => expect(provider.close).toHaveBeenCalledOnce())
-      await vi.advanceTimersByTimeAsync(10_000)
-      await expect(result).resolves.toBeDefined()
-
-      runtime(`${threadId}-next`, [{ type: "terminal", outcome: "completed" }])
-      await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).resolves.toBeDefined()
-    }
-    finally {
+    onTestFinished(async () => {
       resolveExecute?.()
       toolCallController.abort()
       await toolCall
       await client?.close().catch(() => undefined)
-      vi.useRealTimers()
-    }
+    })
+    const threadId = "thread-profile-tool-cleanup-timeout"
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      async onSendTurn(mcp) {
+        client = await connectMcpClient(mcp!)
+        toolCall = client.callTool({ arguments: {}, name: "stalled" }, undefined, { signal: toolCallController.signal }).catch(() => undefined)
+        await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
+      },
+    })
+    const execute = vi.fn(() => new Promise<void>(resolve => resolveExecute = resolve))
+    const options = privateCodexOptions("tool-cleanup-timeout")
+    const result = createProviderAgentAdapter(options).generate(context(threadId, {
+      tools: { stalled: { execute, name: "stalled" } },
+    }) as never)
+
+    await vi.waitFor(() => expect(provider.close).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(10_000)
+    await expect(result).resolves.toBeDefined()
+
+    runtime(`${threadId}-next`, [{ type: "terminal", outcome: "completed" }])
+    await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).resolves.toBeDefined()
   })
 
   it("quarantines a named credential profile when provider cleanup rejects while Capability cleanup stalls", async () => {
-    vi.useFakeTimers()
+    fakeTimers()
     let client: McpClient | undefined
     const toolCallController = new AbortController()
     let resolveExecute: (() => void) | undefined
     let toolCall: Promise<unknown> | undefined
-    try {
-      const threadId = "thread-profile-rejected-provider-stalled-tool"
-      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
-        async onSendTurn(mcp) {
-          client = await connectMcpClient(mcp!)
-          toolCall = client.callTool({ arguments: {}, name: "stalled" }, undefined, { signal: toolCallController.signal }).catch(() => undefined)
-          await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
-        },
-      })
-      provider.close.mockRejectedValueOnce(new Error("close failed"))
-      const execute = vi.fn(() => new Promise<void>(resolve => resolveExecute = resolve))
-      const options = privateCodexOptions("rejected-provider-stalled-tool")
-      const result = createProviderAgentAdapter(options).generate(context(threadId, {
-        tools: { stalled: { execute, name: "stalled" } },
-      }) as never)
-      const rejection = Promise.resolve(result).then(
-        () => undefined,
-        (error: unknown) => error,
-      )
-
-      await vi.waitFor(() => expect(provider.close).toHaveBeenCalledOnce())
-      await vi.advanceTimersByTimeAsync(10_000)
-      const cleanupError = await rejection
-      expect(cleanupError).toBeInstanceOf(AggregateError)
-      expect(cleanupError).toHaveProperty("message", "[vitehub] Provider Agent Driver cleanup failed.")
-
-      await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
-    }
-    finally {
+    onTestFinished(async () => {
       resolveExecute?.()
       toolCallController.abort()
       await toolCall
       await client?.close().catch(() => undefined)
-      vi.useRealTimers()
-    }
+    })
+    const threadId = "thread-profile-rejected-provider-stalled-tool"
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      async onSendTurn(mcp) {
+        client = await connectMcpClient(mcp!)
+        toolCall = client.callTool({ arguments: {}, name: "stalled" }, undefined, { signal: toolCallController.signal }).catch(() => undefined)
+        await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
+      },
+    })
+    provider.close.mockRejectedValueOnce(new Error("close failed"))
+    const execute = vi.fn(() => new Promise<void>(resolve => resolveExecute = resolve))
+    const options = privateCodexOptions("rejected-provider-stalled-tool")
+    const result = createProviderAgentAdapter(options).generate(context(threadId, {
+      tools: { stalled: { execute, name: "stalled" } },
+    }) as never)
+    const rejection = Promise.resolve(result).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+
+    await vi.waitFor(() => expect(provider.close).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(10_000)
+    const cleanupError = await rejection
+    expect(cleanupError).toBeInstanceOf(AggregateError)
+    expect(cleanupError).toHaveProperty("message", "[vitehub] Provider Agent Driver cleanup failed.")
+
+    await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
 
   it("quarantines a named credential profile while deferred runtime and Capability cleanup stall", async () => {
-    vi.useFakeTimers()
+    fakeTimers()
     const scheduleTimeout = vi.spyOn(globalThis, "setTimeout")
     let client: McpClient | undefined
     const toolCallController = new AbortController()
     let resolveExecute: (() => void) | undefined
     let resolveTurn: (() => void) | undefined
     let toolCall: Promise<void> | undefined
-    try {
-      const threadId = "thread-profile-deferred-runtime-tool-timeout"
-      const turnPending = new Promise<void>(resolve => resolveTurn = resolve)
-      const execute = vi.fn(() => new Promise<void>(resolve => resolveExecute = resolve))
-      const provider = runtime(threadId, [], {
-        async onSendTurn(mcp) {
-          client = await connectMcpClient(mcp!)
-          toolCall = client.callTool({ arguments: {}, name: "stalled" }, undefined, { signal: toolCallController.signal }).then(() => undefined, () => undefined)
-          await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
-          await turnPending
-        },
-      })
-      const controller = new AbortController()
-      const closeWorkspace = vi.fn(async () => undefined)
-      const options = privateCodexOptions("deferred-tool-cleanup")
-      const result = createProviderAgentAdapter(options).generate(context(threadId, {
-        input: { abortSignal: controller.signal, prompt: "hello" },
-        tools: { stalled: { execute, name: "stalled" } },
-        workspace: {
-          fs: {},
-          startSession: vi.fn(async () => ({
-            close: closeWorkspace,
-            commit: vi.fn(async () => undefined),
-            diff: vi.fn(async () => ({ entries: [] })),
-            exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
-            readFile: vi.fn(async () => new Uint8Array()),
-          })),
-          tools: {},
-        },
-        workspaceDefinition: { mode: "write", name: "docs" },
-      }) as never)
-
-      await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
-      const rejected = expect(result).rejects.toMatchObject({ name: "AbortError" })
-      scheduleTimeout.mockClear()
-      controller.abort(new DOMException("cancelled", "AbortError"))
-      await rejected
-      await vi.waitFor(() => expect(scheduleTimeout).toHaveBeenCalledWith(expect.any(Function), 10_000))
-      await vi.advanceTimersByTimeAsync(10_000)
-
-      await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
-      resolveTurn?.()
-      await vi.waitFor(() => expect(provider.close).toHaveBeenCalledOnce())
-      expect(closeWorkspace).not.toHaveBeenCalled()
-      resolveExecute?.()
-      toolCallController.abort()
-      await toolCall
-      await vi.waitFor(() => expect(closeWorkspace).toHaveBeenCalledOnce())
-    }
-    finally {
+    onTestFinished(async () => {
       resolveTurn?.()
       resolveExecute?.()
       toolCallController.abort()
       await toolCall
       await client?.close().catch(() => undefined)
       scheduleTimeout.mockRestore()
-      vi.useRealTimers()
-    }
+    })
+    const threadId = "thread-profile-deferred-runtime-tool-timeout"
+    const turnPending = new Promise<void>(resolve => resolveTurn = resolve)
+    const execute = vi.fn(() => new Promise<void>(resolve => resolveExecute = resolve))
+    const provider = runtime(threadId, [], {
+      async onSendTurn(mcp) {
+        client = await connectMcpClient(mcp!)
+        toolCall = client.callTool({ arguments: {}, name: "stalled" }, undefined, { signal: toolCallController.signal }).then(() => undefined, () => undefined)
+        await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
+        await turnPending
+      },
+    })
+    const controller = new AbortController()
+    const closeWorkspace = vi.fn(async () => undefined)
+    const options = privateCodexOptions("deferred-tool-cleanup")
+    const result = createProviderAgentAdapter(options).generate(context(threadId, {
+      input: { abortSignal: controller.signal, prompt: "hello" },
+      tools: { stalled: { execute, name: "stalled" } },
+      workspace: {
+        fs: {},
+        startSession: vi.fn(async () => ({
+          close: closeWorkspace,
+          commit: vi.fn(async () => undefined),
+          diff: vi.fn(async () => ({ entries: [] })),
+          exec: vi.fn(async () => ({ exitCode: 0, stderr: "", stdout: "" })),
+          readFile: vi.fn(async () => new Uint8Array()),
+        })),
+        tools: {},
+      },
+      workspaceDefinition: { mode: "write", name: "docs" },
+    }) as never)
+
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
+    const rejected = expect(result).rejects.toMatchObject({ name: "AbortError" })
+    scheduleTimeout.mockClear()
+    controller.abort(new DOMException("cancelled", "AbortError"))
+    await rejected
+    await vi.waitFor(() => expect(scheduleTimeout).toHaveBeenCalledWith(expect.any(Function), 10_000))
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
+    resolveTurn?.()
+    await vi.waitFor(() => expect(provider.close).toHaveBeenCalledOnce())
+    expect(closeWorkspace).not.toHaveBeenCalled()
+    resolveExecute?.()
+    toolCallController.abort()
+    await toolCall
+    await vi.waitFor(() => expect(closeWorkspace).toHaveBeenCalledOnce())
   })
 
   it("aborts Workspace close before removing the provider root", async () => {
-    vi.useFakeTimers()
-    try {
-      const threadId = "thread-workspace-cleanup-timeout"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      let observedSignal: AbortSignal | undefined
-      const session = workspaceSession({
-        async close(options?: { signal?: AbortSignal }) {
-          observedSignal = options?.signal
-          if (!observedSignal) throw new Error("Expected bounded Workspace cleanup signal.")
-          await new Promise<void>((_resolve, reject) => {
-            const abort = () => reject(observedSignal!.reason)
-            observedSignal!.addEventListener("abort", abort, { once: true })
-            if (observedSignal!.aborted) abort()
-          })
-        },
-      })
-      const adapter = createProviderAgentAdapter({ provider: "codex" })
-      const stream = await adapter.stream!(context(threadId, {
-        workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
-      }) as never)
-      const result = collect(stream)
+    fakeTimers()
+    const threadId = "thread-workspace-cleanup-timeout"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    let observedSignal: AbortSignal | undefined
+    const session = workspaceSession({
+      async close(options?: { signal?: AbortSignal }) {
+        observedSignal = options?.signal
+        if (!observedSignal) throw new Error("Expected bounded Workspace cleanup signal.")
+        await new Promise<void>((_resolve, reject) => {
+          const abort = () => reject(observedSignal!.reason)
+          observedSignal!.addEventListener("abort", abort, { once: true })
+          if (observedSignal!.aborted) abort()
+        })
+      },
+    })
+    const adapter = createProviderAgentAdapter({ provider: "codex" })
+    const stream = await adapter.stream!(context(threadId, {
+      workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
+    }) as never)
+    const result = collect(stream)
 
-      await vi.waitFor(() => expect(observedSignal).toBeDefined())
-      await vi.advanceTimersByTimeAsync(10_000)
+    await vi.waitFor(() => expect(observedSignal).toBeDefined())
+    await vi.advanceTimersByTimeAsync(10_000)
 
-      await expect(result).resolves.toEqual(expect.arrayContaining([
-        expect.objectContaining({ recoverable: true, type: "error" }),
-      ]))
-      expect(observedSignal?.aborted).toBe(true)
-      const runtimeCall = connectHarness.mock.lastCall
-      expect(runtimeCall).toBeDefined()
-      const root = (runtimeCall![0] as { cwd: string }).cwd
-      await vi.waitFor(async () => await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" }))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await expect(result).resolves.toEqual(expect.arrayContaining([
+      expect.objectContaining({ recoverable: true, type: "error" }),
+    ]))
+    expect(observedSignal?.aborted).toBe(true)
+    const runtimeCall = connectHarness.mock.lastCall
+    expect(runtimeCall).toBeDefined()
+    const root = (runtimeCall![0] as { cwd: string }).cwd
+    await vi.waitFor(async () => await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" }))
   })
 
   it("removes provider roots in a child process", async () => {
     if (process.platform === "win32") return
-    const fixture = await mkdtemp("/tmp/vitehub-provider-rm-test-")
+    const fixture = await temporaryDirectory("vitehub-provider-rm-test-", "/tmp")
     const marker = `${fixture}/started`
     const executable = `${fixture}/rm`
     const previousPath = process.env.PATH
     await writeFile(executable, `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(marker)}\nexec /bin/rm "$@"\n`)
     await chmod(executable, 0o755)
     process.env.PATH = `${fixture}:${previousPath || ""}`
-    try {
-      const threadId = "thread-external-root-cleanup"
-      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-
-      await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
-
-      const args = (await readFile(marker, "utf8")).trim().split("\n")
-      expect(args.slice(0, 2)).toEqual(["-rf", "--"])
-      expect(args[2]?.startsWith(join(tmpdir(), "vitehub-provider-"))).toBe(true)
-    }
-    finally {
+    onTestFinished(() => {
       process.env.PATH = previousPath
-      await rm(fixture, { force: true, recursive: true })
-    }
+    })
+    const threadId = "thread-external-root-cleanup"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+
+    await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
+
+    const args = (await readFile(marker, "utf8")).trim().split("\n")
+    expect(args.slice(0, 2)).toEqual(["-rf", "--"])
+    expect(args[2]?.startsWith(join(tmpdir(), "vitehub-provider-"))).toBe(true)
   })
 
   it("bounds retained provider cleanup before releasing its Workspace root", async () => {
-    vi.useFakeTimers()
-    try {
-      const threadId = "thread-retained-cleanup-timeout"
-      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-      provider.close.mockImplementationOnce(() => new Promise(() => {}))
-      const abort = new AbortController()
-      const retained: Promise<unknown>[] = []
-      const invocation = context(threadId, {
-        input: { prompt: "hello", abortSignal: abort.signal },
-        runtime: {
-          memo: (_key: string, create: () => unknown) => create(),
-          run: { runId: `run-${threadId}`, threadId },
-          runtime: "vite",
-          runtimeConfig: {},
-          waitUntil: (task: PromiseLike<unknown>) => retained.push(Promise.resolve(task)),
-        },
-      })
-      const result = createProviderAgentAdapter({ provider: "codex" }).generate(invocation as never)
+    fakeTimers()
+    const threadId = "thread-retained-cleanup-timeout"
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    provider.close.mockImplementationOnce(() => new Promise(() => {}))
+    const abort = new AbortController()
+    const retained: Promise<unknown>[] = []
+    const invocation = context(threadId, {
+      input: { prompt: "hello", abortSignal: abort.signal },
+      runtime: {
+        memo: (_key: string, create: () => unknown) => create(),
+        run: { runId: `run-${threadId}`, threadId },
+        runtime: "vite",
+        runtimeConfig: {},
+        waitUntil: (task: PromiseLike<unknown>) => retained.push(Promise.resolve(task)),
+      },
+    })
+    const result = createProviderAgentAdapter({ provider: "codex" }).generate(invocation as never)
 
-      await vi.waitUntil(() => provider.close.mock.calls.length === 1)
-      abort.abort(new DOMException("Invocation timed out", "TimeoutError"))
-      await vi.advanceTimersByTimeAsync(50)
-      const runtimeCall = connectHarness.mock.lastCall
-      expect(runtimeCall).toBeDefined()
-      if (!runtimeCall) throw new Error("Expected the Provider runtime to be created.")
-      const root = (runtimeCall[0] as { cwd: string }).cwd
-      await expect(access(root)).resolves.toBeUndefined()
+    await vi.waitUntil(() => provider.close.mock.calls.length === 1)
+    abort.abort(new DOMException("Invocation timed out", "TimeoutError"))
+    await vi.advanceTimersByTimeAsync(50)
+    const runtimeCall = connectHarness.mock.lastCall
+    expect(runtimeCall).toBeDefined()
+    if (!runtimeCall) throw new Error("Expected the Provider runtime to be created.")
+    const root = (runtimeCall[0] as { cwd: string }).cwd
+    await expect(access(root)).resolves.toBeUndefined()
 
-      await vi.advanceTimersByTimeAsync(9_950)
-      await expect(result).resolves.toBeDefined()
-      await expect(Promise.all(retained)).resolves.toBeDefined()
-      await vi.waitFor(async () => await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" }))
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await vi.advanceTimersByTimeAsync(9_950)
+    await expect(result).resolves.toBeDefined()
+    await expect(Promise.all(retained)).resolves.toBeDefined()
+    await vi.waitFor(async () => await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" }))
   })
 
   it("bounds provider startup by the invocation timeout", async () => {
@@ -8092,60 +7848,50 @@ cli_auth_credentials_store = "keyring"
 describe("Provider Agent Driver session log", () => {
   it("keeps a private session log and reports its path beside structured output", async () => {
     const threadId = "session-log-survives"
-    const root = await mkdtemp(join(tmpdir(), "vitehub-session-log-"))
+    const root = await temporaryDirectory("vitehub-session-log-")
     const sessionLog = join(root, `${threadId}.ndjson`)
-    try {
-      await chmod(root, 0o755)
-      runtime(threadId, [
-        { type: "text", id: "assistant_text:message-1:0", text: "{\"answer\":\"ready\"}", phase: "final", messageId: "message-1" },
-        { type: "terminal", outcome: "completed" },
-      ])
-      const resolveSessionLog = vi.fn(() => sessionLog)
-      const agent = defineAgent({ driver: codexDriver({ sessionLog: resolveSessionLog, output: { schema: z.object({ answer: z.string() }) } }), runtime: false })
+    await chmod(root, 0o755)
+    runtime(threadId, [
+      { type: "text", id: "assistant_text:message-1:0", text: "{\"answer\":\"ready\"}", phase: "final", messageId: "message-1" },
+      { type: "terminal", outcome: "completed" },
+    ])
+    const resolveSessionLog = vi.fn(() => sessionLog)
+    const agent = defineAgent({ driver: codexDriver({ sessionLog: resolveSessionLog, output: { schema: z.object({ answer: z.string() }) } }), runtime: false })
 
-      const [error, result] = await runAgent(agent, { prompt: "write a file" }, { runtimeContext: {
-        memo: <T>(_key: string, create: () => T) => create(),
-        run: { runId: `run-${threadId}`, threadId },
-        runtime: "vite",
-        waitUntil: vi.fn(),
-      } })
+    const [error, result] = await runAgent(agent, { prompt: "write a file" }, { runtimeContext: {
+      memo: <T>(_key: string, create: () => T) => create(),
+      run: { runId: `run-${threadId}`, threadId },
+      runtime: "vite",
+      waitUntil: vi.fn(),
+    } })
 
-      expect(error).toBeUndefined()
-      expect(resolveSessionLog).toHaveBeenCalledOnce()
-      expect(result).toMatchObject({ output: { answer: "ready" }, sessionLog })
-      expect((await stat(sessionLog)).mode & 0o777).toBe(0o600)
-      const log = await readFile(sessionLog, "utf8")
-      expect(readAgentSession("codex", log)).toMatchObject({ id: threadId, provider: "codex", status: "completed" })
-      const lines = log.trim().split("\n").map(line => JSON.parse(line) as { type: string })
-      expect(lines[0]).toMatchObject({ type: "meta", kind: "codex", threadId })
-      expect(lines.map(line => line.type)).toEqual(["meta", "text", "terminal"])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(error).toBeUndefined()
+    expect(resolveSessionLog).toHaveBeenCalledOnce()
+    expect(result).toMatchObject({ output: { answer: "ready" }, sessionLog })
+    expect((await stat(sessionLog)).mode & 0o777).toBe(0o600)
+    const log = await readFile(sessionLog, "utf8")
+    expect(readAgentSession("codex", log)).toMatchObject({ id: threadId, provider: "codex", status: "completed" })
+    const lines = log.trim().split("\n").map(line => JSON.parse(line) as { type: string })
+    expect(lines[0]).toMatchObject({ type: "meta", kind: "codex", threadId })
+    expect(lines.map(line => line.type)).toEqual(["meta", "text", "terminal"])
   })
 
   it.each([false, true])("reports the session log path from runAgentForTest() (structured output: %s)", async (structured) => {
     const threadId = "session-log-test-runner"
-    const root = await mkdtemp(join(tmpdir(), "vitehub-session-log-"))
+    const root = await temporaryDirectory("vitehub-session-log-")
     const sessionLog = join(root, `${threadId}.ndjson`)
-    try {
-      runtime(threadId, [
-        { type: "text", id: "assistant_text:message-1:0", text: "{\"answer\":\"ready\"}", phase: "final", messageId: "message-1" },
-        { type: "terminal", outcome: "completed" },
-      ])
-      const output = structured ? { schema: z.object({ answer: z.string() }) } : undefined
-      const agent = defineAgent({ driver: codexDriver({ sessionLog, output }), runtime: false })
+    runtime(threadId, [
+      { type: "text", id: "assistant_text:message-1:0", text: "{\"answer\":\"ready\"}", phase: "final", messageId: "message-1" },
+      { type: "terminal", outcome: "completed" },
+    ])
+    const output = structured ? { schema: z.object({ answer: z.string() }) } : undefined
+    const agent = defineAgent({ driver: codexDriver({ sessionLog, output }), runtime: false })
 
-      const result = await runAgentForTest(agent, { run: { runId: `run-${threadId}`, threadId }, runtime: "vite", runtimeConfig: {} }, { prompt: "write a file" })
+    const result = await runAgentForTest(agent, { run: { runId: `run-${threadId}`, threadId }, runtime: "vite", runtimeConfig: {} }, { prompt: "write a file" })
 
-      expect(result.sessionLog).toBe(sessionLog)
-      if (structured) expect(result.raw).toEqual({ answer: "ready" })
-      expect(readAgentSession("codex", await readFile(sessionLog, "utf8"))).toMatchObject({ id: threadId, status: "completed" })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(result.sessionLog).toBe(sessionLog)
+    if (structured) expect(result.raw).toEqual({ answer: "ready" })
+    expect(readAgentSession("codex", await readFile(sessionLog, "utf8"))).toMatchObject({ id: threadId, status: "completed" })
   })
 
   it.each([false, true])("keeps custom Driver data out of session log metadata (schema keeps field: %s)", async (keepField) => {
@@ -8166,17 +7912,12 @@ describe("Provider Agent Driver session log", () => {
 
   it.each(["directory", "full device"])("contains log I/O errors for a %s", async (destination) => {
     if (destination === "full device" && process.platform !== "linux") return
-    const root = await mkdtemp(join(tmpdir(), "vitehub-session-log-"))
+    const root = await temporaryDirectory("vitehub-session-log-")
     const threadId = "session-log-io-error"
     const provider = runtime(threadId, [])
-    try {
-      const adapter = createProviderAgentAdapter({ provider: "codex", sessionLog: destination === "directory" ? root : "/dev/full" })
-      await expect(adapter.generate(context(threadId) as never)).rejects.toMatchObject({ code: destination === "directory" ? "EISDIR" : "ENOSPC" })
-      expect(provider.close).toHaveBeenCalledOnce()
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const adapter = createProviderAgentAdapter({ provider: "codex", sessionLog: destination === "directory" ? root : "/dev/full" })
+    await expect(adapter.generate(context(threadId) as never)).rejects.toMatchObject({ code: destination === "directory" ? "EISDIR" : "ENOSPC" })
+    expect(provider.close).toHaveBeenCalledOnce()
   })
 
   it("does not resolve the retained log for a timed auxiliary run", async () => {
@@ -8189,26 +7930,21 @@ describe("Provider Agent Driver session log", () => {
   })
 
   it("appends follow-up turns to the Invocation log without another metadata line", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-session-log-"))
+    const root = await temporaryDirectory("vitehub-session-log-")
     const threadId = "session-log-follow-up"
     const path = join(root, "events.ndjson")
     const sessionLog = vi.fn(() => path)
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionLog })
     const invocation = context(threadId)
-    try {
-      await writeFile(path, "", { mode: 0o640 })
-      for (const prompt of ["first turn", "follow-up turn"]) {
-        runtime(threadId, [{ type: "terminal", outcome: "completed" }])
-        await expect(adapter.generate({ ...invocation, input: { prompt } } as never)).resolves.toMatchObject({ sessionLog: path })
-      }
-      expect(sessionLog).toHaveBeenCalledOnce()
-      expect((await stat(path)).mode & 0o777).toBe(0o640)
-      const lines = (await readFile(path, "utf8")).trim().split("\n").map(line => JSON.parse(line) as { type: string })
-      expect(lines.map(line => line.type)).toEqual(["meta", "terminal", "terminal"])
+    await writeFile(path, "", { mode: 0o640 })
+    for (const prompt of ["first turn", "follow-up turn"]) {
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+      await expect(adapter.generate({ ...invocation, input: { prompt } } as never)).resolves.toMatchObject({ sessionLog: path })
     }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(sessionLog).toHaveBeenCalledOnce()
+    expect((await stat(path)).mode & 0o777).toBe(0o640)
+    const lines = (await readFile(path, "utf8")).trim().split("\n").map(line => JSON.parse(line) as { type: string })
+    expect(lines.map(line => line.type)).toEqual(["meta", "terminal", "terminal"])
   })
 
   it("rejects a session log that is not a file path", () => {
