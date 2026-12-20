@@ -198,11 +198,18 @@ timed AS MATERIALIZED (
 ),
 usageEvents AS MATERIALIZED (
   SELECT selected.id,
-    (SELECT ${event(["usage.record", "vitehub.observation.truncated", "usage.partial"])}
+    CASE WHEN json_extract(s.record, '$.origin') = 'otlp' THEN
+      (SELECT json_object('name', 'otlp.usage', 'attributes', json_object(
+        'usage.partial', json(CASE WHEN MAX(json_extract(j.value, '$.name') = 'agent.invocation.error') THEN 'true' ELSE 'false' END),
+        'usage.record', json_object('calls', json_group_array(j.value -> '$.attributes."usage.record"')
+          FILTER (WHERE json_extract(j.value, '$.name') IN ('agent.model.call.finish', 'agent.model.call.error')
+            AND json_type(j.value, '$.attributes."usage.record"') = 'object'))))
+       FROM ${events})
+    ELSE (SELECT ${event(["usage.record", "vitehub.observation.truncated", "usage.partial"])}
       FROM ${events} AND (json_extract(j.value, '$.name') = 'agent.invocation.finish'
         OR (json_extract(j.value, '$.name') IN ('agent.invocation.cancelled', 'agent.invocation.error')
           AND json_type(j.value, '$.attributes."usage.partial"') = 'true'))
-      ORDER BY j.key DESC LIMIT 1) AS finish,
+      ORDER BY j.key DESC LIMIT 1) END AS finish,
     (SELECT CASE WHEN count(*) > 0 THEN json_group_array(${event(["usage.costUsd", "usage.hasCost", "usage.costEstimated", "usage.costSource"])}) END
       FROM ${events} AND json_extract(j.value, '$.name') = 'agent.usage.recorded') AS recorded
   FROM selected JOIN ${table} s USING (id) WHERE NOT missing
@@ -215,11 +222,12 @@ evidence AS MATERIALIZED (
   const after = period.after
     ? `WHERE at < ${arg(period.after.at)} OR (at = ${arg(period.after.at)} AND id < ${arg(period.after.id)})`
     : ""
-  const partial = `CASE WHEN json_extract(finish, '$.name') <> 'agent.invocation.finish' THEN 1 ELSE 0 END`
+  const partial = `CASE WHEN json_extract(finish, '$.name') NOT IN ('agent.invocation.finish', 'otlp.usage') THEN 1 ELSE 0 END`
   const sql = `WITH RECURSIVE ${head}, ${evidence},
 projected AS MATERIALIZED (
   SELECT id, agent, status, at, bucket, missing, configuredText,
     CASE WHEN ${partial} = 0 THEN recorded END AS recorded,
+    CASE WHEN json_extract(finish, '$.name') = 'otlp.usage' THEN ${flag("finish", `$.attributes."usage.partial"`)} ELSE 0 END AS partialOtlp,
     (${partial} OR ${flag("finish", `$.attributes."vitehub.observation.truncated"`)}) AS truncated,
     CASE WHEN json_type(finish, '$.attributes."usage.record"') = 'object' THEN json_extract(finish, '$.attributes."usage.record"') END AS rec
   FROM evidence
@@ -307,7 +315,7 @@ usageSource AS MATERIALIZED (
   FROM usageFill
 ),
 usage AS MATERIALIZED (
-  SELECT id, at, status, agent, bucket, missing, truncated, defined, callCount, model,
+  SELECT id, at, status, agent, bucket, missing, (truncated OR partialOtlp) AS truncated, defined, callCount, model,
     ${metrics.map(metric => metric === "totalTokens"
       ? `COALESCE(totalTokens0, inputTokens0 + outputTokens0, calltotalTokens) AS totalTokens`
       : `COALESCE(${metric}0, call${metric}) AS ${metric}`).join(", ")},

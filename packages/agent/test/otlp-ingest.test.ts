@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 
 import { ingestOtlpTraces } from "../src/index.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
-import { invocationUsage } from "../src/usage.ts"
+import { agentUsageRow, invocationUsage } from "../src/usage.ts"
 
 const capture = readFileSync(new URL("./fixtures/otlp/claude-code.jsonl", import.meta.url), "utf8").split("\n").filter(Boolean)
 const traceId = "0af7651916cd43dd8448eb211c80319c"
@@ -75,10 +75,32 @@ describe("ingestOtlpTraces", () => {
     const again = await Promise.all(runIds.map(id => readRun(store, id)))
     expect(again.map(record => record.observations.length)).toEqual(counts)
 
+    const split = again.find(record => record.id.startsWith("otlp_94f8f2"))
+    if (!split) throw new Error("Missing split trace")
+    expect(invocationUsage(split)?.calls).toHaveLength(3)
+    expect(invocationUsage(split)?.inputTokens).toBe(59597)
+
     const stored = JSON.stringify(again)
     for (const forbidden of ["user.email", "user.id", "user.account_uuid", "organization.id", "user_prompt", "full_command"]) {
       expect(stored).not.toContain(forbidden)
     }
+  })
+
+  it.each([true, false])("keeps known usage when a failed root arrives first: %s", async (rootFirst) => {
+    const store = createMemoryAgentInvocationStore()
+    const root = payload([span({ name: "ai.generateText", spanId: "00000000000000b1", status: { code: 2 } })])
+    const chat = payload([span({
+      attributes: { "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 },
+      name: "ai.generateText.doGenerate",
+      spanId: "00000000000000b2",
+    })])
+    if (rootFirst) await ingestOtlpTraces(store, root)
+    await ingestOtlpTraces(store, chat)
+    const read = async () => agentUsageRow(await readRun(store, `otlp_${traceId}`))
+    expect((await read()).usage?.totalTokens).toBe(17)
+    if (!rootFirst) await ingestOtlpTraces(store, root)
+    await ingestOtlpTraces(store, chat)
+    expect(await read()).toMatchObject({ incomplete: true, usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } })
   })
 
   it("normalizes GenAI semantic convention spans", async () => {

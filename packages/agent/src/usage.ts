@@ -156,6 +156,7 @@ export interface AgentUsageObservation {
  * An `AgentInvocationRecord` is a source. A source without `observations` is a row whose record could not be read.
  */
 export interface AgentUsageSource {
+  origin?: string
   id: string
   agentName?: string
   title?: string
@@ -497,9 +498,21 @@ function configuredModelOf(source: Pick<AgentUsageSource, "annotations">): strin
 
 function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage?: AgentInvocationUsage } {
   const observations = source.observations ?? []
+  if (source.origin === "otlp") {
+    const calls = observations.flatMap(({ name, attributes }) => {
+      if (name !== "agent.model.call.finish" && name !== "agent.model.call.error") return []
+      const call = object(attributes?.["usage.record"])
+      return call ? [call] : []
+    })
+    const incomplete = observations.some(event => event.name === "agent.invocation.error")
+    return { incomplete, usage: usageNode({ calls }) }
+  }
   for (let index = observations.length - 1; index >= 0; index--) {
     const observation = observations[index]
     if (!observation) continue
+    if (observation.name === "otlp.usage") {
+      return { incomplete: observation.attributes?.["usage.partial"] === true, usage: usageNode(observation.attributes?.["usage.record"]) }
+    }
     const partial = (observation.name === "agent.invocation.cancelled" || observation.name === "agent.invocation.error")
       && observation.attributes?.["usage.partial"] === true
     if (!partial && observation.name !== "agent.invocation.finish") continue
@@ -510,7 +523,7 @@ function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage
   return { incomplete: false }
 }
 
-/** The usage of one Invocation record, from its last terminal usage observation. */
+/** The usage of one Invocation record, from its OTLP model calls or last terminal usage observation. */
 export function invocationUsage(source: AgentUsageSource): AgentInvocationUsage | undefined {
   return usageProjection(source).usage
 }

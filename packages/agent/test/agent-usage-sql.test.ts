@@ -112,6 +112,28 @@ function withoutTime<T extends { generatedAt: string }>(value: T): Omit<T, "gene
 }
 
 describe("readAgentUsage()", { timeout: 60_000 }, () => {
+  it("counts OTLP calls on both sides of a failed root and marks the session partial", async () => {
+    const { client, store } = await journal()
+    const time = at(1)
+    const call = (inputTokens: number) => ({
+      attributes: { "usage.record": { model: "small", usage: { inputTokens, outputTokens: 1 } } },
+      name: "agent.model.call.finish",
+    })
+    await store.create({
+      agentName: "import", completedAt: time, createdAt: time, id: "split-trace", origin: "otlp",
+      observations: [call(12), { attributes: { "usage.partial": true }, name: "agent.invocation.error" }, call(7)]
+        .map((event, index) => ({ ...event, sequence: index + 1, timestamp: time, type: "run" as const })),
+      status: "failed", traceId: "split-trace", updatedAt: time,
+    })
+    const query = { now, search: "split-trace" }
+    const { period, summary } = await expected(store, query)
+    const result = await readAgentUsage(client, query, period)
+    expect(result.sessions).toMatchObject([{ partial: true, totals: { inputTokens: 19, outputTokens: 2, totalTokens: 21 } }])
+    expect(result.partial).toBe(true)
+    expect(withoutTime(result)).toEqual(withoutTime(summary))
+    client.close()
+  })
+
   it("counts the last interrupted provider snapshot once and keeps its totals partial", async () => {
     const { client, store } = await journal()
     const query = { now, search: "partial-usage" }
