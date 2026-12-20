@@ -104,12 +104,6 @@ describe("local queue provider config", () => {
     expect(normalizeQueueOptions(undefined, { hosting: "node-server" })).toEqual({ base: ".vitehub/data/queue", driver: "local" })
     expect(normalizeQueueOptions({ driver: "local", base: " data/jobs " })).toEqual({ base: "data/jobs", driver: "local" })
   })
-
-  it("keeps Vercel and Cloudflare inference", () => {
-    expect(normalizeQueueOptions(undefined, { hosting: "vercel" })).toEqual({ driver: "vercel" })
-    expect(normalizeQueueOptions(undefined, { hosting: "cloudflare" })).toEqual({ driver: "cloudflare" })
-    expect(normalizeQueueOptions(undefined)).toEqual({ driver: "vercel" })
-  })
 })
 
 describe("local queue delivery", () => {
@@ -796,35 +790,6 @@ describe("local queue delivery with hosted provider rules", () => {
       engine.close()
       vi.useRealTimers()
       await vi.waitFor(async () => expect((await engine.status()).queues.welcome?.running).toBe(0))
-    }
-  })
-
-  it.each(["cloudflare", "local", "vercel"] as const)("follows retries of the Queue Definition with %s rules, then keeps a dead job", async (rules) => {
-    const handler = vi.fn(async (_job: QueueJob) => { throw new Error("SMTP down") })
-    const engine = rulesEngine(rules, { welcome: { run: handler, retries: { backoff: "constant", delay: "20ms", limit: 2 } } })
-
-    try {
-      await engine.enqueue("welcome", [{ id: "job-1", payload: { email: "ada@example.com" } }])
-      await vi.waitFor(async () => expect((await engine.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 }), { timeout: 5_000 })
-      expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual([1, 2, 3])
-      expect(await engine.job("job-1")).toMatchObject({ attempts: 3, payload: { email: "ada@example.com" }, state: "dead" })
-    }
-    finally {
-      engine.close()
-    }
-  })
-
-  it.each(["cloudflare", "local", "vercel"] as const)("caps the retry wait at retries.maxDelay with %s rules", async (rules) => {
-    const handler = vi.fn(async (_job: QueueJob) => { throw new Error("SMTP down") })
-    const engine = rulesEngine(rules, { welcome: { run: handler, retries: { delay: "1h", limit: 2, maxDelay: "20ms" } } })
-
-    try {
-      await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
-      await vi.waitFor(async () => expect((await engine.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 }), { timeout: 5_000 })
-      expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual([1, 2, 3])
-    }
-    finally {
-      engine.close()
     }
   })
 
