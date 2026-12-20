@@ -44,6 +44,16 @@ it.each(["vercel", "cloudflare"] as const)("keeps %s inline output readable acro
   expect(work).toHaveBeenCalledOnce()
 })
 
+it("lists completed runs without rebuilding their responses", async () => {
+  setWorkflowRuntimeConfig({ driver: "vercel" })
+  const workflow = await startAndFinish("list-inspection", () => new Response("saved output"))
+
+  using response = vi.spyOn(globalThis, "Response")
+  const page = await unwrap(workflow.list({ status: "completed" }))
+  expect(page.items).toMatchObject([{ id: "run-1", status: "completed" }])
+  expect(response).not.toHaveBeenCalled()
+})
+
 it("keeps the stored output when an inspector cancels its response", async () => {
   setWorkflowRuntimeConfig({ driver: "vercel" })
   const workflow = await startAndFinish("cancelled-inspection", () => new Response("saved output"))
