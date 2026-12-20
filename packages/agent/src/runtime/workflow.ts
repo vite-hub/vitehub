@@ -76,13 +76,15 @@ export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
   runtimeConfig?: AgentRuntimeConfig
 }
 
+type AgentWorkflowDriver = WorkflowDriver | "netlify"
+
 /** One Agent turn as its Workflow runs it: the fields of the run event, and the `step` of `run(event, step)`. */
 export interface AgentWorkflowTurn<CALL_OPTIONS = unknown> {
   id?: string
   name: string
   payload: AgentWorkflowInvocationPayload<CALL_OPTIONS> | undefined
   /** The driver of the run. Defaults to the configured driver. */
-  driver?: WorkflowDriver | "netlify"
+  driver?: AgentWorkflowDriver
   /** No attempt follows this one, so an interrupted turn must end here. */
   lastAttempt?: boolean
   /** Invocation recovery needs it to check the run and to sleep between checks. */
@@ -139,7 +141,7 @@ export type AgentWorkflowRunner<TRuntimeConfig extends AgentRuntimeConfig = Agen
   input: AgentRunInput<CALL_OPTIONS>,
 ) => Promise<Response | AgentRunResult | unknown>
 
-function agentRuntimeFromWorkflowProvider(provider: WorkflowDriver | "netlify"): AgentRuntimeName {
+function agentRuntimeFromWorkflowProvider(provider: AgentWorkflowDriver): AgentRuntimeName {
   if (provider === "cloudflare") return "cloudflare-agents"
   if (provider === "vercel") return "vercel"
   return "unknown"
@@ -335,7 +337,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
 
 async function executeWorkflowTurn<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS>(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
-  context: AgentWorkflowTurn<CALL_OPTIONS> & { driver: WorkflowDriver },
+  context: AgentWorkflowTurn<CALL_OPTIONS> & { driver: AgentWorkflowDriver },
   runAgentInline: AgentWorkflowRunner<TRuntimeConfig, CALL_OPTIONS>,
   event: unknown,
 ) {
