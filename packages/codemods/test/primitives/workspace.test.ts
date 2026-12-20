@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest"
 
-import { runCodemod } from "../../src/index.ts"
 import { planRenames } from "../../src/primitives/index.ts"
 
 import { renames } from "@vite-hub/internal/renames"
 
-import { scratchApps } from "./helpers.ts"
-
-const createApp = scratchApps("workspace")
+import { runPrimitives } from "./helpers.ts"
 
 describe("primitives: workspace", () => {
   it.each(["copyFile: true", "...defaults"])("does not rewrite an opt-out next to %s", (option) => {
@@ -37,10 +34,9 @@ describe("primitives: workspace", () => {
   })
 
   it("reports the removed Workspace source namespace", async () => {
-    const cwd = await createApp({
+    const run = await runPrimitives({
       "server/workspaces/docs.ts": "import { source } from \"vite-hub/workspace\"\nexport const docs = source.github({ repo: \"acme/docs\" })\n",
     })
-    const run = await runCodemod("primitives", { cwd, dryRun: true })
     const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
     expect(messages).toContain("`source` no longer exists in `vite-hub/workspace`")
     expect(messages).toContain("`github(options)`")
