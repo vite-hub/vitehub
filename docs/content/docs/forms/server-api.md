@@ -121,9 +121,9 @@ Send a UUID in `Idempotency-Key` to retry safely. The route saves it as `submiss
 
 `submitForm()` sends `idempotencyKey` when given, reuses the key cached from the last failed attempt to that URL, or generates a UUID with `crypto.randomUUID()` when available. `useFormAction()`, `AutoForm`, and `useFormSubmit()` call it. That in-memory cache matches the exact serialized body per URL, including `_page`, `_anchor`, and field or key order, not the server's JSON comparison. A success, a different body, a concurrent first send, or a reload uses a new key. Keep a UUID per submission and pass `idempotencyKey` to `submitForm()`, `useFormAction()`, or `useFormSubmit()`, or send `Idempotency-Key`, to retry across those cases.
 
-With a store and `onSubmit`, Forms reserves the submission first, with or without a key, so store failures precede `onSubmit`. Keyed reservations hold across servers sharing one store and stay out of the inbox. If `onSubmit` returns a `Response` or throws, the store releases the reservation without storing or emailing, so retries run again.
+With a store and `onSubmit`, Forms reserves the submission first, with or without a key, so reservation failures precede `onSubmit`. Keyed reservations hold across servers sharing one store and stay out of the inbox. If `onSubmit` returns a `Response` or throws, the store releases the reservation without storing or emailing, so retries run again.
 
-`notify.email` sends only after the store saves the submission. If commit fails after `onSubmit`, Forms has not sent email yet and the store tries to release the reservation. Successful cleanup lets a retry rerun `onSubmit`, store the message, and send `notify.email`. Failed cleanup or a mid-flight crash leaves the reservation pending and retries get `409`. `store: false` skips reservations and deduplication, so every retry runs again.
+With storage enabled, Forms sends `notify.email` after saving the submission. If commit fails after `onSubmit`, Forms has not sent email yet and the store tries to release the reservation. Successful cleanup lets a retry rerun `onSubmit`, store the message, and send `notify.email`. Failed cleanup or a mid-flight crash leaves the reservation pending and retries get `409`. `store: false` skips reservations and deduplication, so every retry can rerun `onSubmit` and send `notify.email` again.
 
 ## Inbox
 
