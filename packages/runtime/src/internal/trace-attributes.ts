@@ -6,13 +6,17 @@ const contentAttributeKeys = new Set([
   "payload", "progress", "prompt", "raw", "request", "response", "result", "text", "title",
 ])
 
+const metadataAttributeKeys = new Set([
+  "error.message", "gen_ai.request.model", "gen_ai.response.finish_reasons", "gen_ai.response.id", "gen_ai.response.model",
+])
+
 const canonicalAttributeKeys = new Set([
   "vitehub.activity.owner", "vitehub.activity.phase", "vitehub.payload.summary",
   "vitehub.payload.value", "vitehub.payload.visibility",
 ])
 
 export function isTraceContentAttributeKey(key: string): boolean {
-  if (key === "error.message") return false
+  if (metadataAttributeKeys.has(key)) return false
   if (contentAttributeKeys.has(key)) return true
   return key.split(".").some((part, index) => index > 0 && contentAttributeKeys.has(part))
 }
