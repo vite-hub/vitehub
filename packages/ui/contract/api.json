@@ -353,14 +353,21 @@
       ],
       "dataSlots": [
         "agent-session-assistant",
+        "agent-session-bubble",
+        "agent-session-bubble-more",
+        "agent-session-bubble-text",
         "agent-session-divider",
         "agent-session-item",
-        "agent-session-timeline"
+        "agent-session-sr",
+        "agent-session-timeline",
+        "agent-session-user"
       ],
       "rootDataSlots": [
         "agent-session-timeline"
       ],
-      "dataAttributes": [],
+      "dataAttributes": [
+        "data-folded"
+      ],
       "types": [
         "AgentSessionTimelineProps",
         "AgentSessionTimelineSlots"
@@ -887,6 +894,7 @@
         "browser-frame-address",
         "browser-frame-address-icon",
         "browser-frame-bar",
+        "browser-frame-button",
         "browser-frame-dots",
         "browser-frame-spinner",
         "browser-frame-url",
@@ -2526,12 +2534,17 @@
       ],
       "dataSlots": [
         "comment-list",
+        "comment-list-body",
+        "comment-list-detached",
         "comment-list-empty",
         "comment-list-header",
         "comment-list-item",
         "comment-list-items",
+        "comment-list-meta",
+        "comment-list-number",
         "comment-list-scope",
-        "comment-list-scopes"
+        "comment-list-scopes",
+        "comment-list-text"
       ],
       "rootDataSlots": [
         "comment-list"
@@ -4200,6 +4213,11 @@
           "required": false
         },
         {
+          "name": "components",
+          "type": "false | Record<string, ComponentInfo> | undefined",
+          "required": false
+        },
+        {
           "name": "defaultActivePath",
           "type": "string | undefined",
           "required": false
@@ -4243,6 +4261,11 @@
         {
           "name": "extensions",
           "type": "AnyExtension[] | undefined",
+          "required": false
+        },
+        {
+          "name": "field",
+          "type": "((field: ComponentField) => VNodeChild) | undefined",
           "required": false
         },
         {
@@ -4597,7 +4620,12 @@
         "icon"
       ],
       "dataSlots": [
-        "empty"
+        "empty",
+        "empty-content",
+        "empty-description",
+        "empty-header",
+        "empty-media",
+        "empty-title"
       ],
       "rootDataSlots": [
         "empty"
@@ -6982,6 +7010,17 @@
       ],
       "dataSlots": [
         "review-diff",
+        "review-diff-additions",
+        "review-diff-annotation",
+        "review-diff-chevron",
+        "review-diff-deletions",
+        "review-diff-file",
+        "review-diff-file-body",
+        "review-diff-file-header",
+        "review-diff-file-note",
+        "review-diff-file-path",
+        "review-diff-file-stats",
+        "review-diff-file-status",
         "review-diff-group",
         "review-diff-group-header",
         "review-diff-group-summary",
@@ -6990,7 +7029,10 @@
       "rootDataSlots": [
         "review-diff"
       ],
-      "dataAttributes": [],
+      "dataAttributes": [
+        "data-open",
+        "data-status"
+      ],
       "types": [
         "ReviewDiffProps",
         "ReviewDiffEmits",
@@ -7507,7 +7549,10 @@
         "tool-list-chevron",
         "tool-list-count",
         "tool-list-icon",
-        "tool-list-row"
+        "tool-list-properties",
+        "tool-list-row",
+        "tool-list-schema",
+        "tool-list-unavailable"
       ],
       "rootDataSlots": [
         "tool-list"
@@ -7905,6 +7950,11 @@
           "default": "false"
         },
         {
+          "name": "home",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
           "name": "keepMounted",
           "type": "boolean | undefined",
           "required": false
@@ -7968,7 +8018,11 @@
       ],
       "dataSlots": [
         "workbench",
+        "workbench-column-header",
+        "workbench-columns",
         "workbench-controls",
+        "workbench-drag-ghost",
+        "workbench-drop-zone",
         "workbench-main",
         "workbench-new-tab",
         "workbench-panel",
@@ -7977,10 +8031,13 @@
         "workbench-panel-toggle",
         "workbench-resize-shield",
         "workbench-resizer",
+        "workbench-status",
+        "workbench-surface",
         "workbench-tab",
         "workbench-tab-button",
         "workbench-tab-close",
         "workbench-tab-icon",
+        "workbench-tab-menu",
         "workbench-tabs",
         "workbench-window",
         "workbench-window-bar",
@@ -7994,11 +8051,18 @@
         "data-action",
         "data-active",
         "data-closable",
-        "data-docking",
+        "data-column",
+        "data-draggable",
+        "data-empty",
+        "data-mark",
         "data-motion",
         "data-moving",
+        "data-panel-body",
         "data-panel-open",
+        "data-place",
         "data-resizing",
+        "data-tab",
+        "data-tabbed",
         "data-window-body"
       ],
       "types": [

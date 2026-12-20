@@ -7,8 +7,9 @@ export default defineOperation({
   kind: "write",
   input: z.object({ id: z.string().min(1), title: z.string().trim().min(1) }),
   cli: { namespace: "editor", positional: ["id", "title"], format: result => `${result}\n` },
-  mcp: false,
-  async run({ id, title }, { development, surface, access }) {
+  report: result => result,
+  exclude: { mcp: "The headline Agent runs only from the local CLI on a development server." },
+  async run({ id, title }, { app: { development, surface, access } }) {
     if (!development || surface !== "cli" || (access.mode !== "open" && access.mode !== "local")) {
       throw new Error("Run the headline Agent from the local CLI on your development server.")
     }

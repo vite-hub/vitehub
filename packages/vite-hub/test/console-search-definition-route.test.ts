@@ -1,5 +1,4 @@
-import { createRenderer, nextTick, ssrContextKey } from "vue"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { nextTick } from "vue"
 import { describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
@@ -10,12 +9,7 @@ vi.mock("vite-hub/source/client", async () => {
 })
 
 import Search from "../src/console/runtime/components/console-search-palette.vue"
-
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
+import { memoryRouter, mountHeadless } from "./support/console-harness.ts"
 
 interface SearchState {
   open: boolean
@@ -44,44 +38,34 @@ describe("Console definition search navigation", () => {
     })
     const problem = Object.assign(new Error("Service unavailable"), { code: "CONSOLE_UNAVAILABLE" })
     mocks.request.mockRejectedValueOnce(problem)
-    const router = createRouter({ history: createMemoryHistory(), routes: [
+    const router = await memoryRouter([
       { name: `vitehub-console-databases${suffix}`, path: "/databases/:database?/:table?", component: {} },
       { name: `vitehub-console-queues${suffix}`, path: "/queues", component: {} },
-    ] })
-    await router.push("/databases/default/users")
-    const app = renderer.createApp({ ...Search, render: () => null }, {
+    ], "/databases/default/users")
+    const { state } = mountHeadless<SearchState>(Search, {
       agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase,
-    })
-    app.use(router)
-    app.provide(ssrContextKey, {})
-    try {
-      const instance = app.mount({})
-      const state = (instance.$ as unknown as { setupState: SearchState }).setupState
-      await nextTick()
-      state.open = true
-      state.searchTerm = "analytics"
-      await vi.waitFor(() => expect(state.paletteError?.error).toBe(problem))
-      state.retrySearch()
-      await vi.waitFor(() => expect(state.paletteError?.error).toBe(kvProblem))
-      expect(state.definitionSearchItems).toHaveLength(2)
-      mocks.request.mockClear()
-      state.retrySearch()
-      expect(state.definitionSearchItems).toHaveLength(2)
-      await vi.waitFor(() => expect(state.paletteError).toBeUndefined())
-      expect(kvAttempts).toBe(2)
-      expect(mocks.request.mock.calls.map(([url]) => url)).toEqual(["/kv"])
-      expect(state.searchTerm).toBe("analytics")
-      await state.definitionSearchItems.find(item => item.label === "analytics")!.onSelect()
-      expect(router.currentRoute.value.name).toBe(`vitehub-console-databases${suffix}`)
-      expect(router.currentRoute.value.params).toEqual({ database: "analytics" })
-      expect(router.currentRoute.value.query).toEqual({})
+    }, { plugins: [router] })
+    await nextTick()
+    state.open = true
+    state.searchTerm = "analytics"
+    await vi.waitFor(() => expect(state.paletteError?.error).toBe(problem))
+    state.retrySearch()
+    await vi.waitFor(() => expect(state.paletteError?.error).toBe(kvProblem))
+    expect(state.definitionSearchItems).toHaveLength(2)
+    mocks.request.mockClear()
+    state.retrySearch()
+    expect(state.definitionSearchItems).toHaveLength(2)
+    await vi.waitFor(() => expect(state.paletteError).toBeUndefined())
+    expect(kvAttempts).toBe(2)
+    expect(mocks.request.mock.calls.map(([url]) => url)).toEqual(["/kv"])
+    expect(state.searchTerm).toBe("analytics")
+    await state.definitionSearchItems.find(item => item.label === "analytics")!.onSelect()
+    expect(router.currentRoute.value.name).toBe(`vitehub-console-databases${suffix}`)
+    expect(router.currentRoute.value.params).toEqual({ database: "analytics" })
+    expect(router.currentRoute.value.query).toEqual({})
 
-      await state.definitionSearchItems.find(item => item.label === "emails")!.onSelect()
-      expect(router.currentRoute.value.name).toBe(`vitehub-console-queues${suffix}`)
-      expect(router.currentRoute.value.query).toEqual({ definition: "emails" })
-    }
-    finally {
-      app.unmount()
-    }
+    await state.definitionSearchItems.find(item => item.label === "emails")!.onSelect()
+    expect(router.currentRoute.value.name).toBe(`vitehub-console-queues${suffix}`)
+    expect(router.currentRoute.value.query).toEqual({ definition: "emails" })
   })
 })
