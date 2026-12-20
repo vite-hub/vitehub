@@ -533,6 +533,14 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     }
   }
 
+  async function collectKnownUsers(rows: readonly CandidateAuthor[], seen: Map<string, CommentUser>, readable: ReturnType<typeof candidateThreadAccess>, limit = Number.POSITIVE_INFINITY): Promise<void> {
+    for (const [index, row] of rows.entries()) {
+      if (seen.has(row.id)) continue
+      if (await readable(rows, index, seen)) seen.set(row.id, user(row.id, row.name, row.image))
+      if (seen.size >= limit) break
+    }
+  }
+
   return {
     async list(query) {
       const subject = query.subject ?? (query.page === undefined ? undefined : { id: query.page, kind: "page" })
@@ -678,25 +686,20 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       return thread
     },
     async deleteScope(scope) {
-      const remove = (target: CommentsDatabase) => [
-        target.delete(messages).where(inArray(messages.threadId, target.select({ id: threads.id }).from(threads).where(eq(threads.scope, scope)))),
-        target.delete(threads).where(eq(threads.scope, scope)).returning({ id: threads.id }),
-      ] as const
+      const deleteFrom = async (target: CommentsDatabase) => {
+        const deleted = await target.delete(threads).where(eq(threads.scope, scope)).returning({ id: threads.id })
+        for (const part of chunks(deleted.map(row => row.id))) await target.delete(messages).where(inArray(messages.threadId, part))
+        return deleted
+      }
       let removed: Array<{ id: string }> = []
       if (typeof driver.batch === "function") {
         // SAFETY: a batch answers each statement in order; the second one returns the ids of the deleted threads.
-        removed = (await driver.batch([...remove(db)]) as [unknown, Array<{ id: string }>])[1]
+        removed = (await driver.batch([
+          db.delete(messages).where(inArray(messages.threadId, db.select({ id: threads.id }).from(threads).where(eq(threads.scope, scope)))),
+          db.delete(threads).where(eq(threads.scope, scope)).returning({ id: threads.id }),
+        ]) as [unknown, Array<{ id: string }>])[1]
       }
-      else if (typeof driver.transaction === "function") {
-        await driver.transaction(async (target) => {
-          removed = await target.delete(threads).where(eq(threads.scope, scope)).returning({ id: threads.id })
-          for (const part of chunks(removed.map(row => row.id))) await target.delete(messages).where(inArray(messages.threadId, part))
-        })
-      }
-      else {
-        removed = await db.delete(threads).where(eq(threads.scope, scope)).returning({ id: threads.id })
-        for (const part of chunks(removed.map(row => row.id))) await db.delete(messages).where(inArray(messages.threadId, part))
-      }
+      else removed = typeof driver.transaction === "function" ? await driver.transaction(deleteFrom) : await deleteFrom(db)
       return removed.map(row => row.id)
     },
     async deleteUser(userId) {
@@ -727,11 +730,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       const seen = new Map<string, CommentUser>()
       const readable = candidateThreadAccess(canRead)
       for (const part of chunks([...new Set(ids)])) {
-        const rows = await candidateAuthors(inArray(messages.authorId, part))
-        for (const [index, row] of rows.entries()) {
-          if (seen.has(row.id)) continue
-          if (await readable(rows, index, seen)) seen.set(row.id, user(row.id, row.name, row.image))
-        }
+        await collectKnownUsers(await candidateAuthors(inArray(messages.authorId, part)), seen, readable)
       }
       return [...seen.values()]
     },
@@ -745,11 +744,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         const rows = await candidateAuthors(and(matching, before
           ? or(lt(messages.createdAt, before.createdAt), and(eq(messages.createdAt, before.createdAt), lt(messages.id, before.messageId)))
           : undefined)!).limit(candidateLimit)
-        for (const [index, row] of rows.entries()) {
-          if (seen.has(row.id)) continue
-          if (await readable(rows, index, seen)) seen.set(row.id, user(row.id, row.name, row.image))
-          if (seen.size >= limit) break
-        }
+        await collectKnownUsers(rows, seen, readable, limit)
         if (rows.length < candidateLimit) break
         before = rows.at(-1)!
       }

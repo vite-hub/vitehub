@@ -561,28 +561,23 @@ export function base64(bytes: Uint8Array): string {
  */
 export async function readAttachment(runtime: CommentsRuntime, key: string, context: { user: CommentsUser | null, thread: CommentThread }): Promise<CommentsAttachmentBody> {
   const { readAttachment: read, storeAttachment: store } = runtime.definition
+  const missing = () => fail(commentsErrorDiagnostics.COMMENTS_R0020({ key }), 404)
   let data: Blob | null | undefined
   if (read) data = await read(key, { thread: context.thread, user: context.user ? { ...context.user } : null })
   else if (store) throw fail(commentsErrorDiagnostics.COMMENTS_R0021(), 501)
   else if (runtime.attachments?.get) {
     const match = /^comments\/([\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})\/\w[\w.-]{0,99}$/.exec(key)
-    if (!match) {
-      throw fail(commentsErrorDiagnostics.COMMENTS_R0020({ key }), 404)
-    }
+    if (!match) throw missing()
     const [recordError, record] = await runtime.attachments.get(`comments/${match[1]}/.upload.json`)
     if (recordError) throw recordError
-    if (!record || record.size > 1024) {
-      throw fail(commentsErrorDiagnostics.COMMENTS_R0020({ key }), 404)
-    }
+    if (!record || record.size > 1024) throw missing()
     const [error, found] = await runtime.attachments.get(key)
     if (error) throw error
-    if (!found || found.size > maximumAttachmentBytes || await record.text() !== await attachmentRecord(key, new Uint8Array(await found.arrayBuffer()))) {
-      throw fail(commentsErrorDiagnostics.COMMENTS_R0020({ key }), 404)
-    }
+    if (!found || found.size > maximumAttachmentBytes || await record.text() !== await attachmentRecord(key, new Uint8Array(await found.arrayBuffer()))) throw missing()
     data = found
   }
   else throw fail(commentsErrorDiagnostics.COMMENTS_R0014(), 501)
-  if (!data) throw fail(commentsErrorDiagnostics.COMMENTS_R0020({ key }), 404)
+  if (!data) throw missing()
   const stored = data.type.toLowerCase().split(";", 1)[0]!.trim()
   const type = attachmentTypes.includes(stored) ? stored : "application/octet-stream"
   const name = safeName(data instanceof File && data.name ? data.name : key.split("/").at(-1) ?? "file")

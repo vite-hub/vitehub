@@ -113,6 +113,15 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
   const notInstalled = (): [ReturnType<typeof commentsErrors.COMMENTS_NOT_INSTALLED>, undefined] => [commentsErrors.COMMENTS_NOT_INSTALLED(), undefined]
   const notFound = (id: string): [ReturnType<typeof commentsErrors.COMMENTS_NOT_FOUND>, undefined] => [commentsErrors.COMMENTS_NOT_FOUND({ id }), undefined]
 
+  async function withRuntime<TResult>(run: (current: CommentsRuntime) => Promise<TResult>) {
+    const current = await runtime()
+    return current ? run(current) : notInstalled()
+  }
+
+  function subjectOf(subject?: CommentSubject, page?: string): CommentSubject | undefined {
+    return subject ?? (page === undefined ? undefined : { id: normalizeCommentPage(page), kind: "page" })
+  }
+
   async function withForge(current: CommentsRuntime, threads: CommentThread[]): Promise<CommentThread[]> {
     return current.forge ? await current.forge.attach(threads) : threads
   }
@@ -123,12 +132,10 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
 
   const comments: Comments = {
     options,
-    async list(query = {}) {
-      const current = await runtime()
-      if (!current) return notInstalled()
+    list: (query = {}) => withRuntime(async (current) => {
       const limit = Math.min(Math.max(Math.trunc(query.limit ?? 200), 1), 500)
       const { page, ...rest } = query
-      const subject = query.subject ?? (page === undefined ? undefined : { id: normalizeCommentPage(page), kind: "page" })
+      const subject = subjectOf(query.subject, page)
       try {
         return [undefined, await withForge(current, await current.store.list({ ...rest, ...(subject ? { subject } : {}), limit }))]
       }
@@ -136,26 +143,12 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         if (Reflect.get(Object(error), "code") === "COMMENTS_R0019") throw error
         return [commentsErrors.COMMENTS_INVALID_INPUT({ issue: error instanceof Error ? error.message : String(error) }), undefined]
       }
-    },
-    async get(id) {
-      const current = await runtime()
-      if (!current) return notInstalled()
-      return one(current, await current.store.getById(id), id)
-    },
-    async getByMessage(messageId) {
-      const current = await runtime()
-      if (!current) return notInstalled()
-      return one(current, await current.store.getByMessage(messageId), messageId)
-    },
-    async getByNumber(scope, n) {
-      const current = await runtime()
-      if (!current) return notInstalled()
-      return one(current, await current.store.getByNumber(scope, n), `${scope}#${n}`)
-    },
-    async findThread({ page, subject, requestId }) {
-      const current = await runtime()
-      if (!current) return notInstalled()
-      const target = subject ?? (page === undefined ? undefined : { id: normalizeCommentPage(page), kind: "page" })
+    }),
+    get: id => withRuntime(async current => one(current, await current.store.getById(id), id)),
+    getByMessage: messageId => withRuntime(async current => one(current, await current.store.getByMessage(messageId), messageId)),
+    getByNumber: (scope, n) => withRuntime(async current => one(current, await current.store.getByNumber(scope, n), `${scope}#${n}`)),
+    findThread: ({ page, subject, requestId }) => withRuntime(async (current) => {
+      const target = subjectOf(subject, page)
       if (!target) return [commentsErrors.COMMENTS_INVALID_INPUT({ issue: "subject: Give a subject, or a page." }), undefined]
       try {
         const found = await earlierThread(current, { requestId, subject: target })
@@ -164,10 +157,8 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
       catch (error) {
         return [invalidInput(error), undefined]
       }
-    },
-    async findReply(threadId, requestId) {
-      const current = await runtime()
-      if (!current) return notInstalled()
+    }),
+    findReply: (threadId, requestId) => withRuntime(async (current) => {
       const found = await current.store.getById(threadId)
       if (!found) return notFound(threadId)
       try {
@@ -176,11 +167,9 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
       catch (error) {
         return [invalidInput(error), undefined]
       }
-    },
-    async create({ page, subject, session, ...input }) {
-      const current = await runtime()
-      if (!current) return notInstalled()
-      const target = subject ?? (page === undefined ? undefined : { id: normalizeCommentPage(page), kind: "page" })
+    }),
+    create: ({ page, subject, session, ...input }) => withRuntime(async (current) => {
+      const target = subjectOf(subject, page)
       if (!target) return [commentsErrors.COMMENTS_INVALID_INPUT({ issue: "subject: Give a subject, or a page." }), undefined]
       try {
         return [undefined, await createThread(current, { ...input, subject: target }, { writer: { by: input.author, actor: input.actor, session } })]
@@ -189,10 +178,8 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         const failure = resultError(error, target.id)
         return [failure.code === "COMMENTS_NOT_FOUND" ? commentsErrors.COMMENTS_INVALID_INPUT({ issue: failure.why }) : failure, undefined] as [ReturnType<typeof commentsErrors.COMMENTS_INVALID_INPUT>, undefined]
       }
-    },
-    async reply(threadId, { session, ...input }, replyOptions = {}) {
-      const current = await runtime()
-      if (!current) return notInstalled()
+    }),
+    reply: (threadId, { session, ...input }, replyOptions = {}) => withRuntime(async (current) => {
       const found = await current.store.getById(threadId)
       if (!found) return notFound(threadId)
       try {
@@ -202,10 +189,8 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
       catch (error) {
         return [resultError(error, threadId), undefined]
       }
-    },
-    async resolve(threadId, { by, actor, session, ifUpdatedAt }) {
-      const current = await runtime()
-      if (!current) return notInstalled()
+    }),
+    resolve: (threadId, { by, actor, session, ifUpdatedAt }) => withRuntime(async (current) => {
       if (!await current.store.getById(threadId)) return notFound(threadId)
       let thread: CommentThread
       try {
@@ -218,28 +203,22 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
       }
       await threadChanged(current, thread, "thread.resolved", { by, actor, session })
       return [undefined, thread]
-    },
-    async reopen(threadId, writer) {
-      const current = await runtime()
-      if (!current) return notInstalled()
+    }),
+    reopen: (threadId, writer) => withRuntime(async (current) => {
       if (!await current.store.getById(threadId)) return notFound(threadId)
       const thread = await current.store.setStatus(threadId, "open", { id: "" }, Date.now()).catch(gone)
       if (!thread) return notFound(threadId)
       await threadChanged(current, thread, "thread.reopened", writer)
       return [undefined, thread]
-    },
-    async remove(threadId, writer) {
-      const current = await runtime()
-      if (!current) return notInstalled()
+    }),
+    remove: (threadId, writer) => withRuntime(async (current) => {
       const found = await current.store.getById(threadId)
       if (!found) return notFound(threadId)
       await current.store.deleteThread(threadId)
       await threadChanged(current, found, "thread.deleted", writer)
       return [undefined, undefined]
-    },
-    async removeMessage(messageId, writer) {
-      const current = await runtime()
-      if (!current) return notInstalled()
+    }),
+    removeMessage: (messageId, writer) => withRuntime(async (current) => {
       const thread = await current.store.getByMessage(messageId)
       if (!thread) return notFound(messageId)
       if (thread.messages[0]?.id === messageId) return comments.remove(thread.id, writer)
@@ -247,10 +226,8 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
       if (!next) return notFound(messageId)
       await threadChanged(current, next, "message.deleted", writer, messageId)
       return [undefined, undefined]
-    },
-    async edit(messageId, input, writer) {
-      const current = await runtime()
-      if (!current) return notInstalled()
+    }),
+    edit: (messageId, input, writer) => withRuntime(async (current) => {
       const thread = await current.store.getByMessage(messageId)
       if (!thread) return notFound(messageId)
       const author = thread.messages.find(message => message.id === messageId)!.author
@@ -262,10 +239,8 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         const failure = resultError(error, messageId)
         return [failure.code === "COMMENTS_RESOLVED" ? commentsErrors.COMMENTS_INVALID_INPUT({ issue: failure.why }) : failure, undefined]
       }
-    },
-    async removeScope(scope, writer) {
-      const current = await runtime()
-      if (!current) return notInstalled()
+    }),
+    removeScope: (scope, writer) => withRuntime(async (current) => {
       if (!scope || scope.length > 256) return [undefined, { removed: 0 }]
       const removed = await current.store.deleteScope(scope)
       const at = Date.now()
@@ -274,17 +249,15 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         if (writer) await reportAction(current.definition.onAction, { threadId, writer, action: "thread.deleted", at })
       }
       return [undefined, { removed: removed.length }]
-    },
+    }),
     async can(context, gate) {
       const current = await runtime()
       return can(current ?? { definition: options }, context, gate)
     },
-    async people({ query, user, thread, subject, limit = 20, gate }) {
-      const current = await runtime()
-      if (!current) return notInstalled()
+    people: ({ query, user, thread, subject, limit = 20, gate }) => withRuntime(async (current) => {
       if (subject) scopeOf(current, subject)
       return [undefined, await suggest(current, { limit: Math.min(Math.max(limit, 1), 20), query, user, ...(gate ? { gate } : {}), ...(thread ? { thread } : {}), ...(subject ? { subject } : {}) })]
-    },
+    }),
     async sync(threadId) {
       await runtime()
       await runtimes.get(comments)?.sync?.(threadId)
