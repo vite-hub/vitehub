@@ -1,49 +1,36 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { runInNewContext } from "node:vm"
 
 import { MarkdownDocument } from "@comark/vue"
 import * as viteHubUI from "@vite-hub/ui"
 import { components as eagerBlocks } from "comark-ui/vue"
 import { components as lazyBlocks } from "comark-ui/vue/lazy"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import * as vue from "vue"
-import { compileScript, parse } from "vue/compiler-sfc"
 import { renderToString } from "vue/server-renderer"
 
 import { comarkCssLinks, comarkCssTiers } from "../runtime/app/utils/comark-css.ts"
 import { comarkStylesheets } from "../src/docs-styles.ts"
 import { createDocsParser } from "../src/markdown.ts"
 import { docsSeoProblems, readDocsSeoPage } from "../src/seo-audit.ts"
+import { compileRuntimeSfc, evalCjs } from "./support/vue-vm.ts"
 
 import type { Node as ComarkNode } from "comark"
 
-const filename = resolve(import.meta.dirname, "../runtime/app/components/DocsMarkdown.vue")
-const { descriptor } = parse(readFileSync(filename, "utf8"), { filename })
-const script = compileScript(descriptor, { id: "docs-markdown", inlineTemplate: true }).content
-const { outputText } = transpileModule(script, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
+const outputText = compileRuntimeSfc("components/DocsMarkdown.vue", { id: "docs-markdown" })
 const parseMarkdown = createDocsParser()
 
 type UseDocsComarkCss = (nodes: vue.ComputedRef<ComarkNode[]>, overrides: vue.ComputedRef<Record<string, vue.Component>>, blocks: Record<string, vue.Component>) => void
 
 function renderer(content: Record<string, () => Promise<{ default: vue.Component }>> = {}, custom: Record<string, vue.Component> = {}, blockMap: Record<string, vue.Component> = lazyBlocks, useDocsComarkCss: UseDocsComarkCss = () => {}) {
-  const exports: { default?: vue.Component } = {}
-  runInNewContext(outputText, {
-    ...vue,
-    exports,
-    useDocsComarkCss,
-    require: (id: string) => {
-      if (id === "vue") return vue
-      if (id === "@vite-hub/ui") return viteHubUI
-      if (id === "@comark/vue/components/MarkdownDocument") return { MarkdownDocument }
-      if (id === "comark-ui/vue/lazy") return { components: blockMap }
-      if (id === "#docs/components") return { __esModule: true, default: content }
-      if (id === "#docs/custom-components") return { __esModule: true, default: custom }
-      throw new Error(`Unexpected component import: ${id}`)
-    },
-  })
-  return exports.default!
+  return evalCjs<{ default: vue.Component }>(outputText, {
+    vue,
+    "@vite-hub/ui": viteHubUI,
+    "@comark/vue/components/MarkdownDocument": { MarkdownDocument },
+    "comark-ui/vue/lazy": { components: blockMap },
+    "#docs/components": { __esModule: true, default: content },
+    "#docs/custom-components": { __esModule: true, default: custom },
+  }, { ...vue, useDocsComarkCss }).default
 }
 
 function block(name: string) {
@@ -51,6 +38,11 @@ function block(name: string) {
     setup: (_, { attrs, slots }) => () => vue.h("aside", { ...attrs, "data-component": name }, slots.default?.()),
   })
 }
+
+const comarkHtmlFallback = vue.defineComponent({
+  props: ["rendered", "block", "blockProps", "inline"],
+  setup: props => () => vue.h(props.inline ? "span" : "div", { "data-block": props.block, innerHTML: props.rendered }),
+})
 
 describe("DocsMarkdown", () => {
   it.each([
@@ -145,11 +137,7 @@ describe("DocsMarkdown", () => {
 
   it("keeps nested HTML fallbacks and shared assets when a quiz is overridden", async () => {
     const document = await parseMarkdown('::question{#callback}\nWhich :suggestion[callback]{to="function"} runs first?\n\n- [x] A promise\n- [ ] A timer\n::\n\n::poll{#pick}\nPick an option.\n\n- First\n- Second\n::\n')
-    const fallback = vue.defineComponent({
-      props: ["rendered", "block", "blockProps", "inline"],
-      setup: props => () => vue.h(props.inline ? "span" : "div", { "data-block": props.block, innerHTML: props.rendered }),
-    })
-    const html = await renderToString(vue.createSSRApp(renderer({}, { Question: block("custom"), ComarkHtml: fallback }), { document }))
+    const html = await renderToString(vue.createSSRApp(renderer({}, { Question: block("custom"), ComarkHtml: comarkHtmlFallback }), { document }))
 
     expect(html).toContain('data-component="custom"')
     expect(html).toContain('data-block="suggestion"')
@@ -163,11 +151,7 @@ describe("DocsMarkdown", () => {
   it("draws the screenshots of a compare inside its carousel", async () => {
     const shot = (name: string) => `:::screenshot{src="/${name}.png" alt="${name} toolbar" viewport="900x360"}\n::::annotation{x=10 y=20 w=30 h=10}\nThe ${name} toolbar.\n::::\n:::\n`
     const document = await parseMarkdown(`::compare\n${shot("before")}\n${shot("after")}::\n`)
-    const fallback = vue.defineComponent({
-      props: ["rendered", "block"],
-      setup: props => () => vue.h("div", { "data-block": props.block, innerHTML: props.rendered }),
-    })
-    const html = await renderToString(vue.createSSRApp(renderer({}, { ComarkHtml: fallback }), { document }))
+    const html = await renderToString(vue.createSSRApp(renderer({}, { ComarkHtml: comarkHtmlFallback }), { document }))
     const compare = html.slice(html.indexOf('data-block="compare"'))
 
     expect(compare.match(/<img\b/g)).toHaveLength(2)
@@ -177,11 +161,7 @@ describe("DocsMarkdown", () => {
 
   it("keeps the HTML of a chart with a note, whose Vue component draws no marks", async () => {
     const document = await parseMarkdown("::chart{title=\"Deploys\"}\n| day | deploys |\n| --- | --: |\n| mon | 3 |\n| tue | 5 |\n:::annotation{at=\"tue\" mark=\"circle\"}\nRelease day.\n:::\n::\n")
-    const fallback = vue.defineComponent({
-      props: ["rendered", "block"],
-      setup: props => () => vue.h("div", { "data-block": props.block, innerHTML: props.rendered }),
-    })
-    const html = await renderToString(vue.createSSRApp(renderer({}, { ComarkHtml: fallback }), { document }))
+    const html = await renderToString(vue.createSSRApp(renderer({}, { ComarkHtml: comarkHtmlFallback }), { document }))
 
     expect(html).toContain('data-block="chart"')
     expect(html).toContain("cch-marked")
@@ -247,66 +227,52 @@ describe("diagrams", () => {
     { name: "diagrams: { draw: false }", options: { comarkUi: { diagrams: { draw: false } } } },
   ] as const
 
-  it.each(disabled)("rejects authored diagram SVG with $name", async ({ options }) => {
+  function spyFetch() {
     const fetch = vi.spyOn(globalThis, "fetch")
-    try {
-      const document = await createDocsParser(options)(`::diagram
+    onTestFinished(() => { fetch.mockRestore() })
+    return fetch
+  }
+
+  it.each(disabled)("rejects authored diagram SVG with $name", async ({ options }) => {
+    const fetch = spyFetch()
+    const document = await createDocsParser(options)(`::diagram
 ---
 svg: '<svg xmlns="http://www.w3.org/2000/svg" onload="globalThis.__diagramOnload=1"><script>globalThis.__diagramScript=1</script></svg>'
 ---
 ::`)
-      const html = await renderToString(vue.createSSRApp(renderer(), { document }))
-      expect(html).not.toContain("__diagram")
-      expect(html).not.toContain("<svg")
-      expect(document.nodes.find(node => typeof node !== "string" && node[0] === "diagram")?.[1]).not.toHaveProperty("svg")
-      expect(fetch).not.toHaveBeenCalled()
-    }
-    finally {
-      fetch.mockRestore()
-    }
+    const html = await renderToString(vue.createSSRApp(renderer(), { document }))
+    expect(html).not.toContain("__diagram")
+    expect(html).not.toContain("<svg")
+    expect(document.nodes.find(node => typeof node !== "string" && node[0] === "diagram")?.[1]).not.toHaveProperty("svg")
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it("draws a Mermaid fence as an SVG on the server, without a network request", async () => {
-    const fetch = vi.spyOn(globalThis, "fetch")
-    try {
-      const document = await parseMarkdown(page)
-      expect(document.nodes.find(node => typeof node !== "string" && node[0] === "pele")).toEqual(["pele", { language: "mermaid", content: expect.stringContaining("Router --> Handler") }])
+    const fetch = spyFetch()
+    const document = await parseMarkdown(page)
+    expect(document.nodes.find(node => typeof node !== "string" && node[0] === "pele")).toEqual(["pele", { language: "mermaid", content: expect.stringContaining("Router --> Handler") }])
 
-      const html = await renderToString(vue.createSSRApp(renderer(), { document }))
-      const diagram = html.slice(html.indexOf('class="cmm"'))
-      expect(diagram).toMatch(/^class="cmm" data-comark-frame data-source="graph LR[^"]*"><div class="[^"]*" data-diagram="flowchart"[^>]*><svg/)
-      expect(diagram).toContain(">Handler<")
-      expect(fetch).not.toHaveBeenCalled()
-    }
-    finally {
-      fetch.mockRestore()
-    }
+    const html = await renderToString(vue.createSSRApp(renderer(), { document }))
+    const diagram = html.slice(html.indexOf('class="cmm"'))
+    expect(diagram).toMatch(/^class="cmm" data-comark-frame data-source="graph LR[^"]*"><div class="[^"]*" data-diagram="flowchart"[^>]*><svg/)
+    expect(diagram).toContain(">Handler<")
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it.each(disabled)("keeps a D2 fence as code without a request with $name", async ({ options }) => {
-    const fetch = vi.spyOn(globalThis, "fetch")
-    try {
-      const document = await createDocsParser(options)(page)
-      expect(document.nodes.find(node => typeof node !== "string" && node[0] === "pre")?.[1]).toMatchObject({ language: "d2" })
-      expect(fetch).not.toHaveBeenCalled()
-    }
-    finally {
-      fetch.mockRestore()
-    }
+    const fetch = spyFetch()
+    const document = await createDocsParser(options)(page)
+    expect(document.nodes.find(node => typeof node !== "string" && node[0] === "pre")?.[1]).toMatchObject({ language: "d2" })
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it.each([
     { name: "kroki.io", diagrams: true, server: "https://kroki.io" },
     { name: "a custom server", diagrams: { server: "https://kroki.example.com" }, server: "https://kroki.example.com" },
   ])("sends a D2 fence to $name when a site opts in", async ({ diagrams, server }) => {
-    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response('<svg viewBox="0 0 10 10"><text>server</text></svg>'))
-    try {
-      const document = await createDocsParser({ comarkUi: { diagrams } })(page)
-      expect(fetch).toHaveBeenCalledWith(`${server}/d2/svg`, expect.objectContaining({ method: "POST" }))
-      expect(document.nodes.find(node => typeof node !== "string" && node[0] === "diagram")?.[1]).toMatchObject({ type: "d2", svg: expect.stringContaining("<svg") })
-    }
-    finally {
-      fetch.mockRestore()
-    }
+    const fetch = spyFetch().mockResolvedValue(new Response('<svg viewBox="0 0 10 10"><text>server</text></svg>'))
+    const document = await createDocsParser({ comarkUi: { diagrams } })(page)
+    expect(fetch).toHaveBeenCalledWith(`${server}/d2/svg`, expect.objectContaining({ method: "POST" }))
+    expect(document.nodes.find(node => typeof node !== "string" && node[0] === "diagram")?.[1]).toMatchObject({ type: "d2", svg: expect.stringContaining("<svg") })
   })
 })
