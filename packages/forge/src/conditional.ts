@@ -51,7 +51,7 @@ function sameEntry(a: ForgeCachedResponse, b: ForgeCachedResponse) {
 /** An in-memory LRU of Forge responses, bounded by the total size of the bodies it keeps. */
 export function forgeMemoryCache(options: ForgeMemoryCacheOptions = {}): ForgeResponseCache {
   const maxSize = options.maxSize ?? 32 * 1024 * 1024
-  const maxEntrySize = options.maxEntrySize ?? 1024 * 1024
+  const maxEntrySize = Math.min(options.maxEntrySize ?? 1024 * 1024, maxSize)
   const entries = new Map<string, ForgeCachedResponse>()
   let size = 0
   const remove = (key: string) => {
@@ -76,7 +76,7 @@ export function forgeMemoryCache(options: ForgeMemoryCacheOptions = {}): ForgeRe
       while (size > maxSize) remove(entries.keys().next().value!)
     },
     delete: remove,
-    maxEntrySize: Math.min(maxEntrySize, maxSize),
+    maxEntrySize,
   }
 }
 
