@@ -104,6 +104,20 @@ it("runs SessionStart and UserPromptSubmit before Codex gets the prompt and send
   expect((await plugin.inputs("SessionStart"))[0]).toMatchObject({ cwd: submitted!.cwd, session_id: submitted!.session_id })
 })
 
+it("does not send a prompt cancelled during UserPromptSubmit", async () => {
+  const controller = new AbortController()
+  plugin = await hookedPlugin({ UserPromptSubmit: "setTimeout(() => print({}), 10000)" })
+  const run = runAgent(providerAgent(plugin.root).agent, { abortSignal: controller.signal, prompt: "Plan my trip." })
+  try {
+    await vi.waitFor(async () => expect(await plugin?.inputs("UserPromptSubmit")).toHaveLength(1), { timeout: 5000 })
+  }
+  finally {
+    controller.abort()
+    await run
+  }
+  expect(harness.prompts).toEqual([])
+})
+
 it("keeps a denied prompt from Codex and gives the reason to the caller", async () => {
   plugin = await hookedPlugin({ UserPromptSubmit: `print({ decision: "deny", reason: "No trips on Sunday." })` })
   const [error] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Plan my trip." })

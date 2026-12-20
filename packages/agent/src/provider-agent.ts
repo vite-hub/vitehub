@@ -2557,6 +2557,7 @@ async function* runProvider<
             try {
               const reviewed = await plugins?.review(text) ?? { context: [] }
               if ("denied" in reviewed) return { outcome: "unsupported", reason: reviewed.denied }
+              if (!acceptingSteering || drainingSteering || effectiveSignal?.aborted) return "unavailable"
               const result = await activeTurn.steer([text, ...reviewed.context].join("\n\n"))
               if (result !== "accepted") return result
               if (!acceptingSteering) return "unavailable"
@@ -2582,13 +2583,17 @@ async function* runProvider<
         get support() { return { respond: true, steer: session.capabilities.steer && activeTurn !== undefined && acceptingSteering && !drainingSteering } },
       })
     }
-    const startTurn = async (input: Parameters<Session["start"]>[0]) => activeTurn = await waitForProviderOperation(
-      session.start(input),
-      effectiveSignal,
-      lateTurn => finalizeDeferredRuntime(state, lateTurn),
-      cleanup => deferRuntimeCleanup(state, cleanup),
-      () => finalizeDeferredRuntime(state),
-    )
+    const startTurn = async (input: Parameters<Session["start"]>[0]) => {
+      effectiveSignal?.throwIfAborted()
+      activeTurn = await waitForProviderOperation(
+        session.start(input),
+        effectiveSignal,
+        lateTurn => finalizeDeferredRuntime(state, lateTurn),
+        cleanup => deferRuntimeCleanup(state, cleanup),
+        () => finalizeDeferredRuntime(state),
+      )
+      return activeTurn
+    }
     const promptContext = await plugins?.submit(prompt) ?? []
     let turn = await startTurn({ attachments, text: [turnInstructions, prompt, ...promptContext].filter(Boolean).join("\n\n") })
     let rejectAbort: ((reason: unknown) => void) | undefined
@@ -2717,6 +2722,7 @@ async function* runProvider<
       }
       if (state.caught) throw state.caught
       if (continuation) {
+        state.completed = false
         turn = await startTurn({ text: continuation.join("\n\n") })
         events = turn.events[Symbol.asyncIterator]()
         acceptingSteering = true
