@@ -94,12 +94,13 @@ describe("WebContainer lifecycle", () => {
   })
 
   it("keeps capturing text after the output reader cancels", async () => {
-    const { exited } = fixture(["finished"])
+    const chunks = Array.from({ length: 1201 }, (_, index) => String(index).padStart(64, "."))
+    const { exited } = fixture(chunks)
     const app = await bootWebContainer()
     const run = await app.run(["node", "script.js"])
     await run.output.cancel()
     exited.resolve(0)
-    await expect(run.text()).resolves.toBe("finished")
+    await expect(run.text()).resolves.toBe(chunks.join("").slice(-64 * 1024))
   })
 
   it.each(["files", "snapshot"] as const)("frees the container when mounting %s fails", async (source) => {

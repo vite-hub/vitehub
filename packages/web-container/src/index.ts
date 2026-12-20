@@ -285,7 +285,8 @@ function wrapProcess(spawned: WebContainerRuntimeProcess, signal?: AbortSignal):
   }, { highWaterMark: outputLimit, size: chunk => chunk.length })
   const collected = spawned.output.pipeTo(new WritableStream<string>({
     write(chunk) {
-      captured = (captured + chunk).slice(-outputLimit)
+      captured += chunk
+      if (captured.length >= outputLimit + 1024) captured = captured.slice(-outputLimit)
       const available = outputController.desiredSize ?? 0
       if (!outputCancelled && available > 0 && chunk.length > 0) outputController.enqueue(chunk.slice(0, available))
     },
@@ -303,7 +304,7 @@ function wrapProcess(spawned: WebContainerRuntimeProcess, signal?: AbortSignal):
     async text() {
       await exit
       await collected
-      return captured
+      return captured.slice(-outputLimit)
     },
     async write(input) {
       const writer = spawned.input.getWriter()
