@@ -1,34 +1,29 @@
 // @vitest-environment happy-dom
 
-import { renderToString } from "@vue/server-renderer";
-import { mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
-import { createSSRApp, h } from "vue";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { h } from "vue";
 import MarkdownCodeBlock from "../registry/markdown/MarkdownCodeBlock.vue";
 import { Markdown } from "../src/components/markdown.ts";
+import { mountTest, renderSSR } from "./support/dom.ts";
 
 describe("Markdown code fences", () => {
   it("copies added and unchanged code, including inside folds", async () => {
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    onTestFinished(() => writeText.mockRestore());
     const line = (classes: string, value: string) => h("span", { class: `line ${classes}` }, `${value}\n`);
-    const wrapper = mount(() => h(MarkdownCodeBlock, () => h("code", [
+    const wrapper = mountTest(() => h(MarkdownCodeBlock, () => h("code", [
       line("ck-del", "old"),
       line("ck-ins", "new"),
       h("details", [h("summary", "Folded lines"), line("diff remove", "before"), line("diff add", "after")]),
       line("", "same"),
     ])));
-    try {
-      await wrapper.get("button[aria-label='Copy code']").trigger("click");
-      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("new\nafter\nsame"));
-    } finally {
-      wrapper.unmount();
-      writeText.mockRestore();
-    }
+    await wrapper.get("button[aria-label='Copy code']").trigger("click");
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("new\nafter\nsame"));
   });
 
   it("keeps the source line numbers on both sides of a closed fold", async () => {
     const value = "```ts showLineNumbers collapse={2-3}\none\ntwo\nthree\nfour\n```";
-    const html = await renderToString(createSSRApp({ render: () => h(Markdown, { value }) }));
+    const html = await renderSSR(() => h(Markdown, { value }));
     expect(html).toContain("<details");
     expect(html).toMatch(/<\/details>\s*<span data-slot="code-block-line" data-line="4">/);
     expect(Array.from(html.matchAll(/data-slot="code-block-line" data-line="(\d+)"/g), match => match[1])).toEqual(["1", "2", "3", "4"]);

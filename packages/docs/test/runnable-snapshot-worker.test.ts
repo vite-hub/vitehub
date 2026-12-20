@@ -1,7 +1,8 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, readdir, rm } from "node:fs/promises"
 import { resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { tempDir } from "./support/temp.ts"
 
 const snapshot = vi.hoisted(() => ({
   createNodeModulesSnapshot: vi.fn(),
@@ -16,18 +17,16 @@ const originalArgv = process.argv
 beforeEach(async () => {
   vi.resetModules()
   snapshot.createNodeModulesSnapshot.mockReset()
-  dir = await mkdtemp(resolve(tmpdir(), "runnable-snapshot-worker-"))
+  dir = await tempDir("runnable-snapshot-worker-", { "package-lock.json": lockfile })
   lockPath = resolve(dir, "package-lock.json")
   await mkdir(resolve(dir, "out"))
-  await writeFile(lockPath, lockfile)
   process.argv = [process.execPath, "snapshot-worker.mjs", dir, resolve(dir, "out"), "tutorial", lockPath]
   vi.spyOn(console, "warn").mockImplementation(() => {})
   vi.spyOn(console, "log").mockImplementation(() => {})
 })
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
   process.argv = originalArgv
-  await rm(dir, { recursive: true, force: true })
 })
 
 describe("snapshot worker lockfile retries", () => {

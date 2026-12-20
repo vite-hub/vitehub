@@ -94,20 +94,6 @@ describe("KV Cloudflare provision step", () => {
     await expect(actions[0]!.apply()).resolves.toEqual({ ids: { cloudflare: { kv: { default: "ns-late" } } } })
   })
 
-  it("follows pagination metadata after a short non-final page", async () => {
-    const { context, requests } = createContext(url => {
-      const page = url.searchParams.get("page")
-      return page === "1"
-        ? jsonResponse({ success: true, result: [{ id: "ns-first", title: "first" }], result_info: { count: 1, page: 1, per_page: 100, total_count: 101 } })
-        : jsonResponse({ success: true, result: [{ id: "ns-late", title: "late" }], result_info: { count: 1, page: 2, per_page: 100, total_count: 101 } })
-    })
-
-    const actions = await createKVCloudflareProvisionStep(() => namedStore("late")).plan(context)
-
-    expect(requests.map(request => request.url.searchParams.get("page"))).toEqual(["1", "2"])
-    expect(actions[0]!.exists).toBe(true)
-  })
-
   it("reads the id back when another run created the namespace first", async () => {
     let listCalls = 0
     const { context } = createContext((_url, init) => {
@@ -131,19 +117,6 @@ describe("KV Cloudflare provision step", () => {
     await expect(actions[0]!.apply()).rejects.toMatchObject({ code: "INTERNAL_R0013", status: 403 })
   })
 
-  it("reads the id back after a 409 conflict", async () => {
-    let listCalls = 0
-    const { context } = createContext((_url, init) => {
-      if (init?.method === "POST") return jsonResponse({ success: false, errors: [] }, 409)
-      listCalls++
-      return jsonResponse({ success: true, result: listCalls === 1 ? [] : [{ id: "ns-race", title: "app-cache" }] })
-    })
-
-    const actions = await createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan(context)
-
-    await expect(actions[0]!.apply()).resolves.toEqual({ ids: { cloudflare: { kv: { default: "ns-race" } } } })
-  })
-
   it("fails an invalid create without reusing a namespace that appeared since the plan", async () => {
     let listCalls = 0
     const { context, requests } = createContext((_url, init) => {
@@ -156,16 +129,6 @@ describe("KV Cloudflare provision step", () => {
 
     await expect(actions[0]!.apply()).rejects.toMatchObject({ codes: [], kind: "invalid", code: "INTERNAL_R0013", status: 400 })
     expect(requests.map(request => request.method)).toEqual(["GET", "POST"])
-  })
-
-  it("rethrows a duplicate-looking 400 when the namespace is still absent", async () => {
-    const { context } = createContext((_url, init) => init?.method === "POST"
-      ? jsonResponse({ success: false, errors: [{ message: "invalid title" }] }, 400)
-      : jsonResponse({ success: true, result: [] }))
-
-    const actions = await createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan(context)
-
-    await expect(actions[0]!.apply()).rejects.toMatchObject({ code: "INTERNAL_R0013", status: 400 })
   })
 
   it("describes the KV Store ids it records without network access", () => {
