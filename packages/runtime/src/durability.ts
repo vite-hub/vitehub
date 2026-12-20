@@ -79,8 +79,11 @@ export function collectDurability(entries: readonly DurabilityEntry[], env: Reco
 
 function isMemorySqliteUrl(url: string): boolean {
   if (!/^file:/i.test(url)) return url === ":memory:"
+  const file = url.slice(5).split("#", 1)[0]!
+  const query = file.indexOf("?")
+  if (query !== -1 && new URLSearchParams(file.slice(query + 1)).get("mode") === "memory") return true
   try {
-    return decodeURIComponent(url.slice(5).split(/[?#]/, 1)[0]!) === ":memory:"
+    return decodeURIComponent(query === -1 ? file : file.slice(0, query)) === ":memory:"
   }
   catch {
     return false
@@ -88,7 +91,7 @@ function isMemorySqliteUrl(url: string): boolean {
 }
 
 /**
- * Where a SQLite or libSQL URL keeps its data: `:memory:` in this process, `libsql:`, `http(s):`, or `ws(s):` on a
+ * Where a SQLite or libSQL URL keeps its data: `:memory:` or `file:` with `mode=memory` in this process, `libsql:`, `http(s):`, or `ws(s):` on a
  * remote server, and anything else, such as `file:`, on this host.
  */
 export function classifySqliteUrl(url: string): Pick<Durability, "reason" | "scope" | "store"> {
