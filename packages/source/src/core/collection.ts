@@ -476,6 +476,14 @@ export function defineCollection<
   const cursorDefinition = "cursorSchema" in definition ? definition : undefined
   const cursorCodec = cursorDefinition ? createCollectionCursorCodec(cursorDefinition.cursorSchema) : undefined
   const { access, authorize } = assertCollectionAccess(definition)
+  const transform = definition.transform
+
+  async function transformItems(sourceItems: readonly TSourceItem[], signal?: AbortSignal): Promise<TItem[]> {
+    const transformed = transform ? await Promise.all(sourceItems.map(transform)) : sourceItems
+    signal?.throwIfAborted()
+    // SAFETY: Without transform the overload fixes TItem to TSourceItem; otherwise each item was transformed.
+    return transformed as TItem[]
+  }
 
   const collection: Collection<TItem, TQuery, object> = {
     ...(access === undefined ? {} : { access }),
@@ -488,16 +496,13 @@ export function defineCollection<
         // SAFETY: The provider overload pairs a provider definition with a provider loader.
         const result = await (load as ProviderCollectionLoader<TSourceItem, TQuery>)({ cursor: request.cursor, limit, query: request.query, signal: request.signal })
         request.signal?.throwIfAborted()
-        if (!result || !Array.isArray(result.items) || (result.nextCursor !== null && !isProviderCursor(result.nextCursor))) {
+        if (!result || !Array.isArray(result.items) || (result.nextCursor !== null && typeof result.nextCursor !== "string")) {
           throw sourceErrorDiagnostics.SOURCE_R0009({ message: "[vitehub] Provider Collection load() must return items and nextCursor." })
         }
         if (result.items.length > limit) {
           throw sourceErrorDiagnostics.SOURCE_R0009({ message: "[vitehub] Provider Collection load() returned more items than the requested limit." })
         }
-        const transformedItems = definition.transform ? await Promise.all(result.items.map(definition.transform)) : result.items
-        request.signal?.throwIfAborted()
-        // SAFETY: Without transform the overload fixes TItem to TSourceItem; otherwise each item was transformed.
-        const items = transformedItems as TItem[]
+        const items = await transformItems(result.items, request.signal)
         const page: CollectionPage<TItem> = { items, nextCursor: result.nextCursor }
         if (result.total !== undefined) {
           if (!Number.isSafeInteger(result.total) || result.total < 0) {
@@ -527,12 +532,8 @@ export function defineCollection<
         hasMore && pageItems.length
           ? cursorCodec.encode(cursorDefinition.cursor(pageItems[pageItems.length - 1]!))
           : null
-      const transformedItems = definition.transform ? await Promise.all(pageItems.map(definition.transform)) : pageItems
-      request.signal?.throwIfAborted()
-      // SAFETY: The overload without transform fixes TItem to TSourceItem; the other branch ran the typed transform.
-      const items = transformedItems as TItem[]
       return {
-        items,
+        items: await transformItems(pageItems, request.signal),
         nextCursor,
       }
     },
@@ -647,8 +648,4 @@ export function assertCollectionAccess(definition: { access?: unknown; authorize
   }
   // SAFETY: The checks above narrow authorize to true or a callable access rule.
   return { access, authorize: authorize as AccessAuthorizeOption<Request & ViteHubContext> | undefined }
-}
-
-function isProviderCursor(value: unknown): value is string {
-  return value === String(value)
 }
