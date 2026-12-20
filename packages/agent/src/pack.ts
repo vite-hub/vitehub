@@ -1,7 +1,7 @@
 /**
  * Agent packs: the portable, hash-pinned JSON form of an Agent Definition.
- * A pack holds data only: the Driver kind and its JSON options, Capabilities and plugins by reference, a Workspace by
- * name, ordered `setup` steps, a network permission, a budget, and an output contract. It holds no function.
+ * A pack holds data only: the Driver kind and its JSON options, Capabilities and plugins by reference,
+ * ordered `setup` steps, a network permission, a budget, and an output contract. It holds no function.
  * `definePack()` seals a pack with a content hash. `loadPack()` checks the hash that the caller pinned, then rebuilds an
  * Agent Definition. Packing is separate from running: the caller picks the host, and a third-party pack never loads for
  * `trusted-host`. `setupHash` changes only when `setup` or `permissions` change, so a queue can prepare one snapshot
@@ -175,24 +175,23 @@ export async function definePack(agent: PackAgent, options: PackOptions = {}): P
 
 type DriverFactory = (options: PackJsonObject) => BuiltInAgentDriver
 
-function driverOptions<TOptions>(options: PackJsonObject): TOptions {
-  // SAFETY: JSON that a pack holds has no type of its own, and the Driver factory reads the fields it knows.
-  return options as TOptions
-}
-
 const driverFactories: Record<PackDriverKind, DriverFactory> = {
-  acp: options => acpDriver(driverOptions(options)),
-  antigravity: options => antigravityDriver(driverOptions(options)),
-  "claude-code": options => claudeCodeDriver(driverOptions(options)),
-  codex: options => codexDriver(driverOptions(options)),
-  cursor: options => cursorDriver(driverOptions(options)),
-  fx: options => fxDriver(driverOptions(options)),
-  gemini: options => geminiDriver(driverOptions(options)),
-  kimi: options => kimiDriver(driverOptions(options)),
-  kiro: options => kiroDriver(driverOptions(options)),
-  muse: options => museDriver(driverOptions(options)),
-  opencode: options => opencodeDriver(driverOptions(options)),
-  pi: options => piDriver(driverOptions(options)),
+  acp: (options) => {
+    const { agentId } = options
+    if (typeof agentId !== "string" || !agentId.trim()) throw agentDiagnostics.AGENT_PACK_INVALID({ problem: "The ACP Driver needs an agentId." })
+    return acpDriver({ ...options, agentId })
+  },
+  antigravity: options => antigravityDriver(options),
+  "claude-code": options => claudeCodeDriver(options),
+  codex: options => codexDriver(options),
+  cursor: options => cursorDriver(options),
+  fx: options => fxDriver(options),
+  gemini: options => geminiDriver(options),
+  kimi: options => kimiDriver(options),
+  kiro: options => kiroDriver(options),
+  muse: options => museDriver(options),
+  opencode: options => opencodeDriver(options),
+  pi: options => piDriver(options),
 }
 
 function jsonSchemaOutput(schema: PackJsonObject): StandardSchemaV1<unknown, unknown> {
@@ -235,7 +234,7 @@ export async function loadPack(json: unknown, options: LoadPackOptions): Promise
     throw agentDiagnostics.AGENT_PACK_UNTRUSTED_HOST({ name: pack.agent.name })
   }
   const capabilities = (pack.agent.capabilities ?? []).map((ref) => {
-    const factory = options.capabilities?.[ref.name]
+    const factory = options.capabilities && Object.hasOwn(options.capabilities, ref.name) ? options.capabilities[ref.name] : undefined
     if (!factory) throw agentDiagnostics.AGENT_PACK_CAPABILITY_UNKNOWN({ name: ref.name })
     return factory(ref.options ?? {})
   })

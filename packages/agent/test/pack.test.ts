@@ -56,6 +56,16 @@ describe("agent pack", () => {
     expect(await validate?.({})).toHaveProperty("issues")
   })
 
+  it("requires an agentId for the ACP Driver", async () => {
+    const pack = await definePack({ ...reviewer, driver: { kind: "acp" } })
+    await expect(loadPack(pack, { expectedHash: pack.hash })).rejects.toMatchObject({ code: "AGENT_PACK_INVALID" })
+  })
+
+  it("rejects inherited names in the Capability registry", async () => {
+    const pack = await definePack({ ...reviewer, capabilities: [{ name: "constructor" }] })
+    await expect(loadPack(pack, { expectedHash: pack.hash, capabilities: {} })).rejects.toMatchObject({ code: "AGENT_PACK_CAPABILITY_UNKNOWN" })
+  })
+
   it("rebuilds Capabilities from the factories that the caller gives", async () => {
     const pack = await definePack({ ...reviewer, capabilities: [{ name: "notes", options: { limit: 3 } }] })
 
