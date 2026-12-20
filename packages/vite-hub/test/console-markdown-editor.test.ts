@@ -2,10 +2,11 @@
 import { EditorContent } from "@tiptap/vue-3"
 import { createContentEditorCodec } from "@vite-hub/content/editor"
 import { flushPromises, shallowMount } from "@vue/test-utils"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { type DefineComponent, defineComponent, h } from "vue"
 
 import ConsoleMarkdownEditor from "../src/console/runtime/components/console-markdown-editor.vue"
+import { autoUnmount, deferred } from "./support/console-harness.ts"
 
 vi.mock("../src/console/runtime/components/console-comark-component.vue", () => ({ default: { render: () => null } }))
 vi.mock("../src/console/runtime/components/console-media-dialog.vue", () => ({ default: { render: () => null } }))
@@ -19,15 +20,9 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return { promise, resolve }
-}
-
 async function mountEditor() {
   type EditorComponent = DefineComponent<{ active?: boolean, collection: string, modelValue: string }>
-  const wrapper = shallowMount<typeof ConsoleMarkdownEditor, EditorComponent>(ConsoleMarkdownEditor, {
+  const wrapper = autoUnmount(shallowMount<typeof ConsoleMarkdownEditor, EditorComponent>(ConsoleMarkdownEditor, {
     props: { active: true, collection: "posts", modelValue: "Original\n" },
     global: {
       stubs: {
@@ -35,14 +30,20 @@ async function mountEditor() {
         EditorToolbar: true, UIcon: true,
       },
     },
-  })
+  }))
   await flushPromises()
   const editor = wrapper.getComponent(EditorContent).props("editor")
   if (!editor) throw new Error("Rich editor did not initialize")
   await vi.waitFor(() => expect(editor.isEditable).toBe(true))
   const codec = vi.mocked(createContentEditorCodec).mock.results.at(-1)!.value
+  const blocked = deferred<string>()
+  onTestFinished(async () => {
+    blocked.resolve("Original\n")
+    await flushPromises()
+  })
   vi.useFakeTimers()
   return {
+    blocked,
     wrapper,
     editor,
     codec,
@@ -53,99 +54,67 @@ async function mountEditor() {
 
 describe("Rich edit commits", () => {
   it("awaits serialization that the debounce already started before a Source switch", async () => {
-    const { wrapper, editor, codec, serialize, commit } = await mountEditor()
-    const blocked = deferred<string>()
-    try {
-      editor.commands.insertContentAt(1, { type: "text", text: "Edited " })
-      const markdown = await serialize()
-      const serializing = vi.spyOn(codec, "toMarkdown").mockReturnValueOnce(blocked.promise)
-      await vi.advanceTimersByTimeAsync(120)
-      expect(serializing).toHaveBeenCalledOnce()
+    const { blocked, wrapper, editor, codec, serialize, commit } = await mountEditor()
+    editor.commands.insertContentAt(1, { type: "text", text: "Edited " })
+    const markdown = await serialize()
+    const serializing = vi.spyOn(codec, "toMarkdown").mockReturnValueOnce(blocked.promise)
+    await vi.advanceTimersByTimeAsync(120)
+    expect(serializing).toHaveBeenCalledOnce()
 
-      let switched = false
-      const switching = commit().then(async () => {
-        switched = true
-        await wrapper.setProps({ active: false })
-      })
-      await flushPromises()
-      expect(switched).toBe(false)
-      blocked.resolve(markdown)
-      await switching
-      expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([markdown])
-    }
-    finally {
-      blocked.resolve("Original\n")
-      await flushPromises()
-      wrapper.unmount()
-    }
+    let switched = false
+    const switching = commit().then(async () => {
+      switched = true
+      await wrapper.setProps({ active: false })
+    })
+    await flushPromises()
+    expect(switched).toBe(false)
+    blocked.resolve(markdown)
+    await switching
+    expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([markdown])
   })
 
   it("makes Rich read-only while a pending edit commits and restores editability afterward", async () => {
-    const { wrapper, editor, codec, serialize, commit } = await mountEditor()
-    const blocked = deferred<string>()
-    try {
-      editor.commands.insertContentAt(1, { type: "text", text: "Edited " })
-      const markdown = await serialize()
-      vi.spyOn(codec, "toMarkdown").mockReturnValueOnce(blocked.promise)
-      const committing = commit()
-      expect(editor.isEditable).toBe(false)
-      blocked.resolve(markdown)
-      await committing
-      expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([markdown])
-      expect(editor.isEditable).toBe(true)
-    }
-    finally {
-      blocked.resolve("Original\n")
-      await flushPromises()
-      wrapper.unmount()
-    }
+    const { blocked, wrapper, editor, codec, serialize, commit } = await mountEditor()
+    editor.commands.insertContentAt(1, { type: "text", text: "Edited " })
+    const markdown = await serialize()
+    vi.spyOn(codec, "toMarkdown").mockReturnValueOnce(blocked.promise)
+    const committing = commit()
+    expect(editor.isEditable).toBe(false)
+    blocked.resolve(markdown)
+    await committing
+    expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([markdown])
+    expect(editor.isEditable).toBe(true)
   })
 
   it("drains an edit queued while an earlier snapshot was being serialized", async () => {
-    const { wrapper, editor, codec, serialize, commit } = await mountEditor()
-    const blocked = deferred<string>()
-    try {
-      editor.commands.insertContentAt(1, { type: "text", text: "First " })
-      const first = await serialize()
-      vi.spyOn(codec, "toMarkdown").mockReturnValueOnce(blocked.promise)
-      await vi.advanceTimersByTimeAsync(120)
+    const { blocked, wrapper, editor, codec, serialize, commit } = await mountEditor()
+    editor.commands.insertContentAt(1, { type: "text", text: "First " })
+    const first = await serialize()
+    vi.spyOn(codec, "toMarkdown").mockReturnValueOnce(blocked.promise)
+    await vi.advanceTimersByTimeAsync(120)
 
-      editor.commands.insertContentAt(1, { type: "text", text: "Second " })
-      const latest = await serialize()
-      const committing = commit()
-      blocked.resolve(first)
-      await committing
-      expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([latest])
-    }
-    finally {
-      blocked.resolve("Original\n")
-      await flushPromises()
-      wrapper.unmount()
-    }
+    editor.commands.insertContentAt(1, { type: "text", text: "Second " })
+    const latest = await serialize()
+    const committing = commit()
+    blocked.resolve(first)
+    await committing
+    expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([latest])
   })
 
   it("discards an in-flight snapshot after another view replaces the model", async () => {
-    const { wrapper, editor, codec, serialize } = await mountEditor()
-    const blocked = deferred<string>()
-    try {
-      editor.commands.insertContentAt(1, { type: "text", text: "Edited " })
-      const markdown = await serialize()
-      vi.spyOn(codec, "toMarkdown").mockReturnValueOnce(blocked.promise)
-      await vi.advanceTimersByTimeAsync(120)
-      await wrapper.setProps({ active: false, modelValue: "Source replacement\n" })
-      blocked.resolve(markdown)
-      await flushPromises()
-      expect(wrapper.emitted("update:modelValue")).toBeUndefined()
+    const { blocked, wrapper, editor, codec, serialize } = await mountEditor()
+    editor.commands.insertContentAt(1, { type: "text", text: "Edited " })
+    const markdown = await serialize()
+    vi.spyOn(codec, "toMarkdown").mockReturnValueOnce(blocked.promise)
+    await vi.advanceTimersByTimeAsync(120)
+    await wrapper.setProps({ active: false, modelValue: "Source replacement\n" })
+    blocked.resolve(markdown)
+    await flushPromises()
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined()
 
-      await wrapper.setProps({ active: true })
-      await vi.waitFor(() => expect(editor.isEditable).toBe(true))
-      expect((await serialize()).trimEnd()).toBe("Source replacement")
-    }
-    finally {
-      blocked.resolve("Original\n")
-      await flushPromises()
-      wrapper.unmount()
-    }
+    await wrapper.setProps({ active: true })
+    await vi.waitFor(() => expect(editor.isEditable).toBe(true))
+    expect((await serialize()).trimEnd()).toBe("Source replacement")
   })
 })
 
@@ -166,7 +135,7 @@ describe("Block menu", () => {
   })
 
   it("selects the block under the handle when Enter opens the menu, without a click", async () => {
-    const wrapper = shallowMount(ConsoleMarkdownEditor, {
+    const wrapper = autoUnmount(shallowMount(ConsoleMarkdownEditor, {
       props: { active: true, collection: "posts", modelValue: "Original\n" },
       global: {
         stubs: {
@@ -174,28 +143,23 @@ describe("Block menu", () => {
           EditorToolbar: true, UIcon: true,
         },
       },
-    })
-    try {
-      await flushPromises()
-      const editor = wrapper.getComponent(EditorContent).props("editor")
-      await vi.waitFor(() => expect(editor?.isEditable).toBe(true))
-      const handle = wrapper.getComponent(DragHandle)
-      handle.vm.$emit("nodeChange", { node: { type: "paragraph" }, pos: 0 })
-      await flushPromises()
-      const menu = await vi.waitFor(() => wrapper.getComponent(DropdownMenu))
-      expect(menu.props("items")).toEqual([])
-      menu.vm.$emit("update:open", true)
-      await flushPromises()
-      expect(selected).toHaveBeenCalledOnce()
-      expect((menu.props("items") as unknown[]).length).toBeGreaterThan(0)
-      menu.vm.$emit("update:open", false)
-      await flushPromises()
-      expect(selected).toHaveBeenCalledOnce()
-      expect(menu.props("items")).toEqual([])
-    }
-    finally {
-      wrapper.unmount()
-    }
+    }))
+    await flushPromises()
+    const editor = wrapper.getComponent(EditorContent).props("editor")
+    await vi.waitFor(() => expect(editor?.isEditable).toBe(true))
+    const handle = wrapper.getComponent(DragHandle)
+    handle.vm.$emit("nodeChange", { node: { type: "paragraph" }, pos: 0 })
+    await flushPromises()
+    const menu = await vi.waitFor(() => wrapper.getComponent(DropdownMenu))
+    expect(menu.props("items")).toEqual([])
+    menu.vm.$emit("update:open", true)
+    await flushPromises()
+    expect(selected).toHaveBeenCalledOnce()
+    expect((menu.props("items") as unknown[]).length).toBeGreaterThan(0)
+    menu.vm.$emit("update:open", false)
+    await flushPromises()
+    expect(selected).toHaveBeenCalledOnce()
+    expect(menu.props("items")).toEqual([])
   })
 })
 
