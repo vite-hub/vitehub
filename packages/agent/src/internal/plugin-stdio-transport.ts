@@ -43,7 +43,7 @@ export async function resolvePluginCommand(command: string, root: string, realpa
 /** Start a plugin process with stdin open. */
 export async function spawnPluginProcess(session: SandboxSession, options: PluginProcessOptions): Promise<SandboxProcess> {
   if (!session.spawn) throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "cannot start processes" })
-  if (options.command.includes("=")) throw new Error("env would interpret the command as an assignment")
+  if (options.command.includes("=")) throw pluginDiagnostics.AGENT_PLUGIN_COMMAND_INVALID()
   const env = [...Object.entries(options.env ?? {}), ["PLUGIN_ROOT", options.directories.root], ["PLUGIN_DATA", options.directories.data]]
   return await session.spawn("sh", ["-c", launchScript, "sh", ...env.map(([name, value]) => `${name}=${value}`), options.command, ...options.args], {
     cwd: options.cwd,

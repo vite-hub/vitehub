@@ -12,6 +12,10 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin, status, url }: { plugin: string, status: number, url: string }) => `[vitehub] The archive of plugin "${plugin}" at ${url} answered ${status}.`,
       fix: "Check that the URL of `pluginArchive({ url })` serves the `.tar.gz` archive of the plugin without authentication.",
     },
+    AGENT_PLUGIN_COMMAND_INVALID: {
+      why: "[vitehub] The plugin command contains `=`, so `env` would read it as an environment variable assignment.",
+      fix: "Remove `=` from the executable name and its resolved path. Put command arguments in `args`.",
+    },
     AGENT_PLUGIN_HOOKS_HOST_UNSUPPORTED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] Plugin "${plugin}" has a hooks.json, but this host cannot start the hook processes.`,
       fix: "Run the Agent on a host that can start processes, or set `components: { hooks: false }` for this plugin in `agentPlugins()`.",
