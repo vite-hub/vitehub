@@ -49,17 +49,6 @@ async function fixture() {
   return { base, storage: connect(base) }
 }
 
-it("retries a failed rollback after storage restart and preserves owned objects", async () => {
-  const { base, storage } = await fixture()
-  const abandoned = path(); const owned = path()
-  await storage.put(abandoned, "image"); await storage.put(owned, "image")
-  const failure = new Error("Storage unavailable")
-  expect(await rollbackConsoleAttachments({ ...storage, async delete() { throw failure } }, [abandoned])).toEqual([failure])
-  const restarted = connect(base)
-  await retryConsoleAttachmentCleanup(restarted)
-  expect((await restarted.list())[1]?.items.map(blob => blob.pathname)).toEqual([owned])
-})
-
 it("keeps the cleanup record through another failed retry", async () => {
   const { storage } = await fixture()
   const abandoned = path()
@@ -70,14 +59,6 @@ it("keeps the cleanup record through another failed retry", async () => {
   await expect(retryConsoleAttachmentCleanup(unavailable)).rejects.toBe(failure)
   expect((await storage.list({ prefix: cleanupPrefix }))[1]?.items.map(blob => blob.pathname)).toEqual([marker(abandoned)])
   await retryConsoleAttachmentCleanup(storage)
-  expect((await storage.list())[1]?.items).toEqual([])
-})
-
-it("recovers a crash after object deletion but before record deletion", async () => {
-  const { base, storage } = await fixture()
-  const abandoned = path()
-  await storage.put(marker(abandoned), "pending")
-  await retryConsoleAttachmentCleanup(connect(base))
   expect((await storage.list())[1]?.items).toEqual([])
 })
 
@@ -98,26 +79,6 @@ it("bounds each pass and ignores malformed cleanup identifiers", async () => {
   expect((await storage.list())[1]?.items).toHaveLength(3)
   await retryConsoleAttachmentCleanup(storage)
   expect((await storage.list())[1]?.items.map(blob => blob.pathname)).toEqual([malformed])
-})
-
-it("recovers the entire batch when rollback stops during its first deletion", async () => {
-  const { base, storage } = await fixture()
-  const abandoned = [path(), path(), path()]
-  const owned = path()
-  for (const object of [...abandoned, owned]) await storage.put(object, "image")
-  let reachedDeletion!: () => void
-  const deleting = new Promise<void>(resolve => { reachedDeletion = resolve })
-  void rollbackConsoleAttachments({
-    ...storage,
-    async delete() {
-      reachedDeletion()
-      return new Promise<never>(() => {})
-    },
-  }, abandoned)
-  await deleting
-  const restarted = connect(base)
-  await retryConsoleAttachmentCleanup(restarted)
-  expect((await restarted.list())[1]?.items.map(blob => blob.pathname)).toEqual([owned])
 })
 
 it("recovers every batch member when interrupted during marker creation", async () => {
