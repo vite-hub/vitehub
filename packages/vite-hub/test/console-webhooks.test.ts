@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
-import { createRenderer, nextTick, ssrContextKey } from "vue"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { nextTick } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { memoryRouter, mountHeadless } from "./support/console-harness.ts"
+import { tempDir, writeFiles } from "./support/temp-dir.ts"
 
 import { describeViteHubConsoleSection, readViteHubConsoleSection } from "@vite-hub/internal/console"
 import { webhooksConsoleSection } from "@vite-hub/webhooks/vite"
@@ -103,11 +104,6 @@ describe("Webhooks section helpers", () => {
 })
 
 describe("Webhooks Console section", () => {
-  const roots: string[] = []
-  afterEach(async () => {
-    await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-  })
-
   it("comes from the owner package with a webhooks view and no build-time data", async () => {
     const descriptor = describeViteHubConsoleSection(webhooksConsoleSection)
     expect(descriptor).toMatchObject({ icon: "i-vitehub-webhooks", id: "webhooks", label: "Webhooks", view: { kind: "webhooks" } })
@@ -119,13 +115,11 @@ describe("Webhooks Console section", () => {
   })
 
   it("turns on when the app has server/webhooks/", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-webhooks-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-console-webhooks-")
     await mkdir(join(root, "server"), { recursive: true })
     const discover = () => discoverConsoleBuildCatalog({ discoveryRoot: root, plugins: [], projectRoot: root, sections: ["env"] })
     expect(withConsoleDocumentEditorSections(["env"], await discover())).toEqual(["env"])
-    await mkdir(join(root, "server", "webhooks"))
-    await writeFile(join(root, "server", "webhooks", "review.ts"), "export default {}\n")
+    await writeFiles(root, { "server/webhooks/review.ts": "export default {}\n" })
     const catalog = await discover()
     expect(withConsoleDocumentEditorSections(["env"], catalog)).toContain("webhooks")
     expect(catalog.content.webhooks).toEqual({ kind: "webhooks" })
@@ -133,8 +127,7 @@ describe("Webhooks Console section", () => {
   })
 
   it("turns on when a plugin uses member endpoints, without server/webhooks/", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-members-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-console-members-")
     const send = { name: "fixture-send", vitehub: { webhooks: { memberEndpoints: true, reason: "Sends waiting comments to each member's agent." } } }
     const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, plugins: [send], projectRoot: root, sections: ["env"] })
     expect(withConsoleDocumentEditorSections(["env"], catalog)).toContain("webhooks")
@@ -147,12 +140,6 @@ describe("Webhooks Console section", () => {
     const { playgroundWebhooksSection } = await vi.importActual<{ playgroundWebhooksSection: unknown }>("../../../playground/console/sections.ts")
     expect(JSON.parse(JSON.stringify(playgroundWebhooksSection))).toEqual(describeViteHubConsoleSection(webhooksConsoleSection))
   })
-})
-
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
 })
 
 interface WebhooksState {
@@ -186,9 +173,7 @@ interface WebhooksState {
   webhooks: ConsoleWebhook[]
 }
 
-const unmounts: Array<() => void> = []
 afterEach(() => {
-  for (const unmount of unmounts.splice(0)) unmount()
   mocks.operation.mockReset()
   mocks.toast.mockReset()
   vi.useRealTimers()
@@ -197,15 +182,10 @@ afterEach(() => {
 const details = parseConsoleContributedSection(JSON.parse(JSON.stringify(describeViteHubConsoleSection(webhooksConsoleSection))))
 
 async function mountWebhooks(path = "/webhooks", section = details) {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ component: {}, name: "vitehub-console-webhooks", path: "/webhooks" }] })
-  await router.push(path)
-  const app = renderer.createApp({ ...(Webhooks as Component), render: () => null }, { definitionsBase: "/definitions", details: section, sectionsBase: "/_vitehub/api/sections" })
-  app.use(router)
-  app.provide(ssrContextKey, {})
-  const instance = app.mount({})
-  unmounts.push(() => app.unmount())
+  const router = await memoryRouter([{ component: {}, name: "vitehub-console-webhooks", path: "/webhooks" }], path)
+  const { state } = mountHeadless<WebhooksState>(Webhooks as Component, { definitionsBase: "/definitions", details: section, sectionsBase: "/_vitehub/api/sections" }, { plugins: [router] })
   await nextTick()
-  return { router, state: (instance.$ as unknown as { setupState: WebhooksState }).setupState }
+  return { router, state }
 }
 
 function answer(lists: { deliveries?: ConsoleWebhookDelivery[], members?: ConsoleMemberEndpoint[], pending?: ConsoleWebhookDelivery[], webhooks?: ConsoleWebhook[] }, failures: Record<string, Error> = {}) {

@@ -91,3 +91,14 @@ it.each([false, true])("uses the article layout for the app owner and keeps star
   expect(to.meta.layout).toBe("docs")
   expect(start.navigateTo).not.toHaveBeenCalled()
 })
+
+it.each([
+  [{ layout: "playground", path: "/play" }, false, false, "docs"],
+  [{ layout: "home", path: "/docs/kv" }, true, false, "default"],
+  [{ path: "/docs/kv/configure" }, true, false, "docs"],
+  [{ path: "/docs" }, false, false, "docs"],
+  [{ path: "/about" }, false, true, "docs"],
+  [{ path: "/about" }, false, false, "default"],
+] as const)("gives the page and the middleware one layout for %o (section: %s, start link: %s)", (page, section, startLink, layout) => {
+  expect(navigation.docsLayoutFor(page, { article: "default", root: "/docs", section, startLink })).toBe(layout)
+})
