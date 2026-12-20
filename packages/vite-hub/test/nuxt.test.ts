@@ -956,11 +956,12 @@ describe("ViteHub Nuxt integration", () => {
     runModulesDoneHook()
     const runtime = nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))
     expect(runtime).toHaveLength(1)
-    expect(nuxt.options.build.transpile.filter(entry => entry === "@vite-hub/ui")).toEqual(["@vite-hub/ui"])
+    expect(nuxt.options.build.transpile).not.toContain("@vite-hub/ui")
+    expect(nuxt.options.build.transpile.filter(entry => typeof entry === "string" && entry.endsWith("/ui/dist/runtime"))).toHaveLength(1)
     const components: Array<{ pascalName: string, filePath: string, export?: string }> = []
     for (const hook of componentsExtendHooks) await hook(components)
     expect(components.filter(component => component.pascalName === "Chat")).toEqual([
-      expect.objectContaining({ export: "Chat", filePath: expect.stringMatching(/\/ui\/dist\/index\.js$/) }),
+      expect.objectContaining({ export: "Chat", filePath: expect.stringMatching(/\/ui\/dist\/parts\/components\/chat\.js$/) }),
     ])
     expect([...runIconHook()].sort()).toEqual([...viteHubUIIcons].sort())
     expect(viteHubUIIcons).toEqual(expect.arrayContaining(["lucide:arrow-left", "lucide:check", "lucide:pencil", "lucide:trash-2", "lucide:x"]))

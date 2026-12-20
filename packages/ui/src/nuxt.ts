@@ -7,7 +7,7 @@ import {
 import { createRequire } from "node:module";
 import { icons as viteHubIcons } from "@vite-hub/icons";
 import type { ViteHubUIIconOptions, ViteHubUIOptions } from "./config.ts";
-import { componentNames } from "./component-names.ts";
+import { componentParts } from "./component-names.ts";
 import { viteHubUIIcons } from "./icons.ts";
 
 export interface ViteHubUINuxtOptions extends Omit<ViteHubUIOptions, "iconComponent" | "icons"> {
@@ -41,14 +41,16 @@ export interface ViteHubUIRuntimeNuxt {
 /**
  * Adds what the styled parts need at runtime in a Nuxt app: the plugin that gives them their icon names, their
  * icons in the `@nuxt/icon` client bundle, because `@nuxt/icon` does not scan dependencies, and Shiki's WebAssembly as a
- * module the server build can bundle. The plugin imports `#app`, which only Nuxt's bundler resolves, so the package is
- * transpiled: Node cannot load the plugin from `node_modules` during server rendering. The module calls it, and so does
- * `vite-hub/nuxt` when the app installed this package. It is safe to call twice.
+ * module the server build can bundle. The plugin imports `#app`, which only Nuxt's bundler resolves, so its runtime
+ * directory is transpiled: Node cannot load the plugin from `node_modules` during server rendering. The module calls it,
+ * and so does `vite-hub/nuxt` when the app installed this package. It is safe to call twice.
  */
 export function addViteHubUIRuntime(nuxt: ViteHubUIRuntimeNuxt): void {
-  const plugin = createResolver(import.meta.url).resolve("./runtime/nuxt-plugin.js");
+  const resolver = createResolver(import.meta.url);
+  const runtime = resolver.resolve("./runtime");
+  const plugin = resolver.resolve("./runtime/nuxt-plugin.js");
   if (!nuxt.options.plugins.some((entry) => (typeof entry === "string" ? entry : entry.src) === plugin)) nuxt.options.plugins.push(plugin);
-  if (!nuxt.options.build.transpile.includes("@vite-hub/ui")) nuxt.options.build.transpile.push("@vite-hub/ui");
+  if (!nuxt.options.build.transpile.includes(runtime)) nuxt.options.build.transpile.push(runtime);
   nuxt.hook("icon:clientBundleIcons", (icons) => {
     for (const icon of viteHubUIIcons) icons.add(icon);
   });
@@ -81,11 +83,14 @@ export function addViteHubUIComponents(nuxt: object, prefix = ""): void {
   if (prefixes.has(prefix)) return;
   prefixes.add(prefix);
   registeredComponentPrefixes.set(nuxt, prefixes);
-  const componentsFile = createResolver(import.meta.url).resolve("./index.js");
+  const resolver = createResolver(import.meta.url);
   // SAFETY: Callers pass the Nuxt instance that runs their module; `addComponent` only reads its options and hooks.
   runWithNuxtContext(nuxt as Parameters<typeof runWithNuxtContext>[0], () => {
-    for (const name of componentNames)
-      addComponent({ export: name, filePath: componentsFile, name: `${prefix}${name}` });
+    for (const [part, names] of Object.entries(componentParts)) {
+      const filePath = resolver.resolve(`./parts/components/${part}.js`);
+      for (const name of names)
+        addComponent({ export: name, filePath, name: `${prefix}${name}` });
+    }
   });
 }
 

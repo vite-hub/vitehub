@@ -1,7 +1,7 @@
 import { type InjectionKey, type Ref, ref } from "vue";
 
 /** The clock that `RelativeTime` counts from, given by `provideRelativeNow()`. */
-export const relativeNowKey: InjectionKey<Readonly<Ref<number>>> = Symbol("ViteHubRelativeNow");
+export const relativeNowKey: InjectionKey<Readonly<Ref<number>>> = Symbol.for("ViteHubRelativeNow");
 
 /** How often the clock moves. The words change by the minute at most, so twice a minute is enough. */
 export const relativeNowInterval = 30_000;
