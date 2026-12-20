@@ -170,7 +170,7 @@ describe("llms files", { timeout: 30_000 }, () => {
     expect(await content.llms({ file: "sitemap.md" })).toBe([
       "# example.com Sitemap",
       "",
-      "> Markdown index of every page on example.com. Links point at the raw markdown; append `.md` to any page URL (or set `Accept: text/markdown`) to get it from the page URL instead.",
+      "> Markdown index of every page on example.com. Follow the links below to read each page as Markdown.",
       "",
       "## Pages",
       "",
