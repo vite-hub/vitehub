@@ -108,7 +108,7 @@ function readSpec(platform: OsSchedulePlatform, name: string, schedule: unknown,
 
   if (!isPlainObject(options)) return invalid("pass options with `command`.")
   const unknownKey = Object.keys(options).find(key => !optionKeys.has(key))
-  if (unknownKey) return invalid(`\`${unknownKey}\` is not an option.`)
+  if (unknownKey !== undefined) return invalid(`\`${unknownKey}\` is not an option.`)
   const { catchUp = true, command, cwd, description = `${name} (ViteHub schedule)`, env = {}, logDir, randomDelay } = options
   if (!Array.isArray(command) || !command.length || !command.every(isString)) return invalid("`command` must be a list of strings: the program and its arguments.")
   if (!isAbsolute(platform, command[0])) return invalid(`\`command[0]\` must be an absolute path, such as process.execPath. ${JSON.stringify(command[0])} is not.`)
@@ -178,7 +178,7 @@ export function createOsSchedules(host: OsHost): OsSchedules {
     if (nameError) return [nameError, undefined]
     if (options !== undefined && !isPlainObject(options)) return invalid("pass `{ scope }` or nothing.")
     const unknownKey = Object.keys(options ?? {}).find(key => key !== "scope")
-    if (unknownKey) return invalid(`\`${unknownKey}\` is not an option.`)
+    if (unknownKey !== undefined) return invalid(`\`${unknownKey}\` is not an option.`)
     const [scopeError, scope] = checkScope(options?.scope)
     if (scopeError) return [scopeError, undefined]
     const [driverError, found] = driver(scope)

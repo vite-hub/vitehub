@@ -150,6 +150,10 @@ describe("useSchedule(name).start()", () => {
     expect((await useSchedule("daily").start({ at: new Date() }))[0]?.code).toBe("SCHEDULE_NOT_STARTABLE")
     // @ts-expect-error at and cron are exclusive.
     expect((await useSchedule("reminder").start({ at: new Date(), cron: "* * * * *" }))[0]?.why).toMatch(/not both/)
+    const options = { cron: "0 9 * * *", "": true, typo: true }
+    expect((await useSchedule("reminder").start(options))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
+    // @ts-expect-error A JSON object is not a cron expression.
+    expect((await useSchedule("reminder").start({ cron: { toString: false } }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
     expect((await useSchedule("reminder").start({ cron: "* * *" }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
     expect((await useSchedule("reminder").start({ cron: "0 9 * * *", timeZone: "+01:00" }))[0]?.why).toMatch(/IANA/)
     expect((await useSchedule("reminder").start({ at: "2026-11-08T09:00:00" }))[0]?.why).toMatch(/time zone/)
