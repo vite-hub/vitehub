@@ -1,9 +1,22 @@
 import { describe, expect, it } from "vitest"
 
 import { composeInstructionDocument } from "../../agent/src/instruction-composition.ts"
-import { babysitterInstructions } from "../src/babysitter/instructions.ts"
+import { babysitterInstructions as buildInstructions } from "../src/babysitter/instructions.ts"
 
 describe("Babysitter instructions", () => {
+  const babysitterInstructions = buildInstructions(false)
+
+  it("allows reviewer rounds and follow-up commits only with code review enabled", () => {
+    const enabled = buildInstructions(true)
+    for (const rule of ["Do not start another model", "Make at most one repair commit", "then call pushRepair."]) {
+      expect(babysitterInstructions).toContain(rule)
+      expect(enabled).not.toContain(rule)
+    }
+    expect(enabled).toContain("read-only reviewer subagents")
+    expect(enabled).toContain("Use commitRepair for each round")
+    expect(enabled).toContain("Push once after review and validation")
+  })
+
   it("renders the Babysitter wait contract without unsupported tool or JSON examples", async () => {
     const rendered = await composeInstructionDocument(babysitterInstructions.replace("{{{ instructions }}}", "Agent instructions."))
     expect(rendered).toContain('set wait.kind to "checks" and wait.headSha to the current HEAD SHA')
