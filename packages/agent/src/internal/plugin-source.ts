@@ -85,15 +85,34 @@ async function readPluginArchive(key: string, bytes: Uint8Array<ArrayBuffer>): P
   const tar = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
   const text = (offset: number, length: number) => new TextDecoder().decode(tar.subarray(offset, offset + length)).replace(/\0.*$/s, "")
   const entries: Array<{ file: PluginFile, path: string }> = []
+  const invalidArchive = () => agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The tar archive is malformed or incomplete." })
+  let longPath: string | undefined
   for (let offset = 0; offset + 512 <= tar.length && tar[offset] !== 0;) {
     const size = Number.parseInt(text(offset + 124, 12).trim() || "0", 8)
     const type = text(offset + 156, 1)
-    if (type === "" || type === "0") {
+    const start = offset + 512
+    const end = start + size
+    if (!Number.isSafeInteger(size) || size < 0 || end > tar.length) throw invalidArchive()
+    if (type === "L") longPath = text(start, size)
+    else if (type === "x") {
+      for (let record = start; record < end;) {
+        const space = tar.indexOf(32, record)
+        if (space < record || space >= end) throw invalidArchive()
+        const length = Number(text(record, space - record))
+        const next = record + length
+        if (!Number.isSafeInteger(length) || next <= space + 1 || next > end || tar[next - 1] !== 10) throw invalidArchive()
+        const field = text(space + 1, next - space - 2)
+        if (field.startsWith("path=")) longPath = field.slice(5)
+        record = next
+      }
+    }
+    else if (type === "" || type === "0") {
       entries.push({
-        file: { bytes: tar.slice(offset + 512, offset + 512 + size), mode: Number.parseInt(text(offset + 100, 8).trim() || "644", 8) },
-        path: [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
+        file: { bytes: tar.slice(start, end), mode: Number.parseInt(text(offset + 100, 8).trim() || "644", 8) },
+        path: longPath ?? [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
       })
     }
+    if (type !== "x" && type !== "L") longPath = undefined
     offset += 512 + Math.ceil(size / 512) * 512
   }
   const [first] = entries[0]?.path.split("/") ?? []

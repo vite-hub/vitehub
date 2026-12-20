@@ -192,6 +192,17 @@ describe("plugin sources", () => {
     expect(existsSync(plugin.data)).toBe(false)
   })
 
+  it("keeps distinct Skill files whose archive paths share the first 100 bytes", async () => {
+    const prefix = "references/" + "a".repeat(110)
+    const directory = await pluginDirectory({
+      "skills/sample/SKILL.md": skillMarkdown("sample"),
+      [`skills/sample/${prefix}-one.md`]: "one",
+      [`skills/sample/${prefix}-two.md`]: "two",
+    })
+    const plugin = await load(pluginArchive(serveArchive(directory)))
+    expect(plugin.skills[0]?.files.map(file => file.path)).toEqual(["SKILL.md", `${prefix}-one.md`, `${prefix}-two.md`])
+  })
+
   it("rejects a pluginArchive() whose integrity does not match, or that is not served", async () => {
     const archive = serveArchive(example)
     const other = `sha256-${createHash("sha256").update("other").digest("base64")}`
