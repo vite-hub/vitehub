@@ -802,6 +802,29 @@ describe("@vite-hub/runtime", () => {
     expect(JSON.stringify(log.entries())).not.toContain("must not leak")
   })
 
+  it("keeps events in their original run when callers reuse or edit trace contexts", async () => {
+    let runId = "run-1"
+    class HostTrace {
+      get id() { return runId }
+      parentId = "parent"
+      sampled = true
+    }
+    const log = createTraceEventLog({
+      onEntry(entry) {
+        entry.trace!.sampled = false
+      },
+    })
+    const start = await log.append({ name: "run.start", trace: new HostTrace(), type: "run" })
+    expect(start.trace?.sampled).toBe(true)
+    runId = "run-2"
+    start.trace!.parentId = "other"
+    log.entries()[0]!.trace!.id = "run-3"
+    await log.append({ name: "run.finish", trace: { id: "run-1" }, type: "run" })
+
+    expect(log.entries()[0]?.trace).toEqual({ id: "run-1", parentId: "parent", sampled: true })
+    expect(deriveTraceRuns(log.entries())).toMatchObject([{ id: "run-1", status: "completed" }])
+  })
+
   it("snapshots public payload values when appending trace events", async () => {
     const log = createTraceEventLog()
     const value = { files: ["before.txt"] }
