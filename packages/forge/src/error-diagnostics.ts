@@ -24,6 +24,10 @@ export const forgeDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ commit, limit, repo }: { commit: string, limit: string, repo: string }) => `The archive of ${repo} at ${commit} is larger than ${limit} (\`maxBytes\`).`,
       fix: "Pass a larger `maxBytes` to `readForgeArchive()`, or read only the files you need with `provider.contents.getFile()`.",
     },
+    FORGE_LINEAR_CREDENTIAL_MISSING: {
+      why: "`linearTickets()` received neither `apiKey` nor `accessToken`.",
+      fix: "Pass a Linear personal API key as `apiKey`, or an OAuth access token as `accessToken`.",
+    },
     FORGE_RESPONSE_INVALID: {
       why: ({ problem }: { problem: string }) => problem,
       fix: "Check that the GitHub App, the token, or the forge webhook can read the resource that the message names, then retry. A retry helps when the forge was only unavailable.",
