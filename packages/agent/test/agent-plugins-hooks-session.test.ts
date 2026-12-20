@@ -77,7 +77,7 @@ describe("openPluginHookTurn", () => {
       if (event === "UserPromptSubmit") return { handlers: [], result: deny ? { decision: "deny", reasons: ["No."] } : { decision: "proceed", additionalContext: [] } }
       return { handlers: [], result: { decision: "continue", reasons: ["Again."] } }
     })
-    return { hooks: { close: async () => {}, report: vi.fn(), root, run } as unknown as PluginHooks, run }
+    return { hooks: { close: async () => {}, report: vi.fn(), root, run, sessionScope: "default" } as unknown as PluginHooks, run }
   }
   const events = (run: ReturnType<typeof fakeHooks>["run"]) => run.mock.calls.map(([event]) => event)
 
@@ -96,6 +96,15 @@ describe("openPluginHookTurn", () => {
     const later = fakeHooks()
     await expect(openPluginHookTurn(later.hooks, { cwd: "/w", newSession: true, sessionId }).submit("Third.")).resolves.toEqual([])
     expect([events(denied.run), events(accepted.run), events(later.run)]).toEqual([["SessionStart", "UserPromptSubmit"], ["UserPromptSubmit"], ["UserPromptSubmit"]])
+  })
+
+  it("delivers startup context once per caller even when prompts overlap", async () => {
+    const options = { cwd: "/w", newSession: true, sessionId: crypto.randomUUID() }
+    const { hooks } = fakeHooks()
+    const submit = () => openPluginHookTurn(hooks, options).submit("Hi.")
+    expect((await Promise.all([submit(), submit()])).flat()).toEqual(["started"])
+    const other = { ...hooks, sessionScope: "other" }
+    await expect(openPluginHookTurn(other, options).submit("Hi.")).resolves.toEqual(["started"])
   })
 
   it("runs neither SessionStart nor Stop outside the root Invocation", async () => {

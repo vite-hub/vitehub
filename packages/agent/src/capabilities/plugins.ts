@@ -138,6 +138,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     return { components, key, mcp, source: resolvePluginSource(key, source) }
   })
   const opened = new Map<string, Promise<OpenedPluginSource>>()
+  const capabilityId = crypto.randomUUID()
   const loadedByInvocation = new WeakMap<object, LoadedPlugin[]>()
   const mcp = definePluginMcp({ servers: new Map(entries.flatMap(entry => entry.mcp ? [[entry.key, entry.mcp]] : [])) })
 
@@ -176,7 +177,10 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       }))
       for (const plugin of plugins) reportUnmediatedHooks(plugin, context.agentDriver)
       setLoadedPlugins(context.context, plugins)
-      const hooks = createPluginHooks(plugins, { root: activeAgentInvocationScope() === undefined })
+      const hooks = createPluginHooks(plugins, {
+        root: activeAgentInvocationScope() === undefined,
+        sessionScope: JSON.stringify([capabilityId, context.run?.origin, context.invoker.kind, context.invoker.id]),
+      })
       if (hooks) setPluginHooks(context.context, hooks)
       await mcp.resolve(context)
       loadedByInvocation.set(context.context, plugins)

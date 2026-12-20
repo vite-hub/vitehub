@@ -41,6 +41,7 @@ import type { LoadedPlugin } from "./plugin-loader.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
 export interface PluginHooks {
+  sessionScope: string
   /** Whether the Invocation is a root Invocation, which runs `SessionStart` and `Stop`. */
   root: boolean
   /** Run one event occurrence. `undefined` when no handler runs, which is no opinion. */
@@ -84,7 +85,7 @@ export function getPluginHooks(invocationContext: object): PluginHooks | undefin
 }
 
 /** The hooks of `plugins`, or `undefined` when no plugin has a hook handler. The harness runs those of native plugins. */
-export function createPluginHooks(plugins: readonly LoadedPlugin[], options: { root: boolean }): PluginHooks | undefined {
+export function createPluginHooks(plugins: readonly LoadedPlugin[], options: { root: boolean, sessionScope: string }): PluginHooks | undefined {
   const byKey = new Map(plugins.filter(plugin => plugin.hooks && !plugin.native?.hooks).map(plugin => [plugin.key, plugin]))
   if (!byKey.size) return
   let host: ReturnType<typeof openPluginHostSession> | undefined
@@ -120,6 +121,7 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[], options: { r
     },
     report,
     root: options.root,
+    sessionScope: options.sessionScope,
     async close() {
       await (await host?.catch(() => undefined))?.close()
     },
@@ -155,10 +157,11 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   }
   const sessionStart = (resumed: boolean) => {
     if (!hooks.root || !options.newSession || resumed) return
-    let state = sessionStarts.get(options.sessionId)
+    const key = JSON.stringify([hooks.sessionScope, options.sessionId])
+    let state = sessionStarts.get(key)
     if (!state) {
       state = { context: run("SessionStart", {}).then(result => result?.result ?? []), delivered: false }
-      sessionStarts.set(options.sessionId, state)
+      sessionStarts.set(key, state)
       if (sessionStarts.size > maxSessionStarts) sessionStarts.delete(sessionStarts.keys().next().value!)
     }
     return state.delivered ? undefined : state
@@ -169,8 +172,8 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       const started = await state?.context ?? []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw agentDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
+      const context = state?.delivered ? reviewed.context : [...started, ...reviewed.context]
       if (state) state.delivered = true
-      const context = [...started, ...reviewed.context]
       options.addContext?.(context)
       return context
     },
