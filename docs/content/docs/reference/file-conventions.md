@@ -123,12 +123,4 @@ Names need non-empty path segments, and no `.` or `..` segments, query strings, 
 
 On Cloudflare, the named exports of `server/cloudflare.ts` become exports of the Worker entry, so a Durable Object, Workflow, or `WorkerEntrypoint` class in your app can run. Bindings and migrations stay in your project Wrangler config. Other hosts ignore the file. Read [Your own Worker classes](/docs/hosts/cloudflare#your-own-worker-classes).
 
-## Generated files
-
-Generated files in `.vitehub/**` and host output folders show what discovery and Provider Output made. Edit your Definition files, not these.
-
-## Related
-
-- [Generated files](/docs/development/generated-files)
-- [Definitions and discovery](/docs/development/definition-discovery)
-- [Import paths](/docs/reference/import-paths)
+Edit your Definition files, not generated files under `.vitehub/**` or host output folders. See [Generated files](/docs/development/generated-files), [Definitions and discovery](/docs/development/definition-discovery), and [Import paths](/docs/reference/import-paths).
