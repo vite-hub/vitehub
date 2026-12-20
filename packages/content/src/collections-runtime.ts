@@ -2235,7 +2235,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const published = publishedHead ? await openRevision(publishedHead) : undefined
       const draft = draftHead ? await openRevision(draftHead) : published
       const baseFiles = (await options.base?.published())?.files
-      // Reviewers see the inherited document after a revert, even though publishing deletes the tenant file.
       const visibleDigest = (opened: OpenedRevision | undefined, path: string) => opened?.hidden?.has(path) ? null : opened?.files.get(path) ?? baseFiles?.get(path) ?? null
       if (expectations) {
         const mismatches: ContentPublishMismatch[] = []
