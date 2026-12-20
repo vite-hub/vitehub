@@ -29,6 +29,7 @@ import {
   consoleSlashGroups,
   consoleTurnIntoItems,
 } from "../client/editor";
+import type { ConsoleBlockTarget } from "../client/preview";
 import { consoleMarkdownPaste } from "../client/editor-paste";
 import { consoleMarkdownFieldsKey } from "../client/markdown-fields";
 import { useConsoleMediaPicker } from "../client/media";
