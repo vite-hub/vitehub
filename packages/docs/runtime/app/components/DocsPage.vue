@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { camelize, capitalize } from "vue"
 import { pageBlocks } from "#docs/components"
-import { docsAppPath, docsRawPath, isDocsWorkspaceLayout, normalizeDocsPath } from "#docs/navigation"
+import { docsAppPath, docsLayoutFor, docsRawPath, isDocsWorkspaceLayout, normalizeDocsPath } from "#docs/navigation"
 import { articleLayout } from "#docs/shell"
 import workspaces from "#docs/workspaces"
 
@@ -21,7 +21,7 @@ const isRoot = page.path === manifest.root?.path
 const isStartLink = isDocsStartLink(useDocsConfig(), page.path)
 const loadWorkspace = isDocsWorkspaceLayout(page.layout) ? workspaces[page.path] : undefined
 const workspace = loadWorkspace && (await loadWorkspace()).default
-const layout = isDocsWorkspaceLayout(page.layout) || (page.layout !== "home" && (response.section || isRoot || isStartLink)) ? "docs" : articleLayout
+const layout = docsLayoutFor(page, { article: articleLayout, root: manifest.root?.path, section: !!response.section, startLink: isStartLink })
 if (import.meta.client && route.meta.layout !== layout) {
   if (useNuxtApp().isHydrating) onNuxtReady(() => setPageLayout(layout))
   else setPageLayout(layout)

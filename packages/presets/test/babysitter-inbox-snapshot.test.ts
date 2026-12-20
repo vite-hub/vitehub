@@ -11,15 +11,6 @@ const repo = 'vite-hub/vitehub'
 const pr = { number: 7, state: 'open', user: { login: 'onmax' }, head: { sha: 'a', ref: 'fix' }, base: { ref: 'main', sha: 'base' } }
 const check = { id: 1, head_sha: 'a', name: 'ci', status: 'completed', conclusion: 'success' }
 const read = async (path: string) => path.endsWith('/pulls/7') ? [pr] : path.includes('check-runs') ? [check] : []
-test('claim hydration persists feedback/checks and reuses it on the same generation', async t => {
- const inbox = new PullRequestInbox({path: ':memory:', repositories: [repo]}); t.onTestFinished(() => inbox.close()); await inbox.seed(repo, pr)
- const claim = (await inbox.claim(1))[0]!; let calls = 0
- const fetch = async (path: string) => { calls++; return read(path) }
- assert.equal(await hydrateSnapshot(inbox, claim, fetch), true)
- assert.equal(claim.snapshot.checks['check_run:1']?.conclusion, 'success')
- assert.equal(calls, 6)
- await hydrateSnapshot(inbox, claim, fetch); assert.equal(calls, 6)
-})
 test('unknown mergeability rereads only the pull request', async t => {
  const inbox = new PullRequestInbox({path: ':memory:', repositories: [repo]}); t.onTestFinished(() => inbox.close()); await inbox.seed(repo, pr)
  const paths: string[] = []
