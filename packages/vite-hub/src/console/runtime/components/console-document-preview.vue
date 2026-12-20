@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { BrowserFrame } from "@vite-hub/ui";
+import { sourceElement } from "@vite-hub/ui/editor-preview";
 import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
@@ -14,7 +15,7 @@ import {
 import { consoleErrorMessage } from "../client/documents";
 
 import type { ConsoleDocumentPreview, ConsoleDocumentsClient } from "../client/documents";
-import type { ConsolePreviewDocument, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
+import type { ConsoleBlockTarget, ConsolePreviewDocument, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleBadge from "./console-badge.vue";
@@ -29,7 +30,7 @@ const props = defineProps<{
   textFields: readonly string[];
   local: boolean;
   highlight?: string;
-  block?: string[];
+  block?: ConsoleBlockTarget;
   reloads: number;
   overlay: boolean;
   embedded?: boolean;
@@ -37,7 +38,7 @@ const props = defineProps<{
 
 const view = defineModel<ConsolePreviewView>("view", { required: true });
 const viewport = defineModel<ConsolePreviewViewport>("viewport", { required: true });
-const emit = defineEmits<{ close: [], edit: [field: string, value: string], select: [field: string] }>();
+const emit = defineEmits<{ close: [], edit: [field: string, value: string], select: [field: string], hoverBlock: [path?: string], focusBlock: [path: string] }>();
 
 interface Frame {
   key: number;
@@ -233,8 +234,14 @@ function instrument(page: Document): void {
   if (!draft.value) return;
   const overlay = previewOverlay(page);
   overlays.set(page, overlay);
-  page.addEventListener("pointerover", event => overlay.hover(fieldElement(page, event.target)?.element));
-  page.addEventListener("pointerout", () => overlay.hover());
+  page.addEventListener("pointerover", event => {
+    overlay.hover(fieldElement(page, event.target)?.element);
+    emit("hoverBlock", blockPath(page, event.target));
+  });
+  page.addEventListener("pointerout", () => {
+    overlay.hover();
+    emit("hoverBlock");
+  });
   page.addEventListener("click", event => onPageClick(page, event), true);
   applyHighlight(page);
   revealBlock(page);
@@ -243,6 +250,10 @@ function instrument(page: Document): void {
 function pageElement(page: Document, target: EventTarget | null): Element | undefined {
   const PageElement = page.defaultView?.Element;
   return PageElement && target instanceof PageElement ? target : undefined;
+}
+
+function blockPath(page: Document, target: EventTarget | null): string | undefined {
+  return pageElement(page, target)?.closest("[data-source-path]")?.getAttribute("data-source-path") ?? undefined;
 }
 
 function fieldElement(page: Document, target: EventTarget | null): { element: HTMLElement, field: string, nested: boolean } | undefined {
@@ -254,6 +265,8 @@ function fieldElement(page: Document, target: EventTarget | null): { element: HT
 
 function onPageClick(page: Document, event: MouseEvent): void {
   const target = fieldElement(page, event.target);
+  const path = draft.value ? blockPath(page, event.target) : undefined;
+  if (path) emit("focusBlock", path);
   const link = pageElement(page, event.target)?.closest("a[href]");
   if (draft.value && (link || target)) event.preventDefault();
   if (!target || !draft.value || target.element === editing) return;
@@ -313,12 +326,19 @@ function applyHighlight(page = shownDocument()): void {
   elements[0]?.scrollIntoView({ block: "nearest" });
 }
 
-let revealed: string[] | undefined;
+let revealed: ConsoleBlockTarget | undefined;
 function revealBlock(page = shownDocument()): void {
   if (!page || !props.block || props.block === revealed || !draft.value) return;
+  const marked = props.block.path ? sourceElement(page.documentElement, props.block.path) : undefined;
+  if (marked?.getClientRects().length) {
+    revealed = props.block;
+    marked.scrollIntoView({ block: "center" });
+    overlays.get(page)?.flash(marked);
+    return;
+  }
   const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
   const candidates = Array.from(page.querySelectorAll<HTMLElement>("[data-content-field]")).filter(item => item.getClientRects().length);
-  for (const text of props.block) {
+  for (const text of props.block.text) {
     const target = candidates.find(item => normalize(item.textContent) === normalize(text));
     if (!target) continue;
     revealed = props.block;
