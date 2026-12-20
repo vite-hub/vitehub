@@ -156,7 +156,7 @@ export function pluginFiles(plugin: Plugin, _options: PluginPackageOptions = {})
   return { "plugin.json": encoder.encode(`${JSON.stringify(plugin.manifest, null, 2)}\n`), ...plugin.files }
 }
 
-const archives = new WeakMap<Plugin, Map<string, Promise<Uint8Array<ArrayBuffer>>>>()
+const archives = new WeakMap<Plugin, Promise<Uint8Array<ArrayBuffer>>>()
 const digests = new WeakMap<Uint8Array, Promise<string>>()
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -169,13 +169,10 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
  * encoder can vary across runtimes, so persist these bytes with any digest that you store.
  */
 export function pluginArchive(plugin: Plugin, options: PluginPackageOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
-  let byOrigin = archives.get(plugin)
-  if (!byOrigin) archives.set(plugin, byOrigin = new Map())
-  const key = options.origin ?? ""
-  let archive = byOrigin.get(key)
+  let archive = archives.get(plugin)
   if (!archive) {
     archive = tarGzip(Object.entries(pluginFiles(plugin, options)).flatMap(([path, bytes]) => tarEntry(path, bytes) ?? []))
-    byOrigin.set(key, archive)
+    archives.set(plugin, archive)
   }
   return archive
 }
@@ -248,7 +245,9 @@ export async function servePlugin(request: Request, plugin: Plugin, options: Ser
     type = "application/gzip"
   }
   else if (path.startsWith(`${plugin.name}/`)) {
-    const file = pluginFiles(plugin, packageOptions)[path.slice(plugin.name.length + 1)]
+    const files = pluginFiles(plugin, packageOptions)
+    const key = path.slice(plugin.name.length + 1)
+    const file = Object.hasOwn(files, key) ? files[key] : undefined
     if (!file) return notFound()
     body = file
     type = contentType(path)

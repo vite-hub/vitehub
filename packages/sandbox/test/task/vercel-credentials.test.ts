@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const vercel = vi.hoisted(() => ({ failure: undefined as Error | undefined }))
 const envDebug = vi.hoisted(() => vi.fn<(env: Record<string, string>) => void>())
@@ -188,19 +188,15 @@ describe("Vercel credentials build hint", () => {
       process.stderr.write(`vite:env ${env.VERCEL_OIDC_TOKEN} ${env.VERCEL_TOKEN}\n`)
     })
     const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true)
-    try {
-      const { codes } = await buildHints(await createVercelApp(), { ".env.local": "VERCEL_OIDC_TOKEN=test-env-file-token\n" })
+    onTestFinished(() => stderr.mockRestore())
+    const { codes } = await buildHints(await createVercelApp(), { ".env.local": "VERCEL_OIDC_TOKEN=test-env-file-token\n" })
 
-      expect(codes).toEqual([])
-      expect(envDebug).toHaveBeenCalledWith(expect.objectContaining({
-        VERCEL_OIDC_TOKEN: "test-env-file-token",
-        VERCEL_TOKEN: "test-shell-token",
-      }))
-      expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("test-env-file-token"))
-      expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("test-shell-token"))
-    }
-    finally {
-      stderr.mockRestore()
-    }
+    expect(codes).toEqual([])
+    expect(envDebug).toHaveBeenCalledWith(expect.objectContaining({
+      VERCEL_OIDC_TOKEN: "test-env-file-token",
+      VERCEL_TOKEN: "test-shell-token",
+    }))
+    expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("test-env-file-token"))
+    expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("test-shell-token"))
   })
 })

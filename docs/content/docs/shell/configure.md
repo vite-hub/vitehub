@@ -23,7 +23,7 @@ const [error, observation] = await shell.exec("pnpm test")
 
 `sandboxShell()` takes any object with the `exec()` of `CommandRunner` from `@vite-hub/runtime/execution`.
 
-The [capabilities table](/docs/shell/hosts#capabilities) lists what each driver can do.
+The [capabilities table](/docs/shell/hosts#capabilities) lists what each driver can do. Each `false` value has a reason in `shell.capabilities.reasons`, and a call that needs a missing capability returns `SHELL_OPERATION_UNSUPPORTED`.
 
 Without `cwd`, Just Bash starts in `/workspace`. A driver `cwd` sets the default directory, and an `exec` `cwd` wins over it. Observations report the directory used, also for controlled curl and timeout results. Set `cwd` when your custom filesystem uses another root.
 
@@ -37,16 +37,9 @@ const driver = createJustBashDriver({
 })
 ```
 
-Controlled `curl` is a Just Bash command that goes through the Source network grant, also in pipelines and substitutions. Interpreter limits apply to its output and deadline. Interpreter deadlines, Shell timeouts, and Shell cancellation abort the signal passed to the Source request, and the Source executor must respect it. `maxOutputLength` cuts the output to that many characters.
-
-> [!WARNING]
-> Source responses are buffered before output checks and truncation. The Source executor must limit response bytes or memory while it reads.
+Controlled `curl` is a Just Bash command that goes through the Source network grant, also in pipelines and substitutions. Interpreter limits apply to its output and deadline. Interpreter deadlines, Shell timeouts, and Shell cancellation abort the signal passed to the Source request, and the Source executor must respect it. `maxOutputLength` cuts the output to that many characters. See [Production checks](/docs/shell/limits-and-errors#production-checks) for Source response buffering limits.
 
 Read `shell.boundary` to see what the driver declares: CWD, env, filesystem mount point and write access, network, background and interactive processes, streaming, timeout enforcement, execution model, and output limits. These are declarations for inspection. They do not make an in-process driver an OS isolate. When a driver declares `timeout.enforcedBy: "runtime"`, the runtime enforces the timeout: The time starts when the call starts, so driver startup counts. `exec()` returns `command_timed_out` and aborts the driver signal. `startProcess()` returns `SHELL_R0024` if the process does not start in time, and the runtime stops the process if the driver returns it later. A started background process is stopped when the time ends.
-
-To run Shell calls in another runtime, implement a custom `ShellDriver`.
-
-Read `shell.capabilities` to see what the Shell can do: `processes`, `streaming`, and `write`. Each `false` value has a reason in `capabilities.reasons`. A call that needs a missing capability returns `SHELL_OPERATION_UNSUPPORTED`.
 
 ## Shell options
 

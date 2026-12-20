@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/ui",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "AI interface primitives for Vue and Nuxt.",
   "keywords": [
     "ai",
@@ -51,6 +51,11 @@
       "types": "./dist/editor.d.ts",
       "import": "./dist/editor.js",
       "default": "./dist/editor.js"
+    },
+    "./editor-preview": {
+      "types": "./dist/editor-preview.d.ts",
+      "import": "./dist/editor-preview.js",
+      "default": "./dist/editor-preview.js"
     },
     "./file-tree": {
       "types": "./dist/file-tree.d.ts",

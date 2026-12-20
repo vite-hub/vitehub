@@ -3,8 +3,9 @@
  * Each factory loads the provider runtime only when an Invocation uses it, so an app that calls no factory does not
  * bundle the provider runtime. All loads share one promise. A failed load lets the next Invocation try again.
  */
-import { type ProviderAgentRuntimeLoader, providerAgentRuntime } from "../internal/provider-driver-runtime.ts"
+import { type FallbackDriverOptions, type ProviderAgentRuntimeLoader, providerAgentRuntime, providerDriverFallbacks } from "../internal/provider-driver-runtime.ts"
 import type {
+  BuiltInAgentDriver,
   CodexDriverOptions,
   CodexDriver,
   ClaudeCodeDriverOptions,
@@ -102,4 +103,24 @@ export function museDriver<TOutput = unknown>(options: MuseDriverOptions<TOutput
 /** Run the Agent with any agent in the ACP registry, such as `acpDriver({ agentId: "cline" })`. The agent signs in to its own service. Needs a Node.js host. */
 export function acpDriver<TOutput = unknown>(options: AcpDriverOptions<TOutput>): AcpDriver<unknown, TOutput> {
   return { ...options, kind: "acp", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/**
+ * Run the Agent with the first Driver and, when that Driver fails before it produced any output or tool call, with
+ * the next one. The error of the last Driver surfaces. An Invocation that the caller aborted does not run again.
+ * The Drivers can use different providers and gateways. Each one starts its own provider session. A Driver that sets
+ * no `instructions` uses the instructions of the first Driver.
+ *
+ * @example
+ * import { claudeCodeDriver, codexDriver, fallbackDriver } from 'vite-hub/agent'
+ *
+ * const driver = fallbackDriver([codexDriver({ model: 'gpt-6.3' }), claudeCodeDriver({ model: 'claude-opus-5-5' })])
+ */
+export function fallbackDriver<TDriver extends BuiltInAgentDriver>(
+  drivers: readonly [TDriver, ...BuiltInAgentDriver[]],
+  options: FallbackDriverOptions = {},
+): TDriver {
+  const [first, ...rest] = drivers
+  const own = (driver: BuiltInAgentDriver) => driver[providerDriverFallbacks]?.drivers ?? []
+  return { ...first, [providerDriverFallbacks]: { ...options, drivers: [...own(first), ...rest.flatMap(driver => [driver, ...own(driver)])] } }
 }

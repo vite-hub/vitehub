@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { createScheduleNitroConfig } from "../src/vite.ts"
 
 type InternalOptions = NonNullable<Parameters<typeof createScheduleNitroConfig>[0]> & {
@@ -11,16 +12,10 @@ type InternalOptions = NonNullable<Parameters<typeof createScheduleNitroConfig>[
   runDatabase?: { from: string, name: string }
 }
 
-const roots: string[] = []
 const runDatabase = { from: "@vite-hub/database/schedule-storage", name: "default" }
 
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
 async function project(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-history-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-schedule-history-", tmpdir())
   await mkdir(join(root, "src"), { recursive: true })
   await writeFile(join(root, "src", "cleanup.schedule.ts"), "export default defineSchedule({ cron: '0 0 * * *', run: () => {} })\n", "utf8")
   return root

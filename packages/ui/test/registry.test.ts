@@ -93,6 +93,9 @@ describe("@vitehub registry", () => {
     expect(item("document-header")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("document-editor")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/document-header"]);
     expect(item("workbench")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/dropdown-menu"]);
+    expect(item("pull-request-view")?.registryDependencies).toEqual(["@vitehub/avatar", "@vitehub/avatar-stack", "@vitehub/badge", "@vitehub/button", "@vitehub/core", "@vitehub/relative-time", "@vitehub/skeleton", "@vitehub/textarea"]);
+    expect(item("ticket-view")?.registryDependencies).toEqual(["@vitehub/avatar", "@vitehub/avatar-stack", "@vitehub/core", "@vitehub/skeleton"]);
+    expect(item("activity-timeline")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/empty", "@vitehub/relative-time", "@vitehub/skeleton"]);
   });
 
   it("reads import statements and CSS imports, and pins ui-sdk to the npm package's release", () => {
@@ -160,6 +163,6 @@ import { ref } from "vue";
 
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
     const imports = [...read("styles.css").matchAll(/^@import "\.\/registry\/([\w-]+)\/[\w-]+\.css";$/gm)].map(([, name]) => name);
-    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "inline-edit", "avatar-stack", "marker", "tooltip", "relative-time", "empty", "filter-search", "device-frame", "code-block", "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "comments", "chat", "message-parts", "chat-message", "chat-session", "tool-list", "trace", "trace-run", "agent-session", "document-header", "document-editor", "workbench"]);
+    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "inline-edit", "avatar-stack", "marker", "tooltip", "relative-time", "sidebar", "empty", "filter-search", "device-frame", "browser-frame", "code-block", "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "editor-preview", "comments", "chat", "message-parts", "chat-message", "chat-session", "tool-list", "trace", "trace-run", "agent-session", "document-header", "document-editor", "workbench", "avatar", "badge", "skeleton", "pull-request-view", "ticket-view", "activity-timeline"]);
   });
 });

@@ -19,21 +19,7 @@ Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub
 import { PromptInput, PromptInputAttach, PromptInputAttachments, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar, type PromptInputSubmitEvent } from "vite-hub/ui";
 ```
 
-To own the source, register `@vitehub` in your shadcn-vue app. Add this entry under `registries` in `components.json` if the ViteHub preset has not added it:
-
-```json
-{
-  "registries": {
-    "@vitehub": "https://vitehub.dev/r/{name}.json"
-  }
-}
-```
-
-Then install PromptInput and its dependencies. PromptInput installs to `components/vitehub/prompt-input/`:
-
-```bash
-npx shadcn-vue@latest add @vitehub/prompt-input
-```
+To own the source, register `"@vitehub": "https://vitehub.dev/r/{name}.json"` under `registries` in `components.json` (if the ViteHub preset has not added it), then run `npx shadcn-vue@latest add @vitehub/prompt-input`. It installs to `components/vitehub/prompt-input/`.
 
 ## Usage
 
@@ -49,18 +35,7 @@ npx shadcn-vue@latest add @vitehub/prompt-input
 />
 ```
 
-Without children, `PromptInput` renders the default parts. Pass children to choose the parts:
-
-```vue
-<PromptInput v-model="input" :status @submit="submit">
-  <PromptInputAttachments />
-  <PromptInputTextarea />
-  <PromptInputToolbar>
-    <PromptInputAttach />
-    <PromptInputSubmit />
-  </PromptInputToolbar>
-</PromptInput>
-```
+Without children, `PromptInput` renders the default parts. Pass children to choose the parts or insert your own control, as [Model Picker](#model-picker) shows.
 
 ## Composition
 
@@ -75,14 +50,6 @@ PromptInput (form, data-slot="prompt-input")
         ├── PromptInputAttach (prompt-input-attach)
         └── PromptInputSubmit (prompt-input-spacer, prompt-input-submit)
 ```
-
-## Features
-
-- `v-model` for the draft and `v-model:files` for AI SDK `FileUIPart` attachments. Without `v-model`, `defaultValue` and `defaultFiles` set the first values.
-- The submit button follows the AI SDK `ChatStatus`.
-- One `submit` payload with the trimmed text and files.
-- Files from the file picker or clipboard paste.
-- `filter-files` filters raw files before conversion.
 
 ## Keyboard
 
@@ -227,6 +194,4 @@ interface PromptInputSubmitEvent {
 
 ## Related
 
-- [Attachments](/docs/ui/attachments) validates raw files before you convert them.
-- [Chat](/docs/ui/chat) renders the conversation above the prompt.
-- [Chat app block](/docs/ui/blocks/chat-app) shows the prompt with sessions and attachments.
+See [Attachments](/docs/ui/attachments), [Chat](/docs/ui/chat), and [Chat app block](/docs/ui/blocks/chat-app).

@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { deserializeResponse, serializeResponse } from "@vite-hub/runtime/internal/response"
 import { defineSchedule, type ScheduleDefinition, type ScheduleKVStorage, type ScheduleRunAttemptRecord, type ScheduleRunRecord } from "../src/index.ts"
@@ -853,30 +853,26 @@ describe("KV Schedule Run Store", () => {
     }
     const get = vi.spyOn(kvStore, "get")
     const clone = vi.spyOn(globalThis, "structuredClone")
-    try {
-      const results = await store.listRunsBatch!([
-        ...["alpha", "beta", "gamma", "delta"].map(scheduleId => ({ scheduleId, limit: 1 })),
-        { scheduleId: "alpha", limit: 1 },
-        { limit: 3 }, {}, { scheduleId: "alpha" }, { limit: 16 }, { limit: 0 },
-      ])
-      expect(results.slice(0, 4).map(runs => runs[0]?.scheduleId)).toEqual(["alpha", "beta", "gamma", "delta"])
-      expect(results[4]?.[0]?.id).toBe("srun_static_alpha_opaque%_7")
-      expect(results[5]).toHaveLength(3)
-      expect(results[5]?.every(run => run.scheduledAt.getUTCMinutes() === 7)).toBe(true)
-      expect(results.slice(6).map(runs => runs.length)).toEqual([32, 8, 16, 0])
-      expect(payloadReads(get)).toHaveLength(32)
-      expect(clone.mock.calls.length).toBeLessThanOrEqual(32 + results.flat().length)
-      results[0]![0]!.error!.message = "changed"
-      results[0]![0]!.scheduledAt.setUTCFullYear(2000)
-      expect(results[4]?.[0]?.error?.message).toBe("retained")
-      expect(results[4]?.[0]?.scheduledAt.getUTCFullYear()).toBe(2026)
-      get.mockClear()
-      expect((await store.listRunsBatch!([{ scheduleId: "alpha", limit: 1 }]))[0]?.[0]?.id).toBe("srun_static_alpha_opaque%_7")
-      expect(payloadReads(get)).toHaveLength(1)
-    }
-    finally {
-      clone.mockRestore()
-    }
+    onTestFinished(() => clone.mockRestore())
+    const results = await store.listRunsBatch!([
+      ...["alpha", "beta", "gamma", "delta"].map(scheduleId => ({ scheduleId, limit: 1 })),
+      { scheduleId: "alpha", limit: 1 },
+      { limit: 3 }, {}, { scheduleId: "alpha" }, { limit: 16 }, { limit: 0 },
+    ])
+    expect(results.slice(0, 4).map(runs => runs[0]?.scheduleId)).toEqual(["alpha", "beta", "gamma", "delta"])
+    expect(results[4]?.[0]?.id).toBe("srun_static_alpha_opaque%_7")
+    expect(results[5]).toHaveLength(3)
+    expect(results[5]?.every(run => run.scheduledAt.getUTCMinutes() === 7)).toBe(true)
+    expect(results.slice(6).map(runs => runs.length)).toEqual([32, 8, 16, 0])
+    expect(payloadReads(get)).toHaveLength(32)
+    expect(clone.mock.calls.length).toBeLessThanOrEqual(32 + results.flat().length)
+    results[0]![0]!.error!.message = "changed"
+    results[0]![0]!.scheduledAt.setUTCFullYear(2000)
+    expect(results[4]?.[0]?.error?.message).toBe("retained")
+    expect(results[4]?.[0]?.scheduledAt.getUTCFullYear()).toBe(2026)
+    get.mockClear()
+    expect((await store.listRunsBatch!([{ scheduleId: "alpha", limit: 1 }]))[0]?.[0]?.id).toBe("srun_static_alpha_opaque%_7")
+    expect(payloadReads(get)).toHaveLength(1)
   })
 
   it("shares key enumeration and run reads within each history batch", async () => {

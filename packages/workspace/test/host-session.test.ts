@@ -289,6 +289,88 @@ async function retainedWorkspace() {
   }
 }
 
+type Docs = ReturnType<typeof workspace>
+
+const pinnedRevision = "0123456789012345678901234567890123456789"
+
+function memoryWorkspace() {
+  return { docs: workspace(), host: memoryHost() }
+}
+
+async function writeBaseline(docs: Docs, path: string, content: string) {
+  await docs.writeFile(path, content)
+  await docs.snapshot({ name: "baseline" })
+}
+
+async function targetDirectory(prefix: string) {
+  const targetParent = await mkdtemp(join(tmpdir(), prefix))
+  return { target: join(targetParent, "workspace"), targetParent }
+}
+
+async function removeAll(...paths: string[]) {
+  for (const path of paths) await rm(path, { force: true, recursive: true })
+}
+
+function provideArchive(docs: Docs, archive: Uint8Array, options: { files?: number, root?: string } = {}) {
+  provideWorkspaceRevisionMaterializer(docs, {
+    async currentRevision() {
+      return pinnedRevision
+    },
+    async materializeRevision() {
+      return {
+        archive,
+        files: options.files ?? 6,
+        revision: pinnedRevision,
+        root: options.root ?? ".vitehub/workspaces/docs",
+      }
+    },
+  })
+}
+
+function provideRevision(docs: Docs, getRevision: () => string, files: number) {
+  provideWorkspaceRevisionMaterializer(docs, {
+    async currentRevision() {
+      return getRevision()
+    },
+    async materializeRevision() {
+      return { files, revision: getRevision(), root: "" }
+    },
+  })
+}
+
+async function writeNumberedBaseline(docs: Docs, count: number) {
+  for (let index = 0; index < count; index++) await docs.writeFile(`files/${index}.txt`, String(index))
+  await docs.snapshot({ name: "baseline" })
+}
+
+function concurrencyProbe(delay: number) {
+  const probe = {
+    active: 0,
+    maximum: 0,
+    async track<T>(operation: () => Promise<T>) {
+      probe.active++
+      probe.maximum = Math.max(probe.maximum, probe.active)
+      try {
+        await new Promise(resolve => setTimeout(resolve, delay))
+        return await operation()
+      }
+      finally {
+        probe.active--
+      }
+    },
+  }
+  return probe
+}
+
+function afterSnapshot(docs: Docs, callback: (id: string) => void) {
+  const snapshot = docs.snapshot.bind(docs)
+  docs.snapshot = async (options) => {
+    const result = await snapshot(options)
+    callback(result.id)
+    return result
+  }
+}
+
 describe("workspace host sessions", () => {
   it("runs a dev command with a public writable handle", async () => {
     const docs = useWorkspace("docs", { mode: "write", definition: { name: "docs", store: { driver: "memory" } } })
@@ -372,8 +454,7 @@ describe("workspace host sessions", () => {
 
   it("prunes reserved local-store metadata during Session materialization", async () => {
     const source = await mkdtemp(join(tmpdir(), "vitehub-local-workspace-source-"))
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-local-workspace-target-"))
-    const target = join(targetParent, "workspace")
+    const { target, targetParent } = await targetDirectory("vitehub-local-workspace-target-")
     await mkdir(join(source, ".git"), { recursive: true })
     await mkdir(join(source, ".agent-runs"), { recursive: true })
     await mkdir(join(source, ".vitehub", "meta"), { recursive: true })
@@ -435,20 +516,19 @@ describe("workspace host sessions", () => {
   it("extracts a pinned revision archive with root, mode, symlink, and progress semantics", async () => {
     const docs = workspace()
     const archive = await revisionArchive()
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-target-"))
-    const target = join(targetParent, "workspace")
+    const { target, targetParent } = await targetDirectory("vitehub-revision-target-")
     const progress: Array<{ data?: Record<string, unknown>, id: string, status: string }> = []
     let materializations = 0
     provideWorkspaceRevisionMaterializer(docs, {
       async currentRevision() {
-        return "0123456789012345678901234567890123456789"
+        return pinnedRevision
       },
       async materializeRevision() {
         materializations++
         return {
           archive: archive.bytes,
           files: 6,
-          revision: "0123456789012345678901234567890123456789",
+          revision: pinnedRevision,
           root: ".vitehub/workspaces/docs",
         }
       },
@@ -462,7 +542,7 @@ describe("workspace host sessions", () => {
       })
       await expect(session.readFile("README.md")).resolves.toBe("# Docs\n")
       await expect(session.readFile("UNSAFE.md")).resolves.toBe("../../../../outside")
-      expect(session.revision).toBe("0123456789012345678901234567890123456789")
+      expect(session.revision).toBe(pinnedRevision)
       await expect(session.readFile(".vitehub-revision/kept.txt")).resolves.toBe("kept")
       await expect(session.readFile(".vitehub-revision.tar.gz")).resolves.toBe("kept archive name")
       await expect(session.list("", { recursive: true })).resolves.not.toEqual(expect.arrayContaining([
@@ -480,35 +560,21 @@ describe("workspace host sessions", () => {
 
       expect(materializations).toBe(1)
       expect(progress).toContainEqual(expect.objectContaining({
-        data: { bytes: archive.bytes.byteLength, files: 6, revision: "0123456789012345678901234567890123456789" },
+        data: { bytes: archive.bytes.byteLength, files: 6, revision: pinnedRevision },
         id: "workspace.prepare.extract-archive",
         status: "completed",
       }))
     }
     finally {
-      await rm(archive.source, { force: true, recursive: true })
-      await rm(targetParent, { force: true, recursive: true })
+      await removeAll(archive.source, targetParent)
     }
   })
 
   it("restores an archive-backed non-publishing Session without reading runtime files", async () => {
     const docs = workspace()
     const archive = await revisionArchive()
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-target-"))
-    const target = join(targetParent, "workspace")
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return "0123456789012345678901234567890123456789"
-      },
-      async materializeRevision() {
-        return {
-          archive: archive.bytes,
-          files: 6,
-          revision: "0123456789012345678901234567890123456789",
-          root: ".vitehub/workspaces/docs",
-        }
-      },
-    })
+    const { target, targetParent } = await targetDirectory("vitehub-revision-target-")
+    provideArchive(docs, archive.bytes)
     const host = localHost()
     const read = vi.spyOn(host.fs, "readFile")
     const list = vi.spyOn(host.fs, "list")
@@ -525,8 +591,7 @@ describe("workspace host sessions", () => {
       await expect(readFile(join(target, "README.md"), "utf8")).resolves.toBe("# Docs\n")
     }
     finally {
-      await rm(archive.source, { force: true, recursive: true })
-      await rm(targetParent, { force: true, recursive: true })
+      await removeAll(archive.source, targetParent)
     }
   })
 
@@ -534,53 +599,26 @@ describe("workspace host sessions", () => {
     const docs = workspace()
     const archive = await revisionArchive()
     const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-target-"))
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return "0123456789012345678901234567890123456789"
-      },
-      async materializeRevision() {
-        return {
-          archive: archive.bytes,
-          files: 1,
-          revision: "0123456789012345678901234567890123456789",
-          root: "missing",
-        }
-      },
-    })
+    provideArchive(docs, archive.bytes, { files: 1, root: "missing" })
 
     try {
       await expect(docs.startSession({ host: localHost(), target: join(targetParent, "workspace") }))
         .rejects.toThrow("Workspace revision archive is missing missing")
     }
     finally {
-      await rm(archive.source, { force: true, recursive: true })
-      await rm(targetParent, { force: true, recursive: true })
+      await removeAll(archive.source, targetParent)
     }
   })
 
   it("restores the host when preparation is canceled after revision extraction", async () => {
     const docs = workspace()
     const archive = await revisionArchive()
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-canceled-"))
-    const target = join(targetParent, "workspace")
+    const { target, targetParent } = await targetDirectory("vitehub-revision-canceled-")
     const abort = new AbortController()
     await mkdir(join(target, ".agent-runs"), { recursive: true })
     await writeFile(join(target, ".agent-runs", "trace.json"), "before")
-    await docs.writeFile("README.md", "authoritative")
-    await docs.snapshot({ name: "baseline" })
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return "0123456789012345678901234567890123456789"
-      },
-      async materializeRevision() {
-        return {
-          archive: archive.bytes,
-          files: 6,
-          revision: "0123456789012345678901234567890123456789",
-          root: ".vitehub/workspaces/docs",
-        }
-      },
-    })
+    await writeBaseline(docs, "README.md", "authoritative")
+    provideArchive(docs, archive.bytes)
 
     try {
       await expect(docs.startSession({
@@ -595,16 +633,14 @@ describe("workspace host sessions", () => {
       await expect(readFile(join(target, "README.md"), "utf8")).resolves.toBe("authoritative")
     }
     finally {
-      await rm(archive.source, { force: true, recursive: true })
-      await rm(targetParent, { force: true, recursive: true })
+      await removeAll(archive.source, targetParent)
     }
   })
 
   it("restores the host when preparation is canceled during the revision snapshot", async () => {
     const docs = workspace()
     const archive = await revisionArchive()
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-snapshot-canceled-"))
-    const target = join(targetParent, "workspace")
+    const { target, targetParent } = await targetDirectory("vitehub-revision-snapshot-canceled-")
     const abort = new AbortController()
     const host = localHost()
     const read = host.fs.readFile.bind(host.fs)
@@ -620,21 +656,8 @@ describe("workspace host sessions", () => {
     }
     await mkdir(join(target, ".agent-runs"), { recursive: true })
     await writeFile(join(target, ".agent-runs", "trace.json"), "before")
-    await docs.writeFile("README.md", "authoritative")
-    await docs.snapshot({ name: "baseline" })
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return "0123456789012345678901234567890123456789"
-      },
-      async materializeRevision() {
-        return {
-          archive: archive.bytes,
-          files: 6,
-          revision: "0123456789012345678901234567890123456789",
-          root: ".vitehub/workspaces/docs",
-        }
-      },
-    })
+    await writeBaseline(docs, "README.md", "authoritative")
+    provideArchive(docs, archive.bytes)
 
     try {
       await expect(docs.startSession({
@@ -650,32 +673,17 @@ describe("workspace host sessions", () => {
       await expect(readFile(join(target, "README.md"), "utf8")).resolves.toBe("authoritative")
     }
     finally {
-      await rm(archive.source, { force: true, recursive: true })
-      await rm(targetParent, { force: true, recursive: true })
+      await removeAll(archive.source, targetParent)
     }
   })
 
   it("restores pre-existing excluded state when revision extraction fails after reset", async () => {
     const docs = workspace()
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-failure-"))
-    const target = join(targetParent, "workspace")
+    const { target, targetParent } = await targetDirectory("vitehub-revision-failure-")
     await mkdir(join(target, ".agent-runs"), { recursive: true })
     await writeFile(join(target, ".agent-runs", "trace.json"), "before")
-    await docs.writeFile("README.md", "authoritative")
-    await docs.snapshot({ name: "baseline" })
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return "0123456789012345678901234567890123456789"
-      },
-      async materializeRevision() {
-        return {
-          archive: new TextEncoder().encode("not a tar archive"),
-          files: 1,
-          revision: "0123456789012345678901234567890123456789",
-          root: "",
-        }
-      },
-    })
+    await writeBaseline(docs, "README.md", "authoritative")
+    provideArchive(docs, new TextEncoder().encode("not a tar archive"), { files: 1, root: "" })
 
     try {
       await expect(docs.startSession({ host: localHost(), target })).rejects.toThrow("Failed to inspect Workspace revision")
@@ -688,11 +696,9 @@ describe("workspace host sessions", () => {
   })
 
   it("stops fallback materialization when preparation is canceled", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const abort = new AbortController()
-    await docs.writeFile("README.md", "authoritative")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "authoritative")
 
     await expect(docs.startSession({
       signal: abort.signal,
@@ -706,14 +712,13 @@ describe("workspace host sessions", () => {
   })
 
   it("leaves an unmodified host alone when revision resolution is canceled", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const abort = new AbortController()
     await host.fs.mkdir("/workspace", { recursive: true })
     await host.fs.writeFile("/workspace/local.txt", new TextEncoder().encode("untouched"))
     provideWorkspaceRevisionMaterializer(docs, {
       async currentRevision() {
-        return "0123456789012345678901234567890123456789"
+        return pinnedRevision
       },
       async materializeRevision() {
         abort.abort()
@@ -728,8 +733,7 @@ describe("workspace host sessions", () => {
   })
 
   it("cancels startup while capturing the existing host state", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const abort = new AbortController()
     const reason = new DOMException("invocation deadline", "TimeoutError")
     await host.fs.mkdir("/workspace", { recursive: true })
@@ -748,40 +752,26 @@ describe("workspace host sessions", () => {
   })
 
   it("bounds host file reads while capturing Session state", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     for (let index = 0; index < 40; index++)
       await docs.writeFile(`files/${index}.txt`, `file ${index}`)
     await docs.snapshot({ name: "baseline" })
     const read = host.fs.readFile.bind(host.fs)
-    let active = 0
-    let maximum = 0
-    host.fs.readFile = async (path) => {
-      active++
-      maximum = Math.max(maximum, active)
-      await new Promise(resolve => setTimeout(resolve, 1))
-      try {
-        return await read(path)
-      }
-      finally {
-        active--
-      }
-    }
+    const probe = concurrencyProbe(1)
+    host.fs.readFile = async (path) => await probe.track(async () => await read(path))
 
     const session = await docs.startSession({ host })
     await session.close()
 
-    expect(maximum).toBeGreaterThan(1)
-    expect(maximum).toBeLessThanOrEqual(16)
+    expect(probe.maximum).toBeGreaterThan(1)
+    expect(probe.maximum).toBeLessThanOrEqual(16)
   })
 
   it("restores the host when post-materialization excluded-state capture fails", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
     await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
-    await docs.writeFile("README.md", "authoritative")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "authoritative")
     const list = host.fs.list.bind(host.fs)
     let workspaceLists = 0
     host.fs.list = async (path, options) => {
@@ -799,21 +789,8 @@ describe("workspace host sessions", () => {
   it("rejects a pinned revision whose configured root is a symlink", async () => {
     const docs = workspace()
     const archive = await symlinkRootRevisionArchive()
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-target-"))
-    const target = join(targetParent, "workspace")
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return "0123456789012345678901234567890123456789"
-      },
-      async materializeRevision() {
-        return {
-          archive: archive.bytes,
-          files: 1,
-          revision: "0123456789012345678901234567890123456789",
-          root: ".vitehub/workspaces/docs",
-        }
-      },
-    })
+    const { target, targetParent } = await targetDirectory("vitehub-revision-target-")
+    provideArchive(docs, archive.bytes, { files: 1 })
 
     try {
       await expect(docs.startSession({ host: localHost(), target }))
@@ -821,29 +798,15 @@ describe("workspace host sessions", () => {
       await expect(stat(join(target, "secret.txt"))).rejects.toMatchObject({ code: "ENOENT" })
     }
     finally {
-      await rm(archive.source, { force: true, recursive: true })
-      await rm(targetParent, { force: true, recursive: true })
+      await removeAll(archive.source, targetParent)
     }
   })
 
   it("rejects revision archive traversal before extraction", async () => {
     const docs = workspace()
     const archive = await traversalRevisionArchive()
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-target-"))
-    const target = join(targetParent, "workspace")
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return "0123456789012345678901234567890123456789"
-      },
-      async materializeRevision() {
-        return {
-          archive: archive.bytes,
-          files: 1,
-          revision: "0123456789012345678901234567890123456789",
-          root: "",
-        }
-      },
-    })
+    const { target, targetParent } = await targetDirectory("vitehub-revision-target-")
+    provideArchive(docs, archive.bytes, { files: 1, root: "" })
 
     try {
       await expect(docs.startSession({ host: localHost(), target }))
@@ -851,8 +814,7 @@ describe("workspace host sessions", () => {
       await expect(stat(join(target, "escape"))).rejects.toMatchObject({ code: "ENOENT" })
     }
     finally {
-      await rm(archive.source, { force: true, recursive: true })
-      await rm(targetParent, { force: true, recursive: true })
+      await removeAll(archive.source, targetParent)
     }
   })
 
@@ -874,7 +836,7 @@ describe("workspace host sessions", () => {
     let archiveMaterializations = 0
     provideWorkspaceRevisionMaterializer(store, {
       async currentRevision() {
-        return "0123456789012345678901234567890123456789"
+        return pinnedRevision
       },
       async materializeRevision() {
         archiveMaterializations++
@@ -921,8 +883,7 @@ describe("workspace host sessions", () => {
   })
 
   it("honors list exclusions in hosted Sessions", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await docs.writeFile("public/readme.md", "public")
     await docs.writeFile("private/secret.txt", "private")
     const session = await docs.startSession({ host })
@@ -976,7 +937,7 @@ describe("workspace host sessions", () => {
     const secondWorkspace = createWorkspace(definition)
     const archive = await revisionArchive()
     const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-target-"))
-    let revision = "0123456789012345678901234567890123456789"
+    let revision = pinnedRevision
     const materializer = {
       async currentRevision() {
         return revision
@@ -1027,25 +988,16 @@ describe("workspace host sessions", () => {
       await second.close()
     }
     finally {
-      await rm(archive.source, { force: true, recursive: true })
-      await rm(targetParent, { force: true, recursive: true })
+      await removeAll(archive.source, targetParent)
     }
   })
 
   it("cancels a Session waiting for the publication queue", async () => {
     const docs = workspace()
     const abort = new AbortController()
-    let revision = "0123456789012345678901234567890123456789"
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return revision
-      },
-      async materializeRevision() {
-        return { files: 1, revision, root: "" }
-      },
-    })
-    await docs.writeFile("README.md", "before")
-    await docs.snapshot({ name: "baseline" })
+    let revision = pinnedRevision
+    provideRevision(docs, () => revision, 1)
+    await writeBaseline(docs, "README.md", "before")
     const first = await docs.startSession({ host: memoryHost() })
     const second = await docs.startSession({ signal: abort.signal, host: memoryHost() })
     await first.writeFile("README.md", "first")
@@ -1075,19 +1027,11 @@ describe("workspace host sessions", () => {
   it("rolls back staged Session changes when provider publication fails", async () => {
     const docs = workspace()
     const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-target-"))
-    let revision = "0123456789012345678901234567890123456789"
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return revision
-      },
-      async materializeRevision() {
-        return { files: 1, revision, root: "" }
-      },
-    })
+    let revision = pinnedRevision
+    provideRevision(docs, () => revision, 1)
 
     try {
-      await docs.writeFile("README.md", "authoritative")
-      await docs.snapshot({ name: "baseline" })
+      await writeBaseline(docs, "README.md", "authoritative")
       const session = await docs.startSession({ host: localHost(), paths: ["README.md"], target: join(targetParent, "workspace") })
       const snapshot = docs.snapshot.bind(docs)
       const rebase = vi.fn(async (options?: { takeRemote?: string[] }) => {
@@ -1113,10 +1057,9 @@ describe("workspace host sessions", () => {
   })
 
   it("does not report cancellation after publication has succeeded", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const abort = new AbortController()
-    let revision = "0123456789012345678901234567890123456789"
+    let revision = pinnedRevision
     const currentRevision = vi.fn(async (options?: { abortSignal?: AbortSignal }) => {
       options?.abortSignal?.throwIfAborted()
       return revision
@@ -1127,13 +1070,10 @@ describe("workspace host sessions", () => {
         return { files: 0, revision, root: "" }
       },
     })
-    const snapshot = docs.snapshot.bind(docs)
-    docs.snapshot = async (options) => {
-      const result = await snapshot(options)
-      revision = result.id
+    afterSnapshot(docs, (id) => {
+      revision = id
       abort.abort()
-      return result
-    }
+    })
 
     const session = await docs.startSession({ signal: abort.signal, host })
     await session.writeFile("result.txt", "done")
@@ -1145,8 +1085,7 @@ describe("workspace host sessions", () => {
   })
 
   it("finishes durable publication after cancellation arrives during the first write", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const abort = new AbortController()
     const session = await docs.startSession({ host })
     await session.writeFile("first.txt", "first")
@@ -1167,22 +1106,17 @@ describe("workspace host sessions", () => {
   })
 
   it("does not inspect the host after publication has succeeded", async () => {
-    const docs = workspace()
-    const host = memoryHost()
-    await docs.writeFile("README.md", "before")
-    await docs.snapshot({ name: "baseline" })
+    const { docs, host } = memoryWorkspace()
+    await writeBaseline(docs, "README.md", "before")
     const list = host.fs.list.bind(host.fs)
     let rejectInspection = false
     host.fs.list = async (...args) => {
       if (rejectInspection) throw new Error("host inspection unavailable")
       return await list(...args)
     }
-    const snapshot = docs.snapshot.bind(docs)
-    docs.snapshot = async (options) => {
-      const result = await snapshot(options)
+    afterSnapshot(docs, () => {
       rejectInspection = true
-      return result
-    }
+    })
 
     const session = await docs.startSession({ host })
     await session.writeFile("README.md", "after")
@@ -1195,9 +1129,8 @@ describe("workspace host sessions", () => {
   })
 
   it("publishes from the same host capture used by the Session baseline", async () => {
-    const docs = workspace()
-    const host = memoryHost()
-    let revision = "0123456789012345678901234567890123456789"
+    const { docs, host } = memoryWorkspace()
+    let revision = pinnedRevision
     let revisionReads = 0
     provideWorkspaceRevisionMaterializer(docs, {
       async currentRevision() {
@@ -1208,14 +1141,10 @@ describe("workspace host sessions", () => {
         return { files: 1, revision, root: "" }
       },
     })
-    await docs.writeFile("README.md", "before")
-    await docs.snapshot({ name: "baseline" })
-    const snapshot = docs.snapshot.bind(docs)
-    docs.snapshot = async (options) => {
-      const result = await snapshot(options)
-      revision = result.id
-      return result
-    }
+    await writeBaseline(docs, "README.md", "before")
+    afterSnapshot(docs, (id) => {
+      revision = id
+    })
 
     const session = await docs.startSession({ host })
     await session.writeFile("README.md", "captured")
@@ -1229,22 +1158,12 @@ describe("workspace host sessions", () => {
   it("keeps the provider revision after a no-op publication", async () => {
     const docs = workspace()
     const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-target-"))
-    let revision = "0123456789012345678901234567890123456789"
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return revision
-      },
-      async materializeRevision() {
-        return { files: 0, revision, root: "" }
-      },
-    })
-    const snapshot = docs.snapshot.bind(docs)
+    let revision = pinnedRevision
+    provideRevision(docs, () => revision, 0)
     let publications = 0
-    docs.snapshot = async (options) => {
-      const result = await snapshot(options)
-      if (++publications > 1) revision = result.id
-      return result
-    }
+    afterSnapshot(docs, (id) => {
+      if (++publications > 1) revision = id
+    })
 
     try {
       const session = await docs.startSession({ host: localHost(), target: join(targetParent, "workspace") })
@@ -1262,11 +1181,9 @@ describe("workspace host sessions", () => {
 
   it("does not follow a symlinked excluded ancestor during cleanup", async () => {
     const docs = workspace()
-    await docs.writeFile("skills/foo/skill.md", "persisted")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "skills/foo/skill.md", "persisted")
     const host = localHost()
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-session-target-"))
-    const target = join(targetParent, "workspace")
+    const { target, targetParent } = await targetDirectory("vitehub-session-target-")
     const outside = join(targetParent, "outside")
     await mkdir(outside)
     await writeFile(join(outside, "sentinel.txt"), "outside")
@@ -1292,8 +1209,7 @@ describe("workspace host sessions", () => {
   it("does not follow a symlinked attached ancestor during cleanup", async () => {
     const docs = workspace()
     const host = localHost()
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-session-target-"))
-    const target = join(targetParent, "workspace")
+    const { target, targetParent } = await targetDirectory("vitehub-session-target-")
     const outside = join(targetParent, "outside")
     await mkdir(join(target, "skills/foo"), { recursive: true })
     await writeFile(join(target, "skills/foo/skill.md"), "attached")
@@ -1316,11 +1232,9 @@ describe("workspace host sessions", () => {
 
   it("replaces a symlinked Workspace root without touching its target", async () => {
     const docs = workspace()
-    await docs.writeFile("README.md", "authoritative")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "authoritative")
     const host = localHost()
-    const targetParent = await mkdtemp(join(tmpdir(), "vitehub-session-target-"))
-    const target = join(targetParent, "workspace")
+    const { target, targetParent } = await targetDirectory("vitehub-session-target-")
     const outside = join(targetParent, "outside")
     await mkdir(outside)
     await writeFile(join(outside, "sentinel.txt"), "outside")
@@ -1342,8 +1256,7 @@ describe("workspace host sessions", () => {
   })
 
   it("excludes framework-owned runtime roots from hosted session write-back", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const session = await docs.startSession({ host })
 
     await session.exec("write", [".agent-runs/trace.json", "trace"])
@@ -1365,8 +1278,7 @@ describe("workspace host sessions", () => {
   it("preserves an excluded subtree when its parent is removed", async () => {
     const docs = workspace()
     await docs.writeFile("skills/persisted/skill.md", "persisted")
-    await docs.writeFile("skills/transient.md", "transient")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "skills/transient.md", "transient")
     const session = await docs.startSession({
       host: memoryHost(),
       writeBack: { exclude: ["skills/persisted"] },
@@ -1381,8 +1293,7 @@ describe("workspace host sessions", () => {
   })
 
   it("restores an excluded host file named __proto__", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await host.fs.writeFile("/workspace/__proto__", new TextEncoder().encode("host state"))
     const session = await docs.startSession({
       host,
@@ -1397,8 +1308,7 @@ describe("workspace host sessions", () => {
 
   it("discards an uncommitted basic session overlay", async () => {
     const docs = workspace()
-    await docs.writeFile("README.md", "before")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "before")
 
     const session = await docs.startSession()
     expect(session.executionAuthority).toBe(noExecutionAuthority)
@@ -1412,8 +1322,7 @@ describe("workspace host sessions", () => {
 
   it("persists an explicitly committed basic session overlay", async () => {
     const docs = workspace()
-    await docs.writeFile("README.md", "before")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "before")
 
     const session = await docs.startSession()
     await session.writeFile("README.md", "after")
@@ -1425,8 +1334,7 @@ describe("workspace host sessions", () => {
 
   it("materializes into a caller-supplied host and commits successful changes", async () => {
     const docs = workspace()
-    await docs.writeFile("README.md", "before")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "before")
 
     const host = memoryHost()
     const session = await docs.startSession({ host })
@@ -1440,10 +1348,8 @@ describe("workspace host sessions", () => {
   })
 
   it("leaves authoritative files unchanged when a failed run closes without commit", async () => {
-    const docs = workspace()
-    const host = memoryHost()
-    await docs.writeFile("README.md", "before")
-    await docs.snapshot({ name: "baseline" })
+    const { docs, host } = memoryWorkspace()
+    await writeBaseline(docs, "README.md", "before")
 
     const session = await docs.startSession({ host })
     await session.writeFile("README.md", "failed mutation")
@@ -1458,8 +1364,7 @@ describe("workspace host sessions", () => {
 
   it("restores a non-publishing Session without reading runtime files", async () => {
     const docs = workspace()
-    await docs.writeFile("README.md", "# Docs\n")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "# Docs\n")
     const host = memoryHost()
     const read = vi.spyOn(host.fs, "readFile")
     const session = await docs.startSession({ host, writeBack: false })
@@ -1479,25 +1384,14 @@ describe("workspace host sessions", () => {
   it("refreshes an unchanged host when the authoritative revision advances", async () => {
     const docs = workspace()
     const firstHost = memoryHost()
-    let revision = "0123456789012345678901234567890123456789"
-    provideWorkspaceRevisionMaterializer(docs, {
-      async currentRevision() {
-        return revision
-      },
-      async materializeRevision() {
-        return { files: 1, revision, root: "" }
-      },
-    })
-    await docs.writeFile("README.md", "before")
-    await docs.snapshot({ name: "baseline" })
+    let revision = pinnedRevision
+    provideRevision(docs, () => revision, 1)
+    await writeBaseline(docs, "README.md", "before")
     const first = await docs.startSession({ host: firstHost })
     const second = await docs.startSession({ host: memoryHost() })
-    const snapshot = docs.snapshot.bind(docs)
-    docs.snapshot = async (options) => {
-      const result = await snapshot(options)
-      revision = result.id
-      return result
-    }
+    afterSnapshot(docs, (id) => {
+      revision = id
+    })
     await second.writeFile("README.md", "after")
     await second.commit({ message: "advance" })
 
@@ -1508,10 +1402,8 @@ describe("workspace host sessions", () => {
   })
 
   it("restores excluded state when close-time diff inspection fails", async () => {
-    const docs = workspace()
-    const host = memoryHost()
-    await docs.writeFile("README.md", "before")
-    await docs.snapshot({ name: "baseline" })
+    const { docs, host } = memoryWorkspace()
+    await writeBaseline(docs, "README.md", "before")
     const session = await docs.startSession({ host })
     await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
     await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("transient"))
@@ -1531,22 +1423,20 @@ describe("workspace host sessions", () => {
   })
 
   it("restores a revision-backed host after the Session operation is canceled", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const abort = new AbortController()
-    await docs.writeFile("README.md", "before")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "before")
     const materializeRevision = vi.fn(async (options?: { abortSignal?: AbortSignal }) => {
       options?.abortSignal?.throwIfAborted()
       return {
         files: 1,
-        revision: "0123456789012345678901234567890123456789",
+        revision: pinnedRevision,
         root: "",
       }
     })
     provideWorkspaceRevisionMaterializer(docs, {
       async currentRevision() {
-        return "0123456789012345678901234567890123456789"
+        return pinnedRevision
       },
       materializeRevision,
     })
@@ -1560,8 +1450,7 @@ describe("workspace host sessions", () => {
   })
 
   it("cancels a deferred recursive snapshot during Session close", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const list = host.fs.list.bind(host.fs)
     const session = await docs.startSession({ host })
     let observedSignal: AbortSignal | undefined
@@ -1586,20 +1475,18 @@ describe("workspace host sessions", () => {
   })
 
   it("restores excluded state when authoritative close rematerialization fails", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     let materializations = 0
     await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
     await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
-    await docs.writeFile("README.md", "authoritative")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "authoritative")
     provideWorkspaceRevisionMaterializer(docs, {
       async currentRevision() {
-        return "0123456789012345678901234567890123456789"
+        return pinnedRevision
       },
       async materializeRevision() {
         if (materializations++) throw new Error("revision unavailable")
-        return { files: 1, revision: "0123456789012345678901234567890123456789", root: "" }
+        return { files: 1, revision: pinnedRevision, root: "" }
       },
     })
 
@@ -1612,31 +1499,20 @@ describe("workspace host sessions", () => {
   })
 
   it("bounds executable-mode probes while snapshotting large hosts", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const exec = host.exec.bind(host)
-    let active = 0
-    let maximum = 0
+    const probe = concurrencyProbe(1)
     host.exec = async (command, args, options) => {
       if (command !== "test" || args?.[0] !== "-x") return await exec(command, args, options)
-      active++
-      maximum = Math.max(maximum, active)
-      await new Promise(resolve => setTimeout(resolve, 1))
-      try {
-        return await exec(command, args, options)
-      }
-      finally {
-        active--
-      }
+      return await probe.track(async () => await exec(command, args, options))
     }
-    for (let index = 0; index < 40; index++) await docs.writeFile(`files/${index}.txt`, String(index))
-    await docs.snapshot({ name: "baseline" })
+    await writeNumberedBaseline(docs, 40)
 
     const session = await docs.startSession({ host })
     await session.close()
 
-    expect(maximum).toBeGreaterThan(1)
-    expect(maximum).toBeLessThanOrEqual(16)
+    expect(probe.maximum).toBeGreaterThan(1)
+    expect(probe.maximum).toBeLessThanOrEqual(16)
   })
 
   it("honors the host inspection concurrency across concurrent operations", async () => {
@@ -1646,30 +1522,17 @@ describe("workspace host sessions", () => {
     const exists = host.fs.exists.bind(host.fs)
     const list = host.fs.list.bind(host.fs)
     const read = host.fs.readFile.bind(host.fs)
-    let active = 0
-    let maximum = 0
-    const inspect = async <T>(operation: () => Promise<T>) => {
-      active++
-      maximum = Math.max(maximum, active)
-      await new Promise(resolve => setTimeout(resolve, 1))
-      try {
-        return await operation()
-      }
-      finally {
-        active--
-      }
-    }
+    const probe = concurrencyProbe(1)
     host.exec = async (command, args, options) => command === "test"
-      ? await inspect(async () => await exec(command, args, options))
+      ? await probe.track(async () => await exec(command, args, options))
       : await exec(command, args, options)
-    host.fs.exists = async (path, options) => await inspect(async () => await exists(path, options))
-    host.fs.list = async (path, options) => await inspect(async () => await list(path, options))
-    host.fs.readFile = async (path, options) => await inspect(async () => await read(path, options))
-    for (let index = 0; index < 8; index++) await docs.writeFile(`files/${index}.txt`, String(index))
-    await docs.snapshot({ name: "baseline" })
+    host.fs.exists = async (path, options) => await probe.track(async () => await exists(path, options))
+    host.fs.list = async (path, options) => await probe.track(async () => await list(path, options))
+    host.fs.readFile = async (path, options) => await probe.track(async () => await read(path, options))
+    await writeNumberedBaseline(docs, 8)
 
     const session = await docs.startSession({ host })
-    maximum = 0
+    probe.maximum = 0
     await Promise.all([
       session.diff(),
       session.list("", { recursive: true }),
@@ -1678,14 +1541,13 @@ describe("workspace host sessions", () => {
     ])
     await session.close()
 
-    expect(maximum).toBe(1)
+    expect(probe.maximum).toBe(1)
   })
 
   it("settles active inspections and skips pending work after a batch fails", async () => {
     const docs = workspace()
     const host = Object.assign(memoryHost(), { inspectionConcurrency: 3 })
-    for (let index = 0; index < 3; index++) await docs.writeFile(`files/${index}.txt`, String(index))
-    await docs.snapshot({ name: "baseline" })
+    await writeNumberedBaseline(docs, 3)
     const session = await docs.startSession({ host })
     const exists = host.fs.exists.bind(host.fs)
     const read = host.fs.readFile.bind(host.fs)
@@ -1729,8 +1591,7 @@ describe("workspace host sessions", () => {
   it("settles an aborted inspection while it waits for a host slot", async () => {
     const docs = workspace()
     const host = Object.assign(memoryHost(), { inspectionConcurrency: 1 })
-    await docs.writeFile("README.md", "docs")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "docs")
     const session = await docs.startSession({ host })
     const read = host.fs.readFile.bind(host.fs)
     const list = host.fs.list.bind(host.fs)
@@ -1764,8 +1625,7 @@ describe("workspace host sessions", () => {
 
   it("rejects invalid host inspection concurrency", async () => {
     const docs = workspace()
-    await docs.writeFile("README.md", "docs")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "README.md", "docs")
     const host = Object.assign(memoryHost(), { inspectionConcurrency: 0 })
 
     await expect(docs.startSession({ host })).rejects.toThrow(
@@ -1775,52 +1635,32 @@ describe("workspace host sessions", () => {
 
   it("copies independent workspace files at the host materialization concurrency", async () => {
     const docs = workspace()
-    for (let index = 0; index < 6; index++) await docs.writeFile(`files/${index}.txt`, String(index))
-    await docs.snapshot({ name: "baseline" })
+    await writeNumberedBaseline(docs, 6)
     const host = Object.assign(memoryHost(), { materializationConcurrency: 3 })
     const write = host.fs.writeFile.bind(host.fs)
-    let active = 0
-    let maximum = 0
+    const probe = concurrencyProbe(5)
     host.fs.writeFile = async (path, content, options) => {
-      active++
-      maximum = Math.max(maximum, active)
-      await new Promise(resolve => setTimeout(resolve, 5))
-      try {
-        await write(path, content, options)
-      }
-      finally {
-        active--
-      }
+      await probe.track(async () => await write(path, content, options))
     }
 
     const session = await docs.startSession({ host, writeBack: false })
     await session.close()
 
-    expect(maximum).toBe(3)
+    expect(probe.maximum).toBe(3)
   })
 
   it.each([undefined, 1, 3])("shares host materialization concurrency %s across sessions", async (concurrency) => {
     const docs = workspace()
-    for (let index = 0; index < 6; index++) await docs.writeFile(`files/${index}.txt`, String(index))
-    await docs.snapshot({ name: "baseline" })
+    await writeNumberedBaseline(docs, 6)
     const host = Object.assign(memoryHost(), { materializationConcurrency: concurrency })
     const write = host.fs.writeFile.bind(host.fs)
-    let active = 0
-    let maximum = 0
+    const probe = concurrencyProbe(5)
     host.fs.writeFile = async (path, content, options) => {
-      active++
-      maximum = Math.max(maximum, active)
-      try {
-        await new Promise(resolve => setTimeout(resolve, 5))
-        await write(path, content, options)
-      }
-      finally {
-        active--
-      }
+      await probe.track(async () => await write(path, content, options))
     }
 
     const sessions = await Promise.all(["/first", "/second"].map(target => docs.startSession({ host, target, writeBack: false })))
-    expect(maximum).toBe(concurrency ?? 1)
+    expect(probe.maximum).toBe(concurrency ?? 1)
     for (const target of ["/first", "/second"]) {
       for (let index = 0; index < 6; index++) expect(host.readText(`${target}/files/${index}.txt`)).toBe(String(index))
     }
@@ -1829,8 +1669,7 @@ describe("workspace host sessions", () => {
 
   it("preserves undefined copy failures and drains active copies before cleanup", async () => {
     const docs = workspace()
-    for (let index = 0; index < 5; index++) await docs.writeFile(`files/${index}.txt`, String(index))
-    await docs.snapshot({ name: "baseline" })
+    await writeNumberedBaseline(docs, 5)
     const host = Object.assign(memoryHost(), { materializationConcurrency: 2 })
     const write = host.fs.writeFile.bind(host.fs)
     const remove = host.fs.rm.bind(host.fs)
@@ -1869,8 +1708,7 @@ describe("workspace host sessions", () => {
 
   it("drains active copies and skips queued files before aborted-session cleanup", async () => {
     const docs = workspace()
-    for (let index = 0; index < 5; index++) await docs.writeFile(`files/${index}.txt`, String(index))
-    await docs.snapshot({ name: "baseline" })
+    await writeNumberedBaseline(docs, 5)
     const host = Object.assign(memoryHost(), { materializationConcurrency: 2 })
     const write = host.fs.writeFile.bind(host.fs)
     const remove = host.fs.rm.bind(host.fs)
@@ -1918,13 +1756,11 @@ describe("workspace host sessions", () => {
   })
 
   it("limits executable probes for hosted queries to the returned files that need modes", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await docs.writeFile("src/run.sh", "needle", { metadata: { gitMode: "100755" } })
     await docs.writeFile("src/nested/other.sh", "other")
     await docs.writeFile("src/notes.txt", "notes")
-    await docs.writeFile("outside.sh", "needle")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "outside.sh", "needle")
 
     const session = await docs.startSession({ host })
     try {
@@ -1965,8 +1801,7 @@ describe("workspace host sessions", () => {
   })
 
   it("uses host-reported executable modes without spawning probes", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const list = host.fs.list.bind(host.fs)
     const exec = host.exec.bind(host)
     let probes = 0
@@ -2001,8 +1836,7 @@ describe("workspace host sessions", () => {
   })
 
   it("keeps unsafe symlinks inert and rejects writes through symlink parents", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await docs.writeFile("escape", "../../outside", { metadata: { gitMode: "120000" } })
     await docs.mkdir("target")
     await docs.snapshot({ name: "baseline" })
@@ -2016,8 +1850,7 @@ describe("workspace host sessions", () => {
   })
 
   it("publishes an escaping host symlink as an inert file", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const session = await docs.startSession({ host })
 
     await expect(session.exec("ln", ["-s", "../../outside", "escape"])).resolves.toMatchObject({ exitCode: 0 })
@@ -2033,8 +1866,7 @@ describe("workspace host sessions", () => {
   })
 
   it("finishes replacing an escaping host symlink when cancellation follows removal", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const abort = new AbortController()
     const remove = host.fs.rm.bind(host.fs)
     const write = host.fs.writeFile.bind(host.fs)
@@ -2057,8 +1889,7 @@ describe("workspace host sessions", () => {
   })
 
   it("keeps an attached escaping host symlink inert after publication and close", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await host.fs.mkdir("/workspace", { recursive: true })
     const session = await docs.startSession({ attach: true, host })
 
@@ -2074,8 +1905,7 @@ describe("workspace host sessions", () => {
   })
 
   it("preserves executable mode through materialization and commit", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await docs.writeFile("scripts/run.sh", "#!/bin/sh\n", { metadata: { gitMode: "100755" } })
     await docs.snapshot({ name: "baseline" })
 
@@ -2090,8 +1920,7 @@ describe("workspace host sessions", () => {
   })
 
   it("preserves Git metadata when closing an attached Session", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await host.fs.mkdir("/workspace/.git", { recursive: true })
     await host.fs.writeFile("/workspace/.git/config", new TextEncoder().encode("checkout"))
 
@@ -2102,8 +1931,7 @@ describe("workspace host sessions", () => {
   })
 
   it("hides and rejects writes to nested Git metadata", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await host.fs.mkdir("/workspace/nested/.Git", { recursive: true })
     await host.fs.writeFile("/workspace/nested/.Git/config", new TextEncoder().encode("checkout"))
 
@@ -2122,8 +1950,7 @@ describe("workspace host sessions", () => {
   })
 
   it("restores excluded host state after an attached commit", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
     await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
 
@@ -2140,8 +1967,7 @@ describe("workspace host sessions", () => {
   })
 
   it("restores excluded host state when attached rollback fails", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
     await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
     await host.fs.writeFile("/workspace/live.txt", new TextEncoder().encode("before"))
@@ -2160,8 +1986,7 @@ describe("workspace host sessions", () => {
   })
 
   it("restores excluded state that existed before non-attached materialization", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await host.fs.mkdir("/workspace/.agent-runs", { recursive: true })
     await host.fs.writeFile("/workspace/.agent-runs/trace.json", new TextEncoder().encode("before"))
 
@@ -2174,8 +1999,7 @@ describe("workspace host sessions", () => {
   })
 
   it("keeps concurrent host changes outside an attached session scope", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     await host.fs.mkdir("/workspace/src", { recursive: true })
     await host.fs.writeFile("/workspace/README.md", new TextEncoder().encode("before"))
     await host.fs.writeFile("/workspace/src/index.ts", new TextEncoder().encode("before"))
@@ -2190,8 +2014,7 @@ describe("workspace host sessions", () => {
   })
 
   it("resolves relative execution directories under the Workspace target", async () => {
-    const docs = workspace()
-    const host = memoryHost()
+    const { docs, host } = memoryWorkspace()
     const session = await docs.startSession({ host })
     await session.mkdir("src", { recursive: true })
 
@@ -2232,8 +2055,7 @@ describe("workspace host sessions", () => {
     const docs = workspace()
     await docs.writeFile("src/index.ts", "export {}")
     await docs.writeFile("src/nested/ignored.ts", "export {}")
-    await docs.writeFile("outside.ts", "export {}")
-    await docs.snapshot({ name: "baseline" })
+    await writeBaseline(docs, "outside.ts", "export {}")
 
     const session = await docs.startSession({ host: memoryHost() })
     await expect(session.glob("*.ts", { cwd: "src" })).resolves.toMatchObject([

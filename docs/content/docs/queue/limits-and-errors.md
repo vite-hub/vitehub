@@ -17,30 +17,13 @@ icon: i-lucide-circle-alert
 - `cause`: the provider error
 - `retryable`: `true` when a second send can work, `false` when it cannot
 
-```ts [server/queues/welcome-email.ts]
-import { defineQueue } from 'vite-hub/queue'
-
-export default defineQueue<{ email: string }>({
-  run: async ({ payload }) => {
-    console.log(`Welcome ${payload.email}`)
-  },
-})
-```
-
-```ts [server/api/signup.post.ts]
-import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
-import * as v from 'valibot'
-import { useQueue } from 'vite-hub/queue'
-
-export default defineEventHandler(async (event) => {
-  const body = await readValidatedBody(event, v.parser(v.object({ email: v.string() })))
-  const [error, result] = await useQueue('welcome-email').send({ email: body.email })
-  if (error) {
-    console.error(error.code, error.why, error.cause)
-    throw error
-  }
-  return result
-})
+```ts fragment
+const [error, result] = await useQueue('welcome-email').send({ email: body.email })
+if (error) {
+  console.error(error.code, error.why, error.cause)
+  throw error
+}
+return result
 ```
 
 `error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return [`QUEUE_DEDUPE_NEEDS_KEY`](/docs/queue/diagnostics/queue_dedupe_needs_key), [`QUEUE_DEDUPE_WINDOW_TOO_LONG`](/docs/queue/diagnostics/queue_dedupe_window_too_long) (Vercel only), [`QUEUE_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_delay_too_long), [`QUEUE_IDEMPOTENCY_NEEDS_DATABASE`](/docs/queue/diagnostics/queue_idempotency_needs_database), `QUEUE_OPERATION_UNSUPPORTED`, [`QUEUE_NETLIFY_SEND_REFUSED`](/docs/queue/diagnostics/queue_netlify_send_refused) (Netlify only), `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED`, [`QUEUE_PAYLOAD_INVALID`](/docs/queue/diagnostics/queue_payload_invalid), `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), [`RUNTIME_DELAY_INVALID`](/docs/development/runtime-diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/development/runtime-diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, only a send with `transaction` returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`, and only Cloudflare returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`. `stage()` returns `QUEUE_OUTBOX_UNAVAILABLE` without a Default Database.
@@ -275,12 +258,3 @@ Dev differs from the host:
 `vitehub queue jobs list|get|retry|clear` and the Console read stored jobs through the `queue.jobs-*` operations. In `vite dev`, a plain `Error` from a handler reports its message and stack, and `jobs get` prints both. A production server reports `Queue Delivery failed.`, because a message can hold private data. Throw a `ViteHubError` to keep a code and message there. A production local server that reopens jobs stored by `vite dev` hides their stored errors that have no code. Queue errors and `ViteHubError` keep their code and message.
 
 On Cloudflare, Netlify, and Vercel, the job commands fail with `QUEUE_JOBS_UNAVAILABLE`, because those providers do not let the app read the queue. An unknown message ID fails with `QUEUE_JOB_NOT_FOUND`. A `--cursor` that `jobs list` did not return fails with `QUEUE_JOBS_CURSOR_INVALID`. `retry` on a running job fails with `QUEUE_JOB_RUNNING`.
-
-## Production checks
-
-- A successful `useQueue(name).send()` means the provider accepted the job. Track results in your own storage, or use [Workflows](/docs/workflow) when the caller needs run status.
-- A job can arrive more than once. Make handlers safe to rerun after a partial side effect.
-- Cloudflare needs a deployed binding and an existing queue. With account credentials, `vitehub provision run --host cloudflare` can create the queues. See [Provisioning](/docs/development/provisioning).
-- The local provider keeps jobs on one host. See [Local delivery](#local-delivery).
-- Netlify needs the Async Workloads extension on the site, which a person turns on. See [Run on Netlify](/docs/queue/hosts#run-on-netlify).
-- Vercel needs the generated topic, the `@vercel/queue` runtime, and a region if your SDK version needs one.

@@ -1,6 +1,9 @@
 /** The history ref that stores pending and failed schedules, one file per schedule. */
 export const contentSchedulesRef = "schedules" as const
 
+/** The history ref that stores the trash, one file per removed document. */
+export const contentTrashRef = "trash" as const
+
 /** A pending schedule this long past its time has not run: no runner fired, or it fires less often. */
 export const contentScheduleOverdueMs: number = 5 * 60_000
 

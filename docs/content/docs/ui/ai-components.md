@@ -24,12 +24,18 @@ Select a session to read and reply. This example uses the default styles and lay
 ::page-list{exclude="Start, AI components"}
 - **Console:** [Chat app](/docs/ui/blocks/chat-app), [Code review](/docs/ui/blocks/code-review), [Collaborative editor](/docs/ui/blocks/collaborative-editor)
 - **Parts:** [Message](/docs/ui/message), [Bubble](/docs/ui/bubble), [Marker](/docs/ui/marker), [Attachment](/docs/ui/attachment), [Trace](/docs/ui/trace), [Code block](/docs/ui/code-block), [Copy button](/docs/ui/copy-button), [Inline edit](/docs/ui/inline-edit), [Document header](/docs/ui/document-header), [Status](/docs/ui/status), [Empty](/docs/ui/empty), [Relative time](/docs/ui/relative-time), [Motion](/docs/ui/motion)
-- **Chat:** [Chat](/docs/ui/chat), [Chat message](/docs/ui/chat-message), [Message parts](/docs/ui/message-parts), [Markdown](/docs/ui/markdown), [Markdown Editor](/docs/ui/markdown-editor), [Document Editor](/docs/ui/document-editor), [Workbench](/docs/ui/workbench), [Prompt input](/docs/ui/prompt-input), [Filter search](/docs/ui/filter-search), [Chat session](/docs/ui/chat-session), [Agent session](/docs/ui/agent-session)
+- **Chat:** [Chat](/docs/ui/chat), [Chat message](/docs/ui/chat-message), [Message parts](/docs/ui/message-parts), [Markdown](/docs/ui/markdown), [Markdown Editor](/docs/ui/markdown-editor), [Document Editor](/docs/ui/document-editor), [Editor Preview](/docs/ui/editor-preview), [Workbench](/docs/ui/workbench), [Prompt input](/docs/ui/prompt-input), [Filter search](/docs/ui/filter-search), [Chat session](/docs/ui/chat-session), [Agent session](/docs/ui/agent-session)
 - **Collaboration:** [Comments](/docs/ui/comments), [Avatar stack](/docs/ui/avatar-stack), [Connection status](/docs/ui/connection-status), [Sync status](/docs/ui/sync-status), [Carets](/docs/ui/carets)
-- **Agent work:** [Tool list](/docs/ui/tool-list), [Diff](/docs/ui/diff), [Review diff](/docs/ui/review-diff), [Code view](/docs/ui/code-view), [File tree](/docs/ui/file-tree), [Device frame](/docs/ui/device-frame), [Workspace](/docs/ui/workspace)
+- **Agent work:** [Tool list](/docs/ui/tool-list), [Diff](/docs/ui/diff), [Review diff](/docs/ui/review-diff), [Pull request view](/docs/ui/pull-request-view), [Ticket view](/docs/ui/ticket-view), [Activity timeline](/docs/ui/activity-timeline), [Code view](/docs/ui/code-view), [File tree](/docs/ui/file-tree), [Device frame](/docs/ui/device-frame), [Browser frame](/docs/ui/browser-frame), [Workspace](/docs/ui/workspace)
 - **Workspace:** [Workspace code](/docs/ui/workspace-code), [Workspace guide](/docs/ui/workspace-guide), [Workspace bar](/docs/ui/workspace-bar)
 - **Utilities:** [Attachments](/docs/ui/attachments), [Message scroller](/docs/ui/message-scroller)
 ::
+
+## Sidebar actions
+
+Import `SidebarFooter` from `vite-hub/ui` to keep actions below a scrolling list. Put links and buttons in `#actions` and a separate control in `#trailing`. The Console puts **Add primitive** at the end of the row. The docs put the theme switch there.
+
+The default slot holds extra rows above the buttons. The registry sidebar stacks the buttons when it collapses to icons. In a custom sidebar, set `stacked` when you collapse it.
 
 ## What each layer owns
 
@@ -50,6 +56,7 @@ The package does not send messages. Use `useChat()` from `@ai-sdk/vue` or from `
 | `vite-hub/ui`             | Styled components, composables, and display and Pierre diff helpers. |
 | `vite-hub/ui/headless`   | Message scroller and Choices input parts, without styles or Nuxt UI. |
 | `vite-hub/ui/markdown-editor` | `MarkdownEditor`. It has its own entry, so pages without it never load Tiptap. |
+| `vite-hub/ui/editor-preview` | `EditorPreview`, the editor beside its render. Its own entry for the same reason. |
 | `vite-hub/ui/workspace` | The workspace parts and `Workspace` with the `webContainer()` and `render()` runners, for tutorials and playgrounds. `WorkspaceShell` puts the output at the side of the code (`side`), the guide over the code (`guide-top`), or the guide in a column on the left (`guide-side`). It has its own entry, so pages without it never load CodeMirror or xterm. |
 | `vite-hub/ui/playground` | Share links and zips for a playground, with no UI. They run in Node too. |
 | `vite-hub/ui/vite`       | Vite plugin for Vue apps. Configures Comark. |

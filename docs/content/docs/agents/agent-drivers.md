@@ -700,6 +700,32 @@ After preparing the pull request checkout, Workspace, or `cwd`, ViteHub reads th
 
 When `toolchain` is set, `status()` does not mark `node`, `npm`, `npx`, `pnpm`, `pnpx`, `yarn`, or `yarnpkg` as missing because the toolchain installs only after checkout preparation. Inside a Sandbox, use `sandbox.toolchain` instead because `driver.toolchain` fails with `AGENT_R0972`.
 
+### Fall back to another Driver
+
+`fallbackDriver(drivers, options?)` returns one Driver for a list of provider Drivers. Each Invocation runs on the first Driver. When that Driver fails before it produced any output or tool call, the Invocation runs on the next one:
+
+```ts [server/agents/support/agent.ts]
+import { claudeCodeDriver, codexDriver, defineAgent, fallbackDriver } from 'vite-hub/agent'
+import { anthropic } from 'vite-hub/gateways'
+
+export default defineAgent({
+  driver: fallbackDriver([
+    codexDriver({ model: 'gpt-6.3' }),
+    claudeCodeDriver({ gateway: anthropic(), model: 'claude-opus-5-5' }),
+  ], {
+    onFallback: ({ error, from, to }) => console.warn(`No answer from ${from.kind}. Running ${to.kind}.`, error),
+  }),
+})
+```
+
+- The error of the last Driver surfaces. `onFallback` gets each earlier error.
+- A Driver that already started the work does not hand the Invocation to the next Driver, because its work would run twice. Text, reasoning, a tool call, an approval, a question to the user, a plan, a file change, or steered input counts as started.
+- An Invocation that the caller aborted or that reached its `timeout` does not run again. The `timeout` covers all the Drivers together.
+- The Drivers can use different providers, gateways, and models. Each Driver keeps its own options, such as `env` and `permissions`.
+- A Driver after the first one that sets no `instructions` uses the instructions of the first Driver. These include the colocated instructions and the ones a Channel adds.
+- Only the first Driver keeps a provider session between turns. A later Driver starts a new session with the whole thread each time it runs.
+- `capacity`, `output`, and provider inspection come from the first Driver.
+
 ### Provider options
 
 ViteHub translates provider output into normalized Invocation events covering text, reasoning, native and Capability tools, approvals, provider questions, usage, warnings, errors, and final state.

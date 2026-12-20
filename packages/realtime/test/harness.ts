@@ -171,8 +171,8 @@ export function createTestServer(definition: RealtimeDefinition, options: { dura
           if (other !== peer) other.send(data)
         }
       },
-      send(data: Uint8Array) {
-        if (client.closed) return
+      send(data: Uint8Array | string) {
+        if (client.closed || typeof data === "string") return
         const decoder = decoding.createDecoder(data)
         const type = decoding.readVarUint(decoder)
         if (type === messageSync) {
