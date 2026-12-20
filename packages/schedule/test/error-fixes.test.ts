@@ -1,12 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
-import { afterAll, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
 import { scheduleErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { createScheduleNitroConfig } from "../src/vite.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 const fixedCodes = [
   "SCHEDULE_B0001",
@@ -25,17 +22,7 @@ const fixedCodes = [
   "SCHEDULE_C0006",
 ] as const
 
-const temporaryDirectories: string[] = []
-
-afterAll(async () => {
-  await Promise.all(temporaryDirectories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
-})
-
-async function emptyRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-error-fixes-"))
-  temporaryDirectories.push(root)
-  return root
-}
+const emptyRoot = () => tempRoot("vitehub-schedule-error-fixes-")
 
 it("gives each Schedule build and definition code a fix and its own docs page", () => {
   for (const code of fixedCodes) {

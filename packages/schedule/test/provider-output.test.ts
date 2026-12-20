@@ -1,12 +1,11 @@
 import { existsSync } from "node:fs"
 import * as fs from "node:fs"
 import * as fsPromises from "node:fs/promises"
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot, withProviderDeploymentOutputLock } from "@vite-hub/internal/build/deployment-output"
 import * as rolldown from "@vite-hub/internal/build/rolldown"
 import * as providerSources from "@vite-hub/internal/build/provider-output-sources"
@@ -15,32 +14,93 @@ import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
 import { createNetlifyScheduleFunctionOutputs, generateProviderOutputs, generateProviderOutputsWithinLock, resolveSchedulePublicEntry, validateProviderCron, writeVercelScheduleFunctions } from "../src/internal/provider-output.ts"
 import { discoverScheduleDefinitions } from "../src/discovery.ts"
+import { deferred, scheduleProject, scheduleSource, writeFiles } from "./support/setup.ts"
 
 const hostedConsoleLink = (project: string, path: string): string => `https://console.vitehub.dev/open?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}`
 
 vi.mock("node:fs", async importOriginal => ({ ...await importOriginal<typeof import("node:fs")>() }))
 vi.mock("node:fs/promises", async importOriginal => ({ ...await importOriginal<typeof import("node:fs/promises")>() }))
 
-const tempDirs: string[] = []
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+const defaultCleanup = scheduleSource("{ cron: '0 0 * * *', run: () => 'ok' }")
 
-async function createTempProject(prefix: string) {
-  const rootDir = await mkdtemp(join(tmpdir(), prefix))
-  tempDirs.push(rootDir)
-  await mkdir(join(rootDir, "src"), { recursive: true })
-  await mkdir(join(rootDir, "dist", "client"), { recursive: true })
-  await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-    "import { defineSchedule } from '@vite-hub/schedule'",
-    "",
-    "export default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })",
-    "",
-  ].join("\n"), "utf8")
-  return rootDir
+function createTempProject(prefix: string, files: Record<string, string> = {}) {
+  return scheduleProject(prefix, { "src/cleanup.schedule.ts": defaultCleanup, ...files }, ["dist/client"])
 }
 
-afterAll(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+function generate(rootDir: string, options: Partial<Parameters<typeof generateProviderOutputs>[0]> = {}) {
+  return generateProviderOutputs({ clientOutDir: "dist/client", rootDir, ...options })
+}
+
+async function readJson<T>(file: string): Promise<T> {
+  return JSON.parse(await readFile(file, "utf8")) as T
+}
+
+async function readCloudflareCrons(rootDir: string) {
+  return (await readJson<{ triggers: { crons: unknown[] } }>(join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json"))).triggers.crons
+}
+
+async function readVercelCrons(rootDir: string) {
+  return (await readJson<{ crons: unknown[] }>(join(rootDir, ".vercel", "output", "config.json"))).crons
+}
+
+function vercelFunctionPath(rootDir: string, ...segments: string[]) {
+  return join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", ...segments, "index.mjs")
+}
+
+async function generateCloudflareCrons(prefix: string, source: string) {
+  const rootDir = await createTempProject(prefix, { "src/cleanup.schedule.ts": source })
+  await generate(rootDir)
+  return await readCloudflareCrons(rootDir)
+}
+
+async function generateVercelCrons(prefix: string, source: string) {
+  const rootDir = await createTempProject(prefix, { "src/cleanup.schedule.ts": source })
+  await generate(rootDir)
+  return await readVercelCrons(rootDir)
+}
+
+async function writeWorkflowFixtures(rootDir: string, native: boolean) {
+  const workflowDir = join(rootDir, ".vitehub", "workflow")
+  const registryFile = join(workflowDir, "registry.mjs")
+  const state = join(workflowDir, "state.mjs")
+  const vercelRuntime = join(workflowDir, "vercel-runtime.mjs")
+  const workflowApi = join(workflowDir, "workflow-api.mjs")
+  const workflowRuntime = join(workflowDir, "workflow-runtime.mjs")
+  const files: Record<string, string> = {
+    ".vitehub/workflow/registry.mjs": "export default { recap: async () => ({}) }\n",
+    ".vitehub/workflow/state.mjs": "export function setWorkflowRuntimeConfig(value) { globalThis.__workflowConfig = value }\nexport function setWorkflowRuntimeRegistry(value) { globalThis.__workflowRegistry = value }\n",
+    ".vitehub/workflow/vercel-runtime.mjs": [
+      ...(native ? ["export function setVercelWorkflowRuntimeModules() { globalThis.__workflowModules = true }"] : []),
+      "export async function runWithVercelWorkflowRuntimeEvent(req, res, run) { globalThis.__workflowEvent = { req, res }; return await run() }",
+      "",
+    ].join("\n"),
+  }
+  if (native) {
+    files[".vitehub/workflow/workflow-api.mjs"] = "export const api = true\n"
+    files[".vitehub/workflow/workflow-runtime.mjs"] = "export const runtime = true\n"
+  }
+  await writeFiles(rootDir, files)
+  return {
+    bundleAlias: {
+      "test-workflow/runtime/state": state,
+      "test-workflow/runtime/vercel-vite": vercelRuntime,
+      ...(native ? { "workflow/api": workflowApi, "workflow/runtime": workflowRuntime } : {}),
+    },
+    registryFile,
+    runtimeModules: { state, vercelVite: vercelRuntime },
+  }
+}
+
+async function setupVercelProject(prefix: string, files: Record<string, string> = {}) {
+  const rootDir = await createTempProject(prefix, { ".vitehub/schedule/registry.mjs": "export default {}\n", ...files })
+  return {
+    cleanupHandler: join(rootDir, "src", "cleanup.schedule.ts"),
+    outputRoot: join(rootDir, ".vercel", "output"),
+    registryFile: join(rootDir, ".vitehub", "schedule", "registry.mjs"),
+    rootDir,
+  }
+}
 
 describe("schedule provider output", () => {
   it("inlines each build's public URL and mounted base in Netlify functions", async ({ onTestFinished }) => {
@@ -51,19 +111,18 @@ describe("schedule provider output", () => {
       { origin: "https://second.example", base: "/second/" },
       { origin: undefined, base: "/" },
     ].map(async ({ origin, base }) => {
-      const rootDir = await createTempProject("vitehub-schedule-netlify-url-")
-      await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-        "import { defineSchedule } from '@vite-hub/schedule'",
-        "import { resolvePublicUrl } from '@vite-hub/runtime'",
-        "import { consoleInvocationUrl } from '@vite-hub/runtime/internal/console'",
-        "export default defineSchedule({ cron: '0 0 * * *', run: () => {",
-        "  const origin = resolvePublicUrl({ agentName: 'worker' })",
-        "  globalThis.scheduleUrl = origin ? consoleInvocationUrl(origin, 'worker', 'invocation') : undefined",
-        "} })",
-      ].join("\n"), "utf8")
-      await generateProviderOutputs({
-        clientOutDir: "dist/client",
-        rootDir,
+      const rootDir = await createTempProject("vitehub-schedule-netlify-url-", {
+        "src/cleanup.schedule.ts": [
+          "import { defineSchedule } from '@vite-hub/schedule'",
+          "import { resolvePublicUrl } from '@vite-hub/runtime'",
+          "import { consoleInvocationUrl } from '@vite-hub/runtime/internal/console'",
+          "export default defineSchedule({ cron: '0 0 * * *', run: () => {",
+          "  const origin = resolvePublicUrl({ agentName: 'worker' })",
+          "  globalThis.scheduleUrl = origin ? consoleInvocationUrl(origin, 'worker', 'invocation') : undefined",
+          "} })",
+        ].join("\n"),
+      })
+      await generate(rootDir, {
         bundleAlias: {
           "@vite-hub/runtime/internal/console": fileURLToPath(import.meta.resolve("@vite-hub/runtime/internal/console")),
           "@vite-hub/runtime": fileURLToPath(import.meta.resolve("@vite-hub/runtime")),
@@ -89,10 +148,9 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-netlify-publication-")
     const retainedSourcesDir = join(rootDir, ".vitehub", "retained", "sources")
     const retainedHandler = join(retainedSourcesDir, "cleanup.schedule.ts")
-    await mkdir(retainedSourcesDir, { recursive: true })
     const publishedHandler = join(rootDir, ".vitehub", "schedule", "sources", "cleanup.schedule.ts")
     const source = (value: string) => `import { defineSchedule } from '@vite-hub/schedule'; export default defineSchedule({ cron: '0 0 * * *', run: () => ['${value}', ${JSON.stringify(publishedHandler)}] })`
-    await writeFile(retainedHandler, source("previous"))
+    await writeFiles(rootDir, { ".vitehub/retained/sources/cleanup.schedule.ts": source("previous") })
     const options = {
       clientOutDir: "dist/client",
       definitions: [{ handler: retainedHandler, name: "cleanup" }],
@@ -121,46 +179,48 @@ describe("schedule provider output", () => {
     const originalAsyncRename = fsPromises.rename
     const originalRmSync = fs.rmSync
     const originalRm = fsPromises.rm
-    const publication = vi.spyOn(providerSources, "publishProviderSourcesToDeploymentOutputs").mockImplementation(async (publicationOptions) => {
-      await originalPublish(publicationOptions)
-      if (publicationOptions.destinations.some(destination => destination.sourcesDir === join(`${outputRoot}.pending`, "schedule", "sources"))) {
-        if (failure === "source publication") {
-          injected = true
-          throw new Error("source publication failed")
+    const spies = [
+      vi.spyOn(providerSources, "publishProviderSourcesToDeploymentOutputs").mockImplementation(async (publicationOptions) => {
+        await originalPublish(publicationOptions)
+        if (publicationOptions.destinations.some(destination => destination.sourcesDir === join(`${outputRoot}.pending`, "schedule", "sources"))) {
+          if (failure === "source publication") {
+            injected = true
+            throw new Error("source publication failed")
+          }
+          if (failure === "source abort") {
+            injected = true
+            controller.abort(new Error("source abort failed"))
+          }
         }
-        if (failure === "source abort") {
+      }),
+      vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (["function swap", "rollback restore", "persistent rollback restore", "rollback removal"].includes(failure) && from === `${outputRoot}.pending`) {
           injected = true
-          controller.abort(new Error("source abort failed"))
+          throw new Error("function swap failed")
         }
-      }
-    })
-    const swap = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
-      if (["function swap", "rollback restore", "persistent rollback restore", "rollback removal"].includes(failure) && from === `${outputRoot}.pending`) {
-        injected = true
-        throw new Error("function swap failed")
-      }
-      if (["rollback restore", "persistent rollback restore"].includes(failure) && from === `${outputRoot}.previous`) {
-        throw new Error("rollback restore failed")
-      }
-      return originalRename(from, to)
-    })
-    const restore = vi.spyOn(fsPromises, "rename").mockImplementation(async (from, to) => {
-      if (failure === "persistent rollback restore" && from === `${outputRoot}.previous`) throw new Error("rollback restore failed")
-      return await originalAsyncRename(from, to)
-    })
-    const removal = vi.spyOn(fs, "rmSync").mockImplementation((path, rmOptions) => {
-      if (failure === "rollback removal" && [functionRoot, sourcesDir].includes(String(path))) {
-        throw new Error("rollback removal failed")
-      }
-      return originalRmSync(path, rmOptions)
-    })
-    const cleanup = vi.spyOn(fsPromises, "rm").mockImplementation(async (path, rmOptions) => {
-      if (failure === "backup cleanup" && path === `${outputRoot}.previous`) {
-        injected = true
-        throw new Error("backup cleanup failed")
-      }
-      return await originalRm(path, rmOptions)
-    })
+        if (["rollback restore", "persistent rollback restore"].includes(failure) && from === `${outputRoot}.previous`) {
+          throw new Error("rollback restore failed")
+        }
+        return originalRename(from, to)
+      }),
+      vi.spyOn(fsPromises, "rename").mockImplementation(async (from, to) => {
+        if (failure === "persistent rollback restore" && from === `${outputRoot}.previous`) throw new Error("rollback restore failed")
+        return await originalAsyncRename(from, to)
+      }),
+      vi.spyOn(fs, "rmSync").mockImplementation((path, rmOptions) => {
+        if (failure === "rollback removal" && [functionRoot, sourcesDir].includes(String(path))) {
+          throw new Error("rollback removal failed")
+        }
+        return originalRmSync(path, rmOptions)
+      }),
+      vi.spyOn(fsPromises, "rm").mockImplementation(async (path, rmOptions) => {
+        if (failure === "backup cleanup" && path === `${outputRoot}.previous`) {
+          injected = true
+          throw new Error("backup cleanup failed")
+        }
+        return await originalRm(path, rmOptions)
+      }),
+    ]
     try {
       if (failure === "backup cleanup") {
         await generateProviderOutputsWithinLock(nextOptions)
@@ -182,11 +242,7 @@ describe("schedule provider output", () => {
       if (failure !== "persistent rollback restore") expect(existsSync(`${outputRoot}.pending`)).toBe(false)
     }
     finally {
-      publication.mockRestore()
-      swap.mockRestore()
-      restore.mockRestore()
-      removal.mockRestore()
-      cleanup.mockRestore()
+      for (const spy of spies) spy.mockRestore()
     }
     if (failure === "persistent rollback restore") {
       const originalBundle = rolldown.bundleEsmEntry
@@ -215,49 +271,42 @@ describe("schedule provider output", () => {
 
   it("waits for sibling Netlify bundles before releasing the lock after failure", async () => {
     const rootDir = await createTempProject("vitehub-schedule-netlify-failure-")
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
     const functionRoot = join(createDefaultNetlifyOutputRoot(rootDir), "functions")
     const previousFunction = join(functionRoot, "vitehub-schedule-cleanup.mjs")
     const previousOutput = await readFile(previousFunction, "utf8")
-    await writeFile(join(rootDir, "src", "sibling.schedule.ts"), [
-      "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', run: () => 'sibling' })",
-    ].join("\n"))
+    await writeFiles(rootDir, { "src/sibling.schedule.ts": scheduleSource("{ cron: '0 0 * * *', run: () => 'sibling' }") })
 
-    let markSiblingStarted!: () => void
-    let releaseSibling!: () => void
-    let markFailureStarted!: () => void
-    let markSiblingFinished!: () => void
-    const siblingStarted = new Promise<void>(resolve => { markSiblingStarted = resolve })
-    const siblingGate = new Promise<void>(resolve => { releaseSibling = resolve })
-    const failureStarted = new Promise<void>(resolve => { markFailureStarted = resolve })
-    const siblingFinished = new Promise<void>(resolve => { markSiblingFinished = resolve })
+    const siblingStarted = deferred()
+    const siblingGate = deferred()
+    const failureStarted = deferred()
+    const siblingFinished = deferred()
     const originalBundle = rolldown.bundleEsmEntry
     const bundle = vi.spyOn(rolldown, "bundleEsmEntry").mockImplementation(async (entry, output, options) => {
       if (!output.startsWith(`${createDefaultNetlifyOutputRoot(rootDir)}.pending/functions/`)) return await originalBundle(entry, output, options)
       if (output.endsWith("vitehub-schedule-cleanup.mjs")) {
-        await siblingStarted
-        markFailureStarted()
+        await siblingStarted.promise
+        failureStarted.resolve()
         throw new Error("Netlify bundle failed")
       }
-      markSiblingStarted()
-      await siblingGate
+      siblingStarted.resolve()
+      await siblingGate.promise
       try {
         await originalBundle(entry, output, options)
       }
       finally {
-        markSiblingFinished()
+        siblingFinished.resolve()
       }
     })
     let settled = false
     let lockReleased = false
-    const generation = generateProviderOutputs({ clientOutDir: "dist/client", rootDir }).then(
+    const generation = generate(rootDir).then(
       () => { settled = true; return undefined },
       (error: unknown) => { settled = true; return error },
     )
     let nextWriter: Promise<void> | undefined
     try {
-      await failureStarted
+      await failureStarted.promise
       nextWriter = withProviderDeploymentOutputLock(rootDir, async () => { lockReleased = true })
       await new Promise(resolve => setTimeout(resolve, 200))
       expect(settled).toBe(false)
@@ -265,7 +314,7 @@ describe("schedule provider output", () => {
       expect(existsSync(`${createDefaultNetlifyOutputRoot(rootDir)}.pending/functions`)).toBe(true)
       await expect(readFile(previousFunction, "utf8")).resolves.toBe(previousOutput)
 
-      releaseSibling()
+      siblingGate.resolve()
       expect(await generation).toEqual(new Error("Netlify bundle failed"))
       await nextWriter
       expect(lockReleased).toBe(true)
@@ -274,13 +323,13 @@ describe("schedule provider output", () => {
       expect(existsSync(join(functionRoot, "vitehub-schedule-sibling.mjs"))).toBe(false)
     }
     finally {
-      releaseSibling()
+      siblingGate.resolve()
       await generation
-      await siblingFinished
+      await siblingFinished.promise
       await nextWriter
       bundle.mockRestore()
     }
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
     expect(existsSync(join(functionRoot, "vitehub-schedule-sibling.mjs"))).toBe(true)
   })
 
@@ -306,22 +355,22 @@ describe("schedule provider output", () => {
     const vercelRoot = join(rootDir, ".vercel", "output")
     const cloudflareWorker = join(cloudflareRoot, "index.js")
     const cloudflareConfig = join(cloudflareRoot, "wrangler.json")
-    await Promise.all([
-      mkdir(cloudflareRoot, { recursive: true }),
-      mkdir(join(netlifyRoot, "functions"), { recursive: true }),
-      mkdir(join(vercelRoot, "config.json"), { recursive: true }),
-    ])
+    await mkdir(join(vercelRoot, "config.json"), { recursive: true })
+    await writeFiles(rootDir, {
+      ".vercel/output/existing.txt": "old vercel\n",
+    })
+    await mkdir(cloudflareRoot, { recursive: true })
+    await mkdir(join(netlifyRoot, "functions"), { recursive: true })
     await Promise.all([
       writeFile(cloudflareWorker, "old worker\n"),
       writeFile(cloudflareConfig, '{"main":"index.js"}\n'),
       writeFile(join(netlifyRoot, "functions", "existing.mjs"), "old netlify\n"),
-      writeFile(join(vercelRoot, "existing.txt"), "old vercel\n"),
     ])
 
-    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow()
+    await expect(generate(rootDir)).rejects.toThrow()
 
     await expect(readFile(cloudflareWorker, "utf8")).resolves.toBe("old worker\n")
-    await expect(readFile(cloudflareConfig, "utf8").then(JSON.parse)).resolves.toEqual({ main: "index.js" })
+    await expect(readJson(cloudflareConfig)).resolves.toEqual({ main: "index.js" })
     await expect(readFile(join(netlifyRoot, "functions", "existing.mjs"), "utf8")).resolves.toBe("old netlify\n")
     await expect(readFile(join(vercelRoot, "existing.txt"), "utf8")).resolves.toBe("old vercel\n")
   })
@@ -329,23 +378,21 @@ describe("schedule provider output", () => {
   it("serializes Schedule output with other provider output writers", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-lock-")
     const configFile = join(rootDir, ".vercel", "output", "config.json")
-    let release!: () => void
-    let markStarted!: () => void
-    const started = new Promise<void>(resolve => { markStarted = resolve })
-    const gate = new Promise<void>(resolve => { release = resolve })
+    const started = deferred()
+    const gate = deferred()
     const owner = withProviderDeploymentOutputLock(rootDir, async () => {
-      markStarted()
-      await gate
+      started.resolve()
+      await gate.promise
     })
-    await started
+    await started.promise
 
-    const generation = generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    const generation = generate(rootDir)
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(existsSync(configFile)).toBe(false)
 
-    release()
+    gate.resolve()
     await Promise.all([owner, generation])
-    expect(JSON.parse(await readFile(configFile, "utf8")).crons).toEqual([{
+    expect(await readVercelCrons(rootDir)).toEqual([{
       path: "/api/vitehub/schedules/vercel/cleanup",
       schedule: "0 0 * * *",
     }])
@@ -360,7 +407,7 @@ describe("schedule provider output", () => {
   })
 
   it("keeps the definition entry out of public package exports", async () => {
-    const packageJson = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8")) as { exports: Record<string, unknown> }
+    const packageJson = await readJson<{ exports: Record<string, unknown> }>(join(packageRoot, "package.json"))
 
     expect(packageJson.exports).not.toHaveProperty("./definition")
     expect(packageJson.exports).toHaveProperty(["./internal/runtime/process", "import"], "./dist/runtime/process.js")
@@ -370,13 +417,11 @@ describe("schedule provider output", () => {
   it("emits Cloudflare, Vercel, and Netlify schedule provider wake output", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-")
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
 
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
     const cloudflareWorker = join(cloudflareRoot, "index.js")
-    const cloudflareConfig = join(cloudflareRoot, "wrangler.json")
-    const vercelConfig = join(rootDir, ".vercel", "output", "config.json")
-    const vercelFunction = join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs")
+    const vercelFunction = vercelFunctionPath(rootDir, "cleanup.func")
     const netlifyFunction = join(createDefaultNetlifyOutputRoot(rootDir), "functions", "vitehub-schedule-cleanup.mjs")
 
     expect(existsSync(cloudflareWorker)).toBe(true)
@@ -388,8 +433,8 @@ describe("schedule provider output", () => {
       await expect(cloudflareHandler.scheduled({ cron, scheduledTime: Date.now() }, {}, { waitUntil: vi.fn() }))
         .resolves.toBeUndefined()
     }
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 0 * * *"])
-    expect(JSON.parse(await readFile(vercelConfig, "utf8")).crons).toEqual([{
+    expect(await readCloudflareCrons(rootDir)).toEqual(["0 0 * * *"])
+    expect(await readVercelCrons(rootDir)).toEqual([{
       path: "/api/vitehub/schedules/vercel/cleanup",
       schedule: "0 0 * * *",
     }])
@@ -405,12 +450,10 @@ describe("schedule provider output", () => {
   })
 
   it("emits schedule.failed from the generated Cloudflare cron entry when a listener is installed", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-failure-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', run: () => { throw new Error('Cleanup failed') } })",
-    ].join("\n"))
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    const rootDir = await createTempProject("vitehub-schedule-failure-", {
+      "src/cleanup.schedule.ts": scheduleSource("{ cron: '0 0 * * *', run: () => { throw new Error('Cleanup failed') } }"),
+    })
+    await generate(rootDir)
     const entry = join(createDefaultCloudflareOutputRoot(rootDir), "index.js")
     const { default: worker } = await import(pathToFileURL(entry).href)
     const listener = vi.fn()
@@ -428,17 +471,18 @@ describe("schedule provider output", () => {
   })
 
   it("preserves Node built-ins for the Cloudflare runtime", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-cloudflare-node-builtins-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "import { AsyncLocalStorage } from 'node:async_hooks'",
-      "import { defineSchedule } from '@vite-hub/schedule'",
-      "",
-      "const storage = new AsyncLocalStorage()",
-      "export default defineSchedule({ cron: '0 0 * * *', run: () => storage.getStore() })",
-      "",
-    ].join("\n"), "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-cloudflare-node-builtins-", {
+      "src/cleanup.schedule.ts": [
+        "import { AsyncLocalStorage } from 'node:async_hooks'",
+        "import { defineSchedule } from '@vite-hub/schedule'",
+        "",
+        "const storage = new AsyncLocalStorage()",
+        "export default defineSchedule({ cron: '0 0 * * *', run: () => storage.getStore() })",
+        "",
+      ].join("\n"),
+    })
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
 
     await expect(readFile(join(createDefaultCloudflareOutputRoot(rootDir), "index.js"), "utf8"))
       .resolves.toContain('from "node:async_hooks"')
@@ -446,29 +490,11 @@ describe("schedule provider output", () => {
 
   it("installs a composed Workflow runtime in Vercel schedule functions", async () => {
     const rootDir = await createTempProject("vitehub-schedule-workflow-output-")
-    const workflowDir = join(rootDir, ".vitehub", "workflow")
-    await mkdir(workflowDir, { recursive: true })
-    const workflowRegistry = join(workflowDir, "registry.mjs")
-    const state = join(workflowDir, "state.mjs")
-    const vercelRuntime = join(workflowDir, "vercel-runtime.mjs")
-    const workflowApi = join(workflowDir, "workflow-api.mjs")
-    const workflowRuntime = join(workflowDir, "workflow-runtime.mjs")
-    await writeFile(workflowRegistry, "export default { recap: async () => ({}) }\n")
-    await writeFile(state, "export function setWorkflowRuntimeConfig(value) { globalThis.__workflowConfig = value }\nexport function setWorkflowRuntimeRegistry(value) { globalThis.__workflowRegistry = value }\n")
-    await writeFile(vercelRuntime, "export function setVercelWorkflowRuntimeModules() { globalThis.__workflowModules = true }\nexport async function runWithVercelWorkflowRuntimeEvent(req, res, run) { globalThis.__workflowEvent = { req, res }; return await run() }\n")
-    await writeFile(workflowApi, "export const api = true\n")
-    await writeFile(workflowRuntime, "export const runtime = true\n")
+    const workflow = await writeWorkflowFixtures(rootDir, true)
     let workflowTransformWorkingDir: string | undefined
 
-    await generateProviderOutputs({
-      bundleAlias: {
-        "test-workflow/runtime/state": state,
-        "test-workflow/runtime/vercel-vite": vercelRuntime,
-        "workflow/api": workflowApi,
-        "workflow/runtime": workflowRuntime,
-      },
-      clientOutDir: "dist/client",
-      rootDir,
+    await generate(rootDir, {
+      bundleAlias: workflow.bundleAlias,
       workflow: {
         bundleAlias: {},
         bundlePlugins: [{
@@ -477,14 +503,13 @@ describe("schedule provider output", () => {
             workflowTransformWorkingDir = options.cwd
           },
         }],
-        runtimeModules: { state, vercelVite: vercelRuntime },
+        runtimeModules: workflow.runtimeModules,
         native: true,
-        registryFile: workflowRegistry,
+        registryFile: workflow.registryFile,
       },
     })
 
-    const vercelFunction = join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs")
-    const output = await readFile(vercelFunction, "utf8")
+    const output = await readFile(vercelFunctionPath(rootDir, "cleanup.func"), "utf8")
     expect(output).toContain("__workflowModules")
     expect(output).toContain("__workflowConfig")
     expect(output).toContain("__workflowRegistry")
@@ -494,28 +519,19 @@ describe("schedule provider output", () => {
 
   it("installs inline Workflow definitions without Workflow DevKit", async () => {
     const rootDir = await createTempProject("vitehub-schedule-inline-workflow-output-")
-    const workflowDir = join(rootDir, ".vitehub", "workflow")
-    await mkdir(workflowDir, { recursive: true })
-    const workflowRegistry = join(workflowDir, "registry.mjs")
-    const state = join(workflowDir, "state.mjs")
-    await writeFile(workflowRegistry, "export default { recap: async () => ({}) }\n")
-    const vercelRuntime = join(workflowDir, "vercel-runtime.mjs")
-    await writeFile(state, "export function setWorkflowRuntimeConfig(value) { globalThis.__workflowConfig = value }\nexport function setWorkflowRuntimeRegistry(value) { globalThis.__workflowRegistry = value }\n")
-    await writeFile(vercelRuntime, "export async function runWithVercelWorkflowRuntimeEvent(req, res, run) { globalThis.__workflowEvent = { req, res }; return await run() }\n")
+    const workflow = await writeWorkflowFixtures(rootDir, false)
 
-    await generateProviderOutputs({
-      bundleAlias: { "test-workflow/runtime/state": state, "test-workflow/runtime/vercel-vite": vercelRuntime },
-      clientOutDir: "dist/client",
-      rootDir,
+    await generate(rootDir, {
+      bundleAlias: workflow.bundleAlias,
       workflow: {
         bundleAlias: {},
-        runtimeModules: { state, vercelVite: vercelRuntime },
+        runtimeModules: workflow.runtimeModules,
         native: false,
-        registryFile: workflowRegistry,
+        registryFile: workflow.registryFile,
       },
     })
 
-    const output = await readFile(join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs"), "utf8")
+    const output = await readFile(vercelFunctionPath(rootDir, "cleanup.func"), "utf8")
     expect(output).toContain("__workflowConfig")
     expect(output).toContain("__workflowRegistry")
     expect(output).toContain("__workflowEvent")
@@ -525,13 +541,9 @@ describe("schedule provider output", () => {
   })
 
   it("creates Netlify scheduled function output contributions", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-netlify-output-")
-    await writeFile(join(rootDir, "src", "AdminReport.schedule.ts"), [
-      "import { defineSchedule } from '@vite-hub/schedule'",
-      "",
-      "export default defineSchedule({ cron: '0 1 * * *', run: () => 'ok' })",
-      "",
-    ].join("\n"), "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-netlify-output-", {
+      "src/AdminReport.schedule.ts": scheduleSource("{ cron: '0 1 * * *', run: () => 'ok' }"),
+    })
     const definitions = discoverScheduleDefinitions({ rootDir })
     const registryFile = join(rootDir, ".vitehub", "schedule", "registry.mjs")
     const outputs = await createNetlifyScheduleFunctionOutputs({
@@ -561,26 +573,16 @@ describe("schedule provider output", () => {
   })
 
   it("emits Deno cron provider wake output", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-deno-output-")
-    const nestedScheduleDir = join(rootDir, "src", "foo")
     const longScheduleName = "a".repeat(80)
-    await mkdir(nestedScheduleDir, { recursive: true })
-    for (const file of [
-      join(nestedScheduleDir, "bar.schedule.ts"),
-      join(rootDir, "src", "foo_2f_bar.schedule.ts"),
-      join(rootDir, "src", `${longScheduleName}.schedule.ts`),
-    ]) {
-      await writeFile(file, [
-        "import { defineSchedule } from '@vite-hub/schedule'",
-        "export default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })",
-        "",
-      ].join("\n"), "utf8")
-    }
+    const rootDir = await createTempProject("vitehub-schedule-deno-output-", {
+      "src/foo/bar.schedule.ts": defaultCleanup,
+      "src/foo_2f_bar.schedule.ts": defaultCleanup,
+      [`src/${longScheduleName}.schedule.ts`]: defaultCleanup,
+    })
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
 
-    const denoCron = join(rootDir, ".vitehub", "schedule", "deno-cron.mjs")
-    const source = await readFile(denoCron, "utf8")
+    const source = await readFile(join(rootDir, ".vitehub", "schedule", "deno-cron.mjs"), "utf8")
 
     expect(source).toContain("Deno.cron(cronName, denoCron")
     const cronNames = [...source.matchAll(/"?cronName"?:\s*"([^"]+)"/g)].map(match => match[1])
@@ -595,15 +597,7 @@ describe("schedule provider output", () => {
 
   it("keeps Deno cron names on every build locale and never moves one to another Schedule", async () => {
     const rootDir = await createTempProject("vitehub-schedule-deno-locale-")
-    const writeSchedule = async (name: string) => {
-      const file = join(rootDir, "src", `${name}.schedule.ts`)
-      await mkdir(dirname(file), { recursive: true })
-      await writeFile(file, [
-        "import { defineSchedule } from '@vite-hub/schedule'",
-        "export default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })",
-        "",
-      ].join("\n"), "utf8")
-    }
+    const writeSchedule = (name: string) => writeFiles(rootDir, { [`src/${name}.schedule.ts`]: defaultCleanup })
     const readCronNames = async () => {
       const source = await readFile(join(rootDir, ".vitehub", "schedule", "deno-cron.mjs"), "utf8")
       return new Map([...source.matchAll(/"cronName":\s*"([^"]+)",[^}]*?"name":\s*"([^"]+)"/g)].map(match => [match[2]!, match[1]!]))
@@ -614,7 +608,7 @@ describe("schedule provider output", () => {
         return collator.compare(this, that)
       })
       try {
-        await generateProviderOutputs({ clientOutDir: "dist/client", host: "deno", rootDir })
+        await generate(rootDir, { host: "deno" })
       }
       finally {
         localeCompare.mockRestore()
@@ -648,13 +642,11 @@ describe("schedule provider output", () => {
   })
 
   it("bundles Schedules that import vite-hub/schedule into the Deno cron output", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-deno-facade-")
-    await writeFile(join(rootDir, "src", "heartbeat.schedule.ts"), [
-      "import { defineSchedule } from 'vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })",
-    ].join("\n"), "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-deno-facade-", {
+      "src/heartbeat.schedule.ts": scheduleSource("{ cron: '0 0 * * *', run: () => 'ok' }", "vite-hub/schedule"),
+    })
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", host: "deno", rootDir })
+    await generate(rootDir, { host: "deno" })
 
     const source = await readFile(join(rootDir, ".vitehub", "schedule", "deno-cron.mjs"), "utf8")
     expect(source).toContain("run: () => \"ok\"")
@@ -662,13 +654,14 @@ describe("schedule provider output", () => {
   })
 
   it.each(["vite-hub/schedule", "@vite-hub/schedule"])("preserves runtime helpers imported from %s in Deno output", async (specifier) => {
-    const rootDir = await createTempProject("vitehub-schedule-deno-runtime-")
-    await writeFile(join(rootDir, "src", "heartbeat.schedule.ts"), [
-      `import { defineSchedule, useSchedule } from '${specifier}'`,
-      "export default defineSchedule({ cron: '0 0 * * *', run: () => useSchedule('reminder').start({ at: '2026-12-01T00:00:00Z', payload: {} }) })",
-    ].join("\n"), "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-deno-runtime-", {
+      "src/heartbeat.schedule.ts": [
+        `import { defineSchedule, useSchedule } from '${specifier}'`,
+        "export default defineSchedule({ cron: '0 0 * * *', run: () => useSchedule('reminder').start({ at: '2026-12-01T00:00:00Z', payload: {} }) })",
+      ].join("\n"),
+    })
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", host: "deno", rootDir })
+    await generate(rootDir, { host: "deno" })
 
     const source = await readFile(join(rootDir, ".vitehub", "schedule", "deno-cron.mjs"), "utf8")
     expect(source).toContain('useSchedule("reminder").start(')
@@ -676,19 +669,16 @@ describe("schedule provider output", () => {
   })
 
   it("registers shifted and declared weekdays with Deno weekday names", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-deno-weekdays-")
-    for (const [name, cron, timeZone] of [
+    const rootDir = await createTempProject("vitehub-schedule-deno-weekdays-", Object.fromEntries([
       ["sydney", "0 9 * * 1-5", "Australia/Sydney"],
       ["sunday", "0 9 * * 0,7", "UTC"],
       ["weekdays", "0 9 * * 1-5", "UTC"],
       ["steps", "0 9 * * 0-6/2", "UTC"],
-    ]) {
-      await writeFile(join(rootDir, "src", `${name}.schedule.ts`), [
-        "import { defineSchedule } from '@vite-hub/schedule'",
-        `export default defineSchedule({ cron: '${cron}', timeZone: '${timeZone}', run: () => 'ok' })`,
-      ].join("\n"))
-    }
-    await generateProviderOutputs({ clientOutDir: "dist/client", host: "deno", rootDir })
+    ].map(([name, cron, timeZone]) => [
+      `src/${name}.schedule.ts`,
+      scheduleSource(`{ cron: '${cron}', timeZone: '${timeZone}', run: () => 'ok' }`),
+    ])))
+    await generate(rootDir, { host: "deno" })
     const denoCron = join(rootDir, ".vitehub", "schedule", "deno-cron.mjs")
     const packagesDir = join(rootDir, "node_modules", "@vite-hub")
     await mkdir(packagesDir, { recursive: true })
@@ -712,10 +702,10 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-deno-output-failure-")
     const denoCron = join(rootDir, ".vitehub", "schedule", "deno-cron.mjs")
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
     const publishedSource = await readFile(denoCron, "utf8")
 
-    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir, runtimeImport: "./missing-runtime.mjs" })).rejects.toThrow()
+    await expect(generate(rootDir, { runtimeImport: "./missing-runtime.mjs" })).rejects.toThrow()
 
     expect(await readFile(denoCron, "utf8")).toBe(publishedSource)
     expect(existsSync(`${denoCron}.vitehub-input-tmp.mjs`)).toBe(false)
@@ -726,25 +716,16 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-sources-rollback-")
     const generatedDir = join(rootDir, ".vitehub", "schedule")
     const retainedSourcesDir = join(rootDir, ".vitehub", "schedule-generations", "test", "sources")
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
     const publishedRegistry = await readFile(join(generatedDir, "registry.mjs"), "utf8")
 
     await rm(join(rootDir, "src", "cleanup.schedule.ts"))
     await Promise.all([
       mkdir(retainedSourcesDir, { recursive: true }),
-      writeFile(join(rootDir, "src", "replacement.schedule.ts"), [
-        "import { defineSchedule } from '@vite-hub/schedule'",
-        "export default defineSchedule({ cron: '0 1 * * *', run: () => 'replacement' })",
-        "",
-      ].join("\n"), "utf8"),
+      writeFiles(rootDir, { "src/replacement.schedule.ts": scheduleSource("{ cron: '0 1 * * *', run: () => 'replacement' }") }),
     ])
 
-    await expect(generateProviderOutputs({
-      clientOutDir: "dist/client",
-      retainedSourcesDir,
-      rootDir,
-      runtimeImport: "./missing-runtime.mjs",
-    })).rejects.toThrow()
+    await expect(generate(rootDir, { retainedSourcesDir, runtimeImport: "./missing-runtime.mjs" })).rejects.toThrow()
 
     await expect(readFile(join(generatedDir, "registry.mjs"), "utf8")).resolves.toBe(publishedRegistry)
     expect(existsSync(join(generatedDir, "sources"))).toBe(false)
@@ -754,27 +735,22 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-deployed-sources-")
     const retainedSourcesDir = join(rootDir, ".vitehub", "schedule-generations", "test", "sources")
     const retainedHandler = join(retainedSourcesDir, "src", "cleanup.schedule.ts")
-    await mkdir(dirname(retainedHandler), { recursive: true })
-    const workspaceDir = join(retainedSourcesDir, "src", "workspace")
-    await mkdir(workspaceDir, { recursive: true })
-    await Promise.all([
-      writeFile(retainedHandler, [
+    await writeFiles(retainedSourcesDir, {
+      "src/cleanup.schedule.ts": [
         "import { defineSchedule } from '@vite-hub/schedule'",
         `const workspace = ${JSON.stringify(join(rootDir, ".vitehub", "schedule", "sources", "src", "workspace"))}`,
         "export default defineSchedule({ cron: '0 1 * * *', run: () => workspace })",
         "",
-      ].join("\n"), "utf8"),
-      writeFile(join(workspaceDir, "notes.md"), "deployed\n"),
-      writeFile(join(workspaceDir, ".env"), "WORKSPACE_SECRET=fake-test-value\n"),
-      writeFile(join(retainedSourcesDir, ".env.local"), "APP_SECRET=fake-test-value\n"),
-      writeFile(join(retainedSourcesDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n"),
-    ])
+      ].join("\n"),
+      "src/workspace/notes.md": "deployed\n",
+      "src/workspace/.env": "WORKSPACE_SECRET=fake-test-value\n",
+      ".env.local": "APP_SECRET=fake-test-value\n",
+      "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+    })
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
+    await generate(rootDir, {
       definitions: [{ handler: retainedHandler, name: "cleanup" }],
       retainedSourcesDir,
-      rootDir,
       sourceRootDir: retainedSourcesDir,
     })
 
@@ -796,43 +772,38 @@ describe("schedule provider output", () => {
 
   it("reconciles prior Cloudflare state while publishing retained Schedule sources", async () => {
     const rootDir = await createTempProject("vitehub-schedule-retained-state-")
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
     const retainedSourcesDir = join(rootDir, ".vitehub", "schedule-generations", "test", "sources")
     const retainedHandler = join(retainedSourcesDir, "src", "cleanup.schedule.ts")
-    await mkdir(dirname(retainedHandler), { recursive: true })
-    await writeFile(retainedHandler, "export default defineSchedule({ cron: '0 1 * * *', run: () => 'next' })\n", "utf8")
+    await writeFiles(retainedSourcesDir, {
+      "src/cleanup.schedule.ts": "export default defineSchedule({ cron: '0 1 * * *', run: () => 'next' })\n",
+    })
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
+    await generate(rootDir, {
       definitions: [{ handler: retainedHandler, name: "cleanup" }],
       retainedSourcesDir,
-      rootDir,
       sourceRootDir: retainedSourcesDir,
     })
 
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
-    const cloudflareConfig = join(cloudflareRoot, "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 1 * * *"])
+    expect(await readCloudflareCrons(rootDir)).toEqual(["0 1 * * *"])
 
-    await generateProviderOutputs({
-      clientOutDir: "dist/client",
+    await generate(rootDir, {
       definitions: [],
       retainedSourcesDir,
-      rootDir,
       sourceRootDir: retainedSourcesDir,
     })
 
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual([])
+    expect(await readCloudflareCrons(rootDir)).toEqual([])
     expect(existsSync(join(cloudflareRoot, "index.js"))).toBe(false)
   })
 
   it("can route Deno cron provider wake output through a preset facade", async () => {
     const rootDir = await createTempProject("vitehub-schedule-deno-facade-output-")
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir, runtimeImport: "#app/schedule/runtime" })
+    await generate(rootDir, { runtimeImport: "#app/schedule/runtime" })
 
-    const denoCron = join(rootDir, ".vitehub", "schedule", "deno-cron.mjs")
-    const source = await readFile(denoCron, "utf8")
+    const source = await readFile(join(rootDir, ".vitehub", "schedule", "deno-cron.mjs"), "utf8")
 
     expect(source).toContain('from "#app/schedule/runtime"')
     expect(source).toContain('"cronName": "vitehub-0-cleanup"')
@@ -844,61 +815,60 @@ describe("schedule provider output", () => {
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
     const vercelRoot = join(rootDir, ".vercel", "output")
     const netlifyRoot = createDefaultNetlifyOutputRoot(rootDir)
-    await mkdir(cloudflareRoot, { recursive: true })
-    await mkdir(vercelRoot, { recursive: true })
-    await mkdir(join(netlifyRoot, "functions"), { recursive: true })
-    await writeFile(join(cloudflareRoot, "existing.txt"), "keep\n", "utf8")
-    await writeFile(join(vercelRoot, "existing.txt"), "keep\n", "utf8")
-    await writeFile(join(netlifyRoot, "functions", "other.mjs"), "keep\n", "utf8")
-    await writeFile(join(netlifyRoot, "functions", "vitehub-schedule-stale.mjs"), "stale\n", "utf8")
-    await writeFile(join(cloudflareRoot, "wrangler.json"), JSON.stringify({
-      main: "index.js",
-      triggers: { crons: ["0 1 * * *"] },
-    }), "utf8")
+    await Promise.all([
+      writeFiles(cloudflareRoot, {
+        "existing.txt": "keep\n",
+        "wrangler.json": JSON.stringify({ main: "index.js", triggers: { crons: ["0 1 * * *"] } }),
+      }),
+      writeFiles(vercelRoot, { "existing.txt": "keep\n" }),
+      writeFiles(netlifyRoot, {
+        "functions/other.mjs": "keep\n",
+        "functions/vitehub-schedule-stale.mjs": "stale\n",
+      }),
+    ])
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
 
     await expect(readFile(join(cloudflareRoot, "existing.txt"), "utf8")).resolves.toBe("keep\n")
     await expect(readFile(join(vercelRoot, "existing.txt"), "utf8")).resolves.toBe("keep\n")
     await expect(readFile(join(netlifyRoot, "functions", "other.mjs"), "utf8")).resolves.toBe("keep\n")
     await expect(readFile(join(netlifyRoot, "functions", "vitehub-schedule-stale.mjs"), "utf8")).rejects.toThrow()
     await expect(readFile(join(netlifyRoot, "functions", "vitehub-schedule-cleanup.mjs"), "utf8")).resolves.toContain("schedule: \"0 0 * * *\"")
-    expect(JSON.parse(await readFile(join(cloudflareRoot, "wrangler.json"), "utf8")).triggers.crons).toEqual(["0 1 * * *", "0 0 * * *"])
+    expect(await readCloudflareCrons(rootDir)).toEqual(["0 1 * * *", "0 0 * * *"])
   })
 
   it("filters malformed provider cron entries before publishing output", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-cron-shapes-")
-    const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
-    const vercelRoot = join(rootDir, ".vercel", "output")
-    await mkdir(cloudflareRoot, { recursive: true })
-    await mkdir(vercelRoot, { recursive: true })
-    await writeFile(join(cloudflareRoot, "wrangler.json"), JSON.stringify({
-      main: "index.js",
-      triggers: { crons: ["0 1 * * *", null, 42] },
-    }), "utf8")
-    await writeFile(join(vercelRoot, "config.json"), JSON.stringify({
-      crons: [
-        { path: "/api/user-cron", schedule: "0 1 * * *" },
-        { path: "/api/vitehub/schedules/vercel/stale", schedule: "0 2 * * *" },
-        { path: "/api/invalid" },
-        "invalid",
-        null,
-      ],
-      version: 3,
-    }), "utf8")
+    await Promise.all([
+      writeFiles(createDefaultCloudflareOutputRoot(rootDir), {
+        "wrangler.json": JSON.stringify({ main: "index.js", triggers: { crons: ["0 1 * * *", null, 42] } }),
+      }),
+      writeFiles(join(rootDir, ".vercel", "output"), {
+        "config.json": JSON.stringify({
+          crons: [
+            { path: "/api/user-cron", schedule: "0 1 * * *" },
+            { path: "/api/vitehub/schedules/vercel/stale", schedule: "0 2 * * *" },
+            { path: "/api/invalid" },
+            "invalid",
+            null,
+          ],
+          version: 3,
+        }),
+      }),
+    ])
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
 
-    expect(JSON.parse(await readFile(join(cloudflareRoot, "wrangler.json"), "utf8")).triggers.crons).toEqual(["0 1 * * *", "0 0 * * *"])
-    expect(JSON.parse(await readFile(join(vercelRoot, "config.json"), "utf8")).crons).toEqual([
+    expect(await readCloudflareCrons(rootDir)).toEqual(["0 1 * * *", "0 0 * * *"])
+    expect(await readVercelCrons(rootDir)).toEqual([
       { path: "/api/user-cron", schedule: "0 1 * * *" },
       { path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" },
     ])
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await generate(rootDir, { definitions: [] })
 
-    expect(JSON.parse(await readFile(join(cloudflareRoot, "wrangler.json"), "utf8")).triggers.crons).toEqual(["0 1 * * *"])
-    expect(JSON.parse(await readFile(join(vercelRoot, "config.json"), "utf8")).crons).toEqual([
+    expect(await readCloudflareCrons(rootDir)).toEqual(["0 1 * * *"])
+    expect(await readVercelCrons(rootDir)).toEqual([
       { path: "/api/user-cron", schedule: "0 1 * * *" },
     ])
   })
@@ -908,20 +878,21 @@ describe("schedule provider output", () => {
     const outputRoot = createDefaultNetlifyOutputRoot(rootDir)
     const functionRoot = join(outputRoot, "functions")
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await generate(rootDir, { definitions: [] })
 
     expect(existsSync(outputRoot)).toBe(false)
 
-    await mkdir(functionRoot, { recursive: true })
-    await writeFile(join(functionRoot, "other.mjs"), "keep\n", "utf8")
-    await writeFile(join(functionRoot, "vitehub-schedule-stale.mjs"), "stale\n", "utf8")
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await writeFiles(functionRoot, {
+      "other.mjs": "keep\n",
+      "vitehub-schedule-stale.mjs": "stale\n",
+    })
+    await generate(rootDir, { definitions: [] })
 
     await expect(readFile(join(functionRoot, "other.mjs"), "utf8")).resolves.toBe("keep\n")
     await expect(readFile(join(functionRoot, "vitehub-schedule-stale.mjs"), "utf8")).rejects.toThrow()
 
     await rm(join(functionRoot, "other.mjs"))
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await generate(rootDir, { definitions: [] })
 
     expect(existsSync(join(rootDir, ".netlify"))).toBe(false)
   })
@@ -931,64 +902,61 @@ describe("schedule provider output", () => {
     const outputRoot = join(rootDir, ".vercel", "output")
     const functionRoot = join(outputRoot, "functions", "api", "vitehub", "schedules", "vercel")
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await generate(rootDir, { definitions: [] })
 
     expect(existsSync(join(rootDir, ".vercel"))).toBe(false)
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
     expect(existsSync(join(outputRoot, "config.json"))).toBe(true)
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await generate(rootDir, { definitions: [] })
 
     expect(existsSync(join(rootDir, ".vercel"))).toBe(false)
 
-    await mkdir(outputRoot, { recursive: true })
-    await writeFile(join(outputRoot, "config.json"), JSON.stringify({ ...createVercelConfigJson(), crons: [] }), "utf8")
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await writeFiles(outputRoot, { "config.json": JSON.stringify({ ...createVercelConfigJson(), crons: [] }) })
+    await generate(rootDir, { definitions: [] })
 
     expect(existsSync(join(rootDir, ".vercel"))).toBe(false)
 
-    await mkdir(outputRoot, { recursive: true })
-    await writeFile(join(outputRoot, "config.json"), JSON.stringify(createVercelConfigJson()), "utf8")
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await writeFiles(outputRoot, { "config.json": JSON.stringify(createVercelConfigJson()) })
+    await generate(rootDir, { definitions: [] })
 
     expect(existsSync(join(rootDir, ".vercel"))).toBe(false)
 
-    await mkdir(join(functionRoot, "stale.func"), { recursive: true })
-    await writeFile(join(functionRoot, "stale.func", "index.mjs"), "stale\n", "utf8")
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await writeFiles(functionRoot, { "stale.func/index.mjs": "stale\n" })
+    await generate(rootDir, { definitions: [] })
 
     expect(existsSync(join(rootDir, ".vercel"))).toBe(false)
 
-    await mkdir(outputRoot, { recursive: true })
     const siblingFunction = join(outputRoot, "functions", "__server.func", "index.mjs")
-    await mkdir(dirname(siblingFunction), { recursive: true })
-    await writeFile(siblingFunction, "keep\n", "utf8")
-    await writeFile(join(outputRoot, "config.json"), JSON.stringify(createVercelConfigJson()), "utf8")
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await writeFiles(outputRoot, {
+      "functions/__server.func/index.mjs": "keep\n",
+      "config.json": JSON.stringify(createVercelConfigJson()),
+    })
+    await generate(rootDir, { definitions: [] })
 
     await expect(readFile(siblingFunction, "utf8")).resolves.toBe("keep\n")
-    await expect(readFile(join(outputRoot, "config.json"), "utf8").then(JSON.parse)).resolves.toEqual(createVercelConfigJson())
+    await expect(readJson(join(outputRoot, "config.json"))).resolves.toEqual(createVercelConfigJson())
 
-    await mkdir(join(functionRoot, "stale.func"), { recursive: true })
-    await writeFile(join(functionRoot, "stale.func", "index.mjs"), "stale\n", "utf8")
     const userFunction = join(outputRoot, "functions", "api", "user.func", "index.mjs")
-    await mkdir(dirname(userFunction), { recursive: true })
-    await writeFile(userFunction, "keep\n", "utf8")
-    await writeFile(join(outputRoot, "existing.txt"), "keep\n", "utf8")
-    await writeFile(join(outputRoot, "config.json"), JSON.stringify({
-      crons: [
-        { path: "/api/user-cron", schedule: "0 1 * * *" },
-        { path: "/api/vitehub/schedules/vercel/stale", schedule: "0 2 * * *" },
-      ],
-      routes: [{ handle: "filesystem" }],
-      version: 3,
-    }), "utf8")
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await writeFiles(outputRoot, {
+      "functions/api/vitehub/schedules/vercel/stale.func/index.mjs": "stale\n",
+      "functions/api/user.func/index.mjs": "keep\n",
+      "existing.txt": "keep\n",
+      "config.json": JSON.stringify({
+        crons: [
+          { path: "/api/user-cron", schedule: "0 1 * * *" },
+          { path: "/api/vitehub/schedules/vercel/stale", schedule: "0 2 * * *" },
+        ],
+        routes: [{ handle: "filesystem" }],
+        version: 3,
+      }),
+    })
+    await generate(rootDir, { definitions: [] })
 
     expect(existsSync(functionRoot)).toBe(false)
     await expect(readFile(userFunction, "utf8")).resolves.toBe("keep\n")
     await expect(readFile(join(outputRoot, "existing.txt"), "utf8")).resolves.toBe("keep\n")
-    await expect(readFile(join(outputRoot, "config.json"), "utf8").then(JSON.parse)).resolves.toEqual({
+    await expect(readJson(join(outputRoot, "config.json"))).resolves.toEqual({
       crons: [{ path: "/api/user-cron", schedule: "0 1 * * *" }],
       routes: [{ handle: "filesystem" }],
       version: 3,
@@ -996,7 +964,7 @@ describe("schedule provider output", () => {
 
     const unrelatedConfig = "{\n  \"version\": 3,\n  \"custom\": \"keep exact bytes\"\n}\n"
     await writeFile(join(outputRoot, "config.json"), unrelatedConfig, "utf8")
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await generate(rootDir, { definitions: [] })
 
     await expect(readFile(join(outputRoot, "config.json"), "utf8")).resolves.toBe(unrelatedConfig)
   })
@@ -1013,23 +981,21 @@ describe("schedule provider output", () => {
       ["string version", '{"routes":[{"handle":"filesystem"},{"src":"/(.*)","dest":"/__server"}],"version":"3"}', false],
       ["negative zero version", '{"routes":[{"handle":"filesystem"},{"src":"/(.*)","dest":"/__server"}],"version":-0}', false],
     ])("removes only the default config for %s", async (_name, source, removable) => {
-      const rootDir = await createTempProject("vitehub-schedule-vercel-config-equality-")
-      const outputRoot = join(rootDir, ".vercel", "output")
-      const configFile = join(outputRoot, "config.json")
       const configSource = hasStaleCron
         ? `${source.slice(0, -1)},"crons":[{"path":"/api/vitehub/schedules/vercel/stale","schedule":"0 0 * * *"}]}`
         : source
-      await mkdir(outputRoot, { recursive: true })
-      await writeFile(configFile, configSource, "utf8")
+      const rootDir = await createTempProject("vitehub-schedule-vercel-config-equality-", {
+        ".vercel/output/config.json": configSource,
+      })
 
-      await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+      await generate(rootDir, { definitions: [] })
 
       if (removable) {
         expect(existsSync(join(rootDir, ".vercel"))).toBe(false)
       }
       else {
         const expected = hasStaleCron ? `${JSON.stringify(JSON.parse(source), null, 2)}\n` : source
-        await expect(readFile(configFile, "utf8")).resolves.toBe(expected)
+        await expect(readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8")).resolves.toBe(expected)
       }
     })
   })
@@ -1037,16 +1003,16 @@ describe("schedule provider output", () => {
   it("removes stale Deno and Cloudflare output when no static schedules remain", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-empty-cleanup-")
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
     const configFile = join(cloudflareRoot, "wrangler.json")
-    const config = JSON.parse(await readFile(configFile, "utf8"))
+    const config = await readJson<{ triggers: { crons: string[] } }>(configFile)
     await writeFile(configFile, JSON.stringify({
       ...config,
       custom: "keep",
       triggers: { ...config.triggers, crons: ["0 1 * * *", ...config.triggers.crons] },
     }), "utf8")
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await generate(rootDir, { definitions: [] })
 
     expect(existsSync(join(rootDir, ".vitehub", "schedule", "deno-cron.mjs"))).toBe(false)
     expect(existsSync(join(rootDir, ".vitehub", "schedule", "cloudflare-worker.mjs"))).toBe(false)
@@ -1054,7 +1020,7 @@ describe("schedule provider output", () => {
     expect(existsSync(join(rootDir, ".vitehub", "schedule", "vercel-server.mjs"))).toBe(false)
     expect(existsSync(join(cloudflareRoot, "index.js"))).toBe(false)
     await expect(readFile(configFile, "utf8")).resolves.toContain('"custom": "keep"')
-    expect(JSON.parse(await readFile(configFile, "utf8")).triggers.crons).toEqual(["0 1 * * *"])
+    expect(await readCloudflareCrons(rootDir)).toEqual(["0 1 * * *"])
   })
 
   it.each(["cloudflare", "deno", "netlify", "vercel"] as const)("bundles only the %s host output and removes the Schedule output of other hosts", async (host) => {
@@ -1063,19 +1029,15 @@ describe("schedule provider output", () => {
       cloudflare: join(createDefaultCloudflareOutputRoot(rootDir), "index.js"),
       deno: join(rootDir, ".vitehub", "schedule", "deno-cron.mjs"),
       netlify: join(createDefaultNetlifyOutputRoot(rootDir), "functions", "vitehub-schedule-cleanup.mjs"),
-      vercel: join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs"),
+      vercel: vercelFunctionPath(rootDir, "cleanup.func"),
     }
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
     for (const file of Object.values(outputs)) expect(existsSync(file)).toBe(true)
     const bundle = vi.spyOn(rolldown, "bundleEsmEntry")
+    onTestFinished(() => bundle.mockRestore())
 
-    try {
-      await generateProviderOutputs({ clientOutDir: "dist/client", host, rootDir })
-      expect(bundle).toHaveBeenCalledOnce()
-    }
-    finally {
-      bundle.mockRestore()
-    }
+    await generate(rootDir, { host })
+    expect(bundle).toHaveBeenCalledOnce()
 
     for (const [outputHost, file] of Object.entries(outputs)) expect(existsSync(file), outputHost).toBe(outputHost === host)
     expect(existsSync(join(rootDir, ".vercel", "output", "config.json"))).toBe(host === "vercel")
@@ -1084,14 +1046,10 @@ describe("schedule provider output", () => {
   it("writes no Schedule wake output for a Node build", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-node-host-")
     const bundle = vi.spyOn(rolldown, "bundleEsmEntry")
+    onTestFinished(() => bundle.mockRestore())
 
-    try {
-      await generateProviderOutputs({ clientOutDir: "dist/client", host: "node", rootDir })
-      expect(bundle).not.toHaveBeenCalled()
-    }
-    finally {
-      bundle.mockRestore()
-    }
+    await generate(rootDir, { host: "node" })
+    expect(bundle).not.toHaveBeenCalled()
 
     expect(existsSync(createDefaultCloudflareOutputRoot(rootDir))).toBe(false)
     expect(existsSync(createDefaultNetlifyOutputRoot(rootDir))).toBe(false)
@@ -1102,28 +1060,24 @@ describe("schedule provider output", () => {
   it("preserves a peer Cloudflare worker when removing stale Schedule output", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-peer-worker-")
     const cloudflareWorker = join(createDefaultCloudflareOutputRoot(rootDir), "index.js")
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
     await writeFile(cloudflareWorker, "peer worker\n", "utf8")
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await generate(rootDir, { definitions: [] })
 
     await expect(readFile(cloudflareWorker, "utf8")).resolves.toBe("peer worker\n")
   })
 
   it("preserves an existing Cloudflare trigger that matches a generated cron", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-cron-ownership-")
-    const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
-    await mkdir(cloudflareRoot, { recursive: true })
-    const configFile = join(cloudflareRoot, "wrangler.json")
-    await writeFile(configFile, JSON.stringify({
-      main: "index.js",
-      triggers: { crons: ["0 0 * * *"] },
-    }), "utf8")
+    await writeFiles(createDefaultCloudflareOutputRoot(rootDir), {
+      "wrangler.json": JSON.stringify({ main: "index.js", triggers: { crons: ["0 0 * * *"] } }),
+    })
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-    await generateProviderOutputs({ clientOutDir: "dist/client", definitions: [], rootDir })
+    await generate(rootDir)
+    await generate(rootDir, { definitions: [] })
 
-    expect(JSON.parse(await readFile(configFile, "utf8")).triggers.crons).toEqual(["0 0 * * *"])
+    expect(await readCloudflareCrons(rootDir)).toEqual(["0 0 * * *"])
   })
 
   it("reports provider cron syntax limitations before output generation", () => {
@@ -1142,55 +1096,49 @@ describe("schedule provider output", () => {
   it("writes Cloudflare schedule output to an existing Wrangler main", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-custom-main-")
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
-    await mkdir(cloudflareRoot, { recursive: true })
-    await writeFile(join(cloudflareRoot, "wrangler.json"), JSON.stringify({
-      main: "worker.js",
-    }), "utf8")
+    await writeFiles(cloudflareRoot, { "wrangler.json": JSON.stringify({ main: "worker.js" }) })
 
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    await generate(rootDir)
 
     expect(existsSync(join(cloudflareRoot, "worker.js"))).toBe(true)
     expect(existsSync(join(cloudflareRoot, "index.js"))).toBe(false)
-    expect(JSON.parse(await readFile(join(cloudflareRoot, "wrangler.json"), "utf8")).main).toBe("worker.js")
+    expect((await readJson<{ main: string }>(join(cloudflareRoot, "wrangler.json"))).main).toBe("worker.js")
   })
 
   it("rejects dynamic cron expressions before provider output generation", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-dynamic-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "const suffix = '0'",
-      "export default defineSchedule({ cron: '0 0 * * *' + suffix, run: () => 'ok' })",
-      "",
-    ].join("\n"), "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-output-dynamic-cron-", {
+      "src/cleanup.schedule.ts": "const suffix = '0'\nexport default defineSchedule({ cron: '0 0 * * *' + suffix, run: () => 'ok' })\n",
+    })
 
-    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow(/must declare a static cron string/)
+    await expect(generate(rootDir)).rejects.toThrow(/must declare a static cron string/)
   })
 
   it("writes Cloudflare triggers with weekday names and matches each trigger to its Schedule", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-cloudflare-weekdays-")
-    for (const [name, cron, timeZone] of [
+    const rootDir = await createTempProject("vitehub-schedule-output-cloudflare-weekdays-", Object.fromEntries([
       ["sunday", "0 20 * * 0", "UTC"],
       ["weekdays", "0 4 * * 1-5", "UTC"],
       ["list", "0 9 * * 1,3,5", "UTC"],
       ["tokyo", "30 1 * * 1", "Asia/Tokyo"],
-    ]) {
-      await writeFile(join(rootDir, "src", `${name}.schedule.ts`), [
+    ].map(([name, cron, timeZone]) => [
+      `src/${name}.schedule.ts`,
+      [
         "import { defineSchedule } from '@vite-hub/schedule'",
         `export default defineSchedule({ cron: '${cron}', timeZone: '${timeZone}', run: () => {`,
         `  globalThis.weekdayRuns = [...(globalThis.weekdayRuns ?? []), '${name}']`,
         "} })",
-      ].join("\n"), "utf8")
-    }
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+      ].join("\n"),
+    ])))
+    await generate(rootDir)
 
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
-    expect(JSON.parse(await readFile(join(cloudflareRoot, "wrangler.json"), "utf8")).triggers.crons).toEqual([
+    expect(await readCloudflareCrons(rootDir)).toEqual([
       "0 0 * * *",
       "0 9 * * MON,WED,FRI",
       "0 20 * * SUN",
       "30 16 * * SUN",
       "0 4 * * MON,TUE,WED,THU,FRI",
     ])
-    expect(JSON.parse(await readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8")).crons).toContainEqual({
+    expect(await readVercelCrons(rootDir)).toContainEqual({
       path: "/api/vitehub/schedules/vercel/tokyo",
       schedule: "30 16 * * 0",
     })
@@ -1212,19 +1160,20 @@ describe("schedule provider output", () => {
   })
 
   it("runs a time-zoned Schedule from a UTC host cron and checks the local time on each wake", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-time-zone-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', run: ({ id }) => {",
-      "  globalThis.scheduleRuns = [...(globalThis.scheduleRuns ?? []), id]",
-      "} })",
-      "",
-    ].join("\n"), "utf8")
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
+    const rootDir = await createTempProject("vitehub-schedule-output-time-zone-", {
+      "src/cleanup.schedule.ts": [
+        "import { defineSchedule } from '@vite-hub/schedule'",
+        "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', run: ({ id }) => {",
+        "  globalThis.scheduleRuns = [...(globalThis.scheduleRuns ?? []), id]",
+        "} })",
+        "",
+      ].join("\n"),
+    })
+    await generate(rootDir)
 
     const cloudflareRoot = createDefaultCloudflareOutputRoot(rootDir)
-    expect(JSON.parse(await readFile(join(cloudflareRoot, "wrangler.json"), "utf8")).triggers.crons).toEqual(["0 6,7 * * *"])
-    expect(JSON.parse(await readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8")).crons).toEqual([{
+    expect(await readCloudflareCrons(rootDir)).toEqual(["0 6,7 * * *"])
+    expect(await readVercelCrons(rootDir)).toEqual([{
       path: "/api/vitehub/schedules/vercel/cleanup",
       schedule: "0 6,7 * * *",
     }])
@@ -1238,195 +1187,72 @@ describe("schedule provider output", () => {
     const netlifyModule = await import(pathToFileURL(join(createDefaultNetlifyOutputRoot(rootDir), "functions", "vitehub-schedule-cleanup.mjs")).href)
     expect(netlifyModule.config.schedule).toBe("0 6,7 * * *")
     vi.useFakeTimers({ toFake: ["Date"] })
-    try {
-      for (const now of ["2026-01-15T06:00:04Z", "2026-01-15T07:02:31Z"]) {
-        vi.setSystemTime(new Date(now))
-        expect((await netlifyModule.default(new Request("https://schedule.example"))).status).toBe(204)
-      }
-    }
-    finally {
-      vi.useRealTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    for (const now of ["2026-01-15T06:00:04Z", "2026-01-15T07:02:31Z"]) {
+      vi.setSystemTime(new Date(now))
+      expect((await netlifyModule.default(new Request("https://schedule.example"))).status).toBe(204)
     }
     expect(runs()).toEqual(["srun_static_cleanup_2026-07-15T06:00:00.000Z", "srun_static_cleanup_2026-01-15T07:00:00.000Z"])
   })
 
   it("reads timeZone from the source and lets a cron override run in UTC", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-time-zone-source-")
-    const write = async (definition: string) => await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), `export default ${definition}\n`, "utf8")
-    const generate = async (cron?: Record<string, string>) => await generateProviderOutputs({ clientOutDir: "dist/client", cron, rootDir })
-    const vercelCrons = async () => JSON.parse(await readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8")).crons
+    const write = (definition: string) => writeFile(join(rootDir, "src", "cleanup.schedule.ts"), `export default ${definition}\n`, "utf8")
 
     await write("defineSchedule({ cron: '0 8 * * *', timeZone: 'America/New_York', run: () => 'ok' })")
-    await generate()
-    expect(await vercelCrons()).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 12,13 * * *" }])
+    await generate(rootDir)
+    expect(await readVercelCrons(rootDir)).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 12,13 * * *" }])
 
     await write("defineSchedule({ cron: '0 8 * * *', timeZone, run: () => 'ok' })")
-    await expect(generate()).rejects.toThrow(/declares timeZone with a value that is not a static string\. Host cron output reads timeZone at build time/)
-    await generate({ cleanup: "0 7 * * *" })
-    expect(await vercelCrons()).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 7 * * *" }])
+    await expect(generate(rootDir)).rejects.toThrow(/declares timeZone with a value that is not a static string\. Host cron output reads timeZone at build time/)
+    await generate(rootDir, { cron: { cleanup: "0 7 * * *" } })
+    expect(await readVercelCrons(rootDir)).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 7 * * *" }])
 
     await write("defineSchedule({ cron: '0 8 * * *', timeZone: 'UTC', run: () => 'ok' })")
-    await generate()
-    expect(await vercelCrons()).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 8 * * *" }])
+    await generate(rootDir)
+    expect(await readVercelCrons(rootDir)).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 8 * * *" }])
   })
 
   it("reads cron from the top-level schedule object", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-top-level-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default defineSchedule({",
-      "  run: () => ({ cron: '0 1 * * *' }),",
-      "  cron: '0 2 * * *',",
-      "})",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const vercelConfig = join(rootDir, ".vercel", "output", "config.json")
-    expect(JSON.parse(await readFile(vercelConfig, "utf8")).crons).toEqual([{
-      path: "/api/vitehub/schedules/vercel/cleanup",
-      schedule: "0 2 * * *",
-    }])
+    const crons = await generateVercelCrons("vitehub-schedule-output-top-level-cron-", "export default defineSchedule({\n  run: () => ({ cron: '0 1 * * *' }),\n  cron: '0 2 * * *',\n})\n")
+    expect(crons).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 2 * * *" }])
   })
 
   it("reads cron from a top-level property with leading comments", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-commented-property-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default defineSchedule({",
-      "  run: () => 'ok',",
-      "  /* schedule */ cron: '0 2 * * *',",
-      "})",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const vercelConfig = join(rootDir, ".vercel", "output", "config.json")
-    expect(JSON.parse(await readFile(vercelConfig, "utf8")).crons).toEqual([{
-      path: "/api/vitehub/schedules/vercel/cleanup",
-      schedule: "0 2 * * *",
-    }])
+    const crons = await generateVercelCrons("vitehub-schedule-output-commented-property-cron-", "export default defineSchedule({\n  run: () => 'ok',\n  /* schedule */ cron: '0 2 * * *',\n})\n")
+    expect(crons).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 2 * * *" }])
   })
 
   it("balances regex literals while reading top-level provider cron", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-regex-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default defineSchedule({",
-      "  run: () => /}/.test('x'),",
-      "  cron: '0 2 * * *',",
-      "})",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
+    expect(await generateCloudflareCrons("vitehub-schedule-output-regex-cron-", "export default defineSchedule({\n  run: () => /}/.test('x'),\n  cron: '0 2 * * *',\n})\n")).toEqual(["0 2 * * *"])
   })
 
   it("balances regex literals after await while reading top-level provider cron", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-await-regex-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default defineSchedule({",
-      "  run: async () => { await /}/.test('x') },",
-      "  cron: '0 2 * * *',",
-      "})",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
+    expect(await generateCloudflareCrons("vitehub-schedule-output-await-regex-cron-", "export default defineSchedule({\n  run: async () => { await /}/.test('x') },\n  cron: '0 2 * * *',\n})\n")).toEqual(["0 2 * * *"])
   })
 
   it("balances regex literals after throw while reading top-level provider cron", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-throw-regex-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default defineSchedule({",
-      "  run: () => { throw /}/.test('x') },",
-      "  cron: '0 2 * * *',",
-      "})",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
+    expect(await generateCloudflareCrons("vitehub-schedule-output-throw-regex-cron-", "export default defineSchedule({\n  run: () => { throw /}/.test('x') },\n  cron: '0 2 * * *',\n})\n")).toEqual(["0 2 * * *"])
   })
 
   it("balances regex literals after unary keywords while reading top-level provider cron", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-unary-regex-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default defineSchedule({",
-      "  run: () => { void /}/.test('x'); return typeof /}/ },",
-      "  cron: '0 2 * * *',",
-      "})",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
+    expect(await generateCloudflareCrons("vitehub-schedule-output-unary-regex-cron-", "export default defineSchedule({\n  run: () => { void /}/.test('x'); return typeof /}/ },\n  cron: '0 2 * * *',\n})\n")).toEqual(["0 2 * * *"])
   })
 
   it("balances template interpolation while reading top-level provider cron", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-template-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default defineSchedule({",
-      "  run: () => `${`x`}`,",
-      "  cron: '0 2 * * *',",
-      "})",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
+    expect(await generateCloudflareCrons("vitehub-schedule-output-template-cron-", "export default defineSchedule({\n  run: () => `${`x`}`,\n  cron: '0 2 * * *',\n})\n")).toEqual(["0 2 * * *"])
   })
 
   it("ignores commented defineSchedule examples when reading static provider cron", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-commented-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "// export default defineSchedule({ cron: '0 1 * * *', run: () => 'docs' })",
-      "export default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
+    expect(await generateCloudflareCrons("vitehub-schedule-output-commented-cron-", "// export default defineSchedule({ cron: '0 1 * * *', run: () => 'docs' })\nexport default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })\n")).toEqual(["0 2 * * *"])
   })
 
   it("ignores quoted defineSchedule examples when reading static provider cron", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-quoted-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "const docs = \"export default defineSchedule({ cron: '0 1 * * *', run: () => 'docs' })\"",
-      "export default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
+    expect(await generateCloudflareCrons("vitehub-schedule-output-quoted-cron-", "const docs = \"export default defineSchedule({ cron: '0 1 * * *', run: () => 'docs' })\"\nexport default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })\n")).toEqual(["0 2 * * *"])
   })
 
   it("reads static provider cron from generic defineSchedule exports", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-generic-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default defineSchedule<string>({ cron: '0 2 * * *', run: () => 'ok' })",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
+    expect(await generateCloudflareCrons("vitehub-schedule-output-generic-cron-", "export default defineSchedule<string>({ cron: '0 2 * * *', run: () => 'ok' })\n")).toEqual(["0 2 * * *"])
   })
 
   it.each([
@@ -1538,27 +1364,11 @@ describe("schedule provider output", () => {
     'as import /* type */ ("types" /* module */, /* attributes */ { with: { "resolution-mode": "require" } } /* end */).Record<string, unknown>',
     'satisfies import /* type */ ("types" /* module */).Record<string, unknown>',
   ])("reads static provider cron from a generic assertion: %s", async (assertion) => {
-    const rootDir = await createTempProject("vitehub-schedule-output-assertion-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"),
-      `export default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' } ${assertion})\n`, "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
+    expect(await generateCloudflareCrons("vitehub-schedule-output-assertion-cron-", `export default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' } ${assertion})\n`)).toEqual(["0 2 * * *"])
   })
 
   it("reads static provider cron from parenthesized defineSchedule exports", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-parenthesized-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default ((defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })))",
-      "",
-    ].join("\n"), "utf8")
-
-    await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
-
-    const cloudflareConfig = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
-    expect(JSON.parse(await readFile(cloudflareConfig, "utf8")).triggers.crons).toEqual(["0 2 * * *"])
+    expect(await generateCloudflareCrons("vitehub-schedule-output-parenthesized-cron-", "export default ((defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })))\n")).toEqual(["0 2 * * *"])
   })
 
   it.each([
@@ -1606,66 +1416,56 @@ describe("schedule provider output", () => {
     "as Definition ? { config: string, other: number } : fallback",
     "as true extends true ? Definition : never ? (bar()) : fallback",
   ])("rejects runtime expressions after cron assertion types: %s", async (assertion) => {
-    const rootDir = await createTempProject("vitehub-schedule-output-runtime-assertion-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"),
-      `export default defineSchedule({ cron: '0 2 * * *' } ${assertion})\n`, "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-output-runtime-assertion-", {
+      "src/cleanup.schedule.ts": `export default defineSchedule({ cron: '0 2 * * *' } ${assertion})\n`,
+    })
 
-    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow(/Schedule discovery requires a direct default export/)
+    await expect(generate(rootDir)).rejects.toThrow(/Schedule discovery requires a direct default export/)
   })
 
   it.each([">fallback", ">>fallback", ">>>fallback", ">=fallback", "<fallback", "<<fallback", "<=fallback"])("rejects compact relational cron assertions: %s", async (operator) => {
-    const rootDir = await createTempProject("vitehub-schedule-output-relational-assertion-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"),
-      `export default defineSchedule({ cron: '0 2 * * *' } as Foo${operator})\n`, "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-output-relational-assertion-", {
+      "src/cleanup.schedule.ts": `export default defineSchedule({ cron: '0 2 * * *' } as Foo${operator})\n`,
+    })
 
-    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow(/Schedule discovery requires a direct default export/)
+    await expect(generate(rootDir)).rejects.toThrow(/Schedule discovery requires a direct default export/)
   })
 
   it.each([
     "({ cron: '0 2 * * *' } as Foo) `tag`",
     "({ cron: '0 2 * * *' } as Foo<string>) `tag`",
   ])("rejects tagged-template expressions after cron assertions: %s", async (expression) => {
-    const rootDir = await createTempProject("vitehub-schedule-output-tagged-assertion-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"),
-      `export default defineSchedule(${expression})\n`, "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-output-tagged-assertion-", {
+      "src/cleanup.schedule.ts": `export default defineSchedule(${expression})\n`,
+    })
 
-    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow(/Schedule discovery requires a direct default export/)
+    await expect(generate(rootDir)).rejects.toThrow(/Schedule discovery requires a direct default export/)
   })
 
   it("rejects raw default objects for provider cron extraction", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-raw-object-cron-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "const docs = 'export default helper'",
-      "export default { cron: '0 2 * * *', run: () => 'ok' }",
-      "",
-    ].join("\n"), "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-output-raw-object-cron-", {
+      "src/cleanup.schedule.ts": "const docs = 'export default helper'\nexport default { cron: '0 2 * * *', run: () => 'ok' }\n",
+    })
 
-    await expect(generateProviderOutputs({ clientOutDir: "dist/client", rootDir })).rejects.toThrow(/must declare a static cron string/)
+    await expect(generate(rootDir)).rejects.toThrow(/must declare a static cron string/)
   })
 
   it("preserves existing Vercel output config when adding schedule crons", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-vercel-config-")
-    const outputRoot = join(rootDir, ".vercel", "output")
-    await mkdir(outputRoot, { recursive: true })
-    await writeFile(join(outputRoot, "config.json"), JSON.stringify({
-      routes: [{ src: "/api/(.*)", dest: "/api/index.func" }],
-      version: 3,
-    }), "utf8")
-    const registryFile = join(rootDir, ".vitehub", "schedule", "registry.mjs")
-    await mkdir(join(rootDir, ".vitehub", "schedule"), { recursive: true })
-    await writeFile(registryFile, "export default {}\n", "utf8")
+    const { cleanupHandler, outputRoot, registryFile, rootDir } = await setupVercelProject("vitehub-schedule-vercel-config-", {
+      ".vercel/output/config.json": JSON.stringify({
+        routes: [{ src: "/api/(.*)", dest: "/api/index.func" }],
+        version: 3,
+      }),
+    })
 
     await writeVercelScheduleFunctions({
-      definitions: [{
-        handler: join(rootDir, "src", "cleanup.schedule.ts"),
-        name: "cleanup",
-      }],
+      definitions: [{ handler: cleanupHandler, name: "cleanup" }],
       outputRoot,
       registryFile,
       rootDir,
     }, new Map([["cleanup", "0 0 * * *"]]))
 
-    expect(JSON.parse(await readFile(join(outputRoot, "config.json"), "utf8"))).toMatchObject({
+    expect(await readJson(join(outputRoot, "config.json"))).toMatchObject({
       crons: [{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" }],
       routes: [{ src: "/api/(.*)", dest: "/api/index.func" }],
       version: 3,
@@ -1673,111 +1473,78 @@ describe("schedule provider output", () => {
   })
 
   it("removes stale generated Vercel schedule crons when rewriting config", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-vercel-stale-crons-")
-    const outputRoot = join(rootDir, ".vercel", "output")
-    await mkdir(outputRoot, { recursive: true })
-    await writeFile(join(outputRoot, "config.json"), JSON.stringify({
-      crons: [
-        { path: "/api/user-cron", schedule: "0 1 * * *" },
-        { path: "/api/vitehub/schedules/vercel/old-cleanup", schedule: "0 2 * * *" },
-      ],
-      version: 3,
-    }), "utf8")
-    const registryFile = join(rootDir, ".vitehub", "schedule", "registry.mjs")
-    await mkdir(join(rootDir, ".vitehub", "schedule"), { recursive: true })
-    await writeFile(registryFile, "export default {}\n", "utf8")
+    const { cleanupHandler, outputRoot, registryFile, rootDir } = await setupVercelProject("vitehub-schedule-vercel-stale-crons-", {
+      ".vercel/output/config.json": JSON.stringify({
+        crons: [
+          { path: "/api/user-cron", schedule: "0 1 * * *" },
+          { path: "/api/vitehub/schedules/vercel/old-cleanup", schedule: "0 2 * * *" },
+        ],
+        version: 3,
+      }),
+    })
 
     await writeVercelScheduleFunctions({
-      definitions: [{
-        handler: join(rootDir, "src", "cleanup.schedule.ts"),
-        name: "cleanup",
-      }],
+      definitions: [{ handler: cleanupHandler, name: "cleanup" }],
       outputRoot,
       registryFile,
       rootDir,
     }, new Map([["cleanup", "0 0 * * *"]]))
 
-    expect(JSON.parse(await readFile(join(outputRoot, "config.json"), "utf8")).crons).toEqual([
+    expect(await readVercelCrons(rootDir)).toEqual([
       { path: "/api/user-cron", schedule: "0 1 * * *" },
       { path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" },
     ])
   })
 
   it("uses server aliases when bundling Vercel schedule functions", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-vercel-alias-")
-    const aliasFile = join(rootDir, "server-imports.mjs")
-    const outputRoot = join(rootDir, ".vercel", "output")
-    const registryFile = join(rootDir, ".vitehub", "schedule", "registry.mjs")
-    await mkdir(join(rootDir, ".vitehub", "schedule"), { recursive: true })
-    await writeFile(aliasFile, "export const marker = 'server-alias-marker'\n", "utf8")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "import { marker } from '#imports'",
-      "export default defineSchedule({ cron: '0 0 * * *', run: () => marker })",
-      "",
-    ].join("\n"), "utf8")
-    await writeFile(registryFile, [
-      "const registry = {",
-      `  cleanup: async () => import(${JSON.stringify(join(rootDir, "src", "cleanup.schedule.ts"))}),`,
-      "}",
-      "export default registry",
-      "",
-    ].join("\n"), "utf8")
+    const { cleanupHandler, outputRoot, registryFile, rootDir } = await setupVercelProject("vitehub-schedule-vercel-alias-", {
+      "server-imports.mjs": "export const marker = 'server-alias-marker'\n",
+      "src/cleanup.schedule.ts": "import { marker } from '#imports'\nexport default defineSchedule({ cron: '0 0 * * *', run: () => marker })\n",
+    })
+    await writeFile(registryFile, `const registry = {\n  cleanup: async () => import(${JSON.stringify(cleanupHandler)}),\n}\nexport default registry\n`, "utf8")
 
     await writeVercelScheduleFunctions({
-      bundleAlias: { "#imports": aliasFile },
-      definitions: [{
-        handler: join(rootDir, "src", "cleanup.schedule.ts"),
-        name: "cleanup",
-      }],
+      bundleAlias: { "#imports": join(rootDir, "server-imports.mjs") },
+      definitions: [{ handler: cleanupHandler, name: "cleanup" }],
       outputRoot,
       registryFile,
       rootDir,
     }, new Map([["cleanup", "0 0 * * *"]]))
 
-    await expect(readFile(join(outputRoot, "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs"), "utf8")).resolves.toContain("server-alias-marker")
+    await expect(readFile(vercelFunctionPath(rootDir, "cleanup.func"), "utf8")).resolves.toContain("server-alias-marker")
   })
 
   it("uses Vite aliases when bundling provider output", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-vite-alias-")
-    const aliasFile = join(rootDir, "schedule-helper.mjs")
-    await writeFile(aliasFile, "export const marker = 'vite-alias-marker'\n", "utf8")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "import { marker } from '#schedule-helper'",
-      "export default defineSchedule({ cron: '0 0 * * *', run: () => marker })",
-      "",
-    ].join("\n"), "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-output-vite-alias-", {
+      "schedule-helper.mjs": "export const marker = 'vite-alias-marker'\n",
+      "src/cleanup.schedule.ts": "import { marker } from '#schedule-helper'\nexport default defineSchedule({ cron: '0 0 * * *', run: () => marker })\n",
+    })
 
-    await generateProviderOutputs({ bundleAlias: { "#schedule-helper": aliasFile }, clientOutDir: "dist/client", rootDir })
+    await generate(rootDir, { bundleAlias: { "#schedule-helper": join(rootDir, "schedule-helper.mjs") } })
 
     await expect(readFile(join(createDefaultCloudflareOutputRoot(rootDir), "index.js"), "utf8")).resolves.toContain("vite-alias-marker")
-    await expect(readFile(join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs"), "utf8")).resolves.toContain("vite-alias-marker")
+    await expect(readFile(vercelFunctionPath(rootDir, "cleanup.func"), "utf8")).resolves.toContain("vite-alias-marker")
   })
 
   it("preserves Cloudflare runtime imports in standalone output", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-output-cloudflare-runtime-")
-    await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "import { EmailMessage } from 'cloudflare:email'",
-      "export default defineSchedule({ cron: '0 0 * * *', run: () => EmailMessage })",
-      "",
-    ].join("\n"), "utf8")
+    const rootDir = await createTempProject("vitehub-schedule-output-cloudflare-runtime-", {
+      "src/cleanup.schedule.ts": "import { EmailMessage } from 'cloudflare:email'\nexport default defineSchedule({ cron: '0 0 * * *', run: () => EmailMessage })\n",
+    })
 
-    await generateProviderOutputs({ bundleExternal: ["cloudflare:email"], clientOutDir: "dist/client", rootDir })
+    await generate(rootDir, { bundleExternal: ["cloudflare:email"] })
 
     await expect(readFile(join(createDefaultCloudflareOutputRoot(rootDir), "index.js"), "utf8")).resolves.toContain("cloudflare:email")
   })
 
   it("rejects sanitized Vercel function path collisions", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-vercel-collision-")
-    const registryFile = join(rootDir, ".vitehub", "schedule", "registry.mjs")
-    await mkdir(join(rootDir, ".vitehub", "schedule"), { recursive: true })
-    await writeFile(registryFile, "export default {}\n", "utf8")
+    const { cleanupHandler, outputRoot, registryFile, rootDir } = await setupVercelProject("vitehub-schedule-vercel-collision-")
 
     await expect(writeVercelScheduleFunctions({
       definitions: [
-        { handler: join(rootDir, "src", "cleanup.schedule.ts"), name: "daily?report" },
-        { handler: join(rootDir, "src", "cleanup.schedule.ts"), name: "daily:report" },
+        { handler: cleanupHandler, name: "daily?report" },
+        { handler: cleanupHandler, name: "daily:report" },
       ],
-      outputRoot: join(rootDir, ".vercel", "output"),
+      outputRoot,
       registryFile,
       rootDir,
     }, new Map([
@@ -1787,17 +1554,14 @@ describe("schedule provider output", () => {
   })
 
   it("rejects normalized Vercel function path collisions", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-vercel-normalized-collision-")
-    const registryFile = join(rootDir, ".vitehub", "schedule", "registry.mjs")
-    await mkdir(join(rootDir, ".vitehub", "schedule"), { recursive: true })
-    await writeFile(registryFile, "export default {}\n", "utf8")
+    const { cleanupHandler, outputRoot, registryFile, rootDir } = await setupVercelProject("vitehub-schedule-vercel-normalized-collision-")
 
     await expect(writeVercelScheduleFunctions({
       definitions: [
-        { handler: join(rootDir, "src", "cleanup.schedule.ts"), name: "reports/daily" },
-        { handler: join(rootDir, "src", "cleanup.schedule.ts"), name: "reports//daily" },
+        { handler: cleanupHandler, name: "reports/daily" },
+        { handler: cleanupHandler, name: "reports//daily" },
       ],
-      outputRoot: join(rootDir, ".vercel", "output"),
+      outputRoot,
       registryFile,
       rootDir,
     }, new Map([
@@ -1807,42 +1571,37 @@ describe("schedule provider output", () => {
   })
 
   it("emits Vercel handlers that load nested schedule names from the full path", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-vercel-nested-")
-    await mkdir(join(rootDir, ".vitehub", "schedule"), { recursive: true })
-    const registryFile = join(rootDir, ".vitehub", "schedule", "registry.mjs")
-    await writeFile(registryFile, "export default {}\n", "utf8")
+    const { cleanupHandler, outputRoot, registryFile, rootDir } = await setupVercelProject("vitehub-schedule-vercel-nested-")
 
     await writeVercelScheduleFunctions({
-      definitions: [{ handler: join(rootDir, "src", "cleanup.schedule.ts"), name: "reports/daily" }],
-      outputRoot: join(rootDir, ".vercel", "output"),
+      definitions: [{ handler: cleanupHandler, name: "reports/daily" }],
+      outputRoot,
       registryFile,
       rootDir,
     }, new Map([["reports/daily", "0 0 * * *"]]))
 
-    const source = await readFile(join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", "reports", "daily.func", "index.mjs"), "utf8")
+    const source = await readFile(vercelFunctionPath(rootDir, "reports", "daily.func"), "utf8")
     expect(source).toContain("const name = \"reports/daily\"")
   })
 
   it("emits Vercel handlers that require the cron secret", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-vercel-auth-")
-    await mkdir(join(rootDir, ".vitehub", "schedule"), { recursive: true })
-    const registryFile = join(rootDir, ".vitehub", "schedule", "registry.mjs")
-    await writeFile(registryFile, "export default {}\n", "utf8")
+    const { cleanupHandler, outputRoot, registryFile, rootDir } = await setupVercelProject("vitehub-schedule-vercel-auth-")
 
     await writeVercelScheduleFunctions({
-      definitions: [{ handler: join(rootDir, "src", "cleanup.schedule.ts"), name: "cleanup" }],
-      outputRoot: join(rootDir, ".vercel", "output"),
+      definitions: [{ handler: cleanupHandler, name: "cleanup" }],
+      outputRoot,
       registryFile,
       rootDir,
     }, new Map([["cleanup", "0 0 * * *"]]))
 
-    const source = await readFile(join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs"), "utf8")
+    const entry = vercelFunctionPath(rootDir, "cleanup.func")
+    const source = await readFile(entry, "utf8")
     expect(source).toContain("process.env.CRON_SECRET")
     expect(source).toContain("if (!isScheduleCronAuthorized(authorization, cronSecret))")
     expect(source).not.toContain("!== `Bearer ${cronSecret}`")
     expect(source).toContain("res.statusCode = 401")
 
-    const { default: handler }: { default: (req: { headers: Record<string, string>, url: string }, res: { end: (body?: string) => void, statusCode?: number }) => Promise<void> } = await import(pathToFileURL(join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs")).href)
+    const { default: handler }: { default: (req: { headers: Record<string, string>, url: string }, res: { end: (body?: string) => void, statusCode?: number }) => Promise<void> } = await import(pathToFileURL(entry).href)
     const run = async (authorization?: string) => {
       const res: { end: (body?: string) => void, statusCode?: number } = { end: () => {} }
       await handler({ headers: authorization ? { authorization } : {}, url: "/api/vitehub/schedules/vercel/cleanup" }, res)
@@ -1868,19 +1627,16 @@ describe("schedule provider output", () => {
   })
 
   it("emits Vercel handlers that load unsanitized schedule names", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-vercel-unsanitized-")
-    await mkdir(join(rootDir, ".vitehub", "schedule"), { recursive: true })
-    const registryFile = join(rootDir, ".vitehub", "schedule", "registry.mjs")
-    await writeFile(registryFile, "export default {}\n", "utf8")
+    const { cleanupHandler, outputRoot, registryFile, rootDir } = await setupVercelProject("vitehub-schedule-vercel-unsanitized-")
 
     await writeVercelScheduleFunctions({
-      definitions: [{ handler: join(rootDir, "src", "cleanup.schedule.ts"), name: "billing:daily" }],
-      outputRoot: join(rootDir, ".vercel", "output"),
+      definitions: [{ handler: cleanupHandler, name: "billing:daily" }],
+      outputRoot,
       registryFile,
       rootDir,
     }, new Map([["billing:daily", "0 0 * * *"]]))
 
-    const source = await readFile(join(rootDir, ".vercel", "output", "functions", "api", "vitehub", "schedules", "vercel", "billing_daily.func", "index.mjs"), "utf8")
+    const source = await readFile(vercelFunctionPath(rootDir, "billing_daily.func"), "utf8")
     expect(source).toContain("const name = \"billing:daily\"")
   })
 })
