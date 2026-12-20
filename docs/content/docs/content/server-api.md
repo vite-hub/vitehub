@@ -477,9 +477,11 @@ export async function tenantPosts(site: string) {
 }
 ```
 
-`content.tenant(id)` returns the collections runtime of one tenant: `collection()`, `publish()`, `schedule()`, `revisions()`, `sessions`, `can()`, and the other methods of this section. It has no Sources, SEO routes, or previews. `content.base` is the runtime without a tenant, and the methods on `content` use it. `tenant` is the id, or `null` on `content.base`.
+`content.tenant(id)` returns the collections runtime of one tenant: `collection()`, `publish()`, `schedule()`, `revisions()`, `sessions`, `can()`, and the other methods of this section. It has no Sources or SEO routes. `content.base` is the runtime without a tenant. The methods on `content` use it, or, with `tenants.resolve`, the tenant of the current request. `tenant` is the id, or `null` on `content.base`.
 
 `content.tenants.list()` returns the ids of the tenants that have a save, sorted. `content.tenants.remove(id)` deletes a tenant and its history. A removed id cannot be used again: a later save in it throws `WORKSPACE_NOT_FOUND`. A bad id throws `CONTENT_TENANT_ID_INVALID`. See [Tenants](/docs/cms/configure#tenants) for the setup.
+
+`content.tenants.run(request, callback)` runs `callback` in the tenant that `tenants.resolve` gives `request`, for code that ViteHub does not serve, such as a test or a custom server. ViteHub already runs each request of the app this way. Without `resolve`, it only runs `callback`.
 
 ### Comark refs
 
