@@ -268,6 +268,14 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     expect((await next.tenant("a").collection("pages").list()).items.map(item => item.id)).toEqual(["about", "contact"])
   })
 
+  it("removes the last seed file only when the next start supplies an empty seed", async () => {
+    const workspace = await historyWorkspace(cleanup)
+    const first = site(workspace, { "pages/about.md": page("Seed about") })
+    expect((await first.base.collection("pages").get("about"))?.data.title).toBe("Seed about")
+    expect((await site(workspace).base.collection("pages").get("about"))?.data.title).toBe("Seed about")
+    expect(await site(workspace, {}).base.collection("pages").get("about")).toBeNull()
+  })
+
   it("needs tenants in defineContent", () => {
     expect(() => defineContent({
       collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string() }, tenants: "override" }) },

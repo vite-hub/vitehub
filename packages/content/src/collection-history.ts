@@ -60,8 +60,9 @@ export function createCollectionHistory(options: ContentCollectionsOptions, isDo
 async function seedPublished(retained: WorkspaceRetainedHistory, options: ContentCollectionsOptions, isDocumentPath: (path: string) => boolean, updates: SeedUpdates): Promise<void> {
   const files = options.seed
   const started = async () => await retained.head({ ref: "published" }) || await retained.head({ ref: "draft" })
-  if (!files || !Object.keys(files).length) return
+  if (!files) return
   if (await started()) return await updateSeed(retained, files, updates)
+  if (!Object.keys(files).length) return
   if (options.publish === "pr" || await retained.forksFrom?.("draft")) {
     throw contentErrorDiagnostics.CONTENT_SEED_INVALID({ problem: "Commit the initial files to the published branch of the repository." })
   }
