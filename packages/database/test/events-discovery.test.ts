@@ -1,19 +1,13 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { findEventListeners, renderEventsPlugin, renderEventsSweepSchedule } from "../src/internal/events-discovery.ts"
-
-const roots: string[] = []
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(async root => await rm(root, { force: true, recursive: true })))
-})
+import { tempDir } from "./support/temp.ts"
 
 async function serverDir(files: string[]): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-events-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-events-")
   await mkdir(join(root, "events"), { recursive: true })
   for (const file of files) await writeFile(join(root, "events", file), "export default {}\n")
   return root
