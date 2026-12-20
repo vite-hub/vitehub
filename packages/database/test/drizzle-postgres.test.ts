@@ -1,29 +1,23 @@
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 
 import { integer, pgTable, text } from "drizzle-orm/pg-core"
 import { createPool } from "drizzle-orm/postgres/client/node"
 import { build } from "vite"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { defineDatabase } from "../src/definition.ts"
 import { assertDrizzlePostgresHost, drizzlePostgresTransport, installDrizzlePostgresTransport } from "../src/internal/drizzle-postgres.ts"
 import { renderPostgresDatabaseExpression, renderPostgresRuntimeImports } from "../src/internal/runtime-config-expression.ts"
+import { packageRoot, tempDir, writeMigrations } from "./support/temp.ts"
 
 import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
-const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const clientDir = dirname(createRequire(import.meta.url).resolve("drizzle-orm/postgres/client/node"))
 const drizzleRoot = resolve(clientDir, "../../..")
 const adminUrl = process.env.VITEHUB_TEST_POSTGRES_URL
-const cleanups: Array<() => Promise<unknown>> = []
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
-})
 
 function config(driver: ResolvedDrizzleDatabaseConfig["driver"]): ResolvedDBViteConfig {
   const database: ResolvedDrizzleDatabaseConfig = { dialect: "postgresql", driver, generatedSchemaFile: "", migrationsDir: "server/databases/default/migrations", mode: "default", name: "default", orm: "drizzle" }
@@ -42,8 +36,7 @@ function config(driver: ResolvedDrizzleDatabaseConfig["driver"]): ResolvedDBVite
 }
 
 async function bundleDriverEntry(plugins: ReturnType<typeof drizzlePostgresTransport>[]) {
-  const root = await mkdtemp(join(packageRoot, ".vitest-drizzle-postgres-"))
-  cleanups.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir(".vitest-drizzle-postgres-", packageRoot)
   await writeFile(join(root, "entry.mjs"), 'export { createPool } from "drizzle-orm/postgres/client/node"\n')
   const result = await build({
     build: { minify: false, rollupOptions: { input: join(root, "entry.mjs") }, ssr: true, write: false },
@@ -119,7 +112,7 @@ describe.skipIf(!adminUrl)("driver: \"drizzle-postgres\" on Postgres", () => {
     const pool = createPool({ url: adminUrl })
     const notes = pgTable("drizzle_driver_notes", { id: integer("id").primaryKey(), title: text("title").notNull() })
     const db = createDrizzlePostgresDatabase({ ...defineDatabase({ dialect: "postgresql", driver: "drizzle-postgres", schema: { notes } }), connection: { url: adminUrl } }, { binding: "HYPERDRIVE" })
-    cleanups.push(async () => {
+    onTestFinished(async () => {
       await pool.query("drop table if exists drizzle_driver_notes")
       await pool.query("drop schema if exists drizzle_driver_test cascade")
       await pool.end()
@@ -140,13 +133,12 @@ describe.skipIf(!adminUrl)("driver: \"drizzle-postgres\" on Postgres", () => {
   it("applies a migration file with several statements in one part, in a transaction and outside one", async () => {
     const { readStartMigrations } = await import("../src/internal/migrate-on-start.ts")
     const { migratePostgres, toDrizzlePostgresMigrationClient } = await import("../src/runtime/migrate-on-start.ts")
-    const root = await mkdtemp(join(packageRoot, ".vitest-drizzle-postgres-"))
+    const root = await tempDir(".vitest-drizzle-postgres-", packageRoot)
     const pool = createPool({ url: adminUrl })
-    cleanups.push(async () => {
+    onTestFinished(async () => {
       await pool.query("drop table if exists drizzle_driver_parts")
       await pool.query("drop schema if exists drizzle_driver_parts_ledger cascade")
       await pool.end()
-      await rm(root, { force: true, recursive: true })
     })
     await pool.query("drop table if exists drizzle_driver_parts")
     await pool.query("create schema if not exists drizzle_driver_parts_ledger")
@@ -154,10 +146,7 @@ describe.skipIf(!adminUrl)("driver: \"drizzle-postgres\" on Postgres", () => {
       "20260101000000_init": "CREATE TABLE drizzle_driver_parts (id integer PRIMARY KEY, title text NOT NULL);\nINSERT INTO drizzle_driver_parts VALUES (1, 'semi;colon');\n",
       "20260102000000_index": "-- vitehub:no-transaction\nCREATE INDEX CONCURRENTLY drizzle_driver_parts_title ON drizzle_driver_parts (title);\nINSERT INTO drizzle_driver_parts VALUES (2, $$Grace;$$);\n",
     }
-    for (const [tag, sql] of Object.entries(files)) {
-      await mkdir(join(root, tag), { recursive: true })
-      await writeFile(join(root, tag, "migration.sql"), sql)
-    }
+    await writeMigrations(root, files)
     const migrations = readStartMigrations(root, "postgresql", "default")
     expect(migrations[0]!.statements).toHaveLength(1)
     await expect(migratePostgres([{ client: toDrizzlePostgresMigrationClient(pool), database: { migrations, migrationsSchema: "drizzle_driver_parts_ledger", name: "default" } }], { log: () => {} }))
