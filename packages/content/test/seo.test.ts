@@ -172,6 +172,12 @@ describe("contentHead()", () => {
     })
   })
 
+  it("keeps dollar signs in the page title at every template placeholder", () => {
+    const title = "Using $$ and $&"
+    expect(contentHead({ data: { title } }, { site }).title).toBe("Using $$ and $& · ViteHub")
+    expect(contentHead({ data: { title } }, { titleTemplate: "%s | %s" }).title).toBe("Using $$ and $& | Using $$ and $&")
+  })
+
   it("falls back to defaults, honors canonical and noindex, and renders JSON-LD safely", () => {
     const head = contentHead({ data: { title: "</script><script>alert(1)</script>", seo: { canonical: "/original", noindex: true } } }, { site, defaults, titleTemplate: "%s | Docs", jsonLd: true })
     expect(head.title).toBe("</script><script>alert(1)</script> | Docs")

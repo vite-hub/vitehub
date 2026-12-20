@@ -186,7 +186,7 @@ export function contentHead(document: ContentHeadDocument | null | undefined, op
 
   const template = options.titleTemplate === undefined ? (siteName ? `%s · ${siteName}` : null) : options.titleTemplate
   let title = pageTitle ?? text(defaults.title) ?? siteName
-  if (pageTitle && template && pageTitle !== siteName) title = template instanceof Function ? template(pageTitle) : template.replace(/%s/g, pageTitle)
+  if (pageTitle && template && pageTitle !== siteName) title = template instanceof Function ? template(pageTitle) : template.replaceAll("%s", () => pageTitle)
 
   const meta: ContentHeadMeta[] = []
   const add = (key: "name" | "property", name: string, content: string | undefined) => {
