@@ -88,7 +88,7 @@ When each page has its own sidebar, put a `PrimitiveRailSidebar` in the page and
 <main><TableRows /></main>
 ```
 
-A rail of your own gets the same behavior from two composables. `usePrimitiveRailLayout()` returns `sidebar`, `drawer` and `open` of the layout around it, so a rail that can stay open goes back to its icons while `sidebar` is true. `usePrimitiveRailExpansion({ item })` returns `expanded` and the `events` to bind on the rail: it expands after the pointer rests on it or the keyboard focus enters it, and closes when the person chooses an item.
+A rail of your own gets the same behavior from two composables. `usePrimitiveRailLayout()` returns `sidebar`, `drawer` and `open` of the layout around it, so a rail that can stay open goes back to its icons while `sidebar` is true. `usePrimitiveRailExpansion({ item })` returns `expanded` and the `events` to bind on the rail: it expands after the pointer rests on it or the keyboard focus enters it, and closes when the person chooses an item. Set `collapsed` on `PrimitiveRail` for a rail that keeps to its icons.
 
 For narrow screens without a layout sidebar, bind `drawer` on the rail to your app’s breakpoint and `v-model:open` to a boolean ref. The same rail shows its labels in a modal drawer. Selecting a page closes it. A menu trigger with `aria-haspopup` keeps it open. Set `close-label` to translate the close button.
 

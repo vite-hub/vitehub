@@ -3,6 +3,7 @@ import { Icon } from "@vite-hub/ui"
 import type { DocsAppPage, DocsSidebarGroup } from "@vite-hub/docs"
 
 import { docsCatalog, docsHasRail, docsPanelGroupWindow, docsPanelWindow, docsPanelOf, docsPanelSidebarGroups, docsRelatedSections, docsSectionHome, docsSectionPanels, docsSidebarGroup, docsSidebarGroups, docsSidebarSections, normalizeDocsPath } from "#docs/navigation"
+import { embed } from "#docs/shell"
 
 const route = useRoute()
 const manifest = useDocsManifest()
@@ -14,7 +15,7 @@ const startLinks = computed(() => section.value && section.value.id === start?.s
 const pageGroups = computed(() => section.value ? docsSidebarGroups(section.value) : [])
 const related = computed(() => section.value ? docsRelatedSections(manifest, section.value) : [])
 const catalog = docsCatalog(manifest, categories)
-const rail = docsHasRail(manifest, iconOptions, groups, { categories, railExclude })
+const rail = embed.rail && docsHasRail(manifest, iconOptions, groups, { categories, railExclude })
 const group = computed(() => section.value ? docsSidebarGroup(manifest, section.value, groups) : null)
 const sectionBlocks = computed(() => {
   const sections = rail ? group.value?.sections : manifest.sections

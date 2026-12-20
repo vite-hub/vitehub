@@ -28,6 +28,7 @@ export interface PrimitiveRailProps {
   defaultOpen?: boolean;
   closeLabel?: string;
   pinned?: boolean;
+  collapsed?: boolean;
 }
 export interface PrimitiveRailEmits { "update:open": [open: boolean] }
 export interface PrimitiveRailItemProps { label: string; current?: boolean }
@@ -192,13 +193,15 @@ export const PrimitiveRail = defineComponent({
     label: { required: true, type: String },
     /** Keep the labels open in a column of their own. Hover and focus then change nothing. */
     pinned: Boolean,
+    /** Keep the rail on its icons. Hover and keyboard focus do not expand it. */
+    collapsed: Boolean,
   },
   // SAFETY: Vue uses Object as its runtime slots marker. Each slot receives the shared expanded boolean.
   slots: Object as SlotsType<PrimitiveRailSlots>,
   setup(props, { attrs, slots }) {
     const initialOpen = props.defaultOpen;
     const open = useModel(props, "open", { get: value => value ?? initialOpen });
-    const expansion = usePrimitiveRailExpansion({ item: railItem, disabled: () => props.drawer || props.pinned });
+    const expansion = usePrimitiveRailExpansion({ item: railItem, disabled: () => props.drawer || props.collapsed || props.pinned });
     const expanded = computed(() => props.drawer || props.pinned || expansion.expanded.value);
 
     function closeDrawer(event: MouseEvent): void {
