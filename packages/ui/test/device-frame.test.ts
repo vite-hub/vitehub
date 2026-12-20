@@ -1,16 +1,16 @@
 // @vitest-environment happy-dom
-import { mount } from "@vue/test-utils";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { type DefineComponent, h, nextTick } from "vue";
 import { DeviceFrame as DeviceFrameSFC, DeviceFrameToolbar, type DeviceFrameProps, type DeviceFrameSize } from "../src/index.ts";
+import { mountTest, stubAnimationFrames, stubResizeObserver, type ResizeObserverCallback } from "./support/dom.ts";
 
 const DeviceFrame = DeviceFrameSFC as DefineComponent<DeviceFrameProps>;
 
-afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { localStorage.clear(); });
 
 function frame(props: DeviceFrameProps = {}, slots: Record<string, () => unknown> = {}) {
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  return mount(DeviceFrame, { props, slots: { default: () => h("iframe", { title: "Page" }), ...slots } });
+  stubResizeObserver();
+  return mountTest(DeviceFrame, { props, slots: { default: () => h("iframe", { title: "Page" }), ...slots } });
 }
 const page = (wrapper: ReturnType<typeof frame>) => wrapper.get('[data-slot="device-frame-page"]');
 
@@ -18,7 +18,6 @@ it("shows the content full size until device mode is on", async () => {
   const wrapper = frame();
   expect(wrapper.find("[role='toolbar']").exists()).toBe(false);
   expect(page(wrapper).attributes("style")).toBeUndefined();
-  wrapper.unmount();
 });
 
 it("sizes the page to the device and keeps the same element when it turns off", async () => {
@@ -29,7 +28,6 @@ it("sizes the page to the device and keeps the same element when it turns off", 
   await wrapper.get("[aria-label='Leave device mode']").trigger("click");
   expect(wrapper.find("[role='toolbar']").exists()).toBe(false);
   expect(wrapper.get("iframe").element).toBe(iframe);
-  wrapper.unmount();
 });
 
 it("picks a device, rotates, and sets a breakpoint width", async () => {
@@ -41,7 +39,6 @@ it("picks a device, rotates, and sets a breakpoint width", async () => {
   await wrapper.get("[aria-label='Tablet, 768 pixels wide']").trigger("click");
   expect(wrapper.get("[aria-label='Tablet, 768 pixels wide']").attributes("aria-pressed")).toBe("true");
   expect((wrapper.get("select").element as HTMLSelectElement).value).toBe("custom");
-  wrapper.unmount();
 });
 
 it("emits every change and holds a controlled size until the parent accepts it", async () => {
@@ -52,7 +49,6 @@ it("emits every change and holds a controlled size until the parent accepts it",
   expect(page(wrapper).attributes("style")).toContain("width: 393px");
   await wrapper.setProps({ modelValue: { ...size, width: 500, id: "custom" } });
   expect(page(wrapper).attributes("style")).toContain("width: 500px");
-  wrapper.unmount();
 });
 
 it("keeps an uncontrolled size in local storage", async () => {
@@ -62,7 +58,6 @@ it("keeps an uncontrolled size in local storage", async () => {
   const second = frame({ storageKey: "test:device" });
   await nextTick();
   expect(page(second).attributes("style")).toContain("width: 1280px");
-  second.unmount();
 });
 
 it("clamps typed sizes and resizes from a focused edge with the arrow keys", async () => {
@@ -73,7 +68,6 @@ it("clamps typed sizes and resizes from a focused edge with the arrow keys", asy
   expect(page(wrapper).attributes("style")).toContain("width: 290px");
   await wrapper.get("[aria-label='Drag to change the height']").trigger("keydown", { key: "ArrowUp" });
   expect(page(wrapper).attributes("style")).toContain("height: 842px");
-  wrapper.unmount();
 });
 
 it("shows the content without the bar while disabled, and keeps the size", async () => {
@@ -82,14 +76,12 @@ it("shows the content without the bar while disabled, and keeps the size", async
   await wrapper.setProps({ disabled: false });
   await nextTick();
   expect(wrapper.find("[role='toolbar']").exists()).toBe(true);
-  wrapper.unmount();
 });
 
 it("sizes the page without its own bar when the toolbar slot is empty", async () => {
   const wrapper = frame({ defaultValue: { on: true } }, { toolbar: () => [] });
   expect(wrapper.find("[role='toolbar']").exists()).toBe(false);
   expect(page(wrapper).attributes("style")).toContain("width: 393px");
-  wrapper.unmount();
 });
 
 it("takes its own toolbar with content at the start and the end", async () => {
@@ -105,27 +97,24 @@ it("takes its own toolbar with content at the start and the end", async () => {
   expect(wrapper.get('[data-slot="device-frame-end"] [data-test="end"]').text()).toBe("Share");
   await wrapper.get("select").setValue("ipad");
   expect(page(wrapper).attributes("style")).toContain("width: 820px");
-  wrapper.unmount();
 });
 
 it("fits the page to the room once per frame, however often the room changes", async () => {
-  let resized = (_entries: { contentRect: { width: number; height: number } }[]) => {};
-  const frames: FrameRequestCallback[] = [];
-  vi.stubGlobal("ResizeObserver", class { constructor(callback: typeof resized) { resized = callback; } observe() {} disconnect() {} });
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
-  const wrapper = mount(DeviceFrame, { props: { defaultValue: { on: true } }, slots: { default: () => h("iframe", { title: "Page" }) } });
+  let resized: ResizeObserverCallback = () => {};
+  stubResizeObserver((callback) => { resized = callback; });
+  const raf = stubAnimationFrames();
+  const wrapper = mountTest(DeviceFrame, { props: { defaultValue: { on: true } }, slots: { default: () => h("iframe", { title: "Page" }) } });
 
   resized([{ contentRect: { width: 800, height: 852 } }]);
   await nextTick();
-  expect(frames).toHaveLength(0);
+  expect(raf.queue).toHaveLength(0);
   resized([{ contentRect: { width: 800, height: 639 } }]);
   resized([{ contentRect: { width: 800, height: 426 } }]);
   await nextTick();
   expect(page(wrapper).attributes("style")).toContain("scale(1)");
-  expect(frames).toHaveLength(1);
+  expect(raf.queue).toHaveLength(1);
 
-  frames[0]!(0);
+  raf.tick();
   await nextTick();
   expect(page(wrapper).attributes("style")).toContain("scale(0.5)");
-  wrapper.unmount();
 });
