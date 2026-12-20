@@ -82,22 +82,7 @@ Start with [Installation](/docs/getting-started/installation) and [your first Se
 
 ## Call a feature from a route
 
-Most primitives use the same `vite-hub/*` import on every host. The build connects it to your chosen provider.
-
-This route runs in the Vite or Nuxt app from Installation with KV enabled, serving `PUT /api/settings`. Keep the explicit `vite-hub/server` imports.
-
-```ts [server/api/settings.put.ts]
-import { defineEventHandler, readBody } from 'vite-hub/server'
-import { kv } from 'vite-hub/kv'
-
-export default defineEventHandler(async (event) => {
-  const [error] = await kv.set('settings', await readBody(event))
-  if (error) throw error
-  return { ok: true }
-})
-```
-
-The route uses the configured KV driver. The [KV tutorial](/docs/kv/get-started) adds configuration, a read route, and a request to run.
+Most primitives use the same `vite-hub/*` import on every host, and the build connects it to your chosen provider. See [First Server Primitive](/docs/getting-started/first-server-primitive) or the [KV tutorial](/docs/kv/get-started) for a complete route example.
 
 ## Add a Definition when the feature needs one
 
@@ -107,9 +92,7 @@ See [Definition discovery](/docs/development/definition-discovery) for names, [F
 
 ## Give an Agent a selected operation
 
-Your routes call each feature directly. An Agent needs a Capability for one selected operation, such as the [KV capability](/docs/kv/agent-capability) for stored values or the [Workspace capability](/docs/workspace/agent-capability) for files.
-
-Grant only what the Agent needs, with explicit scope, write mode, and approval policy. See [Capabilities](/docs/agents/capabilities) for options and [How ViteHub works](/docs/getting-started/how-vitehub-works) for how primitives and Agents share one app.
+Your routes call each feature directly; an Agent needs a [Capability](/docs/agents/capabilities) (such as the [KV capability](/docs/kv/agent-capability) or [Workspace capability](/docs/workspace/agent-capability)) with explicit scope, write mode, and approval policy. See [How ViteHub works](/docs/getting-started/how-vitehub-works) for how primitives and Agents share one app.
 
 ## Choose a host
 

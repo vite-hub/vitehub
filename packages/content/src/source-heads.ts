@@ -340,7 +340,7 @@ export function contentSourceHeadsRuntime(api: object): ContentSourceHeadsRuntim
 }
 
 /** Create the head state of a Content runtime. Reuse parsed KV documents only when the parser identity is known. */
-export function createContentSourceHeads(options: ContentOptions, access: { privateBranches?: readonly string[], check?: ContentCheckOptions, targets?: (source: string) => Promise<NonNullable<ContentCheckInput["targets"]>> } = {}, reuseParsed: boolean = false): ContentSourceHeadsRuntime {
+export function createContentSourceHeads(options: ContentOptions, access: { privateBranches?: readonly string[], check?: ContentCheckOptions, tenant?: () => string | null | undefined, targets?: (source: string) => Promise<NonNullable<ContentCheckInput["targets"]>> } = {}, reuseParsed: boolean = false): ContentSourceHeadsRuntime {
   /** `defineContent({ check })`, for the link rule of `check()`. */
   const checkOptions: ContentCheckOptions = access.check ?? {}
   const states = new Map<string, HeadState>()
@@ -928,7 +928,7 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
         if (contentErrorDiagnostics.CONTENT_R0027.is(error) || contentErrorDiagnostics.CONTENT_R0028.is(error)) return deny("missing")
         throw error
       }
-      const grant = await contentRefGrant(request, state.name, target.ref)
+      const grant = await contentRefGrant(request, state.name, target.ref, access.tenant?.() ?? null)
       if (grant) return { allowed: true, reason: grant, target }
       const key = `${state.name}:${target.ref}:${target.sha}`
       const held = decisions.get(key)
@@ -954,7 +954,7 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
     },
     async sign(ref, source, signOptions) {
       const state = stateOf(source)
-      return await signContentRefToken(state.name, parseContentRef(ref).ref, signOptions?.maxAge)
+      return await signContentRefToken(state.name, parseContentRef(ref).ref, signOptions?.maxAge, access.tenant?.() ?? null)
     },
   }
 

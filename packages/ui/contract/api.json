@@ -4213,6 +4213,11 @@
           "required": false
         },
         {
+          "name": "components",
+          "type": "false | Record<string, ComponentInfo> | undefined",
+          "required": false
+        },
+        {
           "name": "defaultActivePath",
           "type": "string | undefined",
           "required": false
@@ -4256,6 +4261,11 @@
         {
           "name": "extensions",
           "type": "AnyExtension[] | undefined",
+          "required": false
+        },
+        {
+          "name": "field",
+          "type": "((field: ComponentField) => VNodeChild) | undefined",
           "required": false
         },
         {
