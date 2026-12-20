@@ -29,7 +29,7 @@ it("hashes only the files in each requested page", async () => {
   const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-list-"))
   directories.push(base)
   const names = Array.from({ length: 16 }, (_, index) => `${String(index).padStart(2, "0")}.txt`)
-  const bytes = Buffer.alloc(64 * 1024, "x")
+  const bytes = Buffer.alloc(128 * 1024 + 1, "x")
   await Promise.all(names.map(name => writeFile(join(base, name), bytes)))
   const paths = new Set(names.map(name => join(base, name)))
   const driver = createDriver({ base, driver: "fs" })
