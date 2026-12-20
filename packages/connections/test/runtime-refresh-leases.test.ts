@@ -80,3 +80,23 @@ it("does not reuse a refresh grant when its replacement cannot be persisted", as
   await expect(test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   expect(test.provider.calls).toHaveLength(count)
 })
+
+it("keeps the Connection usable when one lease release fails after a settled refresh", async () => {
+  const test = createTestRuntime()
+  await connect(test, { expires_in: 1 })
+  const release = test.store.refreshLeases.release
+  let failures = 1
+  test.store.refreshLeases.release = async (name, owner) => {
+    if (failures-- > 0) throw new Error("database busy")
+    return await release(name, owner)
+  }
+  test.provider.tokenResponses.push({ body: { access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 1 } })
+  test.provider.valid.add("rotated-access")
+  const call = () => test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })
+  await call()
+  test.now.value += 60_001
+  test.provider.tokenResponses.push({ body: { access_token: "second-access", refresh_token: "second-refresh", expires_in: 3600 } })
+  test.provider.valid.add("second-access")
+  await call()
+  expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
+})

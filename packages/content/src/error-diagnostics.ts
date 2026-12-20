@@ -320,6 +320,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass a glob such as `'posts/**/*.md'`, relative to the folder you run the command in, that matches at least one file. Quote it, so the shell does not expand it.",
       why: ({ pattern }: { pattern: string }) => `[vitehub] vitehub content infer found no file for ${JSON.stringify(pattern)}.`,
     },
+    CONTENT_INVALIDATE_FAILED: {
+      fix: "Check that the cache storage is reachable, then call `invalidateTag()` with the tags in `result.cache.failed`, or run `vitehub cache delete`. The documents are published.",
+      why: ({ tags }: { tags: readonly string[] }) => `[vitehub] Content published, but defineContent({ invalidate }) failed twice, so these cache tags are still cached: ${tags.join(", ")}.`,
+    },
     CONTENT_LIVE_DOCUMENT_HELD: {
       why: ({ holder }: { holder: string }) => `${holder} is editing this document alone. Live edits save once they stop or someone takes over.`,
       fix: "Wait until the person that the message names stops editing, or take over their edit lease. Then open the live document again.",
@@ -335,6 +339,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_LOCALE_UNKNOWN: {
       fix: "Pass a locale from the `locales` of the collection, or no locale when the collection has none.",
       why: ({ collection, locale, locales }: { collection: string, locale: unknown, locales: readonly string[] | undefined }) => locales === undefined ? `[vitehub] Content collection ${JSON.stringify(collection)} has no locales, so it takes no locale. Received ${JSON.stringify(locale)}.` : `[vitehub] Content collection ${JSON.stringify(collection)} has the locales ${JSON.stringify(locales)}, received ${JSON.stringify(locale)}.`,
+    },
+    CONTENT_NOT_IN_TRASH: {
+      fix: "Pass the collection and id of a document that `trash()` lists, or restore an earlier version with `restore(id, revision)`. A purged record is gone, but `revisions()` still lists the revisions that held the document.",
+      why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} is not in the trash. It was never removed, is back on the draft, or was purged.`,
+    },
+    CONTENT_OVERRIDES_TENANTS_REQUIRED: {
+      fix: "Add `tenants` to `defineContent()`, or remove `tenants: \"override\"` from the collection.",
+      why: ({ name }: { name: string }) => `[vitehub] Content collection ${JSON.stringify(name)} has tenants: "override", but defineContent() has no tenants to override it.`,
     },
     CONTENT_PAGE_URL_MISSING: {
       fix: "Give the collection a page `url` in `defineContent()`, such as `url: \"/blog/:id\"`. When the call has no request origin, such as from an Agent, also set `defineContent({ seo: { site } })`.",
@@ -517,6 +529,26 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_STORE_WORKSPACE_CONFLICT: {
       fix: "Remove `workspace` from `defineContent()` to use a store, and name its Workspace with `store: { workspace }`. Or remove `store` to use your own Workspace.",
       why: () => "[vitehub] defineContent({ store, workspace }) sets both. `store` adds a Workspace, and `workspace` names your own.",
+    },
+    CONTENT_TENANTS_STORE_UNSUPPORTED: {
+      fix: "Use the Blob + Database store, which keeps each tenant in its own Workspace partition. Or remove `tenants` from `defineContent()`.",
+      why: () => "[vitehub] defineContent({ tenants }) needs a store with Workspace partitions. The GitHub store keeps all content in one repository.",
+    },
+    CONTENT_TENANT_ID_INVALID: {
+      fix: "Pass a tenant id of 1 to 63 lower-case letters, digits, dots, and dashes that starts and ends with a letter or digit, such as `acme` or `acme.example-1`.",
+      why: ({ id }: { id: unknown }) => `[vitehub] Content tenant id ${typeof id === "string" ? JSON.stringify(id) : `of type ${typeof id}`} is not valid.`,
+    },
+    CONTENT_TENANT_MISMATCH: {
+      fix: "Open the preview or the link again on the site of the tenant it is for. Each tenant signs its own preview grants, preview frames, and share links.",
+      why: ({ grant, request }: { grant: string | null, request: string | null }) => `[vitehub] A Content preview grant or link of ${grant === null ? "the base content" : `tenant ${JSON.stringify(grant)}`} was used on ${request === null ? "the base content" : `tenant ${JSON.stringify(request)}`}.`,
+    },
+    CONTENT_TENANT_REQUIRED: {
+      fix: "Call it inside a request, which `tenants.resolve` gives a tenant, or wrap it in `content.tenants.run(request, callback)`. Outside a request, such as in a Schedule or a Queue job, use `content.tenant(id)` or `content.base`.",
+      why: () => "[vitehub] A top-level Content document call ran outside a request, so Content has no tenant for it. With defineContent({ tenants: { resolve } }), top-level document calls use the tenant of the request.",
+    },
+    CONTENT_TRASH_UNSUPPORTED: {
+      fix: "Use the Blob + Database Store for the Workspace that the message names. On the GitHub store, find a removed document in `revisions()` and restore it with `restore(id, revision)`.",
+      why: ({ workspace }: { workspace: string }) => `[vitehub] Workspace ${JSON.stringify(workspace)} uses the GitHub store, which keeps no trash.`,
     },
     CONTENT_WRITE_LEASE_INVALID: {
       fix: "Pass `lease: \"override\"` to write over the edit lease of another tab, or omit `lease`.",

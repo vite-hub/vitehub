@@ -133,6 +133,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/env/seal",
   "@vite-hub/forge/build",
   "@vite-hub/forge/build/node",
+  "@vite-hub/forge/tickets",
   "@vite-hub/docs/primitive-rail",
   "@vite-hub/docs/runnable",
   "@vite-hub/ui/comment-marks.css",

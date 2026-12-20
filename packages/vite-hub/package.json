@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.15.0",
+  "version": "0.17.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -957,6 +957,11 @@
       "import": "./dist/ui.js",
       "default": "./dist/ui.js"
     },
+    "./ui/editor-preview": {
+      "types": "./dist/ui/editor-preview.d.ts",
+      "import": "./dist/ui/editor-preview.js",
+      "default": "./dist/ui/editor-preview.js"
+    },
     "./ui/headless": {
       "types": "./dist/ui/headless.d.ts",
       "import": "./dist/ui/headless.js",
@@ -1294,7 +1299,7 @@
     "fast-check": "catalog:tooling",
     "fuse.js": "7.5.0",
     "happy-dom": "21.0.4",
-    "is-mcp-ok": "catalog:runtime",
+    "is-mcp-ok": "https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@8e9f75f",
     "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",
     "nuxt": "catalog:nuxt",

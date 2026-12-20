@@ -175,6 +175,58 @@ export default defineNuxtModule({
 
 The tag is a claim from the page. Check it against the Forge before you act on it, for example by finding a deployment of that commit at the page's origin. In GitHub Actions on a `pull_request` event, `readForgeBuild` takes the head commit from the event payload, not `GITHUB_SHA`, which is the test merge commit.
 
+## Read the ticket of a pull request
+
+`@vite-hub/forge/tickets` reads the ticket that a pull request implements, with one shape for every tracker, so a page can show the ticket and its history without tracker code. `githubTickets()` reads GitHub Issues, `linearTickets()` reads Linear issues, and `airtableTickets()` reads records from an Airtable table.
+
+```ts [server/api/pulls/[number]/ticket.get.ts]
+import { defineEventHandler, getRouterParam, HTTPError } from 'vite-hub/server'
+import { repoRef, useForge } from 'vite-hub/forge'
+import { githubTickets } from '@vite-hub/forge/tickets'
+
+export default defineEventHandler(async (event) => {
+  const [error, github] = await useForge().provider({ repository: 'acme/web' })
+  if (error) throw new HTTPError({ status: 502, message: error.why })
+
+  const tickets = githubTickets(github)
+  const [ref] = await tickets.forPullRequest({
+    forge: github.forge,
+    instance: github.instance,
+    repo: repoRef(github, 'acme/web'),
+    kind: 'pull_request',
+    number: getRouterParam(event, 'number'),
+  })
+  if (!ref) return { capabilities: tickets.capabilities }
+
+  const [ticket, events] = await Promise.all([tickets.get(ref), tickets.events(ref)])
+  return { ticket, events, capabilities: tickets.capabilities }
+})
+```
+
+| Call | Returns |
+| --- | --- |
+| `githubTickets(provider)` | A `TicketProvider` for GitHub Issues, from a `forges` provider. Its `source` is `"github"`, and the key of a ticket is `owner/name#number`. |
+| `linearTickets({ apiKey })` | A `TicketProvider` for Linear. Pass `accessToken` for an OAuth token, and `fetch` to replace the global one. Its `source` is `"linear"`, and the key of a ticket is the identifier, such as `NOR-142`. |
+| `tickets.get(ref)` | The `Ticket`, or `undefined` when the tracker has no such ticket or the credentials cannot see it. On GitHub, the number of a pull request is not a ticket. |
+| `tickets.events(ref)` | `TicketEvent[]`, oldest first: `opened`, `state`, `assignment`, `label`, `comment` or `other`, each with `at`, `actor` and a `summary`. |
+| `tickets.forPullRequest(pull)` | The `TicketRef` of each ticket that the pull request implements. On GitHub, the issues that the pull request closes. |
+| `tickets.setState(ref, state)` | Moves the ticket to one of `ticket.states`, by id, and rejects any other id. On GitHub, `open` reopens the issue and the other ids close it with that reason. |
+| `tickets.setChecklistItem(ref, item, done)` | Ticks or clears one item of `ticket.checklist`, by id. On GitHub, it edits the task list in the issue body. |
+| `airtableTickets(options)` | A `TicketProvider` for one Airtable table, over plain `fetch`. Its `source` is `"airtable"`. |
+| `tickets.capabilities` | `{ events, setState, setChecklistItem }`. A tracker without one of the writes has `false` and no method, so check it before you show the control. |
+
+A `Ticket` has `ref`, `sourceName`, `url`, `title`, `description` (Markdown), `state`, `states`, `assignees`, `priority`, `labels`, `checklist`, `pullRequests`, `createdAt` and `updatedAt`. A state has an `id`, a `name` and a `type`: `backlog`, `unstarted`, `started`, `completed` or `canceled`. Use `type` to style a state, because each tracker has its own names. On GitHub the states are `open`, `completed`, `not_planned` and `duplicate`, the checklist is the task list (`- [ ]`) of the issue body outside code blocks and HTML comments, which `description` also holds, and `priority` is absent.
+
+`airtableTickets({ token, baseId, table, fields, states?, pullRequestUrl?, fetch? })` reads a table through the Airtable REST API. `fields` names the columns: `key` and `title` are required, and `description`, `state`, `assignee`, `priority`, `labels`, `pullRequest` and `updatedAt` are optional, so a ticket has no state or priority without its column. A key that looks like a record id (`rec` and 14 characters) reads the record by id, and any other key is looked up in the key column. The ordered states are the choices of the state column, read with the `schema.bases:read` scope. When the token cannot read the schema, pass `states` (names, or `{ name, type }`), or `setState()` rejects. The id of a state is its name. Airtable keeps no history, so `events()` has only the creation time and, with an `updatedAt` column, the last change. `forPullRequest()` finds the records whose `pullRequest` column equals the URL of the pull request, a github.com URL unless `pullRequestUrl` says otherwise. `setState()` needs a `state` column and `setChecklistItem()` a `description` column, and each is absent without it. A 401 rejects with `TokenRevokedError`, a 403 with `InsufficientScopeError` and a 429 with `RateLimitedError`, and none carries the token.
+
+GitHub lists the pull requests that close an issue only with a token. With an anonymous provider, `pullRequests` is empty and `forPullRequest()` rejects. `events()` reads the issue and its timeline, `get()` reads the issue and the pull requests that close it, and `setState()` reads the issue to check that it is not a pull request, so each call sends two requests. `setChecklistItem()` reads the body and writes it back, so an edit of the body between the two is lost.
+
+### Linear
+
+`linearTickets({ apiKey })` calls Linear's GraphQL API with plain `fetch`. The `states` of a ticket are the states of its team in workflow order, and Linear's triage state has the type `backlog`. `priority` maps Linear's urgent, high, medium and low, and a ticket with no priority has none. The checklist is the task list of the description, as on GitHub. `pullRequests` are the GitHub pull requests attached to the issue, with no `ref`, because Linear stores only their URL and title. `get()` sends one request, and `setState()` sends one without checking the id, so Linear rejects an id that is not a state of the team.
+
+`forPullRequest()` needs the pull request's branch, title and URL, which a `ThreadRef` does not hold. Pass the `forges` provider as `provider`, and it reads the Linear keys in the branch and the title, such as `nor-142-month-range`, and the issues that have the pull request's URL as an attachment. Without `provider` it rejects with `UnsupportedOperationError`. A rejected credential is a `TokenRevokedError`, a refusal is a `ForbiddenError`, and a rate limit is a `RateLimitedError` with `resetAt`. The credential is never in an error.
+
 ## Public imports
 
 `useForge()` and `checkForge()` are the app API. The other exports are the building blocks that ViteHub packages use.

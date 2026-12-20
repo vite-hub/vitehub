@@ -45,14 +45,7 @@ room.onChange(change => reload(change))
 | `onUpdate(listener)` | Runs when people, their fields, the status, or the save status change. Returns a function that removes it. |
 | `destroy()` | Leaves the room. |
 
-`saveStatus()` lets a page follow a room document without the editor. For example, a page can show a "new version" notice when the `digest` changes after `room.refresh()`:
-
-```ts fragment
-import { connectRealtimeRoom } from 'vite-hub/realtime/client'
-
-const room = connectRealtimeRoom('latest', docId)
-room.onUpdate(() => showVersion(room.saveStatus()?.digest))
-```
+`saveStatus()` lets a page follow a room document without the editor, for example calling `room.onUpdate(() => showVersion(room.saveStatus()?.digest))` to show a "new version" notice after `room.refresh()`.
 
 `identity` sets who this browser shows as. A definition with `identify` or `authorize: true` replaces it with the server's identity. When the room re-seeds, the client joins the new seed on its own.
 
@@ -99,13 +92,7 @@ if (error) console.warn(error.code, error.why)
 
 #### A room per person
 
-`scope: "user"` keys each room by the person who joins it, so the same room id for two people is two rooms:
-
-```ts [server/realtime/tabs.ts]
-import { defineRealtime } from 'vite-hub/realtime'
-
-export default defineRealtime({ access: 'public', document: false, requests: true, scope: 'user' })
-```
+Add `scope: 'user'` to `defineRealtime({ access: 'public', document: false, requests: true, scope: 'user' })` to key each room by the person who joins it, so the same room id for two people is two rooms.
 
 The person is the signed-in [Auth](/docs/auth) user of the tab. The definition reads the session when the app has Auth and does not require one: everyone without a session shares one anonymous scope. With `identify` or `authorize: true`, those decide who the person is. Server code then names the person, and asks only their room:
 
@@ -127,11 +114,7 @@ import { useRealtime } from 'vite-hub/realtime'
 const [error, sent] = await useRealtime('tabs').room(tab).notify({ type: 'orders' })
 ```
 
-The browser reads it with `onNotice()`:
-
-```ts fragment
-room.onNotice(() => void loadOrders())
-```
+The browser reads it with `room.onNotice(() => void loadOrders())`.
 
 - Every browser in the room gets the notice. A room without a browser drops it.
 - A room of a document definition gets it too. The room document stays as it is: unlike `refresh()`, a notice does not re-seed the room, so the browsers do not join again and `authorize` does not run again. Use it for small, frequent changes, and `refresh()` when the stored document changed.
@@ -149,7 +132,9 @@ const room = connectRealtimeNotices('tabs', tab, { origin: 'https://app.example.
 room.onNotice(() => void loadOrders())
 ```
 
-`room.connections()` on the server counts the WebSockets open to a room now, these listeners included, while `people()` lists only those that share presence. On Cloudflare it also counts the sockets that stayed open while the Durable Object hibernated. With Redis or Postgres it counts this instance only.
+`room.connections()` on the server counts the WebSockets open to a room now, these listeners included, while `people()` lists only those that share presence. It counts a socket only if it sent a keepalive ping or a message in the last 45 seconds, so a connection that dropped without closing stops counting. On Cloudflare it also counts the sockets that stayed open while the Durable Object hibernated. With Redis or Postgres it counts this instance only.
+
+`room.close()` closes the WebSockets of a room with close code 4401, such as when a person's access ends. `close({ users })` closes the room of each listed person. On a `scope: "user"` Definition, a room without a `user` and without `users` closes nothing. The client may connect again, and the definition decides again whether to let it in. With Redis or Postgres it closes the sockets of this instance only.
 
 ### From another site
 

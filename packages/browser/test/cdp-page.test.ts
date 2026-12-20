@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm"
 
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { browserProviderError } from "../src/errors.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
@@ -8,9 +8,13 @@ import { attachCDPPage } from "../src/internal/cdp-page.ts"
 import type { CDPClient } from "../src/controllers/cdp.ts"
 import type { BrowserPage } from "../src/types.ts"
 
+type SendParams = { expression?: string, source?: string, type?: string, width?: number, height?: number }
+
+type PageHandler = (method: string, params?: SendParams) => unknown
+
 function fakeClient(engine?: CDPClient["engine"]) {
   const listeners = new Map<string, Set<(params: unknown, sessionId?: string) => void>>()
-  const send = vi.fn(async (method: string, params?: { expression?: string, source?: string, type?: string, width?: number, height?: number }): Promise<unknown> => {
+  const send = vi.fn(async (method: string, params?: SendParams): Promise<unknown> => {
     if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
     if (method === "Target.attachToTarget") return { sessionId: "page-session" }
     if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
@@ -44,10 +48,35 @@ function fakeClient(engine?: CDPClient["engine"]) {
   }
 }
 
+async function openPage(engine?: CDPClient["engine"]) {
+  const fake = fakeClient(engine)
+  const { page } = await attachCDPPage(fake.client)
+  return { fake, page }
+}
+
+function answerPageTarget(fake: ReturnType<typeof fakeClient>, handler: PageHandler) {
+  fake.send.mockImplementation(async (method: string, params?: SendParams) => {
+    if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
+    if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+    if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+    return await handler(method, params)
+  })
+}
+
+async function openAnswering(handler: PageHandler, engine?: CDPClient["engine"]) {
+  const fake = fakeClient(engine)
+  answerPageTarget(fake, handler)
+  const { page } = await attachCDPPage(fake.client)
+  return { fake, page }
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 describe("CDP page", () => {
   it("waits for a rendered frame after the pointer moves in hover", async () => {
-    const fake = fakeClient("kitesurf")
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage("kitesurf")
     fake.send.mockClear()
     await page.locator("button").hover()
     const methods = fake.send.mock.calls.map(([method]) => method)
@@ -57,8 +86,7 @@ describe("CDP page", () => {
   })
 
   it("rejects hover when the frame probe throws", async () => {
-    const fake = fakeClient("kitesurf")
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage("kitesurf")
     fake.send.mockResolvedValueOnce({ result: { value: { x: 10, y: 20 } } })
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce({ exceptionDetails: { text: "Frame probe failed" } })
@@ -68,25 +96,18 @@ describe("CDP page", () => {
 
   it("bounds hover when no frame arrives", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient("kitesurf")
-      const { page } = await attachCDPPage(fake.client)
-      fake.send.mockResolvedValueOnce({ result: { value: { x: 10, y: 20 } } })
-        .mockResolvedValueOnce({})
-        .mockImplementationOnce(() => new Promise(() => {}))
+    const { fake, page } = await openPage("kitesurf")
+    fake.send.mockResolvedValueOnce({ result: { value: { x: 10, y: 20 } } })
+      .mockResolvedValueOnce({})
+      .mockImplementationOnce(() => new Promise(() => {}))
 
-      const result = expect(page.locator("button").hover()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_000)
-      await result
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const result = expect(page.locator("button").hover()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await result
   })
 
   it("rejects a PDF provider error even when fallback bytes are returned", async () => {
-    const fake = fakeClient("kitesurf")
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage("kitesurf")
     fake.send.mockResolvedValueOnce({ data: btoa("%PDF-1.4"), error: "Render failed" })
 
     await expect(page.pdf()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR", cause: "Render failed" })
@@ -94,23 +115,17 @@ describe("CDP page", () => {
 
   it("bounds waitForLoad by its timeout while an earlier page operation runs", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      const { page } = await attachCDPPage(fake.client)
-      fake.send.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ result: { value: 1 } }), 100)))
-      const slow = page.evaluate("slow")
-      const result = expect(page.waitForLoad({ timeout: "20ms" })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(20)
-      await result
+    const { fake, page } = await openPage()
+    fake.send.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ result: { value: 1 } }), 100)))
+    const slow = page.evaluate("slow")
+    const result = expect(page.waitForLoad({ timeout: "20ms" })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(20)
+    await result
 
-      await vi.advanceTimersByTimeAsync(80)
-      await slow
-      await expect(page.evaluate("true")).resolves.toBe(true)
-      expect(fake.send).not.toHaveBeenCalledWith("Runtime.evaluate", expect.objectContaining({ expression: "document.readyState" }), "page-session")
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await vi.advanceTimersByTimeAsync(80)
+    await slow
+    await expect(page.evaluate("true")).resolves.toBe(true)
+    expect(fake.send).not.toHaveBeenCalledWith("Runtime.evaluate", expect.objectContaining({ expression: "document.readyState" }), "page-session")
   })
 
   it("creates a page target when the browser opens empty", async () => {
@@ -148,16 +163,11 @@ describe("CDP page", () => {
   })
 
   it("reads the page title and HTML", async () => {
-    const fake = fakeClient()
-    fake.send.mockImplementation(async (method: string, params?: { expression?: string }) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+    const { fake, page } = await openAnswering(async (method, params) => {
       if (method !== "Runtime.evaluate") return {}
       if (params?.expression === "document.title") return { result: { value: "Docs" } }
       return { result: { value: "<!DOCTYPE html><html></html>" } }
     })
-    const { page } = await attachCDPPage(fake.client)
 
     await expect(page.title()).resolves.toBe("Docs")
     await expect(page.content()).resolves.toBe("<!DOCTYPE html><html></html>")
@@ -165,8 +175,7 @@ describe("CDP page", () => {
   })
 
   it("rejects a non-string result for page text", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { page } = await openPage()
 
     await expect(page.title()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
     await expect(page.content()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
@@ -174,31 +183,24 @@ describe("CDP page", () => {
 
   it("bounds page setup", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      fake.send.mockImplementation(async () => await new Promise(() => {}))
+    const fake = fakeClient()
+    fake.send.mockImplementation(async () => await new Promise(() => {}))
 
-      const attached = attachCDPPage(fake.client)
-      const result = expect(attached).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_100)
-      await result
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const attached = attachCDPPage(fake.client)
+    const result = expect(attached).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_100)
+    await result
   })
 
   it("rejects an invalid navigation timeout without sending Page.navigate", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
 
     await expect(page.goto("https://example.com/", { timeout: "-1s" })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
     expect(fake.send).not.toHaveBeenCalledWith("Page.navigate", expect.anything(), "page-session")
   })
 
   it("navigates and interacts with locators", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
 
     const navigation = page.goto("https://ray.so/")
     await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith(
@@ -241,14 +243,10 @@ describe("CDP page", () => {
   })
 
   it("bounds page navigation", async () => {
-    const fake = fakeClient()
-    fake.send.mockImplementation(async (method: string) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+    const { fake, page } = await openAnswering(async (method) => {
       if (method === "Page.navigate") return await new Promise(() => {})
       return {}
     })
-    const { page } = await attachCDPPage(fake.client)
 
     await expect(page.goto("https://example.com", { timeout: "1ms" })).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
@@ -260,8 +258,7 @@ describe("CDP page", () => {
   })
 
   it("treats visible SVG elements as locator matches", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
 
     await page.locator("svg").waitFor()
 
@@ -274,38 +271,27 @@ describe("CDP page", () => {
 
   it("does not invalidate a reusable page after a short locator wait timeout", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      let visibleEvaluations = 0
-      fake.send.mockImplementation(async (method: string, params?: { expression?: string }) => {
-        if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-        if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-        if (method !== "Runtime.evaluate") return {}
-        if (params?.expression?.includes('"visible" === "visible"') && visibleEvaluations++ === 0) {
-          return await new Promise(() => {})
-        }
-        if (params?.expression?.includes('"count" === "count"')) return { result: { value: 1 } }
-        return { result: { value: true } }
-      })
-      const { page } = await attachCDPPage(fake.client)
+    let visibleEvaluations = 0
+    const { page } = await openAnswering(async (method, params) => {
+      if (method !== "Runtime.evaluate") return {}
+      if (params?.expression?.includes('"visible" === "visible"') && visibleEvaluations++ === 0) {
+        return await new Promise(() => {})
+      }
+      if (params?.expression?.includes('"count" === "count"')) return { result: { value: 1 } }
+      return { result: { value: true } }
+    })
 
-      const wait = page.locator("main").waitFor({ timeout: "10ms" })
-      const result = expect(wait).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(10)
-      await result
-      await vi.advanceTimersByTimeAsync(30_000)
+    const wait = page.locator("main").waitFor({ timeout: "10ms" })
+    const result = expect(wait).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(10)
+    await result
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      await expect(page.locator("main").count()).resolves.toBe(1)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await expect(page.locator("main").count()).resolves.toBe(1)
   })
 
   it("allows SVG elements through the pointer click path", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
 
     await page.locator("svg[role=button]").click()
 
@@ -318,15 +304,11 @@ describe("CDP page", () => {
   })
 
   it("serializes overlapping page navigations", async () => {
-    const fake = fakeClient()
     let navigation = 0
-    fake.send.mockImplementation(async (method: string) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+    const { fake, page } = await openAnswering(async (method) => {
       if (method === "Page.navigate") return { loaderId: `loader-${++navigation}` }
       return {}
     })
-    const { page } = await attachCDPPage(fake.client)
     const first = page.goto("https://example.com/first")
     const second = page.goto("https://example.com/second")
     await vi.waitFor(() => expect(navigation).toBe(1))
@@ -338,8 +320,7 @@ describe("CDP page", () => {
   })
 
   it("waits for load and network idle of the navigation with waitUntil networkidle", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
     let done = false
 
     const navigation = page.goto("https://example.com/", { waitUntil: "networkidle" }).then(() => {
@@ -357,8 +338,7 @@ describe("CDP page", () => {
   })
 
   it("accepts network idle before load, as Chromium can send them in either order", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
 
     const navigation = page.goto("https://example.com/", { waitUntil: "networkidle" })
     await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith("Page.navigate", { url: "https://example.com/" }, "page-session"))
@@ -368,8 +348,7 @@ describe("CDP page", () => {
   })
 
   it("rejects an unknown waitUntil before it navigates", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
     fake.send.mockClear()
 
     await expect(page.goto("https://example.com/", { waitUntil: "networkidle0" } as unknown as Parameters<typeof page.goto>[1])).rejects.toMatchObject({
@@ -379,8 +358,7 @@ describe("CDP page", () => {
   })
 
   it("serializes locator clicks behind explicit navigation", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
 
     const navigation = page.goto("https://example.com/first")
     await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith(
@@ -408,8 +386,7 @@ describe("CDP page", () => {
   })
 
   it("serializes locator evaluation behind explicit navigation", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
 
     const navigation = page.goto("https://example.com/next")
     const count = page.locator("main").count()
@@ -431,51 +408,40 @@ describe("CDP page", () => {
 
   it("keeps later clicks usable when a queued click expires", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
 
-      const navigation = page.goto("https://example.com/slow", { timeout: "1m" })
-      await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith(
-        "Page.navigate",
-        { url: "https://example.com/slow" },
-        "page-session",
-      ))
-      const expiredClick = page.locator("a.expired").click()
-      const expiredResult = expect(expiredClick).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_000)
-      await expiredResult
+    const navigation = page.goto("https://example.com/slow", { timeout: "1m" })
+    await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith(
+      "Page.navigate",
+      { url: "https://example.com/slow" },
+      "page-session",
+    ))
+    const expiredClick = page.locator("a.expired").click()
+    const expiredResult = expect(expiredClick).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await expiredResult
 
-      fake.emit("Page.lifecycleEvent", { loaderId: "document-loader", name: "load" })
-      await navigation
-      const currentClick = page.locator("a.current").click()
-      await vi.advanceTimersByTimeAsync(0)
-      await currentClick
+    fake.emit("Page.lifecycleEvent", { loaderId: "document-loader", name: "load" })
+    await navigation
+    const currentClick = page.locator("a.current").click()
+    await vi.advanceTimersByTimeAsync(0)
+    await currentClick
 
-      const clickExpressions = fake.send.mock.calls.filter((call) => {
-        return call[0] === "Runtime.evaluate" && String(call[1]?.expression).includes('"click" === "click"')
-      })
-      expect(clickExpressions).toHaveLength(1)
-      expect(String(clickExpressions[0]?.[1]?.expression)).toContain("a.current")
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const clickExpressions = fake.send.mock.calls.filter((call) => {
+      return call[0] === "Runtime.evaluate" && String(call[1]?.expression).includes('"click" === "click"')
+    })
+    expect(clickExpressions).toHaveLength(1)
+    expect(String(clickExpressions[0]?.[1]?.expression)).toContain("a.current")
   })
 
   it("waits for navigation requested by a locator click to stop", async () => {
-    const fake = fakeClient()
-    fake.send.mockImplementation(async (method: string) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+    const { fake, page } = await openAnswering(async (method) => {
       if (method === "Runtime.evaluate") {
         fake.emit("Page.frameRequestedNavigation", { frameId: "main-frame" })
         return { result: { value: true } }
       }
       return {}
     })
-    const { page } = await attachCDPPage(fake.client)
     let clicked = false
 
     const click = page.locator("a").click().then(() => {
@@ -492,11 +458,7 @@ describe("CDP page", () => {
   })
 
   it("completes locator clicks after same-document navigation", async () => {
-    const fake = fakeClient()
-    fake.send.mockImplementation(async (method: string, params?: { expression?: string, type?: string }) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+    const { fake, page } = await openAnswering(async (method, params) => {
       if (method === "Runtime.evaluate") {
         if (params?.expression?.includes('"count" === "count"')) return { result: { value: 1 } }
         fake.emit("Page.frameRequestedNavigation", { frameId: "main-frame" })
@@ -507,19 +469,14 @@ describe("CDP page", () => {
       }
       return {}
     })
-    const { page } = await attachCDPPage(fake.client)
 
     await page.locator("a[href='#main']").click()
     await expect(page.locator("main").count()).resolves.toBe(1)
   })
 
   it("serializes locator click navigation waits", async () => {
-    const fake = fakeClient()
     let evaluations = 0
-    fake.send.mockImplementation(async (method: string) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+    const { fake, page } = await openAnswering(async (method) => {
       if (method === "Runtime.evaluate") {
         evaluations++
         if (evaluations === 1) fake.emit("Page.frameRequestedNavigation", { frameId: "main-frame" })
@@ -527,7 +484,6 @@ describe("CDP page", () => {
       }
       return {}
     })
-    const { page } = await attachCDPPage(fake.client)
 
     const first = page.locator("a:first-child").click()
     const second = page.locator("a:last-child").click()
@@ -539,50 +495,35 @@ describe("CDP page", () => {
 
   it("invalidates later clicks after a navigation timeout", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      let evaluations = 0
-      fake.send.mockImplementation(async (method: string) => {
-        if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-        if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-        if (method === "Runtime.evaluate") {
-          evaluations++
-          fake.emit("Page.frameRequestedNavigation", { frameId: "main-frame" })
-          return { result: { value: true } }
-        }
-        return {}
-      })
-      const { page } = await attachCDPPage(fake.client)
+    let evaluations = 0
+    const { fake, page } = await openAnswering(async (method) => {
+      if (method === "Runtime.evaluate") {
+        evaluations++
+        fake.emit("Page.frameRequestedNavigation", { frameId: "main-frame" })
+        return { result: { value: true } }
+      }
+      return {}
+    })
 
-      const first = page.locator("a:first-child").click()
-      const firstResult = expect(first).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(0)
-      expect(evaluations).toBe(1)
-      await vi.advanceTimersByTimeAsync(30_000)
-      await firstResult
-      await expect(page.locator("a:last-child").click()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await expect(page.locator("main").count()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      fake.emit("Page.frameStoppedLoading", { frameId: "main-frame" })
-      await vi.advanceTimersByTimeAsync(0)
-      expect(evaluations).toBe(1)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const first = page.locator("a:first-child").click()
+    const firstResult = expect(first).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(evaluations).toBe(1)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await firstResult
+    await expect(page.locator("a:last-child").click()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await expect(page.locator("main").count()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    fake.emit("Page.frameStoppedLoading", { frameId: "main-frame" })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(evaluations).toBe(1)
   })
 
   it("invalidates the page after a partial pointer dispatch", async () => {
-    const fake = fakeClient()
-    fake.send.mockImplementation(async (method: string, params?: { expression?: string, type?: string }) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+    const { page } = await openAnswering(async (method, params) => {
       if (method === "Runtime.evaluate") return { result: { value: { x: 10, y: 20 } } }
       if (method === "Input.dispatchMouseEvent" && params?.type === "mouseReleased") throw new Error("release failed")
       return {}
     })
-    const { page } = await attachCDPPage(fake.client)
 
     await expect(page.locator("button").click()).rejects.toThrow("release failed")
     await expect(page.locator("main").count()).rejects.toThrow("release failed")
@@ -590,131 +531,87 @@ describe("CDP page", () => {
 
   it("bounds a stalled locator click evaluation", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      fake.send.mockImplementation(async (method: string) => {
-        if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-        if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-        if (method === "Runtime.evaluate") return await new Promise(() => {})
-        return {}
-      })
-      const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openAnswering(async (method) => {
+      if (method === "Runtime.evaluate") return await new Promise(() => {})
+      return {}
+    })
 
-      const click = page.locator("button").click()
-      const clickResult = expect(click).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_000)
-      await clickResult
-      expect(fake.listenerCount("Page.frameRequestedNavigation")).toBe(0)
-      expect(fake.listenerCount("Page.frameStoppedLoading")).toBe(0)
-      expect(fake.listenerCount("Page.navigatedWithinDocument")).toBe(0)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const click = page.locator("button").click()
+    const clickResult = expect(click).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await clickResult
+    expect(fake.listenerCount("Page.frameRequestedNavigation")).toBe(0)
+    expect(fake.listenerCount("Page.frameStoppedLoading")).toBe(0)
+    expect(fake.listenerCount("Page.navigatedWithinDocument")).toBe(0)
   })
 
   it("removes click navigation listeners when the wait times out", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      fake.send.mockImplementation(async (method: string) => {
-        if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-        if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-        if (method === "Runtime.evaluate") {
-          fake.emit("Page.frameRequestedNavigation", { frameId: "main-frame" })
-          return { result: { value: { x: 10, y: 20 } } }
-        }
-        return {}
-      })
-      const { page } = await attachCDPPage(fake.client)
-      const click = page.locator("a").click()
-      await vi.waitFor(() => expect(fake.listenerCount("Page.frameRequestedNavigation")).toBe(1))
+    const { fake, page } = await openAnswering(async (method) => {
+      if (method === "Runtime.evaluate") {
+        fake.emit("Page.frameRequestedNavigation", { frameId: "main-frame" })
+        return { result: { value: { x: 10, y: 20 } } }
+      }
+      return {}
+    })
+    const click = page.locator("a").click()
+    await vi.waitFor(() => expect(fake.listenerCount("Page.frameRequestedNavigation")).toBe(1))
 
-      const result = expect(click).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_000)
-      await result
-      expect(fake.listenerCount("Page.frameRequestedNavigation")).toBe(0)
-      expect(fake.listenerCount("Page.frameStoppedLoading")).toBe(0)
-      expect(fake.listenerCount("Page.navigatedWithinDocument")).toBe(0)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const result = expect(click).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await result
+    expect(fake.listenerCount("Page.frameRequestedNavigation")).toBe(0)
+    expect(fake.listenerCount("Page.frameStoppedLoading")).toBe(0)
+    expect(fake.listenerCount("Page.navigatedWithinDocument")).toBe(0)
   })
 
   it("removes lifecycle listeners when navigation times out", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      fake.send.mockImplementation(async (method: string) => {
-        if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-        if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-        if (method === "Page.navigate") return { loaderId: "document-loader" }
-        return {}
-      })
-      const { page } = await attachCDPPage(fake.client)
-      const navigation = page.goto("https://example.com")
-      await vi.waitFor(() => expect(fake.listenerCount("Page.lifecycleEvent")).toBe(1))
+    const { fake, page } = await openAnswering(async (method) => {
+      if (method === "Page.navigate") return { loaderId: "document-loader" }
+      return {}
+    })
+    const navigation = page.goto("https://example.com")
+    await vi.waitFor(() => expect(fake.listenerCount("Page.lifecycleEvent")).toBe(1))
 
-      const result = expect(navigation).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_000)
-      await result
-      expect(fake.listenerCount("Page.lifecycleEvent")).toBe(0)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const result = expect(navigation).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await result
+    expect(fake.listenerCount("Page.lifecycleEvent")).toBe(0)
   })
 
   it("does not advance the click queue after a timed-out evaluation resolves late", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      let evaluations = 0
-      let resolveEvaluation!: (value: { result: { value: boolean } }) => void
-      fake.send.mockImplementation(async (method: string) => {
-        if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-        if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-        if (method === "Runtime.evaluate") {
-          evaluations++
-          return await new Promise<{ result: { value: boolean } }>((resolve) => {
-            resolveEvaluation = resolve
-          })
-        }
-        return {}
-      })
-      const { page } = await attachCDPPage(fake.client)
+    let evaluations = 0
+    let resolveEvaluation!: (value: { result: { value: boolean } }) => void
+    const { page } = await openAnswering(async (method) => {
+      if (method === "Runtime.evaluate") {
+        evaluations++
+        return await new Promise<{ result: { value: boolean } }>((resolve) => {
+          resolveEvaluation = resolve
+        })
+      }
+      return {}
+    })
 
-      const first = page.locator("a:first-child").click()
-      const firstResult = expect(first).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(10_000)
-      const second = page.locator("a:last-child").click()
-      const secondResult = expect(second).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(20_000)
-      await firstResult
-      resolveEvaluation({ result: { value: true } })
-      await vi.advanceTimersByTimeAsync(0)
-      await secondResult
-      expect(evaluations).toBe(1)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const first = page.locator("a:first-child").click()
+    const firstResult = expect(first).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(10_000)
+    const second = page.locator("a:last-child").click()
+    const secondResult = expect(second).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(20_000)
+    await firstResult
+    resolveEvaluation({ result: { value: true } })
+    await vi.advanceTimersByTimeAsync(0)
+    await secondResult
+    expect(evaluations).toBe(1)
   })
 
   it("bounds locator evaluation", async () => {
-    const fake = fakeClient()
-    fake.send.mockImplementation(async (method: string) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+    const { page } = await openAnswering(async (method) => {
       if (method === "Runtime.evaluate") return await new Promise(() => {})
       return {}
     })
-    const { page } = await attachCDPPage(fake.client)
 
     await expect(page.locator("button").waitFor({ timeout: "1ms" })).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
@@ -723,91 +620,54 @@ describe("CDP page", () => {
 
   it("bounds direct locator evaluation", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      fake.send.mockImplementation(async (method: string) => {
-        if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-        if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-        if (method === "Runtime.evaluate") return await new Promise(() => {})
-        return {}
-      })
-      const { page } = await attachCDPPage(fake.client)
+    const { page } = await openAnswering(async (method) => {
+      if (method === "Runtime.evaluate") return await new Promise(() => {})
+      return {}
+    })
 
-      const count = page.locator("button").count()
-      const result = expect(count).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_000)
-      await result
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const count = page.locator("button").count()
+    const result = expect(count).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await result
   })
 
   it("invalidates the page after a direct locator timeout", async () => {
     vi.useFakeTimers()
-    try {
-      let resolveEvaluation!: (value: { result: { value: boolean } }) => void
-      const fake = fakeClient()
-      fake.send.mockImplementation(async (method: string) => {
-        if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-        if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-        if (method === "Runtime.evaluate") {
-          return await new Promise<{ result: { value: boolean } }>(resolve => {
-            resolveEvaluation = resolve
-          })
-        }
-        return {}
-      })
-      const { page } = await attachCDPPage(fake.client)
+    let resolveEvaluation!: (value: { result: { value: boolean } }) => void
+    const { fake, page } = await openAnswering(async (method) => {
+      if (method === "Runtime.evaluate") {
+        return await new Promise<{ result: { value: boolean } }>(resolve => {
+          resolveEvaluation = resolve
+        })
+      }
+      return {}
+    })
 
-      const first = page.locator("input").fill("late")
-      const firstResult = expect(first).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_000)
-      await firstResult
-      await expect(page.locator("input").fill("next")).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      resolveEvaluation({ result: { value: true } })
-      await vi.advanceTimersByTimeAsync(0)
-      expect(fake.send.mock.calls.filter(([method]) => method === "Runtime.evaluate")).toHaveLength(1)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const first = page.locator("input").fill("late")
+    const firstResult = expect(first).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await firstResult
+    await expect(page.locator("input").fill("next")).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    resolveEvaluation({ result: { value: true } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fake.send.mock.calls.filter(([method]) => method === "Runtime.evaluate")).toHaveLength(1)
   })
 
   it("bounds page key dispatches", async () => {
     vi.useFakeTimers()
-    try {
-      const fake = fakeClient()
-      fake.send.mockImplementation(async (method: string) => {
-        if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-        if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-        if (method === "Input.dispatchKeyEvent") return await new Promise(() => {})
-        return {}
-      })
-      const { page } = await attachCDPPage(fake.client)
+    const { page } = await openAnswering(async (method) => {
+      if (method === "Input.dispatchKeyEvent") return await new Promise(() => {})
+      return {}
+    })
 
-      const press = page.press("Enter")
-      const result = expect(press).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
-      await vi.advanceTimersByTimeAsync(30_000)
-      await result
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    const press = page.press("Enter")
+    const result = expect(press).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await result
   })
 
   it("sends text for printable keys", async () => {
-    const fake = fakeClient()
-    fake.send.mockImplementation(async (method: string) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-      return {}
-    })
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openAnswering(async () => ({}))
 
     await page.press("a")
 
@@ -833,30 +693,21 @@ describe("CDP page", () => {
   })
 
   it("invalidates the page after a partial key dispatch", async () => {
-    const fake = fakeClient()
     let keyEvents = 0
-    fake.send.mockImplementation(async (method: string) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+    const { page } = await openAnswering(async (method) => {
       if (method === "Input.dispatchKeyEvent" && ++keyEvents === 2) throw new Error("key release failed")
       return {}
     })
-    const { page } = await attachCDPPage(fake.client)
 
     await expect(page.press("Enter")).rejects.toThrow("key release failed")
     await expect(page.locator("main").count()).rejects.toThrow("key release failed")
   })
 
   it("rejects failed page navigations", async () => {
-    const fake = fakeClient()
-    fake.send.mockImplementation(async (method: string) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+    const { fake, page } = await openAnswering(async (method) => {
       if (method === "Page.navigate") return { errorText: "net::ERR_NAME_NOT_RESOLVED" }
       return {}
     })
-    const { page } = await attachCDPPage(fake.client)
 
     await expect(page.goto("https://missing.invalid")).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
@@ -877,8 +728,7 @@ describe("CDP page", () => {
   })
 
   it("takes a scaled screenshot of the viewport and returns its bytes", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
     fake.send.mockImplementation(async (method: string) => {
       if (method === "Runtime.evaluate") return { result: { value: { fullHeight: 2400, fullWidth: 1280, height: 800, width: 1280, x: 0, y: 100 } } }
       if (method === "Page.captureScreenshot") return { data: btoa("\xFF\xD8\xFF") }
@@ -899,8 +749,7 @@ describe("CDP page", () => {
     { scale: 0.5, width: 1265, height: 2500, expectedWidth: 1280, expectedHeight: 2500 },
     { scale: 0.5, width: 1600, height: 785, expectedWidth: 1600, expectedHeight: 800 },
   ])("keeps full-page bounds at least as large as the viewport ($width × $height at $scale)", async ({ scale, width, height, expectedWidth, expectedHeight }) => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
     fake.send.mockImplementation(async (method: string) => {
       if (method === "Page.getLayoutMetrics") return { cssContentSize: { height, width, x: 0, y: 0 } }
       if (method === "Runtime.evaluate") return { result: { value: { width: 1280, height: 800, x: 0, y: 100 } } }
@@ -937,10 +786,7 @@ describe("CDP page", () => {
     const fake = fakeClient("kitesurf")
     let requested = { width: 1280, height: 720 }
     let applied = { width: 1280, height: 720 }
-    fake.send.mockImplementation(async (method, params) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+    answerPageTarget(fake, async (method, params) => {
       if (method === "Emulation.setDeviceMetricsOverride" && params?.width !== undefined && params.height !== undefined) {
         requested = { width: params.width, height: params.height }
       }
@@ -1052,8 +898,7 @@ describe("CDP page", () => {
   })
 
   it("stops a page step when the page target crashes", async () => {
-    const fake = fakeClient("kitesurf")
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage("kitesurf")
 
     const navigation = expect(page.goto("https://example.com")).rejects.toMatchObject({
       code: "BROWSER_PAGE_CRASHED",
@@ -1080,8 +925,7 @@ describe("CDP page", () => {
     [{ type: "jpeg", quality: 101 }, "`quality` must be an integer from 0 to 100."],
     [{ scale: 0 }, "`scale` must be a number greater than 0."],
   ])("rejects screenshot options %j", async (options, reason) => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
 
     await expect(page.screenshot(options as Parameters<typeof page.screenshot>[0])).rejects.toMatchObject({
       code: "BROWSER_SCREENSHOT_OPTIONS_INVALID",
@@ -1091,8 +935,7 @@ describe("CDP page", () => {
   })
 
   it("sends init scripts, cookies and evaluated functions with JSON arguments", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
 
     await page.addInitScript((consent: { analytics: boolean }) => consent.analytics, { analytics: false })
     await page.setCookies([{ name: "consent", value: "yes", domain: "example.com" }])
@@ -1112,8 +955,7 @@ describe("CDP page", () => {
   })
 
   it("serializes method references without changing async arrow functions", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
     const scripts = {
       add(value: number) { return value + 1 },
       async double(value: number) { return value * 2 },
@@ -1131,8 +973,7 @@ describe("CDP page", () => {
   })
 
   it("serializes quoted and numeric shorthand methods alongside identifier methods and arrow functions", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
     const scripts = {
       "a b"(value: number) { return value + 1 },
       async "c d"(value: number) { return value + 2 },
@@ -1162,8 +1003,7 @@ describe("CDP page", () => {
   })
 
   it("keeps the shorthand method receiver for evaluation and init scripts", async () => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
     const scripts = {
       factorial(value: number): number {
         return value <= 1 ? 1 : value * this.factorial(value - 1)
@@ -1187,8 +1027,7 @@ describe("CDP page", () => {
     ["async /* label */ 0 // parameters\n (value) { return value + 1 }", "0"],
     ["plain /* label */ (value) { return value + 1 }", '"plain"'],
   ])("serializes shorthand methods with comments: %s", async (source, key) => {
-    const fake = fakeClient()
-    const { page } = await attachCDPPage(fake.client)
+    const { fake, page } = await openPage()
     const script = runInNewContext(`({${source}})[${key}]`) as (value: number) => number | Promise<number>
 
     await page.evaluate(script, 10)

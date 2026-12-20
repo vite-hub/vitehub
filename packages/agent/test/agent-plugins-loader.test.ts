@@ -6,7 +6,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
-import { defineWorkspace, github } from "@vite-hub/workspace"
+import { defineWorkspace, github, mcpResources } from "@vite-hub/workspace"
 import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { createEmulator } from "emulate"
@@ -178,6 +178,7 @@ describe("plugin sources", () => {
   it("rejects a remote source that is not pinned when the Agent is defined", () => {
     expect(() => agentPlugins({ plugins: { remote: pluginArchive({ url: `${origin}/plugin.tar.gz` }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
     expect(() => agentPlugins({ plugins: { remote: github({ repo: "acme/plugin", ref: "main" }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
+    expect(() => agentPlugins({ plugins: { remote: mcpResources({ server: { transport: { url: "https://example.com/mcp" } } }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
     expect(() => agentPlugins({ plugins: { remote: { source: github({ repo: "acme/plugin", ref: "0123456789abcdef0123456789abcdef01234567" }) } } })).not.toThrow()
     expect(() => agentPlugins({ plugins: { "../up": example } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_INVALID" }))
   })
@@ -190,6 +191,17 @@ describe("plugin sources", () => {
     expect(plugin.data).toBe(join(dataDir, "plugins/agent/plugin/data"))
     expect(names(plugin)).toEqual(["migrate-agent-plugin"])
     expect(existsSync(plugin.data)).toBe(false)
+  })
+
+  it("keeps distinct Skill files whose archive paths share the first 100 bytes", async () => {
+    const prefix = "references/" + "a".repeat(110)
+    const directory = await pluginDirectory({
+      "skills/sample/SKILL.md": skillMarkdown("sample"),
+      [`skills/sample/${prefix}-one.md`]: "one",
+      [`skills/sample/${prefix}-two.md`]: "two",
+    })
+    const plugin = await load(pluginArchive(serveArchive(directory)))
+    expect(plugin.skills[0]?.files.map(file => file.path)).toEqual(["SKILL.md", `${prefix}-one.md`, `${prefix}-two.md`])
   })
 
   it("rejects a pluginArchive() whose integrity does not match, or that is not served", async () => {

@@ -2,7 +2,7 @@ import { parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-pl
 import { describe, expect, it } from "vitest"
 
 import { officialSchemaAccepts } from "../../internal/test/agent-plugins/oracle.ts"
-import { definePlugin, pluginFiles, servePlugin } from "../src/agent-plugins.ts"
+import { definePlugin, pluginDigest, pluginFiles, servePlugin } from "../src/agent-plugins.ts"
 
 const decoder = new TextDecoder()
 const png = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13])
@@ -10,6 +10,11 @@ const readJson = (files: Record<string, Uint8Array>, path: string): unknown => J
 
 describe("mcp.json", () => {
   const plugin = definePlugin({ name: "release-tools", mcp: {} })
+
+  it("changes the archive digest when the MCP origin changes", async () => {
+    const first = await pluginDigest(plugin, { origin: "https://one.example.com" })
+    expect(await pluginDigest(plugin, { origin: "https://two.example.com" })).not.toBe(first)
+  })
 
   it("lists the app MCP server as one Streamable HTTP server at the origin", () => {
     const mcp = readJson(pluginFiles(plugin, { origin: "https://app.example.com" }), "mcp.json")

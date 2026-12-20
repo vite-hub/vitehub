@@ -1,29 +1,63 @@
-import type { WorkspaceDefinition, WorkspaceStore } from "./types.ts"
+import type { WorkspaceDefinition, WorkspacePartitionStore, WorkspaceStore } from "./types.ts"
 
 const workspaceStoreCacheKey = Symbol.for("vitehub.workspace.storeCache")
+const maxPartitionStores = 64
 
-type WorkspaceStoreCacheGlobal = typeof globalThis & Record<symbol, WeakMap<WorkspaceDefinition, WorkspaceStore> | undefined>
+interface DefinitionStores {
+  store?: WorkspaceStore
+  partitions: Map<string, WorkspacePartitionStore>
+}
+type WorkspaceStoreCacheGlobal = typeof globalThis & Record<symbol, WeakMap<WorkspaceDefinition, DefinitionStores> | undefined>
 
-function storeByDefinition(): WeakMap<WorkspaceDefinition, WorkspaceStore> {
-  const scope = globalThis as WorkspaceStoreCacheGlobal
-  return scope[workspaceStoreCacheKey] ??= new WeakMap<WorkspaceDefinition, WorkspaceStore>()
+function cacheGlobal(): WorkspaceStoreCacheGlobal {
+  // SAFETY: only this module writes this registered symbol on globalThis, always a WeakMap of Definition Stores.
+  return globalThis as WorkspaceStoreCacheGlobal
+}
+
+function storesByDefinition(): WeakMap<WorkspaceDefinition, DefinitionStores> {
+  return cacheGlobal()[workspaceStoreCacheKey] ??= new WeakMap<WorkspaceDefinition, DefinitionStores>()
+}
+
+function definitionStores(definition: WorkspaceDefinition): DefinitionStores {
+  const cache = storesByDefinition()
+  let stores = cache.get(definition)
+  if (!stores) {
+    stores = { partitions: new Map() }
+    cache.set(definition, stores)
+  }
+  return stores
 }
 
 export function getCachedWorkspaceStore(definition: WorkspaceDefinition, create: () => WorkspaceStore): WorkspaceStore {
-  const cache = storeByDefinition()
-  let store = cache.get(definition)
-  if (!store) {
-    store = create()
-    cache.set(definition, store)
-  }
+  const stores = definitionStores(definition)
+  return stores.store ??= create()
+}
+
+/**
+ * Keeps the 64 most recently used partition Stores of a Definition, because each Store holds the files at its head in
+ * memory. A handle that holds an evicted Store keeps working, like a second server: the Database is the source of truth.
+ */
+export function getCachedPartitionStore(definition: WorkspaceDefinition, partition: string, create: () => WorkspacePartitionStore): WorkspacePartitionStore {
+  const { partitions } = definitionStores(definition)
+  const store = partitions.get(partition) ?? create()
+  partitions.delete(partition)
+  partitions.set(partition, store)
+  if (partitions.size > maxPartitionStores) partitions.delete(partitions.keys().next().value!)
   return store
 }
 
+export function peekCachedPartitionStore(definition: WorkspaceDefinition, partition: string): WorkspacePartitionStore | undefined {
+  return storesByDefinition().get(definition)?.partitions.get(partition)
+}
+
+export function dropCachedPartitionStore(definition: WorkspaceDefinition, partition: string): void {
+  storesByDefinition().get(definition)?.partitions.delete(partition)
+}
+
 export function invalidateCachedWorkspaceStore(definition: WorkspaceDefinition): void {
-  storeByDefinition().delete(definition)
+  storesByDefinition().delete(definition)
 }
 
 export function resetWorkspaceStoreCache(): void {
-  const scope = globalThis as WorkspaceStoreCacheGlobal
-  scope[workspaceStoreCacheKey] = new WeakMap<WorkspaceDefinition, WorkspaceStore>()
+  cacheGlobal()[workspaceStoreCacheKey] = new WeakMap<WorkspaceDefinition, DefinitionStores>()
 }

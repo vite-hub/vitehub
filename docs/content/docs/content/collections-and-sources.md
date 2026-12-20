@@ -25,27 +25,7 @@ Readers use the same methods for both, such as `content.get()` and `content.list
 
 ## Start with collections
 
-Use a collection first. A change or a publish goes live with no build and no deploy, and a draft can be seen before it is live, for example through a [shared preview link](/docs/content/cli#share). Editors work in the [Console](/docs/content/console), and the `vitehub` CLI and Agents use the same operations.
-
-`pnpm vitehub add content` writes this file. [Get started](/docs/content/get-started) publishes the first document:
-
-```ts [server/content.ts]
-import { defineContent } from 'vite-hub/content'
-import { documents } from 'vite-hub/content/collections'
-import { z } from 'zod'
-
-export default defineContent({
-  collections: {
-    posts: documents({
-      path: 'posts/**/*.md',
-      fields: {
-        title: z.string(),
-        date: z.coerce.date(),
-      },
-    }),
-  },
-})
-```
+Use a collection first. A change or a publish goes live with no build and no deploy, and a draft can be seen before it is live, for example through a [shared preview link](/docs/content/cli#share). Editors work in the [Console](/docs/content/console), and the `vitehub` CLI and Agents use the same operations. Run `pnpm vitehub add content` to create `server/content.ts`; see [Get started](/docs/content/get-started#add-content) for the generated file and how to publish the first document.
 
 ## Use Sources for files that change with the code
 
@@ -137,12 +117,12 @@ See [Sources and collections together](/docs/content/configure#sources-and-colle
 
 When the Markdown files must stay in your repository, keep using a collection and choose the GitHub store. Documents are files in your repository. A save is a commit on a draft branch, and a publish is a commit on `main`, or a pull request. Editors still work in the Console, with no build and no deploy for a publish. A checkout and the Console meet in Git. See [GitHub store](/docs/cms/configure#github-store).
 
+## Share base documents across tenants
+
+With `tenants` in `defineContent()`, a collection with `tenants: 'override'` gives each tenant the published base documents, and a tenant saves its own version of any of them. Seed files of the collection follow the repository on each deploy. See [Base documents in every tenant](/docs/cms/configure#base-documents-in-every-tenant).
+
 ## Move existing Markdown into a collection
 
 To move files that a Source reads into a collection, import them once as drafts, publish them, and delete the files. See [Import existing Markdown](/docs/cms/configure#import-existing-markdown).
 
-## Next steps
-
-- [Get started](/docs/content/get-started): publish your first document.
-- [Configure](/docs/content/configure): every option of `defineContent()`, access rules, and search.
-- [Server API](/docs/content/server-api): every method of `content`.
+Next, read [Configure](/docs/content/configure) for every `defineContent()` option, access rules, and search, or [Server API](/docs/content/server-api) for every `content` method.
