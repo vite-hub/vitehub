@@ -1,50 +1,43 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:02.040
+00:00:00.000 --> 00:00:02.638
 ViteHub CMS
 From CLI to Console
 
-00:00:02.080 --> 00:00:05.884
-Create a journal from the downloaded cms.zip.
+00:00:02.678 --> 00:00:07.506
+Create a site from the CMS template.
 
-00:00:05.924 --> 00:00:08.240
-Open the new journal directory.
-
-00:00:08.280 --> 00:00:12.040
-Review the files, then run pnpm install.
-This preview uses local ViteHub packages.
-
-00:00:12.080 --> 00:00:16.610
-Run pnpm dev to start Nuxt locally.
+00:00:07.546 --> 00:00:12.733
+Start Nuxt locally.
 Startup is shown at higher speed.
 
-00:00:16.650 --> 00:00:19.920
-Open the local address in your browser.
+00:00:12.773 --> 00:00:16.245
+Northping is a small uptime monitor with a home page,
+pricing and a changelog.
 
-00:00:19.960 --> 00:00:22.640
-Field Notes includes three articles.
+00:00:16.245 --> 00:00:18.728
+Open the pricing page.
 
-00:00:22.680 --> 00:00:25.360
-Open “The crossing”.
+00:00:18.768 --> 00:00:22.459
+In a second terminal, give the Agent a page ID and a title.
 
-00:00:25.400 --> 00:00:29.210
-Give the Agent a post ID and title
-in a second terminal.
+00:00:22.459 --> 00:00:25.881
+The Agent saves “Pricing for small teams” as a draft.
 
-00:00:29.250 --> 00:00:32.360
-The Agent saves “Against the tide” as a draft.
+00:00:25.921 --> 00:00:29.340
+Readers still see “Plans and pricing”.
 
-00:00:32.400 --> 00:00:34.960
-Readers still see “The crossing”.
-
-00:00:35.000 --> 00:00:39.306
+00:00:29.380 --> 00:00:33.050
 Open /admin on the same local server.
 
-00:00:39.346 --> 00:00:43.160
-Preview the new headline in Console.
+00:00:33.050 --> 00:00:36.955
+The live preview shows the draft next to the editor.
 
-00:00:43.200 --> 00:00:47.520
+00:00:36.995 --> 00:00:41.104
+Switch the preview to Published to compare.
+
+00:00:41.144 --> 00:00:44.785
 Choose Publish to make the change public.
 
-00:00:47.560 --> 00:00:50.520
-The same article now reads “Against the tide”.
+00:00:44.825 --> 00:00:48.225
+The pricing page now reads “Pricing for small teams”.

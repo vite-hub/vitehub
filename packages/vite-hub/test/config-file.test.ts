@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 import { collectViteHubConfigInspection } from "@vite-hub/internal/inspect"
@@ -7,19 +7,16 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { layerViteHubOptions } from "../src/config-file.ts"
 import { loadVitehubConfig, vitehub } from "../src/index.ts"
+import { tempDir } from "./support/temp-dir.ts"
 
 let root: string
 
 beforeEach(async () => {
-  const cache = resolve(import.meta.dirname, "../../../.cache")
-  await mkdir(cache, { recursive: true })
-  root = await mkdtemp(join(cache, "config-file-"))
-  await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
+  root = await tempDir("config-file-", { "package.json": JSON.stringify({ private: true, type: "module" }) }, { parent: resolve(import.meta.dirname, "../../../.cache") })
 })
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
-  await rm(root, { force: true, recursive: true })
 })
 
 it("returns no file and no options when the project has no config file", () => {

@@ -1,27 +1,13 @@
 import { Editor } from "@tiptap/core"
 import Collaboration from "@tiptap/extension-collaboration"
-import { parseHTML } from "linkedom"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 import * as Y from "yjs"
 
 import { createRealtimeYDoc, diffRealtimeYDoc, parseCheckedRealtimeYDoc, realtimeJsonEqual } from "../src/document.ts"
 import { createRealtimeEditorExtensions, realtimeMarkdownEditor } from "../src/editor.ts"
-
-function stubDom() {
-  const { document, window } = parseHTML("<!doctype html><html><body></body></html>")
-  Object.defineProperty(document, "implementation", {
-    value: { createHTMLDocument: () => parseHTML("<!doctype html><html><body></body></html>").document },
-  })
-  Object.defineProperty(document, "getSelection", {
-    value: () => ({ addRange() {}, rangeCount: 0, removeAllRanges() {} }),
-  })
-  vi.stubGlobal("document", document)
-  vi.stubGlobal("window", window)
-}
+import { stubDom } from "./support/dom.ts"
 
 describe("realtime editor extensions", () => {
-  afterEach(() => vi.unstubAllGlobals())
-
   it("adds no empty paragraph per collaborator after a document that ends in a list", () => {
     stubDom()
     const docs = [new Y.Doc(), new Y.Doc()]
@@ -77,12 +63,8 @@ describe("realtime Markdown editor", () => {
       doc.destroy()
     }
     const invalid = new Y.Doc()
-    try {
-      invalid.getXmlFragment("body").insert(0, [new Y.XmlElement("unknownNode")])
-      await expect(parseCheckedRealtimeYDoc(realtimeMarkdownEditor, invalid)).rejects.toThrow()
-    }
-    finally {
-      invalid.destroy()
-    }
+    onTestFinished(() => invalid.destroy())
+    invalid.getXmlFragment("body").insert(0, [new Y.XmlElement("unknownNode")])
+    await expect(parseCheckedRealtimeYDoc(realtimeMarkdownEditor, invalid)).rejects.toThrow()
   })
 })

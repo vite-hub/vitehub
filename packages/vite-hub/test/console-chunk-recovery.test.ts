@@ -2,15 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { createMemoryHistory, createRouter } from "vue-router"
 
 import { browserConsoleChunkHost, consoleChunkFailedTitle, consoleChunkOfflineTitle, consoleProjectChunkHref, createConsoleChunkRecovery, installConsoleRouterChunkRecovery, isConsoleChunkError } from "../src/console/runtime/client/chunk-recovery"
-
-function memoryStorage() {
-  const values = new Map<string, string>()
-  return {
-    getItem: (key: string) => values.get(key) ?? null,
-    removeItem: (key: string) => void values.delete(key),
-    setItem: (key: string, value: string) => void values.set(key, value),
-  }
-}
+import { memoryStorage } from "./support/console-harness.ts"
 
 function host(online: boolean) {
   const listeners: (() => void)[] = []
