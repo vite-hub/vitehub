@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { join, posix } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
@@ -344,21 +344,18 @@ describe("Cloudflare Sandbox Durable Object", () => {
         start(controller) { controller.error(new Error(`${type} read failed`)); },
       }),
     });
-    try {
-      const object = objects.get("Task-1")!;
-      const command = await object.startProcess("short-command");
-      const events = await new Response(await object.streamProcessLogs(command.id)).text();
-      expect(events).toContain(`"data":"${type} read failed","type":"error"`);
-      expect(events).not.toContain('"type":"exit"');
+    onTestFinished(() => session.close());
+    const object = objects.get("Task-1")!;
+    const command = await object.startProcess("short-command");
+    const events = await new Response(await object.streamProcessLogs(command.id)).text();
+    expect(events).toContain(`"data":"${type} read failed","type":"error"`);
+    expect(events).not.toContain('"type":"exit"');
 
-      const process = await session.spawn!("short-command");
-      await Promise.all([process.stdout, process.stderr].map(async (stream) => {
-        await expect(new Response(stream).text()).rejects.toThrow(`${type} read failed`);
-      }));
-      await expect(process.wait()).resolves.toEqual({ code: 0 });
-    } finally {
-      await session.close();
-    }
+    const process = await session.spawn!("short-command");
+    await Promise.all([process.stdout, process.stderr].map(async (stream) => {
+      await expect(new Response(stream).text()).rejects.toThrow(`${type} read failed`);
+    }));
+    await expect(process.wait()).resolves.toEqual({ code: 0 });
   });
 
   it.skipIf(process.platform === "win32").each([
@@ -397,34 +394,33 @@ describe("Cloudflare Sandbox Durable Object", () => {
       };
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      for (const exitCode of [124, 137]) {
-        await expect(objects.get("Task-1")!.exec(`exit ${exitCode}`, { timeout: 10_000 }))
-          .resolves.toMatchObject({ exitCode, success: false });
-      }
-      await expect(objects.get("Task-1")!.exec("printf output; printf warning >&2; exit 4", { timeout: 10_000 }))
-        .resolves.toEqual({ exitCode: 4, stderr: "warning", stdout: "output", success: false });
-      const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Descendants kept output open")), 2_000);
-      });
-      await expect(Promise.race([
-        objects.get("Task-1")!.exec(command, { timeout: 50 }),
-        deadline,
-      ])).rejects.toThrow("Command timed out after 50ms.");
-      const processes = execFileSync("ps", ["-eo", "pgid=,stat="], { encoding: "utf8" });
-      const group = children.at(-1)!.pid;
-      const running = processes.trim().split("\n").filter((line) => {
-        const [pgid, status] = line.trim().split(/\s+/);
-        return Number(pgid) === group && !status!.startsWith("Z");
-      });
-      expect(running).toEqual([]);
-    } finally {
+    onTestFinished(async () => {
       clearTimeout(timer);
       for (const child of children) {
         try { process.kill(-child.pid!, "SIGKILL"); } catch {}
       }
       await session.close();
+    });
+    for (const exitCode of [124, 137]) {
+      await expect(objects.get("Task-1")!.exec(`exit ${exitCode}`, { timeout: 10_000 }))
+        .resolves.toMatchObject({ exitCode, success: false });
     }
+    await expect(objects.get("Task-1")!.exec("printf output; printf warning >&2; exit 4", { timeout: 10_000 }))
+      .resolves.toEqual({ exitCode: 4, stderr: "warning", stdout: "output", success: false });
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Descendants kept output open")), 2_000);
+    });
+    await expect(Promise.race([
+      objects.get("Task-1")!.exec(command, { timeout: 50 }),
+      deadline,
+    ])).rejects.toThrow("Command timed out after 50ms.");
+    const processes = execFileSync("ps", ["-eo", "pgid=,stat="], { encoding: "utf8" });
+    const group = children.at(-1)!.pid;
+    const running = processes.trim().split("\n").filter((line) => {
+      const [pgid, status] = line.trim().split(/\s+/);
+      return Number(pgid) === group && !status!.startsWith("Z");
+    });
+    expect(running).toEqual([]);
   });
 
   it.skipIf(process.platform !== "linux").each([
@@ -462,25 +458,24 @@ describe("Cloudflare Sandbox Durable Object", () => {
         async output() { throw new Error("not used"); },
       };
     };
-    try {
-      const child = await objects.get("Task-1")!.startProcess(`echo started; ${template.replaceAll("$MARK", mark)}`);
-      await vi.waitFor(() => expect(markedProcesses(mark).length).toBeGreaterThanOrEqual(template.includes("trap") ? 2 : 1));
-
-      await child.kill(signal);
-
-      await expect(child.waitForExit()).resolves.toEqual({ exitCode: 128 + signals[signal] });
-      await vi.waitFor(() => expect(markedProcesses(mark)).toEqual([]));
-      await expect(child.getLogs()).resolves.toEqual({ stderr: "", stdout: "started\n" });
-      const groupFile = children[0]!.spawnargs.at(-1)!;
-      expect(groupFile).toMatch(/^\/tmp\/vitehub-process-.+\.pgid$/);
-      expect(existsSync(groupFile)).toBe(false);
-    } finally {
+    onTestFinished(async () => {
       for (const [pid] of markedProcesses(mark)) {
         try { process.kill(Number(pid), "SIGKILL"); } catch {}
       }
       if (bin) rmSync(bin, { force: true, recursive: true });
       await session.close();
-    }
+    });
+    const child = await objects.get("Task-1")!.startProcess(`echo started; ${template.replaceAll("$MARK", mark)}`);
+    await vi.waitFor(() => expect(markedProcesses(mark).length).toBeGreaterThanOrEqual(template.includes("trap") ? 2 : 1));
+
+    await child.kill(signal);
+
+    await expect(child.waitForExit()).resolves.toEqual({ exitCode: 128 + signals[signal] });
+    await vi.waitFor(() => expect(markedProcesses(mark)).toEqual([]));
+    await expect(child.getLogs()).resolves.toEqual({ stderr: "", stdout: "started\n" });
+    const groupFile = children[0]!.spawnargs.at(-1)!;
+    expect(groupFile).toMatch(/^\/tmp\/vitehub-process-.+\.pgid$/);
+    expect(existsSync(groupFile)).toBe(false);
   });
 
   it("streams spawned output live, forwards stdin and reports the exit code", async () => {
@@ -532,22 +527,19 @@ describe("Cloudflare Sandbox Durable Object", () => {
   it("feeds stdin to the native exec RPC and collects both output channels", async () => {
     const { executions, runtime } = setup();
     const session = await (await resolveSandbox({ runtime }, {})).open();
-    try {
-      const result = session.exec("long-running", [], { stdin: Uint8Array.of(0, 65) });
-      const running = () => executions.find(execution => execution.command.at(-1) === "long-running");
-      await vi.waitFor(() => expect(running()).toBeDefined());
-      const execution = running()!;
-      expect(execution.command.slice(0, 3)).toEqual(["timeout", "--signal=KILL", "180s"]);
-      expect(execution.options?.stdin).toBe("pipe");
-      await expect(execution.stdinText).resolves.toBe("\0A");
-      const stdout = "x".repeat(1024 * 1024 + 1);
-      execution.stdout.enqueue(new TextEncoder().encode(stdout));
-      execution.stderr.enqueue(new TextEncoder().encode("warning"));
-      execution.exit(3);
-      await expect(result).resolves.toMatchObject({ code: 3, stdout, stderr: "warning" });
-    } finally {
-      await session.close();
-    }
+    onTestFinished(() => session.close());
+    const result = session.exec("long-running", [], { stdin: Uint8Array.of(0, 65) });
+    const running = () => executions.find(execution => execution.command.at(-1) === "long-running");
+    await vi.waitFor(() => expect(running()).toBeDefined());
+    const execution = running()!;
+    expect(execution.command.slice(0, 3)).toEqual(["timeout", "--signal=KILL", "180s"]);
+    expect(execution.options?.stdin).toBe("pipe");
+    await expect(execution.stdinText).resolves.toBe("\0A");
+    const stdout = "x".repeat(1024 * 1024 + 1);
+    execution.stdout.enqueue(new TextEncoder().encode(stdout));
+    execution.stderr.enqueue(new TextEncoder().encode("warning"));
+    execution.exit(3);
+    await expect(result).resolves.toMatchObject({ code: 3, stdout, stderr: "warning" });
   });
 
   it("stops only the aborted command when exec times out or is cancelled", async () => {

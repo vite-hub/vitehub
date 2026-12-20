@@ -47,30 +47,22 @@ When a page already stores state in a parameter in another format, such as `btoa
 
 Migration replaces the current history entry, even with `history: 'push'`. It preserves an explicit legacy value even when it equals the current default.
 
-```vue [app/pages/[...pkg].vue]
-<script setup lang="ts">
-import { useUrlState } from 'vite-hub/compress/vue'
-
+```ts [app/pages/[...pkg].vue] fragment
 const colors = useUrlState<Record<string, string>>('colors', {}, {
   migrate: raw => JSON.parse(atob(raw)),
 })
-</script>
 ```
 
 ## Store playground state in the hash
 
-Set `hash: true` for larger editor or WebContainer playground state. The browser keeps the hash on the client and never sends it to the server in an HTTP request.
+Set `hash: true` for larger editor or WebContainer playground state. The browser keeps the hash on the client and never sends it to the server in an HTTP request:
 
-```vue [app/pages/playground.vue]
-<script setup lang="ts">
-import { useUrlState } from 'vite-hub/compress/vue'
-
+```ts [app/pages/playground.vue] fragment
 const playground = useUrlState(
   'code',
   { files: { 'index.ts': 'export const ok = true\n' } },
   { hash: true, debounce: 400 },
 )
-</script>
 ```
 
 ## Validate with a Standard Schema
