@@ -522,7 +522,7 @@ function hookProblem(status: 400 | 404 | 500, message: string): Response {
  */
 export async function handlePluginHook(request: Request, plugin: Plugin, handlers: PluginHookHandlers): Promise<Response | undefined> {
   const { pathname } = new URL(request.url)
-  const events = pluginHookEvents.filter(event => plugin.hooks[event]?.some(hook => isRemoteHook(hook) && remoteRoute(plugin, hook) === pathname))
+  const events = pluginHookEvents.filter(event => plugin.hooks[event]?.some(hook => isRemoteHook(hook) && new URL(`https://app.example${remoteRoute(plugin, hook)}`).pathname === pathname))
   if (events.length === 0) return undefined
   if (request.method !== "POST") return new Response(null, { headers: { allow: "POST" }, status: 405 })
 
@@ -543,5 +543,5 @@ export async function handlePluginHook(request: Request, plugin: Plugin, handler
     const output = parsePluginHookOutput(event, JSON.stringify(isPlainRecord(result) ? pick(result, fields) : result))
     if (output.kind === "output") return Response.json(output.output)
   }
-  return hookProblem(500, `The ${event} handler of the plugin answered ${JSON.stringify(result)}, which the event does not allow.`)
+  return hookProblem(500, `The ${event} handler of the plugin returned an invalid response.`)
 }

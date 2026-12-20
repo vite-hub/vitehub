@@ -91,6 +91,11 @@ describe("handlePluginHook", () => {
   const route = "https://app.example.com/.well-known/agent-plugin-hooks/release-tools"
   const post = (body: unknown, url = route) => new Request(url, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) })
 
+  it("matches the URL path sent by the client for a Unicode route", async () => {
+    const local = definePlugin({ name: "a", hooks: { SessionStart: [remoteHook({ route: "/café" })] } })
+    expect((await handlePluginHook(post(inputs.SessionStart, "https://app.example.com/café"), local, {}))?.status).toBe(204)
+  })
+
   it("answers only its routes and only POST", async () => {
     expect(await handlePluginHook(post(inputs.SessionStart, "https://app.example.com/other"), plugin, {})).toBeUndefined()
     expect((await handlePluginHook(new Request(route), plugin, {}))?.status).toBe(405)
@@ -192,11 +197,12 @@ describe("the remote hook script", () => {
 
   it("exits nonzero with a diagnostic on stderr when the app fails", async () => {
     // @ts-expect-error A JavaScript handler can answer an output that the event does not allow.
-    handlers = { SessionStart: () => ({ decision: "allow" }) }
+    handlers = { SessionStart: () => ({ decision: "allow", internal: "private details" }) }
     const invalid = await run("SessionStart")
     expect(invalid.code).not.toBe(0)
     expect(invalid.stdout).toBe("")
     expect(invalid.stderr).toMatch(/vitehub-remote-hook: .* answered 500: The SessionStart handler/)
+    expect(invalid.stderr).not.toContain("private details")
 
     const unreachable = spawn("node", [join(root, "hooks/vitehub-remote-hook.mjs"), "http://127.0.0.1:1/hook"], { cwd: root })
     let stderr = ""
