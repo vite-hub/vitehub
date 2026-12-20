@@ -1,40 +1,31 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { build } from "esbuild"
 import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { EMAIL_DEFINITION_ID, hubEmail } from "../src/vite.ts"
-
-const tempDirs: string[] = []
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+import { tempDir, writeFiles } from "./support/env.ts"
+import { configureEmailPlugin, loadDefinition, resolveDefinition } from "./support/vite.ts"
 
 it.each([["serve", false], ["serve", undefined], ["build", false], ["build", undefined]] as const)("runs generated %s Email operations with outbox=%s in a separate runtime without source files", async (command, outbox) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-email-runtime-"))
-  tempDirs.push(root)
+  const root = await tempDir("vitehub-email-runtime-")
   await symlink(resolve("node_modules"), join(root, "node_modules"), "dir")
   const serverDirs = [join(root, "app", "server"), join(root, "layer", "server")]
-  for (const dir of serverDirs) await mkdir(join(dir, "emails"), { recursive: true })
-  await writeFile(join(serverDirs[0]!, "emails", "welcome.md"), "# Hello {{ data.name }}\n")
-  await writeFile(join(serverDirs[1]!, "emails", "receipt.md"), "Receipt {{ data.id }}\n")
+  await writeFiles(root, {
+    "app/server/emails/welcome.md": "# Hello {{ data.name }}\n",
+    "layer/server/emails/receipt.md": "Receipt {{ data.id }}\n",
+  })
   const plugin = hubEmail({ driver: "resend", outbox, remote: outbox === false })
-  if (!(plugin.config instanceof Function) || !(plugin.configResolved instanceof Function)) throw new Error("Expected Email config hooks")
-  const config = { root, [VITEHUB_SERVER_DIRS]: serverDirs }
-  await Reflect.apply(plugin.config, undefined, [config, { command, mode: command === "serve" ? "development" : "production" }])
-  await Reflect.apply(plugin.configResolved, undefined, [{ root }])
+  await configureEmailPlugin(plugin, root, command, { config: { [VITEHUB_SERVER_DIRS]: serverDirs } })
   let alias: Record<string, string>
   if (command === "serve") {
-    const resolveId: unknown = Reflect.get(Object(plugin.resolveId), "handler")
-    const load: unknown = Reflect.get(Object(plugin.load), "handler")
-    if (!(resolveId instanceof Function) || !(load instanceof Function)) throw new Error("Expected Email runtime hooks")
-    const id: unknown = await Reflect.apply(resolveId, undefined, [EMAIL_DEFINITION_ID])
-    const source: unknown = await Reflect.apply(load, undefined, [id])
+    const id = resolveDefinition(plugin)
+    const source = id === `\0${EMAIL_DEFINITION_ID}` ? loadDefinition(plugin) : undefined
     if (typeof source !== "string") throw new Error("Expected generated runtime source")
     const virtual = join(root, "virtual-definition.mjs")
     await writeFile(virtual, source)
