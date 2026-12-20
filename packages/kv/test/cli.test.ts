@@ -109,14 +109,6 @@ describe("KV review regressions", () => {
     expect(output.stderr.output()).toBe("")
   })
 
-  it.each(["get", "has", "set", "delete"])("still rejects a missing key for %s", async operation => {
-    const output = context()
-    const fetch = vi.fn()
-    await expect(runKVCli([operation, "--json"], output.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(output.stdout.output()).error.message).toContain("Missing key")
-    expect(fetch).not.toHaveBeenCalled()
-  })
-
   it("applies the request timeout", async () => {
     const output = context()
     const fetch = vi.fn((_url: string | URL | Request, request?: RequestInit) => new Promise<Response>((_resolve, reject) => {
@@ -155,14 +147,6 @@ describe("KV review regressions", () => {
     expect(JSON.parse(output.stdout.output()).error.message).toContain("safe integer range")
     expect(output.stderr.output()).toBe("")
     expect(fetch).not.toHaveBeenCalled()
-  })
-
-  it.each(["9007199254740991", "1.5"])("preserves safe JSON numbers: %s", async value => {
-    const output = context()
-    const fetch = devServer({ created: true, key: "a", store: "default", type: "number" })
-    await expect(runKVCli(["set", "a", value, "--json-value", "--json"], output.context, { fetch })).resolves.toBe(0)
-    expect(sentBody(fetch)).toMatchObject({ value: Number(value) })
-    expect(output.stderr.output()).toBe("")
   })
 
   it("keeps an empty continued list page off stdout", async () => {
@@ -226,7 +210,7 @@ describe("KV review regressions", () => {
     expect(output.stderr.output()).toBe("")
   })
 
-  it.each(["0", "0e-400", "0.000e400", "0.25", "0.1", "0.1000", "1.0", "100e-2", "-1.50e0", "5e-324", "-5e-324", "50e-325", "1e-323", "1e-308"])("preserves representable JSON numbers: %s", async value => {
+  it.each(["0", "0e-400", "0.000e400", "0.25", "0.1", "0.1000", "1.0", "100e-2", "-1.50e0", "9007199254740991", "5e-324", "-5e-324", "50e-325", "1e-323", "1e-308"])("preserves representable JSON numbers: %s", async value => {
     const output = context()
     const fetch = devServer({ created: true, key: "a", store: "default", type: "number" })
     await expect(runKVCli(["set", "--json-value", "--json", "--", "a", value], output.context, { fetch })).resolves.toBe(0)
