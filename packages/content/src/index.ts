@@ -3,7 +3,6 @@ import { readConsoleContentAccess } from "@vite-hub/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { warnDiagnostic } from "./diagnostic-log.ts"
-import { createHeadSync } from "./head-sync.ts"
 import { contentTags, dropTags, publishedTags } from "./tags.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { buildArtifact } from "comark-content"
@@ -26,7 +25,7 @@ import type { ContentHub } from "./content-hub.ts"
 import { checkContentDocuments, contentCheckResult, parseContentFiles } from "./check.ts"
 import { checkContentCollections } from "./check-collections.ts"
 import type { ContentCheckFinding, ContentCheckInput, ContentCheckOptions, ContentCheckResult } from "./check.ts"
-import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance } from "./content-source.ts"
+import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance, tenantContentCache } from "./content-source.ts"
 import { withSourcePathRules } from "./source-paths.ts"
 import { setContentSnapshotTargets, takeContentSnapshots } from "./snapshots.ts"
 import { createContentHistory } from "./history.ts"
@@ -42,6 +41,10 @@ import { assertContentReferenceTargets } from "./reference.ts"
 import { contentExtendsRemovedError, contentStoreDefaults, contentStoreTypeOf } from "./store-options.ts"
 import { contentDocumentOperations, createContentTenants } from "./tenants.ts"
 import type { ContentTenants } from "./tenants.ts"
+import { contentRequestOperations, contentTenantErrorResponse, createContentTenantRequests } from "./tenant-request.ts"
+import type { ContentTenantsOptions } from "./tenant-request.ts"
+import { createCollectionHubs } from "./collection-hubs.ts"
+import type { CollectionHubs } from "./collection-hubs.ts"
 import type { ContentStoreOptions } from "./store-options.ts"
 import { createContentPreview, createRequestScope } from "./preview.ts"
 import { contentRefTokenParameter } from "./preview-parameters.ts"
@@ -124,6 +127,7 @@ export type { ContentSourcePull, ContentSourceRef, ContentSourceRefKind } from "
 export type { ContentSourceAccess, ContentSourceAllowReason, ContentSourceDenyReason } from "./source-access.ts"
 export type { ContentStoreOptions } from "./store-options.ts"
 export type { ContentTenants } from "./tenants.ts"
+export type { ContentTenantsOptions } from "./tenant-request.ts"
 export { contentSessionTimeouts } from "./defaults.ts"
 export type {
   ContentDocumentSessions,
@@ -369,9 +373,13 @@ export type DefineContentOptions<
    */
   authorize?: "console" | ContentAuthorize<CollectionName<TCollections>>
   /** Opt in to `content.render` for callers allowed to see every draft, even those denied by document-level policy. */
-  authorizeDraftRender?: (caller: Pick<ContentAuthorizeContext, "user" | "actor">) => boolean | Promise<boolean>
-  /** Separate content per tenant, in Workspace partitions of the Blob + Database store. `content.tenant(id)` opens one. */
-  tenants?: true
+  authorizeDraftRender?: (caller: Pick<ContentAuthorizeContext, "user" | "actor" | "tenant">) => boolean | Promise<boolean>
+  /**
+   * Separate content per tenant, in Workspace partitions of the Blob + Database store. `content.tenant(id)` opens one.
+   * With `resolve`, each request reads and edits the content of its tenant, and top-level document calls outside a
+   * request throw `CONTENT_TENANT_REQUIRED`.
+   */
+  tenants?: true | ContentTenantsOptions
   /**
    * Live co-editing of Markdown documents through Realtime. `auto` (default) turns it on when Realtime is enabled and
    * the host has a room authority, such as a Node server or Cloudflare Durable Objects; the room then holds the edit
@@ -678,7 +686,10 @@ export function defineContent<
   const check: ContentCheckOptions = { ...checkOptions, ...(checkOptions.site ?? seo?.site ? { site: checkOptions.site ?? seo?.site } : {}) }
   const reuseParsed = !customPlugins.some(Boolean) && !options.plugins?.some(Boolean)
   const sourceOptions = withSourcePathRules({ ...sharedOptions, basePath: "/api/content" })
+  const tenantRequests = createContentTenantRequests(tenants)
+  const liveMode = tenantRequests.resolves ? false : live
   const heads = createContentSourceHeads(sourceOptions, {
+    tenant: tenantRequests.require,
     privateBranches: defaultStore?.privateBranches ?? [],
     check,
     targets: source => loadCheckTargets([source]),
@@ -714,7 +725,7 @@ export function defineContent<
       options: check,
     } }
   }
-  const instances = Object.entries(inputs).map(([name, input]) => {
+  const sourceInstances = Object.entries(inputs).map(([name, input]) => {
     if (!input) throw contentErrorDiagnostics.CONTENT_SOURCE_MISSING({ name })
     const kind = contentSourceKind(input)
     const commits = heads.commits(name, input, snapshots?.[name])
@@ -726,8 +737,9 @@ export function defineContent<
     return instance
   })
   const preview = createContentPreview({
+    tenant: tenantRequests.require,
     enabled: collectionEntries.length > 0,
-    draftDigest: async (collection, id) => documentsRuntime ? await documentsRuntime.draftDigest(collection, id) : null,
+    draftDigest: async (collection, id) => await scoped().documents?.draftDigest(collection, id) ?? null,
   })
   /**
    * The ref of a preview request, its commit view, held open for the whole request, and the query that internal links
@@ -738,7 +750,7 @@ export function defineContent<
   const collectionsOptions: ContentCollectionsOptions = {
     workspace: workspace!,
     collections: Object.fromEntries(collectionEntries),
-    live,
+    live: liveMode,
     ...(defaultStore ? { defaultStore: true } : {}),
     ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
     ...(invalidate ? { invalidate } : {}),
@@ -753,51 +765,29 @@ export function defineContent<
       }
     },
   }
-  const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections?.({ ...collectionsOptions, seed, defaultRef: () => preview.active() ? "draft" : "published", previewFrame: () => preview.frame() })
-  const collectionInstances: Array<{ instance: ComarkContent, source: ContentHistorySource }> = []
-  for (const [name, definition] of collectionEntries) {
-    if (Object.hasOwn(inputs, name)) {
-      throw contentErrorDiagnostics.CONTENT_COLLECTION_NAME_TAKEN({ name })
-    }
-    const historySource = documentsRuntime!.comarkSource(name)
+  const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections?.({ ...collectionsOptions, seed, defaultRef: () => preview.active() && !tenantRequests.current() ? "draft" : "published", previewFrame: () => preview.frame() })
+  function openCollection(name: string, historySource: ContentHistorySource, tenant: string | null = null) {
+    const definition = collectionsOptions.collections[name]!
     const format = definition.format === "json" ? json() : definition.format === "yaml" ? yaml() : undefined
     const configuredPlugins = sharedOptions.plugins ?? []
     const plugins = format && !configuredPlugins.some(plugin => plugin.name === format.name)
       ? [format, ...configuredPlugins]
       : configuredPlugins
-    const instance = createContentInstance(name, historySource, { ...sharedOptions, plugins, basePath: "/api/content" })
-    instances.push(instance)
-    collectionInstances.push({ instance, source: historySource })
+    return createContentInstance(name, historySource, { ...sharedOptions, ...tenant === null ? {} : { cache: tenantContentCache(sharedOptions.cache, tenant) }, plugins, basePath: "/api/content" })
   }
-  const hub = contentHub(instances, { basePath: "/api/content", logger: sharedOptions.logger })
+  const hubOptions = { basePath: "/api/content", logger: sharedOptions.logger }
+  const refreshed = async (ref: ContentRef, instance: ComarkContent, ids: string[]) => { if (ref === "published") await dropTags(invalidate, publishedTags(ids.map(id => ({ collection: instance.name, id })))) }
+  const baseHubs = createCollectionHubs(sourceInstances, documentsRuntime, openCollection, hubOptions, refreshed)
+  const { hub } = baseHubs
+  const instances = hub.instances
   const readScope = createContentReadScope(hub.names, hub.basePath)
-
-  let draft: { hub: ContentHub<ComarkContent[]>, instances: Array<{ instance: ComarkContent, source: ContentHistorySource }> } | undefined
-  function draftHub() {
-    if (!draft) {
-      const pinned = hub.withRefs(Object.fromEntries(collectionEntries.map(([name]) => [name, "draft"])))
-      const names = new Set(collectionEntries.map(([name]) => name))
-      draft = {
-        hub: pinned,
-        // SAFETY: Collection instances read a ContentHistorySource, and withRef() pins it through comarkSource().
-        instances: pinned.instances.filter(instance => names.has(instance.name)).map(instance => ({ instance, source: instance.getSource(instance.name) as ContentHistorySource })),
-      }
-    }
-    return draft
+  const baseScope = { documents: documentsRuntime, hubs: () => baseHubs }
+  /** The documents runtime and hubs of the current request's tenant. With `tenants.resolve`, a call outside a request throws `CONTENT_TENANT_REQUIRED`. */
+  const scoped = (): { documents: ContentCollectionsRuntime | undefined, hubs(): CollectionHubs } => {
+    const tenant = tenantRequests.require()
+    return tenant === null ? baseScope : tenantRuntimes.tenant(tenant)
   }
-
-  const sync = createHeadSync({
-    loaded: ref => ref === "draft" ? draftHub().instances : collectionInstances,
-    head: ref => documentsRuntime!.head(ref),
-    refreshed: async (ref, instance, ids) => { if (ref === "published") await dropTags(invalidate, publishedTags(ids.map(id => ({ collection: instance.name, id })))) },
-  })
-  documentsRuntime?.events.onPublish(async (names) => {
-    const refreshes: Array<Promise<unknown>> = []
-    for (const { instance } of collectionInstances) {
-      if (names.includes(instance.name) && instance.status !== "created" && instance.status !== "disposed") refreshes.push(instance.refresh())
-    }
-    await Promise.all(refreshes)
-  })
+  const hubs = () => scoped().hubs()
   /** The hubs of preview requests: the hub of the request's ref with the Source instance replaced by its commit view. */
   const viewHubs = new WeakMap<ComarkContent, WeakMap<ContentHub<ComarkContent[]>, ContentHub<ComarkContent[]>>>()
   function viewHub(base: ContentHub<ComarkContent[]>, view: ComarkContent): ContentHub<ComarkContent[]> {
@@ -817,12 +807,10 @@ export function defineContent<
   function fresh<TArgs extends unknown[], TResult>(method: (target: ContentHub<ComarkContent[]>, ...args: TArgs) => Promise<TResult>, select: (...args: TArgs) => readonly string[] | undefined, rewrite?: (result: TResult, prefix: string, query: string | undefined) => TResult | Promise<TResult>): (...args: TArgs) => Promise<TResult> {
     return async (...args) => {
       await heads.sync(select(...args))
-      let base = hub
-      if (documentsRuntime && preview.active()) {
-        await sync("draft")
-        base = draftHub().hub
-      }
-      else await sync("published")
+      const current = hubs()
+      const draft = documentsRuntime !== undefined && preview.active()
+      await current.sync(draft ? "draft" : "published")
+      const base = draft ? current.draft() : current.hub
       const active = refScope.getStore()
       if (!active) return await method(base, ...args)
       const result = await heads.read(active.target, view => method(viewHub(base, view), ...args))
@@ -832,7 +820,7 @@ export function defineContent<
   /** The hub of a synchronous read: the commit view of a preview request, else the published hub. */
   function previewHub(): ContentHub<ComarkContent[]> {
     const view = refScope.getStore()?.view
-    return view ? viewHub(hub, view) : hub
+    return view ? viewHub(hubs().hub, view) : hubs().hub
   }
   function requireDocuments(): ContentCollectionsRuntime {
     if (!documentsRuntime) {
@@ -841,13 +829,14 @@ export function defineContent<
     return documentsRuntime
   }
   const byName = new Map(instances.map(instance => [instance.name, instance]))
-  function from(name: string) {
-    const instance = byName.get(name)
+  /** A Source instance, which every tenant shares, or with `among`, an instance of the current request's tenant. */
+  function from(name: string, among?: readonly ComarkContent[]) {
+    const instance = among ? among.find(candidate => candidate.name === name) : byName.get(name)
     if (!instance) throw contentErrorDiagnostics.CONTENT_SOURCE_UNKNOWN({ name })
     return instance
   }
   function cacheForKey(key: string) {
-    const instance = instances.find(candidate => key.startsWith(`${candidate.name}:`))
+    const instance = hubs().hub.instances.find(candidate => key.startsWith(`${candidate.name}:`))
     if (!instance) throw contentErrorDiagnostics.CONTENT_CACHE_KEY_UNKNOWN({ key })
     return instance.cache
   }
@@ -860,7 +849,8 @@ export function defineContent<
    * `github()` Source. Shared atomic date leases can coordinate refreshes across server instances.
    */
   async function routedPages(site: string | undefined, waitUntil: ContentSitemapOptions["waitUntil"]): Promise<{ pages: ContentRoutedPage[], dates: Map<ContentRoutedPage, string> }> {
-    const pages = await contentRoutedPages(documentsRuntime ? [...documentsRuntime.collections.values()] : [], site, routedSources)
+    const documents = scoped().documents
+    const pages = await contentRoutedPages(documents ? [...documents.collections.values()] : [], site, routedSources)
     const dates = new Map<ContentRoutedPage, string>()
     await Promise.all([...new Set(routedSources.map(source => source.name))].map(async (name) => {
       const dated = pages.filter(page => page.collection === name && page.key !== undefined)
@@ -915,8 +905,9 @@ export function defineContent<
       if ("issues" in parsed) return null
       return await renderMarkdownCopy({ title: page.title, description: page.description, body: parsed.body }, site)
     }
-    if (!documentsRuntime) return null
-    const collection = documentsRuntime.collection(page.collection)
+    const documents = scoped().documents
+    if (!documents) return null
+    const collection = documents.collection(page.collection)
     const document = await collection.get(page.id, { ref: "published", ...(page.locale === undefined ? {} : { locale: page.locale }) })
     if (!document) return null
     return await documentCopy({
@@ -936,7 +927,8 @@ export function defineContent<
    * and ones whose canonical URL points elsewhere: they still have a Markdown copy.
    */
   async function markdownPages(site: string | undefined, all = false): Promise<ContentRoutedPage[]> {
-    return (await contentRoutedPages(documentsRuntime ? [...documentsRuntime.collections.values()] : [], site, routedSources, { all })).filter(page => page.markdown)
+    const documents = scoped().documents
+    return (await contentRoutedPages(documents ? [...documents.collections.values()] : [], site, routedSources, { all })).filter(page => page.markdown)
   }
   /** The Source page whose Markdown copy is at `path`, such as `/docs/kv.md`, or with the `seo.markdown` prefix. */
   async function sourceCopyPage(path: string, site: string | undefined): Promise<ContentRoutedPage | undefined> {
@@ -960,20 +952,24 @@ export function defineContent<
     ...contentDocumentOperations(requireDocuments, null, policy, authorizeDraftRender),
     collections: () => documentsRuntime ? [...documentsRuntime.collections.values()] : [],
     head: async (ref: ContentRef) => documentsRuntime ? await documentsRuntime.head(ref) : null,
-    collection: (name: string): unknown => requireDocuments().collection(name),
     publish: async (publishOptions?: ContentPublishOptions) => await withPublishPreviews(await requireDocuments().publish(publishOptions)),
   }
-  const documentCollections = () => [...requireDocuments().collections.values()]
   const tenantRuntimes = createContentTenants(() => requireDocuments().partitions, (tenant) => {
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
-    const runtime = createCollections({ ...collectionsOptions, live: false, tenant })
-    return contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender)
-  })
-  // SAFETY: collection() returns the runtime built from TCollections[TName], whose fields type its documents.
+    const runtime = createCollections({ ...collectionsOptions, live: false, tenant, defaultRef: () => preview.active() && tenantRequests.current() === tenant ? "draft" : "published", previewFrame: () => preview.frame() })
+    let tenantHubs: CollectionHubs | undefined
+    return {
+      documents: runtime,
+      api: contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender),
+      hubs: () => tenantHubs ??= createCollectionHubs(sourceInstances, runtime, (name, source) => openCollection(name, source, tenant), hubOptions, refreshed),
+      close: async () => await tenantHubs?.dispose(),
+    }
+  }, tenantRequests.run, async opened => await opened.close())
+  // SAFETY: collection(), base.collection() and tenant(id).collection() return the runtime built from TCollections[TName], whose fields type its documents.
   const documentsApi = {
     preview,
     seo,
-    live,
+    live: liveMode,
     route,
     ...access ? { access } : {},
     hasPolicy: policy !== undefined,
@@ -1010,7 +1006,8 @@ export function defineContent<
     markdown: async (path: string, markdownOptions?: ContentSitemapOptions) => {
       const site = siteFor(markdownOptions)
       const prefix = markdownPrefix(seo)
-      const copy = documentsRuntime ? await contentMarkdownCopy(documentsRuntime, prefix && path.startsWith(`${prefix}/`) ? path.slice(prefix.length) : path, site, documentCopy) : null
+      const documents = scoped().documents
+      const copy = documents ? await contentMarkdownCopy(documents, prefix && path.startsWith(`${prefix}/`) ? path.slice(prefix.length) : path, site, documentCopy) : null
       if (copy !== null) return copy
       const page = await sourceCopyPage(path, site)
       return page ? await pageMarkdown(page, site, true) : null
@@ -1018,19 +1015,21 @@ export function defineContent<
     hasMarkdown: async (path: string) => {
       const prefix = markdownPrefix(seo)
       const copyPath = prefix && path.startsWith(`${prefix}/`) ? path.slice(prefix.length) : path
-      if (documentsRuntime && await contentMarkdownCopyExists(documentsRuntime, copyPath, async (collection) => {
+      const documents = scoped().documents
+      if (documents && await contentMarkdownCopyExists(documents, copyPath, async (collection) => {
         if (!collectionEntries.find(([name]) => name === collection)?.[1].markdown) return true
-        return await contentMarkdownCopy(documentsRuntime, copyPath, configuredSite, documentCopy) !== null
+        return await contentMarkdownCopy(documents, copyPath, configuredSite, documentCopy) !== null
       })) return true
       return await sourceCopyPage(path, configuredSite) !== undefined
     },
     llms: async (llmsOptions: ContentLlmsOptions = {}) => {
       const llms = seo?.llms
       const site = siteFor(llmsOptions)
-      const label = (page: ContentRoutedPage) => page.key === undefined && documentsRuntime
-        ? documentsRuntime.collection(page.collection).label
+      const documents = scoped().documents
+      const label = (page: ContentRoutedPage) => page.key === undefined && documents
+        ? documents.collection(page.collection).label
         : routedSources.find(source => source.name === page.collection)?.label ?? contentLabel(page.collection)
-      const translation = (page: ContentRoutedPage) => page.locale !== undefined && page.key === undefined && documentsRuntime && page.locale !== documentsRuntime.collection(page.collection).locales?.[0] ? page.locale : undefined
+      const translation = (page: ContentRoutedPage) => page.locale !== undefined && page.key === undefined && documents && page.locale !== documents.collection(page.collection).locales?.[0] ? page.locale : undefined
       const pages = (await markdownPages(site)).map((page) => {
         const locale = translation(page)
         return { ...page, path: contentPagePath(page.loc, site), section: label(page), ...locale === undefined ? {} : { translation: locale } }
@@ -1045,12 +1044,12 @@ export function defineContent<
         disallow: robots !== null && Object(robots) === robots ? (robots as { disallow?: readonly string[] }).disallow : undefined,
       })
     },
-    ...base,
+    ...tenantRequests.resolves ? contentRequestOperations(tenantRequests, base, id => tenantRuntimes.tenant(id).api) : base,
     base,
-    tenant: (id: string): unknown => tenantRuntimes.tenant(id),
+    tenant: (id: string) => tenantRuntimes.tenant(id).api,
     tenants: tenantRuntimes.tenants,
     tags: contentTags,
-  } as ContentDocumentsRuntime<TCollections>
+  } as unknown as ContentDocumentsRuntime<TCollections>
   const sourceNames = Object.keys(inputs)
   /**
    * The published document that readers get at an app path: a routed collection document, or a singleton with a `url`.
@@ -1075,8 +1074,8 @@ export function defineContent<
   }
   const historyApi = createContentHistory({
     ...(seo?.dateLeases ? { dateLeases: seo.dateLeases } : {}),
-    ...(documentsRuntime ? { resolve: (path: string) => publishedPage(documentsRuntime, path) } : {}),
-    revisions: (collection, id, revisionOptions) => requireDocuments().revisions(collection, id, revisionOptions),
+    ...(documentsRuntime ? { resolve: (path: string) => publishedPage(scoped().documents!, path) } : {}),
+    revisions: (collection, id, revisionOptions) => (scoped().documents ?? requireDocuments()).revisions(collection, id, revisionOptions),
     page: async (path) => {
       if (!sourceNames.length) return null
       const target = pagePath(path)
@@ -1134,7 +1133,7 @@ export function defineContent<
     }
   }
   const reportedDenials = new Set<string>()
-  const readAccess: ContentReadAccess = { route, access, hasPolicy: policy !== undefined, can: async ({ user }) => policy !== undefined && await policy({ user, action: "read", tenant: null }) === true }
+  const readAccess: ContentReadAccess = { route, access, hasPolicy: policy !== undefined, can: async ({ user }) => policy !== undefined && await policy({ user, action: "read", tenant: tenantRequests.require() }) === true }
   const previewRoutes: ContentSourcePreviewRoutes = {
     async previewLinks(pull, linkOptions = {}) {
       if (previews === false) throw contentErrorDiagnostics.CONTENT_R0079()
@@ -1231,7 +1230,8 @@ export function defineContent<
       if (only !== undefined && !Object.hasOwn(inputs, only)) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check() found no Content source ${JSON.stringify(only)}. Sources: ${Object.keys(inputs).join(", ") || "none"}.` })
       if (sha !== undefined && ref !== undefined) throw contentErrorDiagnostics.CONTENT_READ_REF_CONFLICT({ method: "check" })
       const names = only === undefined ? Object.keys(inputs) : [only]
-      const collections = only === undefined && documentsRuntime ? documentCollections() : []
+      const documents = scoped().documents
+      const collections = only === undefined && documents ? [...documents.collections.values()] : []
       if (sha !== undefined) {
         const github = names.filter(name => heads.github(name))
         if (github.length > 1 || (!github.length && !collections.length)) throw contentErrorDiagnostics.CONTENT_R0069({ message: `[vitehub] content.check({ sha }) needs one github() Source, or collections on the GitHub store. Name the Source with content.check({ source, sha }).` })
@@ -1251,7 +1251,7 @@ export function defineContent<
         findings.push(...checked.findings)
       }
       if (!collections.length || (sha !== undefined && names.length)) return contentCheckResult(sources, findings)
-      const checked = await checkContentCollections(documentsRuntime!, collections, sha === undefined ? { ref: ref ?? "published" } : { revision: sha }, canRead)
+      const checked = await checkContentCollections(documents!, collections, sha === undefined ? { ref: ref ?? "published" } : { revision: sha }, canRead)
       return contentCheckResult(sources, [...findings, ...checked.findings], checked.collections)
     },
     // SAFETY: The wrapper forwards the path and options without changing the generic document result.
@@ -1281,11 +1281,14 @@ export function defineContent<
     from: ((name: string) => previewHub().from(name)) as ContentRuntime["from"],
     async dispose() {
       documentsRuntime?.dispose()
-      await Promise.all([heads.dispose(), hub.dispose(), ...(draft?.instances ?? []).map(({ instance }) => instance.dispose())])
+      await Promise.all([heads.dispose(), ...sourceInstances.map(instance => instance.dispose()), baseHubs.dispose(), ...[...tenantRuntimes.opened()].map((opened) => {
+        opened.documents.dispose()
+        return opened.close()
+      })])
     },
     getSource: (name = "default") => {
       const view = refScope.getStore()?.view
-      return (view?.name === name ? view : byName.get(name))?.getSource(name)
+      return (view?.name === name ? view : hubs().hub.instances.find(instance => instance.name === name))?.getSource(name)
     },
     cache: {
       get: <T = ContentFile>(key: string) => cacheForKey(key).get<T>(key),
@@ -1293,15 +1296,17 @@ export function defineContent<
       invalidate: (key: string) => cacheForKey(key).invalidate(key),
       expire: (key: string) => cacheForKey(key).expire(key),
       async clear(name?: string) {
-        await Promise.all((name ? [from(name)] : instances).map(instance => instance.cache.clear()))
+        const current = hubs().hub.instances
+        await Promise.all((name ? [from(name, current)] : current).map(instance => instance.cache.clear()))
       },
       async keys(name?: string) {
-        const selected = name ? [from(name)] : instances
+        const current = hubs().hub.instances
+        const selected = name ? [from(name, current)] : current
         return (await Promise.all(selected.map(instance => instance.cache.keys()))).flat()
       },
-      refresh: (name: string) => from(name).refresh(),
+      refresh: async (name: string) => await from(name, hubs().hub.instances).refresh(),
       async snapshot(name: string, opts?: CacheArtifactOptions) {
-        const instance = from(name)
+        const instance = from(name, hubs().hub.instances)
         const items = await instance.refresh()
         return buildArtifact(name, JSON.stringify({ items, time: Date.now() }), opts)
       },
@@ -1338,18 +1343,27 @@ function pagePath(path: string): string {
  * preview cookie, which reads the `draft` ref, get `Cache-Control: private, no-store`.
  */
 export function defineContentHandler(
-  content: Pick<ComarkContent, "handler"> & ContentReadAccess & { preview?: ContentPreview },
+  content: Pick<ComarkContent, "handler"> & ContentReadAccess & { preview?: ContentPreview, tenants?: Pick<ContentTenants, "run"> },
   options: ContentHandlerOptions = {},
 ): ContentHandler {
   return {
     async fetch(request) {
       if (content.route === false) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      const dispatch = () => content.handler(request)
-      return contentReadResponse(content, await (content.preview
-        ? content.preview.run(request, dispatch)
-        : dispatch()))
+      const serve = async () => {
+        const denied = await contentReadDenied(content, request, options)
+        if (denied) return denied
+        const dispatch = () => content.handler(request)
+        return contentReadResponse(content, await (content.preview ? content.preview.run(request, dispatch) : dispatch()))
+      }
+      if (!content.tenants) return await serve()
+      try {
+        return await content.tenants.run(request, serve)
+      }
+      catch (error) {
+        const response = contentTenantErrorResponse(error)
+        if (response) return response
+        throw error
+      }
     },
   }
 }
