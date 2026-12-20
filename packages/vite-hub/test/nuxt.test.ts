@@ -54,6 +54,8 @@ const tmp = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-test-"))
 afterAll(async () => await rm(tmp, { force: true, recursive: true }))
 const kvConsoleSections = new RegExp(String.raw`installConsoleSections\("${tmp.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}/vitehub-nuxt", \[[^\]]*"kv"`)
 
+const consoleRoutes = [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }]
+
 function resolvedFeatures(features: Record<string, unknown>): UserConfig {
   return { [VITEHUB_FEATURES]: features } as UserConfig
 }
@@ -307,6 +309,24 @@ function createNuxt(dev = false, plugins: PluginOption[] = []) {
   }
 }
 
+async function setUpNuxt(options: Parameters<typeof viteHubNuxtModule>[0], ...args: Parameters<typeof createNuxt>) {
+  const application = createNuxt(...args)
+  await viteHubNuxtModule(options, application.nuxt)
+  return application
+}
+
+function mockPlugin(name: string, api: Record<string, unknown>) {
+  mocks.vitehub.mockReturnValue([{ api, name }])
+}
+
+function generatedRoute(name: string) {
+  return {
+    handler: `${tmp}/vitehub-nuxt/.vitehub/source/routes/${name}.mjs`,
+    method: "get" as const,
+    route: `/api/${name}`,
+  }
+}
+
 async function generatedConsoleSections(development = true): Promise<string[]> {
   const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app${development ? "-dev" : ""}.mjs`, "utf8")
   const sections = /installConsoleSections\("[^"]*", (\[[^\]]*\])/.exec(generated)?.[1]
@@ -335,6 +355,12 @@ const agentJournalPlugin = `${tmp}/vitehub-nuxt/.vitehub/nitro/agent/invocations
 async function writeSource(file: string, source: string) {
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, source)
+}
+
+async function tempDirectory(prefix: string): Promise<string> {
+  const directory = await mkdtemp(prefix)
+  onTestFinished(() => rm(directory, { force: true, recursive: true }))
+  return directory
 }
 
 async function writeNuxtAgentDefinition() {
@@ -544,8 +570,7 @@ describe("ViteHub Nuxt integration", () => {
     const retained = { name: "@vite-hub/comments/vite", api: { setComponents } }
     const unused = vi.fn()
     mocks.vitehub.mockReturnValue([{ name: retained.name, api: { setComponents: unused } }])
-    const { nuxt, runComponentScan } = createNuxt(false, [retained])
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const { runComponentScan } = await setUpNuxt({ host: "node" }, false, [retained])
     expect(setComponents).toHaveBeenCalledWith([])
     const components = [{ pascalName: "CustomCard", filePath: `${tmp}/vitehub-nuxt/widgets/Card.client.vue` }]
     await runComponentScan(components)
@@ -554,8 +579,7 @@ describe("ViteHub Nuxt integration", () => {
   })
 
   it("writes the final component map after later hooks on initial scans and development rescans", async () => {
-    const root = await mkdtemp("/tmp/vitehub-comments-nuxt-")
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const root = await tempDirectory("/tmp/vitehub-comments-nuxt-")
     await mkdir(resolve(root, "server"))
     await mkdir(resolve(root, "widgets"))
     await writeFile(resolve(root, "server/comments.ts"), "export const comments = defineComments()")
@@ -595,8 +619,7 @@ describe("ViteHub Nuxt integration", () => {
   })
 
   it("registers the ViteHub Doctor Extension entry for vite-doctor/nuxt", async () => {
-    const { nuxt, runDoctorExtensionsHook } = createNuxt()
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const { runDoctorExtensionsHook } = await setUpNuxt({ host: "node" })
     const entries = runDoctorExtensionsHook()
     expect(entries).toEqual([fileURLToPath(new URL("../src/doctor", import.meta.url))])
     const { default: extension } = await import(`${entries[0]}.ts`)
@@ -631,8 +654,7 @@ describe("ViteHub Nuxt integration", () => {
   })
 
   it("aliases cloudflare:email to a Node stub in nuxt dev of a Cloudflare app", async () => {
-    const { nuxt, runNitroConfigHook } = createNuxt(true)
-    await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
+    const { runNitroConfigHook } = await setUpNuxt({ host: "cloudflare" }, true)
     const config: Record<string, unknown> = { rollupConfig: { external: ["cloudflare:email", "cloudflare:workers"] } }
     await runNitroConfigHook(config)
     const alias = config.alias as Record<string, string>
@@ -649,8 +671,7 @@ describe("ViteHub Nuxt integration", () => {
     type External = (id: string, importer: string | undefined, isResolved: boolean) => boolean
     type RollupOptions = { external?: unknown }
     const devPlugin = async (dev: boolean) => {
-      const { nuxt, runNitroConfigHook } = createNuxt(dev)
-      await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
+      const { runNitroConfigHook } = await setUpNuxt({ host: "cloudflare" }, dev)
       const config: Record<string, unknown> = { rollupConfig: { external: ["cloudflare:workers", "node:fs", /^@scope\//] } }
       await runNitroConfigHook(config)
       const plugins = (config.rollupConfig as { plugins?: Array<{ name?: string, options?: (options: RollupOptions) => RollupOptions }> }).plugins
@@ -670,8 +691,7 @@ describe("ViteHub Nuxt integration", () => {
 
   it("checks for a missing Forge in Nuxt builds, before the optional peers become external", async () => {
     const pluginNames = async (dev: boolean) => {
-      const { nuxt, resolveNitroConfig } = createNuxt(dev)
-      await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
+      const { resolveNitroConfig } = await setUpNuxt({ host: "cloudflare" }, dev)
       const config = await resolveNitroConfig()
       return (config.rollupConfig as { plugins: Plugin[] }).plugins.map(plugin => plugin.name)
     }
@@ -684,8 +704,7 @@ describe("ViteHub Nuxt integration", () => {
   it("keeps the disabled KV config file when its content is the same", async () => {
     const disabledConfig = `${tmp}/vitehub-nuxt/.vitehub/nuxt/disabled-kv-config.mjs`
     const replay = async () => {
-      const { nuxt, runNitroConfigHook } = createNuxt()
-      await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
+      const { runNitroConfigHook } = await setUpNuxt({ host: "cloudflare" })
       await runNitroConfigHook({})
     }
     await replay()
@@ -697,8 +716,7 @@ describe("ViteHub Nuxt integration", () => {
 
   it.each([false, true])("resolves unstorage's Cloudflare import during Nitro replay (dev: %s)", async (dev) => {
     mocks.vitehub.mockReturnValue([{ name: "vite-hub/dependencies" }, hubKV({ driver: "cloudflare", binding: "KV" })])
-    const { nuxt, resolveNitroConfig } = createNuxt(dev)
-    await viteHubNuxtModule({ kv: true, host: "cloudflare" }, nuxt)
+    const { resolveNitroConfig } = await setUpNuxt({ kv: true, host: "cloudflare" }, dev)
     const config = await resolveNitroConfig()
     const { plugins } = config.rollupConfig as { plugins: Plugin[] }
     const resolver = plugins.find(plugin => plugin.name === "vite-hub/nuxt-runtime-resolver:@vite-hub/kv/vite")
@@ -779,8 +797,7 @@ describe("ViteHub Nuxt integration", () => {
 
   it.each([false, true])("reports missing facade owners through Nuxt Nitro resolution (dev: %s)", async (dev) => {
     mocks.vitehub.mockReturnValue([optionalOwnerImportsPlugin()])
-    const { nuxt, resolveNitroConfig } = createNuxt(dev)
-    await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
+    const { nuxt, resolveNitroConfig } = await setUpNuxt({ console: false, env: false, host: "node" }, dev)
     const nitroConfig = await resolveNitroConfig()
     const { plugins } = nitroConfig.rollupConfig as { plugins: Plugin[] }
     const bundleFacade = (source: string) => build({
@@ -850,17 +867,14 @@ describe("ViteHub Nuxt integration", () => {
       },
     })
     forgetPackageChecks()
-    try {
-      expect(await viteHubNuxtModule.getModuleDependencies()).toEqual({})
-      const { nuxt, runIconHook } = createNuxt()
-      await viteHubNuxtModule({ console: false, device: false, env: false, host: "node" }, nuxt)
-      expect(nuxt.options.plugins).toEqual([])
-      expect([...runIconHook()]).toEqual([])
-    }
-    finally {
+    onTestFinished(() => {
       hooks.deregister()
       forgetPackageChecks()
-    }
+    })
+    expect(await viteHubNuxtModule.getModuleDependencies()).toEqual({})
+    const { nuxt, runIconHook } = await setUpNuxt({ console: false, device: false, env: false, host: "node" })
+    expect(nuxt.options.plugins).toEqual([])
+    expect([...runIconHook()]).toEqual([])
   })
 
   it("sees the UI package installed after a Nuxt start that failed before Vite", async () => {
@@ -872,18 +886,16 @@ describe("ViteHub Nuxt integration", () => {
       },
     })
     forgetPackageChecks()
-    try {
-      expect(await viteHubNuxtModule.getModuleDependencies()).toEqual({})
-      const failed = createNuxt()
-      failed.nuxt.options.nitro = { preset: "vercel" }
-      await expect(viteHubNuxtModule({ console: false, env: false, host: "node" }, failed.nuxt)).rejects.toMatchObject({ code: "VITE_HUB_B0009" })
-      hidden = false
-      expect(await viteHubNuxtModule.getModuleDependencies()).not.toEqual({})
-    }
-    finally {
+    onTestFinished(() => {
       hooks.deregister()
       forgetPackageChecks()
-    }
+    })
+    expect(await viteHubNuxtModule.getModuleDependencies()).toEqual({})
+    const failed = createNuxt()
+    failed.nuxt.options.nitro = { preset: "vercel" }
+    await expect(viteHubNuxtModule({ console: false, env: false, host: "node" }, failed.nuxt)).rejects.toMatchObject({ code: "VITE_HUB_B0009" })
+    hidden = false
+    expect(await viteHubNuxtModule.getModuleDependencies()).not.toEqual({})
   })
 
   it("registers the vitehub Nuxt Image provider for a served Blob Store", async () => {
@@ -918,8 +930,7 @@ describe("ViteHub Nuxt integration", () => {
   })
 
   it("registers the Nuxt Image provider from the file, unless a higher layer disables Blob", async () => {
-    const rootDir = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-image-"))
-    onTestFinished(() => rm(rootDir, { force: true, recursive: true }))
+    const rootDir = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-image-"))
     await writeFile(resolve(rootDir, "vitehub.config.ts"), 'export default { blob: { driver: "fs", serve: { access: "public", route: "/media" } } }\n')
     const options = { rootDir, modules: ["vite-hub/nuxt", "@nuxt/image"] }
     expect(await viteHubNuxtModule.getModuleDependencies({ options })).toMatchObject({
@@ -930,11 +941,9 @@ describe("ViteHub Nuxt integration", () => {
   })
 
   it.each([["node", true], ["cloudflare", false]] as const)("gives Nuxt Content the Postgres Database on %s: %s", async (host, mapped) => {
-    const rootDir = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-content-"))
-    onTestFinished(() => rm(rootDir, { force: true, recursive: true }))
-    await mkdir(resolve(rootDir, "server/databases"), { recursive: true })
+    const rootDir = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-content-"))
     await writeFile(resolve(rootDir, "package.json"), '{"private":true,"type":"module"}')
-    await writeFile(resolve(rootDir, "server/databases/default.ts"), "export default defineDatabase({ dialect: 'postgresql', connection: { url: process.env.DATABASE_URL }, schema: {} })\n")
+    await writeSource(resolve(rootDir, "server/databases/default.ts"), "export default defineDatabase({ dialect: 'postgresql', connection: { url: process.env.DATABASE_URL }, schema: {} })\n")
     await writeFile(resolve(rootDir, "vitehub.config.ts"), "export default { database: true }\n")
     const nuxt = { options: { dev: false, modules: ["@nuxt/content"], rootDir, vitehub: { host } } }
     const dependencies = await viteHubNuxtModule.getModuleDependencies(nuxt)
@@ -942,8 +951,7 @@ describe("ViteHub Nuxt integration", () => {
   })
 
   it("gives the vite-hub/ui parts their runtime, icons, and auto-imports without Nuxt UI", async () => {
-    const { componentsExtendHooks, nuxt, runIconHook, runModulesDoneHook } = createNuxt()
-    await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
+    const { componentsExtendHooks, nuxt, runIconHook, runModulesDoneHook } = await setUpNuxt({ console: false, env: false, host: "node" })
     await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
     runModulesDoneHook()
     const runtime = nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))
@@ -962,8 +970,7 @@ describe("ViteHub Nuxt integration", () => {
     ["without Nuxt UI", [], "default.css"],
     ["next to Nuxt UI", [{ meta: { name: "@nuxt/ui" } }], "default.scoped.css"],
   ])("loads the kit styles and the ViteHub UI core styles of an app with @vite-hub/kit %s", async (_, installedModules, family) => {
-    const rootDir = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-ui-styles-"))
-    onTestFinished(() => rm(rootDir, { force: true, recursive: true }))
+    const rootDir = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-ui-styles-"))
     const kit = resolve(rootDir, "node_modules/@vite-hub/kit")
     await mkdir(resolve(kit, "dist/styles"), { recursive: true })
     const files = ["tokens.css", "default.css", "default.scoped.css"]
@@ -985,8 +992,7 @@ describe("ViteHub Nuxt integration", () => {
   })
 
   it("adds no styles when the app did not install @vite-hub/kit", async () => {
-    const rootDir = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-ui-styles-"))
-    onTestFinished(() => rm(rootDir, { force: true, recursive: true }))
+    const rootDir = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-ui-styles-"))
     const { nuxt, runModulesDoneHook } = createNuxt()
     Object.assign(nuxt.options, { rootDir, buildDir: resolve(rootDir, ".nuxt") })
     await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
@@ -1010,8 +1016,7 @@ describe("ViteHub Nuxt integration", () => {
         load,
       },
     ])
-    const development = createNuxt(true)
-    await viteHubNuxtModule({ console: { auth: false }, email: true, host: "node" }, development.nuxt)
+    const development = await setUpNuxt({ console: { auth: false }, email: true, host: "node" }, true)
     const nitroConfig = nitroOptions(development.nuxt)
     await development.runNitroConfigHook(nitroConfig)
     const rollupConfig = nitroConfig.rollupConfig as { plugins?: Plugin[] }
@@ -1118,8 +1123,7 @@ describe("ViteHub Nuxt integration", () => {
   })
 
   it("reports KV and Schedule hints for Nitro-only builds without resetting on Vite or prepare", async () => {
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-hints-"))
-    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-hints-"))
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     vi.stubEnv("REDIS_URL", "redis://localhost:6379")
     onTestFinished(() => {
@@ -1170,25 +1174,23 @@ describe("ViteHub Nuxt integration", () => {
     mocks.vitehub.mockReturnValue([{ name: "vite-hub/dependencies" }, plugin])
     const { nuxt, resolveNitroConfig } = createNuxt(true)
     nuxt.options.vite.envDir = envDir
-    try {
-      await viteHubNuxtModule({ kv: true, host: "node" }, nuxt)
-      const config = await resolveNitroConfig()
-      const { plugins } = config.rollupConfig as { plugins: Plugin[] }
-      const resolver = plugins.find(plugin => plugin.name === "vite-hub/nuxt-runtime-resolver:@vite-hub/kv/vite")
-      const load = typeof resolver?.load === "function" ? resolver.load : resolver?.load?.handler
-      if (!load) throw new TypeError("Expected the Nitro KV load hook.")
-      const module = await Reflect.apply(load, {}, ["\0#vitehub/kv/config"])
-      expect(module).toContain("https://nuxt-kv.test")
-      expect(module).toContain("nuxt-kv-secret")
-      expect(JSON.stringify(plugin.api.getConfig())).not.toContain("nuxt-kv-secret")
-      const clientLoad = typeof plugin.load === "function" ? plugin.load : plugin.load!.handler
-      expect(await Reflect.apply(clientLoad, {}, ["\0#vitehub/kv/config", { ssr: false }])).not.toContain("nuxt-kv-secret")
-      expect(process.env.KV_REST_API_TOKEN).toBeUndefined()
-    }
-    finally {
+    onTestFinished(async () => {
       vi.unstubAllEnvs()
       await rm(envDir, { force: true, recursive: true })
-    }
+    })
+    await viteHubNuxtModule({ kv: true, host: "node" }, nuxt)
+    const config = await resolveNitroConfig()
+    const { plugins } = config.rollupConfig as { plugins: Plugin[] }
+    const resolver = plugins.find(plugin => plugin.name === "vite-hub/nuxt-runtime-resolver:@vite-hub/kv/vite")
+    const load = typeof resolver?.load === "function" ? resolver.load : resolver?.load?.handler
+    if (!load) throw new TypeError("Expected the Nitro KV load hook.")
+    const module = await Reflect.apply(load, {}, ["\0#vitehub/kv/config"])
+    expect(module).toContain("https://nuxt-kv.test")
+    expect(module).toContain("nuxt-kv-secret")
+    expect(JSON.stringify(plugin.api.getConfig())).not.toContain("nuxt-kv-secret")
+    const clientLoad = typeof plugin.load === "function" ? plugin.load : plugin.load!.handler
+    expect(await Reflect.apply(clientLoad, {}, ["\0#vitehub/kv/config", { ssr: false }])).not.toContain("nuxt-kv-secret")
+    expect(process.env.KV_REST_API_TOKEN).toBeUndefined()
   })
 
   it("registers Content KV when Nuxt 5 builds Nitro 3 without a Vite environment", async () => {
@@ -1197,8 +1199,7 @@ describe("ViteHub Nuxt integration", () => {
     const { nuxt, resolveNitroConfig } = createNuxt(false)
     Object.assign(nuxt.options, { experimental: { nitroViteEnvironment: false } })
     const file = resolve(nuxt.options.serverDir!, "content.ts")
-    await mkdir(nuxt.options.serverDir!, { recursive: true })
-    await writeFile(file, "export default {}")
+    await writeSource(file, "export default {}")
     await viteHubNuxtModule({ kv: true, host: "node" }, nuxt)
     const config = await resolveNitroConfig()
     const modules = config.modules as Array<typeof content.nitro>
@@ -1216,18 +1217,16 @@ describe("ViteHub Nuxt integration", () => {
     mocks.vitehub.mockReturnValue([plugin])
     const { nuxt, resolveNitroConfig } = createNuxt(false)
     Object.assign(nuxt.options, { experimental: { nitroViteEnvironment: false } })
-    const root = await mkdtemp(resolve(tmp, "kv-database-"))
+    const root = await tempDirectory(resolve(tmp, "kv-database-"))
     const directory = source === "application" ? resolve(nuxt.options.serverDir!, "databases") : resolve(root, "server/databases")
-    await mkdir(directory, { recursive: true })
     const definition = resolve(directory, "default.ts")
-    await writeFile(definition, `import { defineDatabase } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/database")))}\nexport default defineDatabase({ dialect: "postgresql", schema: {} })`)
+    await writeSource(definition, `import { defineDatabase } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/database")))}\nexport default defineDatabase({ dialect: "postgresql", schema: {} })`)
     if (source === "layer") Object.assign(nuxt.options, { _layers: [{ config: { rootDir: root }, cwd: root }] })
     if (source === "contribution") nuxt.options.vite.plugins!.push({
       name: "test/database-contribution",
       vitehub: { databases: [{ name: "default", definition }] },
     } as Plugin)
 
-    onTestFinished(() => rm(root, { force: true, recursive: true }))
     await viteHubNuxtModule({ database: true, kv: true, host: "node" }, nuxt)
     const database = (nuxt.options.vite.plugins as Plugin[]).find(candidate => candidate.name === "@vite-hub/database/vite")
     expect(database?.api.getConfig()).toBeUndefined()
@@ -1320,8 +1319,7 @@ describe("ViteHub Nuxt integration", () => {
       name: "@vite-hub/kv/vite",
       resolveId: { filter, handler: () => "\0#vitehub/kv/config" },
     }])
-    const { nuxt, resolveNitroConfig } = createNuxt()
-    await viteHubNuxtModule({ kv: true }, nuxt)
+    const { resolveNitroConfig } = await setUpNuxt({ kv: true })
     const config = await resolveNitroConfig<{ rollupConfig?: { plugins?: Plugin[] } }>()
 
     const resolver = config.rollupConfig?.plugins?.find(plugin => plugin.name === "vite-hub/nuxt-runtime-resolver:@vite-hub/kv/vite")
@@ -1432,8 +1430,7 @@ describe("ViteHub Nuxt integration", () => {
   })
 
   it("bundles Server Env in Nitro without a Vite build or generated runtime", async () => {
-    const root = await mkdtemp(resolve(import.meta.dirname, ".nuxt-env-replay-"))
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const root = await tempDirectory(resolve(import.meta.dirname, ".nuxt-env-replay-"))
     const serverDir = resolve(root, "server")
     await writeSource(resolve(serverDir, "routes/env.ts"), `
       const serverEnvModuleId = "#vitehub/env/server"
@@ -1481,10 +1478,8 @@ describe("ViteHub Nuxt integration", () => {
     }
     await runNitroConfigHook(config)
     await runNitroConfigHook(config)
-    await mkdir(resolve(root, "skills/release"), { recursive: true })
-    await mkdir(resolve(root, "server"), { recursive: true })
-    await writeFile(resolve(root, "skills/release/SKILL.md"), "---\nname: release\n---\n")
-    await writeFile(resolve(root, "server/skills.ts"), [
+    await writeSource(resolve(root, "skills/release/SKILL.md"), "---\nname: release\n---\n")
+    await writeSource(resolve(root, "server/skills.ts"), [
       "import skillMd from '../skills/release/SKILL.md?raw'",
       "export const files = import.meta.glob('../skills/**', { query: '?raw', import: 'default', eager: true })",
       "export const raw = skillMd",
@@ -1519,8 +1514,7 @@ describe("ViteHub Nuxt integration", () => {
   })
 
   it("checks direct folder Agent imports before the catalog loads in Nuxt 5's separate Nitro 3 build", async () => {
-    const root = await mkdtemp(resolve(import.meta.dirname, ".nuxt-agent-workspace-"))
-    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const root = await tempDirectory(resolve(import.meta.dirname, ".nuxt-agent-workspace-"))
     const builderRoot = "node_modules/nuxt/node_modules/@nuxt/nitro-server"
     for (const [directory, manifest] of [
       ["node_modules/nuxt", { name: "nuxt", version: "5.0.0", dependencies: { "@nuxt/nitro-server": "5.0.0" } }],
@@ -1569,8 +1563,7 @@ describe("ViteHub Nuxt integration", () => {
     { directory: "shared", cycle: true },
     { directory: "node_modules/owner", cycle: false },
   ])("registers named Channels in Nuxt 4.7 Nitro (cycle through $directory: $cycle)", async ({ directory, cycle }) => {
-    const root = await mkdtemp(resolve(import.meta.dirname, ".nuxt-agent-channels-"))
-    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const root = await tempDirectory(resolve(import.meta.dirname, ".nuxt-agent-channels-"))
     const owner = hubAgent()
     mocks.vitehub.mockReturnValue([{ name: owner.name, vitehub: { agent: owner.vitehub?.agent } }])
     const { nuxt, resolveNitroConfig } = createNuxt()
@@ -1587,15 +1580,13 @@ describe("ViteHub Nuxt integration", () => {
     const helper = resolve(root, directory, "owner.ts")
     const source = "import { defineAgent } from '@vite-hub/agent'\nexport default defineAgent({ channels: ['hooks'], runtime: false, driver: { run: () => 'ok' } })\n"
     const specifier = cycle ? "#shared/owner" : "owner"
-    await mkdir(dirname(channel), { recursive: true })
-    await mkdir(dirname(agent), { recursive: true })
     await writeSource(helper, `export { default } from ${JSON.stringify(agent)}\n`)
-    await writeFile(channel, `import { defineChannel } from '@vite-hub/channels'
+    await writeSource(channel, `import { defineChannel } from '@vite-hub/channels'
 import { webhook } from '@vite-hub/channels/adapters'
 import { defineChannelTrigger } from '@vite-hub/agent/channels'
 import owner from '${specifier}'
 export default defineChannel({ adapter: webhook({ secret: false }), on: { webhook: defineChannelTrigger({ tasks: { reply: { agent: owner } }, invoke: () => ({ task: 'reply', input: { prompt: 'reply' } }) }) } })`)
-    await writeFile(agent, source)
+    await writeSource(agent, source)
     const resolved: string[] = []
     const context = {
       resolve: async (id: string) => {
@@ -1625,8 +1616,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     { dev: false, enabled: false },
     { dev: true, enabled: false },
   ])("bundles service availability through Nuxt Nitro (dev: $dev, enabled: $enabled)", async ({ dev, enabled }) => {
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-availability-"))
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-availability-"))
     await writeSource(resolve(root, "server/realtime/docs.ts"), "export default {}\n")
     const preset = enabled ? "cloudflare" : "node"
     mocks.vitehub.mockReturnValue([
@@ -1808,8 +1798,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       nitro: nitroModule,
     }
     mocks.vitehub.mockReturnValue([{ ...plugin, api: { startBuild: retained ? vi.fn() : startBuild } }])
-    const { nuxt, buildBeforeHooks, resolveNitroConfig } = createNuxt(false, retained ? [plugin] : [])
-    await viteHubNuxtModule({ bundle: true, host: "cloudflare" }, nuxt)
+    const { buildBeforeHooks, resolveNitroConfig } = await setUpNuxt({ bundle: true, host: "cloudflare" }, false, retained ? [plugin] : [])
     const config = await resolveNitroConfig()
     expect(config.modules).toContain(nitroModule)
     expect(startBuild).not.toHaveBeenCalled()
@@ -1821,8 +1810,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   it("captures Nuxt route matching defaults and configured options", async () => {
     const setRoutes = vi.fn()
     mocks.vitehub.mockReturnValue([{ name: "@vite-hub/bundle/vite", api: { startBuild: vi.fn(), setRoutes } }])
-    const { nuxt, routerOptionsHooks, templatesGeneratedHooks } = createNuxt(false)
-    await viteHubNuxtModule({ bundle: true }, nuxt)
+    const { nuxt, routerOptionsHooks, templatesGeneratedHooks } = await setUpNuxt({ bundle: true }, false)
     const context = { files: [{ path: "nuxt/pages/runtime/router.options", optional: true }] }
     for (const hook of routerOptionsHooks) hook(context)
     const app = { components: [], pages: [{ path: "/Docs", file: "/app/pages/docs.vue" }] }
@@ -1842,8 +1830,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   it("passes the resolved NuxtLayout renderer to bundle route capture", async () => {
     const setRoutes = vi.fn()
     mocks.vitehub.mockReturnValue([{ name: "@vite-hub/bundle/vite", api: { startBuild: vi.fn(), setRoutes } }])
-    const { nuxt, templatesGeneratedHooks } = createNuxt(false)
-    await viteHubNuxtModule({ bundle: true }, nuxt)
+    const { templatesGeneratedHooks } = await setUpNuxt({ bundle: true }, false)
     const app = {
       components: [{ pascalName: "NuxtLayout", filePath: "/nuxt/nuxt-layout.js" }],
       pages: [{ path: "/", file: "/app/pages/index.vue" }],
@@ -1926,7 +1913,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     expect(nitroOptions(development.nuxt).handlers).toContainEqual(expect.objectContaining({ route: "/_vitehub/**", handler: expect.stringMatching(/server\/entry\.js$/) }))
     expect(nitroOptions(development.nuxt).publicAssets ?? []).toEqual([])
     expect(development.nuxt.options.nitro).toMatchObject({
-      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
+      handlers: consoleRoutes,
       alias: { "#vitehub/console/app": `${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs` },
     })
     expect(nitroOptions(development.nuxt).plugins ?? []).not.toContainEqual(expect.stringContaining("/nitro/console/"))
@@ -1946,18 +1933,14 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       kvConsoleSections,
     )
 
-    const production = createNuxt(false)
-    await viteHubNuxtModule(
-      {
+    const production = await setUpNuxt({
         agent: true,
         comments: false, console: productionConsole,
         kv: true,
         host: "node",
-      },
-      production.nuxt,
-    )
+      }, false)
     expect(production.nuxt.options.nitro).toMatchObject({
-      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
+      handlers: consoleRoutes,
       alias: { "#vitehub/console/app": `${tmp}/vitehub-nuxt/.vitehub/nitro/console/app.mjs` },
     })
     expect(Object.keys(production.nuxt.options.routeRules ?? {})).not.toContain("/_vitehub/**")
@@ -2035,30 +2018,28 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const definition = `${tmp}/vitehub-nuxt/custom-server/databases/default.ts`
     await rm(definition, { force: true })
     await rm(`${tmp}/vitehub-nuxt/.vitehub/connections/database.ts`, { force: true })
-    try {
-      await viteHubNuxtModule({ host: "node", connections: true, console: { auth: false } }, application.nuxt)
-      const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-      const { discoverDatabaseDefinitions, isImplicitDefaultDatabase } = await import("@vite-hub/database/config")
-      const serverDirs = [`${tmp}/vitehub-nuxt/custom-server`]
-      const contributions = await collectDatabaseContributions(application.nuxt.options.vite.plugins, {
-        projectRoot: `${tmp}/vitehub-nuxt`,
-        root: `${tmp}/vitehub-nuxt/app`,
-        rootDir: `${tmp}/vitehub-nuxt`,
-        serverDirs,
-      })
-      expect(contributions.definitions).toEqual([])
-      expect(contributions.uses).toEqual([expect.objectContaining({ database: "default", name: "connections", plugin: "@vite-hub/connections/vite" })])
-      const discover = () => discoverDatabaseDefinitions(`${tmp}/vitehub-nuxt`, { contributions, implicitDefault: true, serverDirs })
-      expect(discover().map(isImplicitDefaultDatabase)).toEqual([true])
-      await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/connections/database.ts`, "utf8")).rejects.toThrow()
-
-      await writeSource(definition, "export default defineDatabase({ schema: {} })\n")
-      expect(discover()).toEqual([expect.objectContaining({ handler: definition, name: "default" })])
-    }
-    finally {
+    onTestFinished(async () => {
       await rm(definition, { force: true })
       await application.runCloseHook()
-    }
+    })
+    await viteHubNuxtModule({ host: "node", connections: true, console: { auth: false } }, application.nuxt)
+    const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
+    const { discoverDatabaseDefinitions, isImplicitDefaultDatabase } = await import("@vite-hub/database/config")
+    const serverDirs = [`${tmp}/vitehub-nuxt/custom-server`]
+    const contributions = await collectDatabaseContributions(application.nuxt.options.vite.plugins, {
+      projectRoot: `${tmp}/vitehub-nuxt`,
+      root: `${tmp}/vitehub-nuxt/app`,
+      rootDir: `${tmp}/vitehub-nuxt`,
+      serverDirs,
+    })
+    expect(contributions.definitions).toEqual([])
+    expect(contributions.uses).toEqual([expect.objectContaining({ database: "default", name: "connections", plugin: "@vite-hub/connections/vite" })])
+    const discover = () => discoverDatabaseDefinitions(`${tmp}/vitehub-nuxt`, { contributions, implicitDefault: true, serverDirs })
+    expect(discover().map(isImplicitDefaultDatabase)).toEqual([true])
+    await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/connections/database.ts`, "utf8")).rejects.toThrow()
+
+    await writeSource(definition, "export default defineDatabase({ schema: {} })\n")
+    expect(discover()).toEqual([expect.objectContaining({ handler: definition, name: "default" })])
   })
 
   it.each([
@@ -2096,25 +2077,22 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const application = createNuxt(true)
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    try {
-      await viteHubNuxtModule({ host: "node", console: { auth: false } }, application.nuxt)
-      const server = Object.assign(new EventEmitter(), { address: () => ({ address, port: 3000 }) })
-      for (const listen of application.listenHooks) listen(server, { url: "http://localhost:3000/" })
-      const notice = expect.stringContaining("without a signature")
-      expect(info).not.toHaveBeenCalledWith(notice)
-      if (shouldWarn) expect(warn).toHaveBeenCalledWith(notice)
-      else expect(warn).not.toHaveBeenCalledWith(notice)
-    }
-    finally {
+    onTestFinished(async () => {
       info.mockRestore()
       warn.mockRestore()
       await application.runCloseHook()
-    }
+    })
+    await viteHubNuxtModule({ host: "node", console: { auth: false } }, application.nuxt)
+    const server = Object.assign(new EventEmitter(), { address: () => ({ address, port: 3000 }) })
+    for (const listen of application.listenHooks) listen(server, { url: "http://localhost:3000/" })
+    const notice = expect.stringContaining("without a signature")
+    expect(info).not.toHaveBeenCalledWith(notice)
+    if (shouldWarn) expect(warn).toHaveBeenCalledWith(notice)
+    else expect(warn).not.toHaveBeenCalledWith(notice)
   })
 
   it("does not publish a dev server for a build or for CLI discovery", async () => {
-    const build = createNuxt(false)
-    await viteHubNuxtModule({ host: "node" }, build.nuxt)
+    const build = await setUpNuxt({ host: "node" }, false)
     expect(build.listenHooks).toHaveLength(0)
     const discovery = createNuxt(true)
     discovery.nuxt.options.vitehubCliDiscovery = true
@@ -2148,8 +2126,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("gives a Nuxt app without Comments the Hosted Comments entry and loader of the Console", async () => {
-    const application = createNuxt()
-    await viteHubNuxtModule({ console: {}, host: "node" }, application.nuxt)
+    const application = await setUpNuxt({ console: {}, host: "node" })
     const config = await application.resolveNitroConfig<{ handlers?: Array<{ handler: string, route?: string }>, plugins?: string[] }>()
 
     expect(config.handlers).toContainEqual(expect.objectContaining({ route: "/_vitehub/**", handler: expect.stringMatching(/server\/entry-hosted-comments\.js$/) }))
@@ -2159,8 +2136,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
 
   it("installs the local Console app in Nuxt development without a console option", async () => {
     mocks.vitehub.mockReturnValue([consoleVitePlugin({})])
-    const application = createNuxt(true)
-    await viteHubNuxtModule({ host: "node" }, application.nuxt)
+    const application = await setUpNuxt({ host: "node" }, true)
     const config = await application.resolveNitroConfig<{ alias?: Record<string, string>, plugins?: string[] }>()
 
     expect(nitroOptions(application.nuxt)).toMatchObject({ alias: { "#vitehub/console/app": `${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs` } })
@@ -2169,8 +2145,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it.each([undefined, false] as const)("passes the original console value to vitehub() (console: %o)", async (value) => {
-    const application = createNuxt(true)
-    await viteHubNuxtModule({ console: value, env: false, host: "node" }, application.nuxt)
+    const application = await setUpNuxt({ console: value, env: false, host: "node" }, true)
 
     const options: unknown = mocks.vitehub.mock.lastCall?.[0]
     expect(options).toHaveProperty("console", value)
@@ -2179,13 +2154,12 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
 
   it.each([false, true])("carries the Node data directory into the Nuxt Agent journal with the Console on: %s", async (consoleOn) => {
     await rm(agentJournalPlugin, { force: true })
-    const application = createNuxt(false)
-    await viteHubNuxtModule({
+    const application = await setUpNuxt({
       host: "node",
       dataDir: `${tmp}/vitehub-nuxt/persistent data`,
       agent: true,
       ...(consoleOn ? { console: productionConsole } : {}),
-    }, application.nuxt)
+    }, false)
 
     await expect(generatedAgentJournal(application)).resolves.toContain(
       `"databaseUrl":${JSON.stringify(pathToFileURL(`${tmp}/vitehub-nuxt/persistent data/agent-invocations.sqlite`).href)}`,
@@ -2197,13 +2171,12 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   it.each([false, true])("stores the Cloudflare Agent journal in a discovered D1 Database binding with the Console on: %s", async (consoleOn) => {
     await rm(agentJournalPlugin, { force: true })
     await writeSource(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, 'export default defineDatabase({ cloudflare: { binding: "APP_DB", databaseName: "app" }, schema: {} })\n')
-    const application = createNuxt(false)
-    await viteHubNuxtModule({
+    const application = await setUpNuxt({
       host: "cloudflare",
       agent: true,
       ...(consoleOn ? { console: productionConsole } : {}),
       database: true,
-    }, application.nuxt)
+    }, false)
 
     await expect(generatedAgentJournal(application)).resolves.toContain(`d1: { binding: "APP_DB", env: async () => (await import("cloudflare:workers")).env }`)
     await application.runCloseHook()
@@ -2217,8 +2190,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const linkFile = `${tmp}/vitehub-nuxt/.vitehub/link.json`
     await writeFile(linkFile, JSON.stringify({ schemaVersion: 2, targets: { cloudflare: { project: { name: "shop-live" } } } }))
     onTestFinished(() => rm(linkFile, { force: true }))
-    const application = createNuxt(false)
-    await viteHubNuxtModule({ host: "cloudflare", name: "shop-renamed", agent: true, console: productionConsole, database: { migrateOnDeploy: true } }, application.nuxt)
+    const application = await setUpNuxt({ host: "cloudflare", name: "shop-renamed", agent: true, console: productionConsole, database: { migrateOnDeploy: true } }, false)
 
     expect(await generatedAgentJournal(application, true)).toContain('d1: { binding: "DB",')
     const wrangler = (nitroOptions(application.nuxt).cloudflare as { wrangler: { d1_databases: Array<{ binding: string, database_id?: string, database_name?: string }> } }).wrangler
@@ -2238,8 +2210,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     ], [{ binding: "DB_USERS", database_id: "users-id", database_name: "users-db" }, { binding: "DB_CONTENT", database_id: "content-id", database_name: "content-db" }]],
   ])("keeps the D1 databases that Cloudflare Definitions name: %s", async (_case, definitions, expected) => {
     await rm(agentJournalPlugin, { force: true })
-    await mkdir(`${tmp}/vitehub-nuxt/custom-server/databases`, { recursive: true })
-    for (const { file, body } of definitions) await writeFile(`${tmp}/vitehub-nuxt/custom-server/databases/${file}`, `export default defineDatabase({ schema: {}, ${body} })\n`)
+    for (const { file, body } of definitions) await writeSource(`${tmp}/vitehub-nuxt/custom-server/databases/${file}`, `export default defineDatabase({ schema: {}, ${body} })\n`)
     const application = createNuxt(false)
     Object.assign(application.nuxt.options, { content: { database: { type: "sqlite", filename: "content.sqlite" } } })
     await viteHubNuxtModule({ host: "cloudflare", agent: true, console: productionConsole, database: true }, application.nuxt)
@@ -2325,13 +2296,12 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
 
   it.each(["", 'cloudflare: { binding: "APP_DB", databaseName: "app" },'])("uses the effective Nuxt D1 Database binding with Definition config %s", async (config) => {
     await writeSource(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, `export default defineDatabase({ ${config} schema: {} })\n`)
-    const application = createNuxt(false)
-    await viteHubNuxtModule({
+    const application = await setUpNuxt({
       host: "cloudflare",
       agent: true,
       console: productionConsole,
       database: { driver: "cloudflare" },
-    }, application.nuxt)
+    }, false)
     const generated = await generatedAgentJournal(application)
     expect(generated).toContain(`d1: { binding: "${config ? "APP_DB" : "DB"}",`)
     await application.runCloseHook()
@@ -2344,8 +2314,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     if (definition) {
       await writeSource(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, "export default defineDatabase({ schema: {} })\n")
     }
-    const application = createNuxt(false)
-    await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
+    const application = await setUpNuxt({ host: "cloudflare", name: "My App", database: true }, false)
 
     const database = getResolvedFeatureOptions<{ databaseName?: string, defaultD1?: { name: string } }>(application.nuxt.options.vite, "database")
     expect(definition ? database?.defaultD1?.name : database?.databaseName).toBe(databaseName)
@@ -2358,19 +2327,16 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   ])("keeps the linked default D1 after a Nuxt app rename (resource scope: %s)", async (resourceScope, databaseName) => {
     const root = `${tmp}/vitehub-nuxt`
     const link = resolve(root, ".vitehub/link.json")
-    await mkdir(resolve(root, ".vitehub"), { recursive: true })
     onTestFinished(() => rm(link, { force: true }))
-    await writeFile(link, JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: "shop-live" }, resourceScope }))
-    const application = createNuxt(false)
-    await viteHubNuxtModule({ host: "cloudflare", name: "shop-renamed", database: true }, application.nuxt)
+    await writeSource(link, JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: "shop-live" }, resourceScope }))
+    const application = await setUpNuxt({ host: "cloudflare", name: "shop-renamed", database: true }, false)
 
     expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe(databaseName)
     await application.runCloseHook()
   })
 
   it("keeps the deployment name when `databaseName` is set to undefined", async () => {
-    const application = createNuxt(false)
-    await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: { databaseName: undefined } }, application.nuxt)
+    const application = await setUpNuxt({ host: "cloudflare", name: "My App", database: { databaseName: undefined } }, false)
 
     expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe("my-app-db")
     await application.runCloseHook()
@@ -2397,11 +2363,9 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("reports an orphan Auth extension in a Nuxt layer", async () => {
-    const layer = await mkdtemp(resolve(tmp, "auth-extension-layer-"))
+    const layer = await tempDirectory(resolve(tmp, "auth-extension-layer-"))
     const serverDir = resolve(layer, "backend")
-    await mkdir(serverDir)
-    await writeFile(resolve(serverDir, "auth.extend.ts"), "export default extendAuth({})\n")
-    onTestFinished(() => rm(layer, { force: true, recursive: true }))
+    await writeSource(resolve(serverDir, "auth.extend.ts"), "export default extendAuth({})\n")
     const { nuxt } = createNuxt(false)
     Object.assign(nuxt.options, { _layers: [{ config: { rootDir: layer, serverDir }, cwd: layer }] })
     await expect(viteHubNuxtModule({}, nuxt)).rejects.toMatchObject({ code: "AUTH_EXTENSION_WITHOUT_DEFINITION" })
@@ -2422,8 +2386,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     ['dialect: "postgresql",', undefined],
   ])("gives Nuxt Content only the default D1 Database of discovered Definitions: %s", async (dialect, contentDatabase) => {
     await writeSource(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, `export default defineDatabase({ ${dialect} schema: {} })\n`)
-    const application = createNuxt(false)
-    await viteHubNuxtModule({ host: "cloudflare", database: true }, application.nuxt)
+    const application = await setUpNuxt({ host: "cloudflare", database: true }, false)
 
     expect((application.nuxt.options as { content?: { database?: unknown } }).content?.database).toEqual(contentDatabase)
     await application.runCloseHook()
@@ -2482,8 +2445,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await keepOnlyPlugins("vite-hub/agent-invocations")
     await rm(agentJournalPlugin, { force: true })
     await writeSource(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, 'export default defineDatabase({ cloudflare: { binding: "APP_DB", databaseName: "app" }, schema: {} })\n')
-    const application = createNuxt(false)
-    await viteHubNuxtModule({ host: "cloudflare", agent: true, database: true }, application.nuxt)
+    const application = await setUpNuxt({ host: "cloudflare", agent: true, database: true }, false)
     expect(await generatedAgentJournal(application)).toContain('d1: { binding: "APP_DB",')
 
     const plugin = (application.nuxt.options.vite.plugins as unknown[]).find(
@@ -2524,16 +2486,15 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await writeSource(`${tmp}/vitehub-nuxt/custom-server/initial/server/databases/default.ts`, 'export default defineDatabase({ cloudflare: { binding: "INITIAL_DB", databaseId: "initial-id", databaseName: "initial" }, schema: {} })\n')
     const definitionRoot = projectRoot ? `${tmp}/vitehub-nuxt/replayed/server` : `${tmp}/vitehub-nuxt/custom-server`
     await writeSource(resolve(definitionRoot, "databases/default.ts"), 'export default defineDatabase({ cloudflare: { binding: "REPLAY_DB", databaseId: "replayed-id", databaseName: "replayed" }, schema: {} })\n')
-    const application = createNuxt(false, [{
+    const application = await setUpNuxt({
+      host: "cloudflare", agent: true, console: productionConsole,
+      database: { databaseId: "initial-id", databaseName: "initial", projectRoot: "custom-server/initial" },
+    }, false, [{
       name: "vite-hub/database-replay",
       config(config: UserConfig) {
         setResolvedFeatureOptions(config, "database", { projectRoot })
       },
     }])
-    await viteHubNuxtModule({
-      host: "cloudflare", agent: true, console: productionConsole,
-      database: { databaseId: "initial-id", databaseName: "initial", projectRoot: "custom-server/initial" },
-    }, application.nuxt)
     const generated = await generatedAgentJournal(application, true)
     expect(generated).toContain('d1: { binding: "REPLAY_DB",')
     expect(generated).not.toContain('d1: { binding: "INITIAL_DB",')
@@ -2543,13 +2504,12 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   it("discovers the Nuxt Console D1 journal from the Database project root", async () => {
     await writeSource(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, 'export default defineDatabase({ cloudflare: { binding: "APP_DB", databaseName: "app" }, schema: {} })\n')
     await writeSource(`${tmp}/vitehub-nuxt/custom-server/data/server/databases/default.ts`, 'export default defineDatabase({ cloudflare: { binding: "DATA_DB", databaseName: "data" }, schema: {} })\n')
-    const application = createNuxt(false)
-    await viteHubNuxtModule({
+    const application = await setUpNuxt({
       host: "cloudflare",
       agent: true,
       console: productionConsole,
       database: { projectRoot: "custom-server/data" },
-    }, application.nuxt)
+    }, false)
     const generated = await generatedAgentJournal(application)
     expect(generated).toContain('d1: { binding: "DATA_DB",')
     expect(generated).not.toContain('d1: { binding: "APP_DB",')
@@ -2557,8 +2517,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it.each([undefined, "data"])("discovers the Nuxt Console D1 journal above an app root with Database projectRoot %s", async (databaseProjectRoot) => {
-    const directory = await mkdtemp("/tmp/vitehub-nuxt-journal-root-")
-    onTestFinished(() => rm(directory, { force: true, recursive: true }))
+    const directory = await tempDirectory("/tmp/vitehub-nuxt-journal-root-")
     const appRoot = resolve(directory, "app")
     const databaseRoot = databaseProjectRoot ? resolve(appRoot, databaseProjectRoot) : directory
     await mkdir(appRoot, { recursive: true })
@@ -2579,13 +2538,12 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("keeps the Nuxt Agent journal in memory with a libSQL Database on Cloudflare", async () => {
-    const application = createNuxt(false)
-    await viteHubNuxtModule({
+    const application = await setUpNuxt({
       host: "cloudflare",
       agent: true,
       console: productionConsole,
       database: { connection: { url: "libsql://journal.example.com" } },
-    }, application.nuxt)
+    }, false)
 
     const generated = await generatedAgentJournal(application)
     expect(generated).toContain("defaultFileInCwd: true } }")
@@ -2594,13 +2552,12 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("preserves Console shorthand invocation with a Node data directory", async () => {
-    const application = createNuxt(true)
-    await viteHubNuxtModule({
+    const application = await setUpNuxt({
       host: "node",
       dataDir: `${tmp}/vitehub-nuxt/persistent data`,
       agent: true,
       console: { auth: false },
-    }, application.nuxt)
+    }, true)
     const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
     expect(generated).toContain("invoke: true")
     expect(consoleAgentOptions(generated).has("databaseUrl")).toBe(false)
@@ -2608,9 +2565,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("installs only KV navigation and metadata for a KV-only Console", async () => {
-    const development = createNuxt(true)
-
-    await viteHubNuxtModule({
+    const development = await setUpNuxt({
       comments: false, console: productionConsole,
       kv: {
         stores: {
@@ -2619,9 +2574,9 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
         },
       },
       host: "node",
-    }, development.nuxt)
+    }, true)
     expect(development.nuxt.options.nitro).toMatchObject({
-      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
+      handlers: consoleRoutes,
     })
     expect(development.nuxt.options.vite.plugins).not.toContainEqual(expect.objectContaining({ name: "vite-hub/console-invocation-root" }))
     const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
@@ -2632,10 +2587,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("keeps the production Console plugin when a development server writes after the build", async () => {
-    const production = createNuxt(false)
-    await viteHubNuxtModule({ console: productionConsole, host: "node" }, production.nuxt)
-    const development = createNuxt(true)
-    await viteHubNuxtModule({ console: { auth: false }, host: "node" }, development.nuxt)
+    await setUpNuxt({ console: productionConsole, host: "node" }, false)
+    await setUpNuxt({ console: { auth: false }, host: "node" }, true)
 
     await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app.mjs`, "utf8")).resolves.toContain(`installConsoleDevelopment("${tmp}/vitehub-nuxt", false)`)
     await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")).resolves.toContain(`installConsoleDevelopment("${tmp}/vitehub-nuxt", true, "/__vitehub/setup")`)
@@ -2674,8 +2627,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
 
   it("keeps resolved Nuxt features when applying the effective KV configuration", async () => {
     await keepOnlyPlugins("vite-hub/agent-invocations")
-    const application = createNuxt(false)
-    await viteHubNuxtModule({ agent: { invocations: false }, host: "node" }, application.nuxt)
+    const application = await setUpNuxt({ agent: { invocations: false }, host: "node" }, false)
     expect(application.nuxt.options.vite.plugins).not.toContainEqual(expect.objectContaining({ name: "vite-hub/agent-invocations" }))
   })
 
@@ -2691,8 +2643,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const mount = { base: "nitro-cache", driver: kvCacheDriver }
     expect(config).toMatchObject({ $development: { kv: { cache: mount } }, kv: { cache: mount, kv: { driver: kvCacheDriver } } })
 
-    const disabled = createNuxt(dev)
-    await viteHubNuxtModule({ cache: { driver: "kv" }, kv: false, host: "node" }, disabled.nuxt)
+    const disabled = await setUpNuxt({ cache: { driver: "kv" }, kv: false, host: "node" }, dev)
     await expect(disabled.runNitroConfigHook(nitroOptions(disabled.nuxt))).rejects.toThrow("`kv` is not enabled")
   })
 
@@ -2712,8 +2663,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
 
     mocks.vitehub.mockReturnValue([])
 
-    const disabled = createNuxt(true)
-    await viteHubNuxtModule({ console: { auth: false }, kv: false, host: "node" }, disabled.nuxt)
+    const disabled = await setUpNuxt({ console: { auth: false }, kv: false, host: "node" }, true)
     const disabledNitroConfig = nitroOptions(disabled.nuxt)
     await disabled.runNitroConfigHook(disabledNitroConfig)
 
@@ -2762,12 +2712,10 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("uses replay-resolved Database configuration for the Nuxt Console", async () => {
-    const development = createNuxt(true, [{
+    const development = await setUpNuxt({ comments: false, console: productionConsole, database: true, host: "node" }, true, [{
       name: "vite-hub/database-replay",
       config: () => resolvedFeatures({ database: false }),
     }])
-
-    await viteHubNuxtModule({ comments: false, console: productionConsole, database: true, host: "node" }, development.nuxt)
     const nitroConfig = nitroOptions(development.nuxt)
     await development.runNitroConfigHook(nitroConfig)
     await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")).resolves.not.toContain(
@@ -2827,10 +2775,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   it("prefers an explicit replayed Database root over the configured root", async () => {
     const runtimeDefinition = `${tmp}/vitehub-nuxt/server/databases/default.ts`
     const nuxtDefinition = `${tmp}/vitehub-nuxt/custom-server/databases/default.ts`
-    await mkdir(resolve(runtimeDefinition, ".."), { recursive: true })
-    await mkdir(resolve(nuxtDefinition, ".."), { recursive: true })
-    await writeFile(runtimeDefinition, "export default defineDatabase({ schema: { runtime } })\n")
-    await writeFile(nuxtDefinition, "export default defineDatabase({ schema: { nuxt } })\n")
+    await writeSource(runtimeDefinition, "export default defineDatabase({ schema: { runtime } })\n")
+    await writeSource(nuxtDefinition, "export default defineDatabase({ schema: { nuxt } })\n")
     const development = createNuxt(true, [{
       name: "vite-hub/database-replay",
       config: () => resolvedFeatures({
@@ -2838,61 +2784,53 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       }),
     }])
 
-    try {
-      await viteHubNuxtModule({
-        console: { auth: false },
-        database: { projectRoot: `${tmp}/vitehub-nuxt/custom-server` },
-        host: "node",
-      }, development.nuxt)
-      const generated = await developmentConsoleApp(development)
-      expect(generated).toContain(`"file":"server/databases/default.ts"`)
-      expect(generated).toContain(`"value":"runtime"`)
-      expect(generated).not.toContain(`"file":"custom-server/databases/default.ts"`)
-      expect(generated).not.toContain(`"value":"nuxt"`)
-    }
-    finally {
+    onTestFinished(async () => {
       await rm(resolve(runtimeDefinition, "../.."), { force: true, recursive: true })
       await rm(resolve(nuxtDefinition, "../.."), { force: true, recursive: true })
-    }
+    })
+    await viteHubNuxtModule({
+      console: { auth: false },
+      database: { projectRoot: `${tmp}/vitehub-nuxt/custom-server` },
+      host: "node",
+    }, development.nuxt)
+    const generated = await developmentConsoleApp(development)
+    expect(generated).toContain(`"file":"server/databases/default.ts"`)
+    expect(generated).toContain(`"value":"runtime"`)
+    expect(generated).not.toContain(`"file":"custom-server/databases/default.ts"`)
+    expect(generated).not.toContain(`"value":"nuxt"`)
   })
 
   it("preserves a replay-cleared Database root for the Nuxt Console", async () => {
     const runtimeDefinition = `${tmp}/vitehub-nuxt/custom-server/databases/default.ts`
     const configuredDefinition = `${tmp}/vitehub-nuxt/configured-database/server/databases/default.ts`
-    await mkdir(resolve(runtimeDefinition, ".."), { recursive: true })
-    await mkdir(resolve(configuredDefinition, ".."), { recursive: true })
-    await writeFile(runtimeDefinition, "export default defineDatabase({ schema: { runtime } })\n")
-    await writeFile(configuredDefinition, "export default defineDatabase({ schema: { configured } })\n")
+    await writeSource(runtimeDefinition, "export default defineDatabase({ schema: { runtime } })\n")
+    await writeSource(configuredDefinition, "export default defineDatabase({ schema: { configured } })\n")
     const development = createNuxt(true, [{
       name: "vite-hub/database-replay",
       config: () => resolvedFeatures({ database: {} }),
     }])
 
-    try {
-      await viteHubNuxtModule({
-        console: { auth: false },
-        database: { projectRoot: `${tmp}/vitehub-nuxt/configured-database` },
-        host: "node",
-      }, development.nuxt)
-      const generated = await developmentConsoleApp(development)
-      expect(generated).toContain(`"file":"custom-server/databases/default.ts"`)
-      expect(generated).toContain(`"value":"runtime"`)
-      expect(generated).not.toContain(`"file":"configured-database/server/databases/default.ts"`)
-      expect(generated).not.toContain(`"value":"configured"`)
-    }
-    finally {
+    onTestFinished(async () => {
       await rm(resolve(runtimeDefinition, "../.."), { force: true, recursive: true })
       await rm(resolve(configuredDefinition, "../.."), { force: true, recursive: true })
-    }
+    })
+    await viteHubNuxtModule({
+      console: { auth: false },
+      database: { projectRoot: `${tmp}/vitehub-nuxt/configured-database` },
+      host: "node",
+    }, development.nuxt)
+    const generated = await developmentConsoleApp(development)
+    expect(generated).toContain(`"file":"custom-server/databases/default.ts"`)
+    expect(generated).toContain(`"value":"runtime"`)
+    expect(generated).not.toContain(`"file":"configured-database/server/databases/default.ts"`)
+    expect(generated).not.toContain(`"value":"configured"`)
   })
 
   it("preserves an in-place replayed Database root with a custom Nuxt server directory", async () => {
     const runtimeDefinition = `${tmp}/vitehub-nuxt/server/databases/default.ts`
     const nuxtDefinition = `${tmp}/vitehub-nuxt/custom-server/databases/default.ts`
-    await mkdir(resolve(runtimeDefinition, ".."), { recursive: true })
-    await mkdir(resolve(nuxtDefinition, ".."), { recursive: true })
-    await writeFile(runtimeDefinition, "export default defineDatabase({ schema: { runtime } })\n")
-    await writeFile(nuxtDefinition, "export default defineDatabase({ schema: { nuxt } })\n")
+    await writeSource(runtimeDefinition, "export default defineDatabase({ schema: { runtime } })\n")
+    await writeSource(nuxtDefinition, "export default defineDatabase({ schema: { nuxt } })\n")
     const development = createNuxt(true, [{
       name: "vite-hub/database-replay",
       config(config: UserConfig) {
@@ -2901,26 +2839,22 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       },
     }])
 
-    try {
-      await viteHubNuxtModule({ console: { auth: false }, database: true, host: "node" }, development.nuxt)
-      const generated = await developmentConsoleApp(development)
-      expect(generated).toContain(`"file":"server/databases/default.ts"`)
-      expect(generated).toContain(`"value":"runtime"`)
-      expect(generated).not.toContain(`"file":"custom-server/databases/default.ts"`)
-    }
-    finally {
+    onTestFinished(async () => {
       await rm(resolve(runtimeDefinition, "../.."), { force: true, recursive: true })
       await rm(resolve(nuxtDefinition, "../.."), { force: true, recursive: true })
-    }
+    })
+    await viteHubNuxtModule({ console: { auth: false }, database: true, host: "node" }, development.nuxt)
+    const generated = await developmentConsoleApp(development)
+    expect(generated).toContain(`"file":"server/databases/default.ts"`)
+    expect(generated).toContain(`"value":"runtime"`)
+    expect(generated).not.toContain(`"file":"custom-server/databases/default.ts"`)
   })
 
   it("uses the replay-resolved Queue configuration for the Nuxt Console", async () => {
-    const replayed = createNuxt(true, [{
+    const replayed = await setUpNuxt({ comments: false, console: productionConsole, host: "node", queue: true }, true, [{
       name: "vite-hub/queue-replay",
       config: () => resolvedFeatures({ queue: false }),
     }])
-
-    await viteHubNuxtModule({ comments: false, console: productionConsole, host: "node", queue: true }, replayed.nuxt)
     const replayedNitroConfig = nitroOptions(replayed.nuxt)
     await replayed.runNitroConfigHook(replayedNitroConfig)
     await expect(generatedConsoleSections()).resolves.not.toContain("queues")
@@ -2934,55 +2868,49 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const viteWorkflow = `${tmp}/vitehub-nuxt/app/preview.workflow.ts`
     const rootAgent = `${tmp}/vitehub-nuxt/unrelated.agent.ts`
     const viteAgent = `${tmp}/vitehub-nuxt/app/support.agent.ts`
-    await mkdir(resolve(viteWorkflow, ".."), { recursive: true })
     await writeFile(rootWorkflow, "export default defineWorkflow({ run: async () => undefined })\n")
-    await writeFile(viteWorkflow, "export default defineWorkflow({ run: async () => undefined })\n")
+    await writeSource(viteWorkflow, "export default defineWorkflow({ run: async () => undefined })\n")
     await writeFile(rootAgent, "export default defineAgent({})\n")
     await writeFile(viteAgent, "export default defineAgent({})\n")
     const development = createNuxt(true)
     Reflect.deleteProperty(development.nuxt.options, "serverDir")
     development.nuxt.options.vite.root = `${tmp}/vitehub-nuxt/app`
 
-    try {
-      await viteHubNuxtModule({ agent: true, console: { auth: false }, host: "node", workflow: true }, development.nuxt)
-      let generated = await developmentConsoleApp(development)
-
-      expect(generated).toContain('"file":"release.workflow.ts","name":"release"')
-      expect(generated).not.toContain('"name":"preview"')
-      expect(generated).toContain('fallbackName: "support"')
-      expect(generated).not.toContain('fallbackName: "unrelated"')
-
-      await development.runBuilderWatchHook(viteAgent)
-      generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
-      expect(generated).toContain('"file":"release.workflow.ts","name":"release"')
-      expect(generated).not.toContain('"name":"preview"')
-      expect(generated).toContain('fallbackName: "support"')
-      expect(generated).not.toContain('fallbackName: "unrelated"')
-    }
-    finally {
+    onTestFinished(async () => {
       await rm(rootWorkflow, { force: true })
       await rm(viteWorkflow, { force: true })
       await rm(rootAgent, { force: true })
       await rm(viteAgent, { force: true })
-    }
+    })
+    await viteHubNuxtModule({ agent: true, console: { auth: false }, host: "node", workflow: true }, development.nuxt)
+    let generated = await developmentConsoleApp(development)
+
+    expect(generated).toContain('"file":"release.workflow.ts","name":"release"')
+    expect(generated).not.toContain('"name":"preview"')
+    expect(generated).toContain('fallbackName: "support"')
+    expect(generated).not.toContain('fallbackName: "unrelated"')
+
+    await development.runBuilderWatchHook(viteAgent)
+    generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
+    expect(generated).toContain('"file":"release.workflow.ts","name":"release"')
+    expect(generated).not.toContain('"name":"preview"')
+    expect(generated).toContain('fallbackName: "support"')
+    expect(generated).not.toContain('fallbackName: "unrelated"')
   })
 
   it("omits implicitly disabled Netlify Workflow from the Nuxt Console", async () => {
-    const implicit = createNuxt(true)
-
-    await viteHubNuxtModule({ agent: { invocations: false }, console: { auth: false }, host: "netlify" }, implicit.nuxt)
+    const implicit = await setUpNuxt({ agent: { invocations: false }, console: { auth: false }, host: "netlify" }, true)
     const implicitNitroConfig = nitroOptions(implicit.nuxt)
     await implicit.runNitroConfigHook(implicitNitroConfig)
 
     await expect(generatedConsoleSections()).resolves.not.toContain("workflows")
 
-    const explicit = createNuxt(true)
-    await viteHubNuxtModule({
+    await setUpNuxt({
       agent: { invocations: false },
       console: { auth: false },
       host: "netlify",
       workflow: { driver: "vercel" },
-    }, explicit.nuxt)
+    }, true)
     await expect(generatedConsoleSections()).resolves.toContain("workflows")
   })
 
@@ -3001,9 +2929,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
         }),
       },
     }
-    const retained = createNuxt(true, [retainedKV])
-
-    await viteHubNuxtModule({ console: { auth: false }, kv: true, host: "node" }, retained.nuxt)
+    const retained = await setUpNuxt({ console: { auth: false }, kv: true, host: "node" }, true, [retainedKV])
     await retained.runNitroConfigHook(nitroOptions(retained.nuxt))
 
     await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")).resolves.toMatch(
@@ -3015,21 +2941,19 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const entry = `${tmp}/vitehub-nuxt/custom-server/comments.ts`
     await writeSource(entry, 'throw new Error("Console discovery must not execute the Comments module")\n')
     const application = createNuxt(false)
-    try {
-      await viteHubNuxtModule({ console: productionConsole, host: "node" }, application.nuxt)
-      expect(getConsoleSections()).toContain("comments")
-      await expect(generatedConsoleSections(false)).resolves.toContain("comments")
-      const config = nitroOptions(application.nuxt)
-      for (let replay = 0; replay < 2; replay++) {
-        await application.runNitroConfigHook(config)
-        expect(getConsoleSections()).toContain("comments")
-        await expect(generatedConsoleSections(false)).resolves.toContain("comments")
-        expect(nitroHandlerRoutes(config)).toContain("/_vitehub/**")
-      }
-    }
-    finally {
+    onTestFinished(async () => {
       await application.runCloseHook()
       await rm(entry, { force: true })
+    })
+    await viteHubNuxtModule({ console: productionConsole, host: "node" }, application.nuxt)
+    expect(getConsoleSections()).toContain("comments")
+    await expect(generatedConsoleSections(false)).resolves.toContain("comments")
+    const config = nitroOptions(application.nuxt)
+    for (let replay = 0; replay < 2; replay++) {
+      await application.runNitroConfigHook(config)
+      expect(getConsoleSections()).toContain("comments")
+      await expect(generatedConsoleSections(false)).resolves.toContain("comments")
+      expect(nitroHandlerRoutes(config)).toContain("/_vitehub/**")
     }
   })
 
@@ -3059,11 +2983,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       `export default defineWorkspace({ store: { driver: "memory" } })\nthrow new Error("The Console must not initialize Workspace Definitions during discovery.")\n`,
     )
     onTestFinished(() => rm(resolve(definition, ".."), { force: true, recursive: true }))
-    const development = createNuxt(true)
-
-    await viteHubNuxtModule({ comments: false, console: productionConsole, host: "node", workspace: true }, development.nuxt)
-    await development.runNitroConfigHook(nitroOptions(development.nuxt))
-    const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
+    const development = await setUpNuxt({ comments: false, console: productionConsole, host: "node", workspace: true }, true)
+    const generated = await developmentConsoleApp(development)
     expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
     expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
     expect(generated).not.toContain(`from "vite-hub/console/server"`)
@@ -3080,14 +3001,11 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       `export default defineDatabase({ schema: { notes, users } })\nthrow new Error("The Console must not evaluate Database Definitions during discovery.")\n`,
     )
     onTestFinished(() => rm(definition, { force: true }))
-    const development = createNuxt(true)
-
-    await viteHubNuxtModule({ comments: false, console: productionConsole, database: true, host: "node" }, development.nuxt)
+    const development = await setUpNuxt({ comments: false, console: productionConsole, database: true, host: "node" }, true)
     expect(development.nuxt.options.nitro).toMatchObject({
-      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
+      handlers: consoleRoutes,
     })
-    await development.runNitroConfigHook(nitroOptions(development.nuxt))
-    const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
+    const generated = await developmentConsoleApp(development)
     expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
     expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
     expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDatabase)})`)
@@ -3104,8 +3022,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const entry = `${tmp}/vitehub-nuxt/custom-server/content.ts`
     await writeSource(entry, `import { defineContent } from "vite-hub/content"\nimport { documents } from "vite-hub/content/collections"\nexport default defineContent({ workspace: "site", collections: { posts: documents({ path: "posts/*.md", fields: {} }) } })\n`)
     onTestFinished(() => rm(entry, { force: true }))
-    const development = createNuxt(true)
-    await viteHubNuxtModule({ blob: true, console: { auth: false }, host: "node", workspace: true }, development.nuxt)
+    const development = await setUpNuxt({ blob: true, console: { auth: false }, host: "node", workspace: true }, true)
     expect(nitroHandlerRoutes(nitroOptions(development.nuxt))).toContain("/_vitehub/**")
     await expect(generatedConsoleSections()).resolves.toContain("content")
   })
@@ -3114,28 +3031,24 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const entry = `${tmp}/vitehub-nuxt/custom-server/comments.ts`
     const migration = `${tmp}/vitehub-nuxt/custom-server/databases/default/migrations/20261120000000_comments`
     await writeSource(entry, `import { defineComments } from "vite-hub/comments"\nexport default defineComments({ authorize: () => true })\n`)
-    try {
-      const snapshot = await generateDrizzleJson(commentsSchema)
-      const statements = await generateMigration(await generateDrizzleJson({}), snapshot)
-      await mkdir(migration, { recursive: true })
-      await writeFile(`${migration}/snapshot.json`, JSON.stringify(snapshot))
-      await writeFile(`${migration}/migration.sql`, statements.join("\n--> statement-breakpoint\n"))
-      mocks.vitehub.mockReturnValue([hubComments()])
-      const { nuxt, runNitroConfigHook } = createNuxt()
-      await viteHubNuxtModule({ host: "node" }, nuxt)
-      expect(mocks.vitehub.mock.calls.at(-1)?.[0]).toMatchObject({ database: true })
-      const config = nitroOptions(nuxt)
-      await runNitroConfigHook(config)
-      expect(nitroPlugins(nuxt)).toContain(`${tmp}/vitehub-nuxt/.vitehub/nitro/comments/plugin.mjs`)
-      await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/comments/plugin.mjs`, "utf8")).resolves.toContain("defineCommentsPlugin({")
-
-      await viteHubNuxtModule({ database: false, host: "node" }, createNuxt().nuxt)
-      expect(mocks.vitehub.mock.calls.at(-1)?.[0]).toMatchObject({ database: false })
-    }
-    finally {
+    onTestFinished(async () => {
       await rm(migration, { force: true, recursive: true })
       await rm(entry, { force: true })
-    }
+    })
+    const snapshot = await generateDrizzleJson(commentsSchema)
+    const statements = await generateMigration(await generateDrizzleJson({}), snapshot)
+    await writeSource(`${migration}/snapshot.json`, JSON.stringify(snapshot))
+    await writeSource(`${migration}/migration.sql`, statements.join("\n--> statement-breakpoint\n"))
+    mocks.vitehub.mockReturnValue([hubComments()])
+    const { nuxt, runNitroConfigHook } = await setUpNuxt({ host: "node" })
+    expect(mocks.vitehub.mock.calls.at(-1)?.[0]).toMatchObject({ database: true })
+    const config = nitroOptions(nuxt)
+    await runNitroConfigHook(config)
+    expect(nitroPlugins(nuxt)).toContain(`${tmp}/vitehub-nuxt/.vitehub/nitro/comments/plugin.mjs`)
+    await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/comments/plugin.mjs`, "utf8")).resolves.toContain("defineCommentsPlugin({")
+
+    await viteHubNuxtModule({ database: false, host: "node" }, createNuxt().nuxt)
+    expect(mocks.vitehub.mock.calls.at(-1)?.[0]).toMatchObject({ database: false })
   })
 
   it("installs only discovered Queue metadata for a Queue-only Console", async () => {
@@ -3145,19 +3058,11 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       `throw new Error("The Console must not evaluate Queue Definitions during discovery.")\n`,
     )
     onTestFinished(() => rm(definition, { force: true }))
-    const development = createNuxt(true)
-
-    await viteHubNuxtModule({ comments: false, console: productionConsole, host: "node", queue: true }, development.nuxt)
+    const development = await setUpNuxt({ comments: false, console: productionConsole, host: "node", queue: true }, true)
     const nitroConfig = nitroOptions(development.nuxt)
     await development.runNitroConfigHook(nitroConfig)
     expect(nitroConfig).toMatchObject({
-      handlers: [
-        { handler: "server/handler.ts", route: "/api/example" },
-        { route: "/_vitehub/**" },
-        { route: "/_vitehub" },
-        { route: "/_vitehub/rpc/**" },
-        { route: "/_vitehub/site" },
-      ],
+      handlers: [{ handler: "server/handler.ts", route: "/api/example" }, ...consoleRoutes],
     })
     expect(development.nuxt.options.vite.plugins).not.toContainEqual(expect.objectContaining({ name: "vite-hub/console-invocation-root" }))
     const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
@@ -3170,25 +3075,20 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   it("discovers Nuxt Queue Definitions from the Queue runtime root", async () => {
     const rootQueue = `${tmp}/vitehub-nuxt/email.queue.ts`
     const viteQueue = `${tmp}/vitehub-nuxt/app/preview.queue.ts`
-    await mkdir(resolve(viteQueue, ".."), { recursive: true })
     await writeFile(rootQueue, "export default defineQueue({})\n")
-    await writeFile(viteQueue, "export default defineQueue({})\n")
+    await writeSource(viteQueue, "export default defineQueue({})\n")
     const development = createNuxt(true)
     Reflect.deleteProperty(development.nuxt.options, "serverDir")
     development.nuxt.options.vite.root = `${tmp}/vitehub-nuxt/app`
 
-    try {
-      await viteHubNuxtModule({ console: { auth: false }, host: "node", queue: true }, development.nuxt)
-      await development.runNitroConfigHook(nitroOptions(development.nuxt))
-
-      const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
-      expect(generated).toContain('"file":"email.queue.ts"')
-      expect(generated).toContain('"file":"app/preview.queue.ts"')
-    }
-    finally {
+    onTestFinished(async () => {
       await rm(rootQueue, { force: true })
       await rm(viteQueue, { force: true })
-    }
+    })
+    await viteHubNuxtModule({ console: { auth: false }, host: "node", queue: true }, development.nuxt)
+    const generated = await developmentConsoleApp(development)
+    expect(generated).toContain('"file":"email.queue.ts"')
+    expect(generated).toContain('"file":"app/preview.queue.ts"')
   })
 
   it("validates changed server Rate Limits when only Nitro replays a cached build", async () => {
@@ -3218,8 +3118,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     onTestFinished(() => rm(definition, { force: true }))
     onTestFinished(() => rm(extra, { force: true }))
     mocks.vitehub.mockReturnValue([hubRateLimit({ driver: "cloudflare-binding", namespace: "uploads-worker" })])
-    const { nuxt, runNitroConfigHook } = createNuxt()
-    await viteHubNuxtModule({ console: false, env: false, host: "cloudflare" }, nuxt)
+    const { nuxt, runNitroConfigHook } = await setUpNuxt({ console: false, env: false, host: "cloudflare" })
     const config = { ...nitroOptions(nuxt), rootDir: root, scanDirs: ["extra-server"] }
     await writeFile(definition, policy("1m"))
     await runNitroConfigHook(config)
@@ -3290,10 +3189,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   it("lists Rate Limits from active layers in the development Console", async () => {
     const layer = resolve(tmp, "rate-limit-layer")
     const extra = resolve(tmp, "rate-limit-nitro-extra")
-    await mkdir(resolve(layer, "api"), { recursive: true })
-    await mkdir(resolve(extra, "api"), { recursive: true })
-    await writeFile(resolve(layer, "api/share.ts"), 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("share", { limit: 5, window: "1m" })')
-    await writeFile(resolve(extra, "api/upload.post.ts"), 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("upload", { limit: 5, window: "1m" })')
+    await writeSource(resolve(layer, "api/share.ts"), 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("share", { limit: 5, window: "1m" })')
+    await writeSource(resolve(extra, "api/upload.post.ts"), 'import { useRateLimit } from "vite-hub/rate-limit"\nuseRateLimit("upload", { limit: 5, window: "1m" })')
     onTestFinished(() => rm(layer, { force: true, recursive: true }))
     onTestFinished(() => rm(extra, { force: true, recursive: true }))
     mocks.vitehub.mockReturnValue([{ name: "vite-hub/dependencies" }, hubRateLimit({ driver: "memory" })])
@@ -3324,21 +3221,14 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     onTestFinished(() => rm(policyRoot, { force: true, recursive: true }))
     const { name, api } = hubRateLimit({ projectRoot, scanDirs, driver: "memory" })
     mocks.vitehub.mockReturnValue([{ name, api }, { name: "test:example-handler", config: { handler: mocks.objectHook } }])
-    const development = createNuxt(true)
-    await viteHubNuxtModule({
+    const development = await setUpNuxt({
       comments: false, console: productionConsole,
       host: "node",
       rateLimit: { projectRoot, scanDirs },
-    }, development.nuxt)
+    }, true)
     await development.runNitroConfigHook(nitroOptions(development.nuxt))
     expect(development.nuxt.options.nitro).toMatchObject({
-      handlers: [
-        { handler: "server/handler.ts", route: "/api/example" },
-        { route: "/_vitehub/**" },
-        { route: "/_vitehub" },
-        { route: "/_vitehub/rpc/**" },
-        { route: "/_vitehub/site" },
-      ],
+      handlers: [{ handler: "server/handler.ts", route: "/api/example" }, ...consoleRoutes],
     })
     const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
     expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
@@ -3357,19 +3247,11 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       `export default defineSchedule({ cron: "0 9 * * *", run() { throw new Error("The Console must not evaluate Schedule Definitions during discovery.") } })\n`,
     )
     onTestFinished(() => rm(definition, { force: true }))
-    const development = createNuxt(true)
-
-    await viteHubNuxtModule({ comments: false, console: productionConsole, host: "node", schedule: true }, development.nuxt)
+    const development = await setUpNuxt({ comments: false, console: productionConsole, host: "node", schedule: true }, true)
     const nitroConfig = nitroOptions(development.nuxt)
     await development.runNitroConfigHook(nitroConfig)
     expect(nitroConfig).toMatchObject({
-      handlers: [
-        { handler: "server/handler.ts", route: "/api/example" },
-        { route: "/_vitehub/**" },
-        { route: "/_vitehub" },
-        { route: "/_vitehub/rpc/**" },
-        { route: "/_vitehub/site" },
-      ],
+      handlers: [{ handler: "server/handler.ts", route: "/api/example" }, ...consoleRoutes],
     })
     expect(development.nuxt.options.vite.plugins).not.toContainEqual(expect.objectContaining({ name: "vite-hub/console-invocation-root" }))
     const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
@@ -3388,10 +3270,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   it("keeps Schedule inspection on the runtime root when replay changes config", async () => {
     const runtimeDefinition = `${tmp}/vitehub-nuxt/custom-server/schedules/runtime.ts`
     const replayedDefinition = `${tmp}/vitehub-nuxt/replayed/schedules/inactive.ts`
-    await mkdir(resolve(runtimeDefinition, ".."), { recursive: true })
-    await mkdir(resolve(replayedDefinition, ".."), { recursive: true })
-    await writeFile(runtimeDefinition, `export default defineSchedule({ cron: "0 9 * * *", run() {} })\n`)
-    await writeFile(replayedDefinition, `export default defineSchedule({ cron: "0 10 * * *", run() {} })\n`)
+    await writeSource(runtimeDefinition, `export default defineSchedule({ cron: "0 9 * * *", run() {} })\n`)
+    await writeSource(replayedDefinition, `export default defineSchedule({ cron: "0 10 * * *", run() {} })\n`)
     const development = createNuxt(true, [{
       name: "vite-hub/schedule-replay",
       config(config: UserConfig & { schedule?: { projectRoot?: string } }) {
@@ -3399,33 +3279,26 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       },
     }])
 
-    try {
-      await viteHubNuxtModule({
-        console: { auth: false },
-        host: "node",
-        schedule: { projectRoot: "custom-server" },
-      }, development.nuxt)
-      await development.runNitroConfigHook(nitroOptions(development.nuxt))
-
-      const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
-      expect(generated).toContain(`{"label":"File","value":"custom-server/schedules/runtime.ts"}`)
-      expect(generated).not.toContain(`{"label":"File","value":"replayed/schedules/inactive.ts"}`)
-    }
-    finally {
+    onTestFinished(async () => {
       await rm(resolve(runtimeDefinition, "../.."), { force: true, recursive: true })
       await rm(resolve(replayedDefinition, "../.."), { force: true, recursive: true })
-    }
+    })
+    await viteHubNuxtModule({
+      console: { auth: false },
+      host: "node",
+      schedule: { projectRoot: "custom-server" },
+    }, development.nuxt)
+    const generated = await developmentConsoleApp(development)
+    expect(generated).toContain(`{"label":"File","value":"custom-server/schedules/runtime.ts"}`)
+    expect(generated).not.toContain(`{"label":"File","value":"replayed/schedules/inactive.ts"}`)
   })
 
   it("installs discovered Sandbox metadata for a Sandbox-only Console", async () => {
     const definition = `${tmp}/vitehub-nuxt/preview.sandbox-task.ts`
     await writeFile(definition, `export default defineSandboxTask({ run: async () => { throw new Error("must not run") } })\n`)
     onTestFinished(() => rm(definition, { force: true }))
-    const development = createNuxt(true)
-
-    await viteHubNuxtModule({ comments: false, console: productionConsole, host: "cloudflare", sandbox: { tasks: true } }, development.nuxt)
-    await development.runNitroConfigHook(nitroOptions(development.nuxt))
-    const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
+    const development = await setUpNuxt({ comments: false, console: productionConsole, host: "cloudflare", sandbox: { tasks: true } }, true)
+    const generated = await developmentConsoleApp(development)
     expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
     expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
     expect(generated).not.toContain(`from "vite-hub/console/server"`)
@@ -3447,8 +3320,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("uses standalone owner plugins in the Nuxt Console app", async () => {
-    const { nuxt, runNitroConfigHook } = createNuxt(false, [hubEmail({ driver: "log" }), hubRealtime()])
-    await viteHubNuxtModule({ agent: true, console: productionConsole, host: "node" }, nuxt)
+    const { nuxt, runNitroConfigHook } = await setUpNuxt({ agent: true, console: productionConsole, host: "node" }, false, [hubEmail({ driver: "log" }), hubRealtime()])
     await runNitroConfigHook(nitroOptions(nuxt))
 
     const app = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app.mjs`, "utf8")
@@ -3457,12 +3329,11 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("passes host-managed invocation into the Nuxt Console plugin", async () => {
-    const production = createNuxt(false)
-    await viteHubNuxtModule({
+    await setUpNuxt({
       agent: true,
       console: { ...productionConsole, invoke: true },
       host: "node",
-    }, production.nuxt)
+    }, false)
     const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app.mjs`, "utf8")
     const registration = consoleAgentOptions(generated)
     expect(registration.get("invoke")).toBe("true")
@@ -3518,50 +3389,47 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const definition = `${tmp}/vitehub-nuxt/custom-server/connections/mail.ts`
     const actor = `${tmp}/vitehub-nuxt/custom-server/connections-actor.ts`
     const generatedDir = `${tmp}/vitehub-nuxt/.vitehub/nitro/connections`
-    await mkdir(dirname(definition), { recursive: true })
-    await writeFile(actor, "export default () => \"user:owner\"\n")
-    await writeFile(definition, `import { apiKey, defineConnection } from "vite-hub/connections"
+    await writeSource(actor, "export default () => \"user:owner\"\n")
+    await writeSource(definition, `import { apiKey, defineConnection } from "vite-hub/connections"
 export default defineConnection({ provider: apiKey({ origins: ["https://api.example.com"] }) })
 `)
     await rm(generatedDir, { recursive: true, force: true })
-    try {
-      await viteHubNuxtModule({
-        connections: { management: { actor } },
-        database: preset === "cloudflare" ? { databaseId: "connections-id", databaseName: "connections" } : true,
-        console: productionConsole,
-        host: preset,
-      }, production.nuxt)
-      const config = nitroOptions(production.nuxt)
-      await production.runNitroConfigHook(config)
-      expect(config.preset).toBe(preset === "node" ? "node-server" : "cloudflare-module")
-      const registry = resolve(generatedDir, "registry.ts")
-      const handler = resolve(generatedDir, "handler.ts")
-      expect(config.alias).toMatchObject({ "#vitehub/connections/registry": registry })
-      expect(config.noExternals).toEqual(expect.arrayContaining([viteHubPackages]))
-      expect(await readFile(registry, "utf8")).toContain(`registry["mail"] = () => import(${JSON.stringify(definition)})`)
-      expect(config.handlers).toEqual(expect.arrayContaining([
-        { handler, method: "post", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections" },
-        { handler, method: "get", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections/connect/**" },
-        { handler, method: "get", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections/callback" },
-      ]))
-      const output = await build({
-        alias: config.alias as Record<string, string>,
-        bundle: true,
-        entryPoints: [registry, handler],
-        format: "esm",
-        outdir: resolve(generatedDir, "bundled"),
-        packages: "external",
-        platform: preset === "node" ? "node" : "neutral",
-        write: false,
-      })
-      expect(output.outputFiles.map(file => file.text).join("\n")).toContain("https://api.example.com")
-      expect(output.outputFiles.map(file => file.text).join("\n")).toContain("createConnectionsHandler")
-    }
-    finally {
+    onTestFinished(async () => {
       await production.runCloseHook()
       await rm(definition, { force: true })
       await rm(actor, { force: true })
-    }
+    })
+    await viteHubNuxtModule({
+      connections: { management: { actor } },
+      database: preset === "cloudflare" ? { databaseId: "connections-id", databaseName: "connections" } : true,
+      console: productionConsole,
+      host: preset,
+    }, production.nuxt)
+    const config = nitroOptions(production.nuxt)
+    await production.runNitroConfigHook(config)
+    expect(config.preset).toBe(preset === "node" ? "node-server" : "cloudflare-module")
+    const registry = resolve(generatedDir, "registry.ts")
+    const handler = resolve(generatedDir, "handler.ts")
+    expect(config.alias).toMatchObject({ "#vitehub/connections/registry": registry })
+    expect(config.noExternals).toEqual(expect.arrayContaining([viteHubPackages]))
+    expect(await readFile(registry, "utf8")).toContain(`registry["mail"] = () => import(${JSON.stringify(definition)})`)
+    expect(config.handlers).toEqual(expect.arrayContaining([
+      { handler, method: "post", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections" },
+      { handler, method: "get", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections/connect/**" },
+      { handler, method: "get", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections/callback" },
+    ]))
+    const output = await build({
+      alias: config.alias as Record<string, string>,
+      bundle: true,
+      entryPoints: [registry, handler],
+      format: "esm",
+      outdir: resolve(generatedDir, "bundled"),
+      packages: "external",
+      platform: preset === "node" ? "node" : "neutral",
+      write: false,
+    })
+    expect(output.outputFiles.map(file => file.text).join("\n")).toContain("https://api.example.com")
+    expect(output.outputFiles.map(file => file.text).join("\n")).toContain("createConnectionsHandler")
   })
 
   it("adds the Connections Console section for the Connections management API", async () => {
@@ -3597,8 +3465,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("sets the self-hosted Console origin from console.url in the Vite define and the Nitro replace", async () => {
-    const { nuxt, runNitroConfigHook } = createNuxt(false)
-    await viteHubNuxtModule({ console: { ...productionConsole, url: "https://console.example.com/" }, host: "node" }, nuxt)
+    const { nuxt, runNitroConfigHook } = await setUpNuxt({ console: { ...productionConsole, url: "https://console.example.com/" }, host: "node" }, false)
     const nitroConfig = { replace: { __VITEHUB_EXISTING_REPLACEMENT__: "existing" } }
     await runNitroConfigHook(nitroConfig)
     expect(nuxt.options.vite.define).toMatchObject({ __VITEHUB_CONSOLE_URL__: JSON.stringify("https://console.example.com") })
@@ -3628,19 +3495,16 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
   it("resolves Console file paths from the Nuxt rootDir when the Vite root is the app folder", async () => {
     const authorize = `${tmp}/vitehub-nuxt/server/console-authorize.ts`
-    await mkdir(`${tmp}/vitehub-nuxt/server`, { recursive: true })
-    await writeFile(authorize, "export default () => true\n")
-    try {
-      const production = createNuxt(false)
-      production.nuxt.options.vite.root = production.nuxt.options.srcDir
-      await viteHubNuxtModule({ console: { authorize: "./server/console-authorize.ts" }, host: "node" }, production.nuxt)
-      await production.runNitroConfigHook(nitroOptions(production.nuxt))
-      expect(await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app.mjs`, "utf8")).toContain(pathToFileURL(authorize).href)
-    }
-    finally {
+    await writeSource(authorize, "export default () => true\n")
+    onTestFinished(async () => {
       await rm(authorize, { force: true })
       await rm(`${tmp}/vitehub-nuxt/app/.vitehub`, { force: true, recursive: true })
-    }
+    })
+    const production = createNuxt(false)
+    production.nuxt.options.vite.root = production.nuxt.options.srcDir
+    await viteHubNuxtModule({ console: { authorize: "./server/console-authorize.ts" }, host: "node" }, production.nuxt)
+    await production.runNitroConfigHook(nitroOptions(production.nuxt))
+    expect(await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app.mjs`, "utf8")).toContain(pathToFileURL(authorize).href)
   })
 
   it("uses the normalized relative Vite root for Auth assertion and middleware", async () => {
@@ -3687,8 +3551,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("leaves the Console out of production when the option is omitted", async () => {
-    const { nuxt } = createNuxt(false)
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const { nuxt } = await setUpNuxt({ host: "node" }, false)
 
     expect(nuxt.options.nitro).not.toHaveProperty("handlers")
     expect(nuxt.options.nitro).not.toHaveProperty("publicAssets")
@@ -3696,8 +3559,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("does not install the console when explicitly disabled", async () => {
-    const { nuxt } = createNuxt(true)
-    await viteHubNuxtModule({ console: false, host: "node" }, nuxt)
+    const { nuxt } = await setUpNuxt({ console: false, host: "node" }, true)
 
     expect(nuxt.options.nitro).not.toHaveProperty("handlers")
     expect(nuxt.options.nitro).not.toHaveProperty("publicAssets")
@@ -3711,9 +3573,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ["cloudflare", "cloudflare-module"],
     ["vercel", "vercel"],
   ] as const)("exposes the %s Nitro preset during Nuxt module setup", async (preset, nitroPreset) => {
-    const { nuxt } = createNuxt()
-
-    await viteHubNuxtModule({ host: preset }, nuxt)
+    const { nuxt } = await setUpNuxt({ host: preset })
 
     expect(nitroOptions(nuxt)).toMatchObject({ preset: nitroPreset })
   })
@@ -3722,8 +3582,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ["deno", false, "deno-server"],
     ["cloudflare", true, "cloudflare-module"],
   ] as const)("uses the Nitro 3 preset for %s with realtime %s", async (preset, realtime, expectedPreset) => {
-    const { nuxt, runNitroConfigHook } = createNuxt()
-    await viteHubNuxtModule({ console: false, host: preset, realtime }, nuxt)
+    const { nuxt, runNitroConfigHook } = await setUpNuxt({ console: false, host: preset, realtime })
     expect(nitroOptions(nuxt).preset).toBe(expectedPreset)
     const config: Record<string, unknown> = { ...nitroOptions(nuxt) }
     await runNitroConfigHook(config)
@@ -3734,9 +3593,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   it("detects the Nitro preset from the host's build variables when host is omitted", async () => {
     for (const name of ["VITEHUB_HOST", "NITRO_PRESET", "SERVER_PRESET", "WORKERS_CI", "NETLIFY", "NOW_BUILDER", "VERCEL_ENV", "DENO_DEPLOY", "DENO_DEPLOYMENT_ID"]) vi.stubEnv(name, "")
     vi.stubEnv("VERCEL", "1")
-    const { nuxt } = createNuxt()
-
-    await viteHubNuxtModule({}, nuxt)
+    const { nuxt } = await setUpNuxt({})
 
     expect(nitroOptions(nuxt)).toMatchObject({ preset: "vercel" })
   })
@@ -3762,9 +3619,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("defaults Cloudflare WASM loading to lazy during Nuxt module setup", async () => {
-    const { nuxt } = createNuxt()
-
-    await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
+    const { nuxt } = await setUpNuxt({ host: "cloudflare" })
 
     expect(nitroOptions(nuxt)).toMatchObject({ wasm: { lazy: true } })
   })
@@ -3775,8 +3630,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
     expect(nitroOptions(nuxt)).toMatchObject({ exportConditions: ["custom", "module"] })
 
-    const development = createNuxt(true)
-    await viteHubNuxtModule({ host: "cloudflare" }, development.nuxt)
+    const development = await setUpNuxt({ host: "cloudflare" }, true)
     expect(nitroOptions(development.nuxt)).not.toHaveProperty("exportConditions")
 
     const { nuxt: vercelNuxt } = createNuxt()
@@ -3786,8 +3640,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
   it("keeps Nuxt development with the Cloudflare host on Nitro's Node runner", async () => {
     vi.stubEnv("NITRO_DEV_RUNNER", "")
-    const development = createNuxt(true)
-    await viteHubNuxtModule({ host: "cloudflare", realtime: true }, development.nuxt)
+    const development = await setUpNuxt({ host: "cloudflare", realtime: true }, true)
     expect(nitroOptions(development.nuxt)).toMatchObject({ devServer: { runner: "node-worker" }, preset: "cloudflare-module" })
 
     const chosen = createNuxt(true)
@@ -3795,14 +3648,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await viteHubNuxtModule({ host: "cloudflare" }, chosen.nuxt)
     expect(nitroOptions(chosen.nuxt)).toMatchObject({ devServer: { runner: "miniflare" } })
 
-    const production = createNuxt()
-    await viteHubNuxtModule({ host: "cloudflare" }, production.nuxt)
+    const production = await setUpNuxt({ host: "cloudflare" })
     expect(nitroOptions(production.nuxt)).not.toHaveProperty("devServer")
 
     for (const runner of ["node-worker", "miniflare"]) {
       vi.stubEnv("NITRO_DEV_RUNNER", runner)
-      const fromEnv = createNuxt(true)
-      await viteHubNuxtModule({ host: "cloudflare" }, fromEnv.nuxt)
+      const fromEnv = await setUpNuxt({ host: "cloudflare" }, true)
       expect(nitroOptions(fromEnv.nuxt)).toMatchObject({ devServer: { runner } })
 
       const explicit = createNuxt(true)
@@ -3901,8 +3752,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       },
     }
     mocks.vitehub.mockReturnValue([serve, build, observer])
-    const { nuxt, runNitroConfigHook } = createNuxt(dev)
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const { runNitroConfigHook } = await setUpNuxt({ host: "node" }, dev)
     await runNitroConfigHook({})
 
     expect((dev ? serve : build).config).toHaveBeenCalledOnce()
@@ -3919,8 +3769,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     hook.mockClear()
 
     mocks.vitehub.mockReturnValue(source === "installed" ? [plugin] : [])
-    const { nuxt, runNitroConfigHook } = createNuxt(false, source === "existing" ? [plugin] : [])
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const { runNitroConfigHook } = await setUpNuxt({ host: "node" }, false, source === "existing" ? [plugin] : [])
     await runNitroConfigHook({})
 
     expect(apply).toHaveBeenCalledTimes(1)
@@ -4119,8 +3968,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it.each(["cached", "uncached", "prepare"])("checks Agent State on a %s Nuxt build", async (mode) => {
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-state-warning-"))
-    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-state-warning-"))
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     vi.stubEnv("VITEHUB_AGENT_STATE_URL", undefined)
     vi.stubEnv("VERCEL", "1")
@@ -4153,8 +4001,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("uses the same Postgres Agent State in routes and the Workflow registry on a Nuxt cache hit", async () => {
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-postgres-agent-state-"))
-    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-postgres-agent-state-"))
     const serverDir = resolve(root, "server")
     const { viteHubPlugins } = await vi.importActual<typeof import("../src/plugins.ts")>("../src/plugins.ts")
     mocks.vitehub.mockImplementation(options => viteHubPlugins(options).filter(plugin => isTestRecord(plugin) && [
@@ -4162,10 +4009,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ].includes(String(plugin.name))))
     const app = createNuxt(false)
     Object.assign(app.nuxt.options, { rootDir: root, serverDir, buildDir: resolve(root, ".nuxt"), experimental: { nitroViteEnvironment: false } })
-    await mkdir(resolve(serverDir, "agents"), { recursive: true })
-    await mkdir(resolve(serverDir, "databases"), { recursive: true })
-    await writeFile(resolve(serverDir, "agents/support.ts"), "export default {}\n")
-    await writeFile(resolve(serverDir, "databases/default.ts"), 'export default defineDatabase({ dialect: "postgresql", driver: "node-postgres", schema: {} })\n')
+    await writeSource(resolve(serverDir, "agents/support.ts"), "export default {}\n")
+    await writeSource(resolve(serverDir, "databases/default.ts"), 'export default defineDatabase({ dialect: "postgresql", driver: "node-postgres", schema: {} })\n')
     await viteHubNuxtModule({ agent: true, console: false, database: true, env: false, host: "node", workflow: true }, app.nuxt)
     await app.runNitroConfigHook({ preset: "node-server" })
 
@@ -4185,8 +4030,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ))
     const { nuxt, resolveNitroConfig } = createNuxt(false)
     Object.assign(nuxt.options, { experimental: { nitroViteEnvironment: false } })
-    const outputDir = await mkdtemp(resolve(tmp, "deployment-env-"))
-    onTestFinished(() => rm(outputDir, { force: true, recursive: true }))
+    const outputDir = await tempDirectory(resolve(tmp, "deployment-env-"))
     await viteHubNuxtModule({ host: "node", blob: { driver: "fs" }, env: false, queue: false, rateLimit: false }, nuxt)
     const config = await resolveNitroConfig()
     const compiled: Array<() => Promise<void>> = []
@@ -4209,9 +4053,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       api: { resolveProjectRoot: (root: string) => resolveViteHubProjectRoot(root) },
       config: vi.fn(),
     }
-    const { nuxt } = createNuxt(false, [existingEnvPlugin])
-
-    await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
+    const { nuxt } = await setUpNuxt({ host: "cloudflare" }, false, [existingEnvPlugin])
 
     expect(mocks.useEnvPlugin).toHaveBeenCalledWith(existingEnvPlugin)
     expect((nuxt.options.vite.plugins as unknown[]).flat(Infinity)).toContain(existingEnvPlugin)
@@ -4220,9 +4062,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   it("preserves promised Vite plugins during module setup", async () => {
     const promisedPlugin = Promise.resolve({ name: "promised-vite-plugin" })
     const nestedPromisedPlugin = Promise.resolve({ name: "nested-promised-vite-plugin" })
-    const { nuxt } = createNuxt(false, [promisedPlugin, [nestedPromisedPlugin]])
-
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const { nuxt } = await setUpNuxt({ host: "node" }, false, [promisedPlugin, [nestedPromisedPlugin]])
 
     const configuredPlugins = nuxt.options.vite.plugins as unknown[]
     expect(configuredPlugins).toContain(promisedPlugin)
@@ -4259,41 +4099,33 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("removes Sandbox Console metadata when Nuxt replay disables Sandbox", async () => {
-    const development = createNuxt(true, [{
+    const development = await setUpNuxt({ console: { auth: false }, host: "cloudflare", sandbox: { tasks: true } }, true, [{
       name: "vite-hub/sandbox-replay",
       config: () => resolvedFeatures({ sandbox: false }),
     }])
-
-    await viteHubNuxtModule({ console: { auth: false }, host: "cloudflare", sandbox: { tasks: true } }, development.nuxt)
     const generated = await developmentConsoleApp(development)
     expect(generated).not.toContain(`"sandbox-tasks"`)
     expect(generated).not.toContain(`"section":"sandbox-tasks"`)
   })
 
   it("keeps Sandbox Console metadata disabled when replay runs on an unsupported preset", async () => {
-    const development = createNuxt(true)
-
-    await viteHubNuxtModule({ console: { auth: false }, host: "netlify", sandbox: { tasks: true } }, development.nuxt)
+    const development = await setUpNuxt({ console: { auth: false }, host: "netlify", sandbox: { tasks: true } }, true)
     const generated = await developmentConsoleApp(development)
     expect(generated).not.toContain(`"sandbox-tasks"`)
     expect(generated).not.toContain(`"section":"sandbox-tasks"`)
   })
 
   it("turns Sandbox Tasks on for an explicit Vercel provider on the Node host", async () => {
-    const development = createNuxt(true)
-
-    await viteHubNuxtModule({ console: { auth: false }, host: "node", sandbox: { tasks: { driver: "vercel", runtime: "node22" } } }, development.nuxt)
+    const development = await setUpNuxt({ console: { auth: false }, host: "node", sandbox: { tasks: { driver: "vercel", runtime: "node22" } } }, true)
     const generated = await developmentConsoleApp(development)
     expect(generated).toContain(`"sandbox-tasks"`)
   })
 
   it("removes Blob Console metadata when Nuxt replay disables Blob", async () => {
-    const development = createNuxt(true, [{
+    const development = await setUpNuxt({ blob: { driver: "fs" }, console: { auth: false }, host: "node" }, true, [{
       name: "vite-hub/blob-replay",
       config: () => resolvedFeatures({ blob: false }),
     }])
-
-    await viteHubNuxtModule({ blob: { driver: "fs" }, console: { auth: false }, host: "node" }, development.nuxt)
     const generated = await developmentConsoleApp(development)
     expect(generated).not.toContain(`"blob"`)
     expect(generated).not.toContain("installConsoleBlob")
@@ -4315,9 +4147,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
         }
       },
     }
-    const { nuxt, runNitroConfigHook } = createNuxt(false, [lateCloudflarePlugin])
-
-    await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
+    const { runNitroConfigHook } = await setUpNuxt({ host: "cloudflare" }, false, [lateCloudflarePlugin])
     await runNitroConfigHook({})
 
     expect(mocks.outputHook).toHaveBeenCalledWith(
@@ -4336,9 +4166,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   const serverImportTypes = { path: expect.stringMatching(/\.nuxt\/types\/server-imports\.d\.ts$/) }
 
   it("adds scoped Workers types to the app and full Workers types to Nitro", async () => {
-    const { nuxt, runPrepareTypesHook } = createNuxt()
-
-    await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
+    const { nuxt, runPrepareTypesHook } = await setUpNuxt({ host: "cloudflare" })
 
     const appTypes = expect.stringMatching(/cloudflare-app-types\.d\.ts$/)
     const appConfig = { compilerOptions: { paths: { "cloudflare:workers": [appTypes] } } }
@@ -4358,18 +4186,14 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const installed = vi.mocked(isPackageInstalled).getMockImplementation()!
     vi.mocked(isPackageInstalled).mockImplementation(name => name !== "@cloudflare/workers-types" && installed(name))
     onTestFinished(() => { vi.mocked(isPackageInstalled).mockImplementation(installed) })
-    const { nuxt, runPrepareTypesHook } = createNuxt()
-
-    await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
+    const { runPrepareTypesHook } = await setUpNuxt({ host: "cloudflare" })
 
     const workers = { path: expect.stringMatching(/cloudflare-workers\.d\.ts$/) }
     expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [workers, serverImportTypes], serverReferences: [workers, generatedTypes], tsConfig: {}, sharedTsConfig: {} })
   })
 
   it("adds no Workers types on another host, and gives the shared project the Nitro auto-import declarations", async () => {
-    const { nuxt, runPrepareTypesHook } = createNuxt()
-
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const { runPrepareTypesHook } = await setUpNuxt({ host: "node" })
 
     expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [serverImportTypes], serverReferences: [generatedTypes], tsConfig: {}, sharedTsConfig: {} })
   })
@@ -4414,24 +4238,15 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ["disabled module", false, false],
     ["unconfigured Queue", undefined, false],
   ] as const)("includes Queue types in Nuxt and Nitro for %s", async (_name, queue, enabled) => {
-    const { nuxt } = createNuxt()
-
-    await viteHubNuxtModule({ host: "cloudflare", queue }, nuxt)
+    const { nuxt } = await setUpNuxt({ host: "cloudflare", queue })
 
     const include = { tsConfig: { include: ["../.vitehub/types.d.ts", ...(enabled ? ["../.vitehub/queue.d.ts"] : [])] } }
     expect(nuxt.options).toMatchObject({ nitro: { typescript: include }, typescript: include })
   })
 
   it("exposes materialized Email templates to Nuxt and Nitro on Vercel", async () => {
-    mocks.vitehub.mockReturnValue([
-      {
-        api: { prepareTypes: vi.fn() },
-        name: "@vite-hub/email/vite",
-      },
-    ])
-    const { nuxt, resolveNitroConfig } = createNuxt()
-
-    await viteHubNuxtModule({ email: true, host: "vercel" }, nuxt)
+    mockPlugin("@vite-hub/email/vite", { prepareTypes: vi.fn() })
+    const { nuxt, resolveNitroConfig } = await setUpNuxt({ email: true, host: "vercel" })
     const nitroConfig = await resolveNitroConfig()
 
     const emailTemplates = `${tmp}/vitehub-nuxt/.vitehub/email/templates`
@@ -4449,12 +4264,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       "monthly-recap": `${tmp}/vitehub-nuxt/.vitehub/email/templates/monthly-recap.mjs`,
       "monthly-recap/detail": `${tmp}/vitehub-nuxt/.vitehub/email/templates/monthly-recap~2Fdetail.mjs`,
     })
-    mocks.vitehub.mockReturnValue([
-      {
-        api: { prepareTypes },
-        name: "@vite-hub/email/vite",
-      },
-    ])
+    mockPlugin("@vite-hub/email/vite", { prepareTypes })
     const { buildBeforeHooks, nuxt } = createNuxt()
     const compilerOptions = { delimiters: ["[[", "]]"] }
     nuxt.options.vite.vue = { template: { compilerOptions } }
@@ -4498,15 +4308,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const prepareTypes = vi.fn().mockResolvedValue({
       monthly: `${tmp}/vitehub-nuxt/.vitehub/email/templates/monthly.mjs`,
     })
-    mocks.vitehub.mockReturnValue([
-      {
-        api: { prepareTypes },
-        name: "@vite-hub/email/vite",
-      },
-    ])
-    const { nuxt, resolveNitroConfig } = createNuxt(true)
-
-    await viteHubNuxtModule({ email: true, host: "vercel" }, nuxt)
+    mockPlugin("@vite-hub/email/vite", { prepareTypes })
+    const { nuxt, resolveNitroConfig } = await setUpNuxt({ email: true, host: "vercel" }, true)
     const nitroConfig = await resolveNitroConfig()
 
     expect(nuxt.options.alias).not.toHaveProperty("#vitehub/emails/monthly")
@@ -4521,14 +4324,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
   it("exposes templates from a directly installed Email plugin", async () => {
     const prepareTypes = vi.fn()
-    const { nuxt, resolveNitroConfig } = createNuxt(false, [
+    const { nuxt, resolveNitroConfig } = await setUpNuxt({ host: "cloudflare" }, false, [
       {
         api: { prepareTypes },
         name: "@vite-hub/email/vite",
       },
     ])
-
-    await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
     const nitroConfig = await resolveNitroConfig()
 
     expect(prepareTypes).toHaveBeenCalledWith({
@@ -4544,15 +4345,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
   it("exposes Email templates on non-host-specific Nitro presets", async () => {
     const prepareTypes = vi.fn()
-    mocks.vitehub.mockReturnValue([
-      {
-        api: { prepareTypes },
-        name: "@vite-hub/email/vite",
-      },
-    ])
-    const { nuxt, resolveNitroConfig } = createNuxt()
-
-    await viteHubNuxtModule({ email: { driver: "resend" }, host: "node" }, nuxt)
+    mockPlugin("@vite-hub/email/vite", { prepareTypes })
+    const { nuxt, resolveNitroConfig } = await setUpNuxt({ email: { driver: "resend" }, host: "node" })
     const nitroConfig = await resolveNitroConfig()
 
     expect(prepareTypes).toHaveBeenCalledWith({
@@ -4567,9 +4361,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("includes generated types from a configured Env project root", async () => {
-    const { nuxt } = createNuxt()
-
-    await viteHubNuxtModule({ env: { projectRoot: "apps/api" }, host: "node" }, nuxt)
+    const { nuxt } = await setUpNuxt({ env: { projectRoot: "apps/api" }, host: "node" })
 
     const tsConfig = {
       exclude: ["../apps/api/.vitehub/data/**/*.d.ts"],
@@ -4619,8 +4411,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       name: "vite-hub/env-inventory-contribution",
       config: () => ({ root: `${tmp}/vitehub-nuxt`, [VITEHUB_ENV_SERVER]: { replayedToken: env({ secret: true }) } }) as UserConfig,
     }
-    const { nuxt, runNitroConfigHook } = createNuxt(true, [envPlugin, contribution])
-    await viteHubNuxtModule({ console: { auth: false }, host: "node" }, nuxt)
+    const { nuxt, runNitroConfigHook } = await setUpNuxt({ console: { auth: false }, host: "node" }, true, [envPlugin, contribution])
     const descriptionPath = `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs`
     expect(await readFile(descriptionPath, "utf8")).not.toContain("replayedToken")
     await runNitroConfigHook(nitroOptions(nuxt))
@@ -4650,9 +4441,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
         name: "vite-hub/types",
       },
     ])
-    const { nuxt } = createNuxt()
-
-    await viteHubNuxtModule({ env: { server: { githubToken } }, host: "node" } as never, nuxt)
+    const { nuxt } = await setUpNuxt({ env: { server: { githubToken } }, host: "node" } as never)
 
     expect(resolveDeclarations).toHaveBeenCalledWith(nuxt.options.vite)
     expect(prepareEnvTypes).toHaveBeenCalledWith({ server: { githubToken } }, `${tmp}/vitehub-nuxt`, "app")
@@ -4662,12 +4451,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   it("prepares Env files for CLI discovery only after replay", async () => {
     const prepareEnvTypes = vi.fn()
     const githubToken = { source: "GITHUB_TOKEN" }
-    mocks.vitehub.mockReturnValue([
-      {
-        api: { prepareTypes: prepareEnvTypes, resolveDeclarations: () => ({ server: { githubToken } }), resolveProjectRoot: (root: string) => root },
-        name: "@vite-hub/env/vite",
-      },
-    ])
+    mockPlugin("@vite-hub/env/vite", { prepareTypes: prepareEnvTypes, resolveDeclarations: () => ({ server: { githubToken } }), resolveProjectRoot: (root: string) => root })
     const { nuxt, runNitroConfigHook } = createNuxt(true)
     nuxt.options.vitehubCliDiscovery = true
 
@@ -4696,30 +4480,17 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
         name: "vite-hub/types",
       },
     ])
-    const { nuxt } = createNuxt()
-
-    await viteHubNuxtModule({ host: "node" } as never, nuxt)
+    await setUpNuxt({ host: "node" } as never)
 
     expect(cleanupEmailTypes).toHaveBeenCalledWith(`${tmp}/vitehub-nuxt`)
     expect(steps).toEqual(["email", "types"])
   })
 
   it("registers generated Collection handlers without replacing unrelated handlers", async () => {
-    const generated = {
-      handler: `${tmp}/vitehub-nuxt/.vitehub/source/routes/meals.mjs`,
-      method: "get" as const,
-      route: "/api/meals",
-    }
+    const generated = generatedRoute("meals")
     const prepareSources = vi.fn(async () => [generated])
-    mocks.vitehub.mockReturnValue([
-      {
-        api: { prepareSources },
-        name: "@vite-hub/source/vite",
-      },
-    ])
-    const { nuxt, runNitroConfigHook } = createNuxt()
-
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    mockPlugin("@vite-hub/source/vite", { prepareSources })
+    const { runNitroConfigHook } = await setUpNuxt({ host: "node" })
     const existing = { handler: "server/health.ts", method: "get", route: "/api/health" }
     const nitroConfig = { handlers: [existing] }
     await runNitroConfigHook(nitroConfig)
@@ -4732,21 +4503,9 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("restarts Nuxt with the current generated Source handlers", async () => {
-    const first = {
-      handler: `${tmp}/vitehub-nuxt/.vitehub/source/routes/meals.mjs`,
-      method: "get" as const,
-      route: "/api/meals",
-    }
-    const second = {
-      handler: `${tmp}/vitehub-nuxt/.vitehub/source/routes/drinks.mjs`,
-      method: "get" as const,
-      route: "/api/drinks",
-    }
-    const third = {
-      handler: `${tmp}/vitehub-nuxt/.vitehub/source/routes/snacks.mjs`,
-      method: "get" as const,
-      route: "/api/snacks",
-    }
+    const first = generatedRoute("meals")
+    const second = generatedRoute("drinks")
+    const third = generatedRoute("snacks")
     let listener: ((handlers: Array<{ handler: string; method: "get"; route: string }>) => Promise<void> | void) | undefined
     const removeListener = vi.fn()
     const onGeneratedHandlersChanged = vi.fn((value: NonNullable<typeof listener>) => {
@@ -4767,9 +4526,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
         name: "vite-hub/types",
       },
     ])
-    const { closeHooks, nuxt, resolveNitroConfig } = createNuxt(true)
-
-    await viteHubNuxtModule({ console: false, host: "node" }, nuxt)
+    const { closeHooks, nuxt, resolveNitroConfig } = await setUpNuxt({ console: false, host: "node" }, true)
     expect(onGeneratedHandlersChanged).toHaveBeenCalledWith(expect.any(Function), {
       handlesHostRestart: true,
       projectRoot: `${tmp}/vitehub-nuxt`,
@@ -4836,9 +4593,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       api: { prepareSources: selectedPrepareSources },
       name: "@vite-hub/source/vite",
     }
-    const { nuxt } = createNuxt(false, [selectedSource])
-
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const { nuxt } = await setUpNuxt({ host: "node" }, false, [selectedSource])
 
     expect(selectedPrepareSources).toHaveBeenCalledWith({
       projectRoot: `${tmp}/vitehub-nuxt`,
@@ -4853,20 +4608,9 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("rejects handlers that bypass a generated Collection route", async () => {
-    const generated = {
-      handler: `${tmp}/vitehub-nuxt/.vitehub/source/routes/meals.mjs`,
-      method: "get" as const,
-      route: "/api/meals",
-    }
-    mocks.vitehub.mockReturnValue([
-      {
-        api: { prepareSources: vi.fn(async () => [generated]) },
-        name: "@vite-hub/source/vite",
-      },
-    ])
-    const { nuxt, runNitroConfigHook } = createNuxt()
-
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const generated = generatedRoute("meals")
+    mockPlugin("@vite-hub/source/vite", { prepareSources: vi.fn(async () => [generated]) })
+    const { runNitroConfigHook } = await setUpNuxt({ host: "node" })
 
     await expect(
       runNitroConfigHook({
@@ -4876,20 +4620,9 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("rejects scanned server routes that bypass a generated Collection route", async () => {
-    const generated = {
-      handler: `${tmp}/vitehub-nuxt/.vitehub/source/routes/meals.mjs`,
-      method: "get" as const,
-      route: "/api/meals",
-    }
-    mocks.vitehub.mockReturnValue([
-      {
-        api: { prepareSources: vi.fn(async () => [generated]) },
-        name: "@vite-hub/source/vite",
-      },
-    ])
-    const { nuxt, resolveNitroConfig } = createNuxt()
-
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const generated = generatedRoute("meals")
+    mockPlugin("@vite-hub/source/vite", { prepareSources: vi.fn(async () => [generated]) })
+    const { resolveNitroConfig } = await setUpNuxt({ host: "node" })
     const nitroConfig = await resolveNitroConfig()
 
     const modules = nitroConfig.modules as Array<{
@@ -4920,9 +4653,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
         resolveProjectRoot: (root: string) => resolve(root, "packages/config"),
       },
     }
-    const { nuxt } = createNuxt(false, [envPlugin])
-
-    await viteHubNuxtModule({ host: "node" }, nuxt)
+    const { nuxt } = await setUpNuxt({ host: "node" }, false, [envPlugin])
 
     expect(nuxt.options.alias).toMatchObject({
       "#vitehub/env/server": `${tmp}/vitehub-nuxt/packages/config/.vitehub/env/server.mjs`,
@@ -4930,25 +4661,18 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("keeps Env runtime aliases disabled", async () => {
-    const { nuxt } = createNuxt()
-
-    await viteHubNuxtModule({ env: false, host: "node" }, nuxt)
+    const { nuxt } = await setUpNuxt({ env: false, host: "node" })
 
     const alias = nuxt.options.alias as Record<string, string>
     expect(alias).not.toHaveProperty("#vitehub/env/server")
   })
 
   it("includes generated types from every configured integration project root", async () => {
-    const { nuxt } = createNuxt()
-
-    await viteHubNuxtModule(
-      {
+    const { nuxt } = await setUpNuxt({
         channels: { projectRoot: "apps/api" },
         env: { projectRoot: "packages/config" },
         host: "node",
-      },
-      nuxt,
-    )
+      })
 
     expect((nuxt.options as typeof nuxt.options & { typescript: Record<string, unknown> }).typescript).toMatchObject({
       tsConfig: {
@@ -5026,9 +4750,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("installs the Auth Vue and server runtime integration through module options", async () => {
-    const { nitroConfigHooks, nuxt, vueImports } = createNuxt()
-
-    await viteHubNuxtModule({ auth: true, host: "cloudflare" }, nuxt)
+    const { nitroConfigHooks, nuxt, vueImports } = await setUpNuxt({ auth: true, host: "cloudflare" })
 
     const options = nuxt.options as typeof nuxt.options & {
       nitro: { alias: Record<string, string>; plugins: string[] }
@@ -5119,8 +4841,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it.each([false, true])("auto-imports I18n server helpers from inline or Nuxt module options: %s", async (inline) => {
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-i18n-"))
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-i18n-"))
     for (const [name, manifest] of [
       ["nuxt", { name: "nuxt", dependencies: { "@nuxt/nitro-server": "5.0.0" } }],
       ["@nuxt/nitro-server", { name: "@nuxt/nitro-server", dependencies: { nitro: "3.0.261102-rc" } }],
@@ -5301,9 +5022,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   const localSyncImports = ["useAdjacentQueries", "useDelivery", "useDraft", "createLocalCache"].map(name => ({ from: "vite-hub/sync/vue", name }))
 
   it("auto-imports Agent Vue clients only when Agent Definitions are enabled", async () => {
-    const { nuxt, vueImports } = createNuxt()
-
-    await viteHubNuxtModule({ agent: true, host: "cloudflare" }, nuxt)
+    const { vueImports } = await setUpNuxt({ agent: true, host: "cloudflare" })
 
     expect(await vueImports()).toEqual([
       { from: "vite-hub/agent/vue", name: "useAgent" },
@@ -5347,8 +5066,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await viteHubNuxtModule({ host: "node", realtime: true }, enabled.nuxt)
     expect(enabled.nuxt.options.vite.optimizeDeps.include).toEqual(["@tiptap/vue-3", "vite-hub/realtime/vue", "@vite-hub/realtime > yjs"])
 
-    const disabled = createNuxt(true)
-    await viteHubNuxtModule({ host: "node" }, disabled.nuxt)
+    const disabled = await setUpNuxt({ host: "node" }, true)
     expect(disabled.nuxt.options.vite.optimizeDeps?.include ?? []).not.toContain("vite-hub/realtime/vue")
   })
 
@@ -5379,8 +5097,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
   describe("WebContainer", () => {
     it("sends the isolation headers on the routes and loads a new document across them", async () => {
-      const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-web-container-"))
-      onTestFinished(() => rm(root, { recursive: true, force: true }))
+      const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-web-container-"))
       const { nuxt, runNitroConfigHook } = createNuxt(false)
       nuxt.options.rootDir = root
       const { webContainerHeaders, webContainerVitePlugin } = await import("@vite-hub/web-container/vite")
@@ -5429,8 +5146,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     })
 
     it("adds no boundary without webContainer", async () => {
-      const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-web-container-"))
-      onTestFinished(() => rm(root, { recursive: true, force: true }))
+      const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-web-container-"))
       const { nuxt } = createNuxt(false)
       nuxt.options.rootDir = root
       await viteHubNuxtModule({ host: "node" }, nuxt)
@@ -5440,8 +5156,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
   describe("Device", () => {
     async function setup(options: Parameters<typeof viteHubNuxtModule>[0]) {
-      const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-device-"))
-      onTestFinished(() => rm(root, { recursive: true, force: true }))
+      const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-device-"))
       const { nuxt, vueImports } = createNuxt()
       nuxt.options.rootDir = root
       await viteHubNuxtModule({ host: "node", ...options }, nuxt)
@@ -5554,8 +5269,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("auto-imports useSync only when the app has server/sync/", async () => {
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-sync-"))
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-sync-"))
     await mkdir(resolve(root, "server/sync"), { recursive: true })
     const withSync = createNuxt()
     withSync.nuxt.options.rootDir = root
@@ -5576,8 +5290,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("restarts the dev server when a Sync definition comes or goes, also before server/sync/ exists", async () => {
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-sync-restart-"))
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-sync-restart-"))
     const development = createNuxt(true)
     development.nuxt.options.rootDir = root
     development.nuxt.options.serverDir = resolve(root, "server")
@@ -5597,8 +5310,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("clears Sync after a sign-out of ViteHub Auth, only when the app has Auth and server/sync/", async () => {
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-sync-auth-"))
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-sync-auth-"))
     await mkdir(resolve(root, "server/sync"), { recursive: true })
     const { nuxt } = createNuxt()
     nuxt.options.rootDir = root
@@ -5611,8 +5323,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("keeps the queued writes of the user who signs out, and names the user of each write to Sync", async () => {
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-sync-auth-"))
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-sync-auth-"))
     await mkdir(resolve(root, "server/sync"), { recursive: true })
     const { nuxt } = createNuxt()
     nuxt.options.rootDir = root
@@ -5643,22 +5354,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const store = sync.createSync("todos", { interval: false, fetch: async () => { throw new TypeError("Failed to fetch") } })
     const writes = Array<ReturnType<typeof store.insert>>()
     let stop: (() => void) | undefined
-    try {
-      await writeFile(resolve(copy, "plugin.mjs"), await readFile(resolve(root, ".vitehub/sync/nuxt-sign-out.mjs"), "utf8"))
-      const { default: plugin } = await import(pathToFileURL(resolve(copy, "plugin.mjs")).href) as { default: { dependsOn?: string[], setup: () => void } }
-      plugin.setup()
-      expect(plugin.dependsOn).toEqual(["vitehub:auth"])
-      stop = watch(() => state.value.user, user => {
-        if (user) writes.push(store.insert({ title: "Offline" }))
-      }, { flush: "sync" })
-      state.value = { pending: false, error: null, user: { id: "ada" } }
-      expect(store.getState()).toMatchObject({ queued: 1, rows: [{ title: "Offline" }] })
-      state.value = { pending: false, error: new Error("Failed to fetch"), user: null }
-      await signOut.listener?.()
-      expect(writes[0]?.state).toBe("queued")
-      expect(store.getState()).toMatchObject({ queued: 0, rows: [] })
-    }
-    finally {
+    onTestFinished(async () => {
       stop?.()
       store.destroy()
       await sync.clearSync()
@@ -5667,13 +5363,24 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       vi.doUnmock("#imports")
       vi.doUnmock("vite-hub/sync/client")
       vi.doUnmock("vite-hub/auth/vue")
-    }
+    })
+    await writeFile(resolve(copy, "plugin.mjs"), await readFile(resolve(root, ".vitehub/sync/nuxt-sign-out.mjs"), "utf8"))
+    const { default: plugin } = await import(pathToFileURL(resolve(copy, "plugin.mjs")).href) as { default: { dependsOn?: string[], setup: () => void } }
+    plugin.setup()
+    expect(plugin.dependsOn).toEqual(["vitehub:auth"])
+    stop = watch(() => state.value.user, user => {
+      if (user) writes.push(store.insert({ title: "Offline" }))
+    }, { flush: "sync" })
+    state.value = { pending: false, error: null, user: { id: "ada" } }
+    expect(store.getState()).toMatchObject({ queued: 1, rows: [{ title: "Offline" }] })
+    state.value = { pending: false, error: new Error("Failed to fetch"), user: null }
+    await signOut.listener?.()
+    expect(writes[0]?.state).toBe("queued")
+    expect(store.getState()).toMatchObject({ queued: 0, rows: [] })
   })
 
   it("auto-imports Realtime definition and Vue helpers", async () => {
-    const { nuxt, vueImports } = createNuxt()
-
-    await viteHubNuxtModule({ host: "cloudflare", realtime: true }, nuxt)
+    const { nuxt, vueImports } = await setUpNuxt({ host: "cloudflare", realtime: true })
 
     expect(nitroOptions(nuxt)).toMatchObject({
       features: { websocket: true },
@@ -5703,9 +5410,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("keeps Auth composables without Env runtime wiring", async () => {
-    const { nuxt, vueImports } = createNuxt()
-
-    await viteHubNuxtModule({ auth: true, env: false, host: "cloudflare" }, nuxt)
+    const { nuxt, vueImports } = await setUpNuxt({ auth: true, env: false, host: "cloudflare" })
 
     const options = nuxt.options
     expect((await vueImports()).filter(entry => entry.from === "vite-hub/auth/vue").map(entry => entry.name)).toEqual([
@@ -5809,11 +5514,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     { incomingNoExternals: false, replayList: true },
     { incomingNoExternals: true, replayList: true },
   ])("keeps required Nitro 3 inlining with policy $incomingNoExternals (replayList: $replayList) and H3 2", async ({ incomingNoExternals, replayList }) => {
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-nitro3-externals-"))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-nitro3-externals-"))
     const writePackage = async (directory: string, manifest: object) => {
       await writeSource(resolve(directory, "package.json"), JSON.stringify(manifest))
     }
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
     const nuxtRoot = resolve(root, "node_modules/nuxt")
     const builderRoot = resolve(nuxtRoot, "node_modules/@nuxt/nitro-server")
     await writePackage(nuxtRoot, { name: "nuxt", dependencies: { "@nuxt/nitro-server": "5.0.0" } })
@@ -5854,16 +5558,14 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("resolves generated Workspace plugins from the project rather than server directory", async () => {
-    const fixture = createNuxt(false)
-    await viteHubNuxtModule({ host: "node" }, fixture.nuxt)
+    const fixture = await setUpNuxt({ host: "node" }, false)
     const config = { plugins: [".vitehub/nitro/workspace/plugin.ts", "/consumer/plugin.ts", "package-plugin"] }
     await fixture.runNitroConfigHook(config)
     expect(config.plugins).toEqual([`${tmp}/vitehub-nuxt/.vitehub/nitro/workspace/plugin.ts`, "/consumer/plugin.ts", "package-plugin"])
   })
 
   it("keeps H3 2 for ViteHub modules while leaving application H3 imports to Nuxt", async () => {
-    const fixture = createNuxt(false)
-    await viteHubNuxtModule({ host: "node" }, fixture.nuxt)
+    const fixture = await setUpNuxt({ host: "node" }, false)
     const config = await fixture.resolveNitroConfig()
     const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: (id: string, importer: string) => string | undefined }> }).plugins
     const resolver = plugins.find(plugin => plugin.name === "vite-hub/nitro-h3")!
@@ -5875,15 +5577,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("leaves H3 to the host for a ViteHub Nuxt module whose handlers use the host's Nitro", async () => {
-    const directory = await mkdtemp("/tmp/vitehub-h3-host-")
-    onTestFinished(() => rm(directory, { force: true, recursive: true }))
+    const directory = await tempDirectory("/tmp/vitehub-h3-host-")
     const root = resolve(directory, "node_modules/@vite-hub/docs")
     const importer = resolve(root, "dist/runtime/server/page.js")
-    await mkdir(dirname(importer), { recursive: true })
-    await writeFile(resolve(root, "package.json"), JSON.stringify({ name: "@vite-hub/docs", version: "0.1.0", devDependencies: { h3: "2.0.0" } }))
-    await writeFile(importer, "")
-    const fixture = createNuxt(false)
-    await viteHubNuxtModule({ host: "node" }, fixture.nuxt)
+    await writeSource(resolve(root, "package.json"), JSON.stringify({ name: "@vite-hub/docs", version: "0.1.0", devDependencies: { h3: "2.0.0" } }))
+    await writeSource(importer, "")
+    const fixture = await setUpNuxt({ host: "node" }, false)
     const config = await fixture.resolveNitroConfig()
     const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: (id: string, importer: string) => string | undefined }> }).plugins
     const resolver = plugins.find(plugin => plugin.name === "vite-hub/nitro-h3")!
@@ -5905,15 +5604,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ["@vite-hub/node_modules/unrelated", "unrelated", "1.0.0", false],
     [".vitehub/node_modules/h3", "h3", "1.0.0", false],
   ] as const)("identifies the H3 owner at the package boundary %s", async (layout, name, version, owned) => {
-    const directory = await mkdtemp("/tmp/vitehub-h3-owner-")
-    onTestFinished(() => rm(directory, { force: true, recursive: true }))
+    const directory = await tempDirectory("/tmp/vitehub-h3-owner-")
     const root = resolve(directory, layout)
     const importer = resolve(root, "dist/runtime.mjs")
-    await mkdir(dirname(importer), { recursive: true })
-    await writeFile(resolve(root, "package.json"), JSON.stringify({ name, version }))
-    await writeFile(importer, "")
-    const fixture = createNuxt(false)
-    await viteHubNuxtModule({ host: "node" }, fixture.nuxt)
+    await writeSource(resolve(root, "package.json"), JSON.stringify({ name, version }))
+    await writeSource(importer, "")
+    const fixture = await setUpNuxt({ host: "node" }, false)
     const config = await fixture.resolveNitroConfig()
     const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: (id: string, importer: string) => string | undefined }> }).plugins
     const resolver = plugins.find(plugin => plugin.name === "vite-hub/nitro-h3")!
@@ -5923,8 +5619,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   })
 
   it("uses runtime bindings in Node Cloudflare development without a consumer shim", async () => {
-    const fixture = createNuxt(true)
-    await viteHubNuxtModule({ host: "cloudflare" }, fixture.nuxt)
+    const fixture = await setUpNuxt({ host: "cloudflare" }, true)
     const config = await fixture.resolveNitroConfig()
     const alias = config.alias as Record<string, string>
     const shim = await import(alias["cloudflare:workers"]!)
@@ -5948,8 +5643,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       expect(completed).toBe(true)
     }
     finally { vi.unstubAllGlobals(); vi.unstubAllEnvs() }
-    const production = createNuxt(false)
-    await viteHubNuxtModule({ host: "cloudflare" }, production.nuxt)
+    const production = await setUpNuxt({ host: "cloudflare" }, false)
     const productionConfig = await production.resolveNitroConfig()
     expect(productionConfig.alias).not.toHaveProperty("cloudflare:workers")
   })
@@ -6022,8 +5716,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
   it("serves Cloudflare assets after middleware and writes the deploy pointer beside the project config", async () => {
     mocks.vitehub.mockReturnValue([]);
-    const root = await mkdtemp(resolve(tmpdir(), "vitehub-assets-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-assets-"));
     for (const [name, manifest] of Object.entries({
       nuxt: { name: "nuxt", dependencies: { "@nuxt/nitro-server": "5.0.0" } },
       "@nuxt/nitro-server": { name: "@nuxt/nitro-server", dependencies: { nitro: "3.0.0" } },
