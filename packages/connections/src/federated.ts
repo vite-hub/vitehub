@@ -35,7 +35,7 @@ export interface FederatedProviderOptions<TApis extends object> {
   requests?: ConnectionRequestPolicy
 }
 
-export function federatedRefusal(connection: string, { identity, revokeAt }: ConnectionFederatedProvider) {
+export function federatedRefusal(connection: string, { identity, revokeAt }: ConnectionFederatedProvider): ReturnType<typeof connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST> {
   return connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ connection, identity, problem: "federated", revokeAt })
 }
 
