@@ -1,20 +1,16 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createEmailCliContributor, runEmailOutboxCli, runEmailPreviewCli } from "../src/cli.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { abortableFetch } from "./support/drivers.ts"
+import { tempDir, writeFiles } from "./support/env.ts"
 
 import type { EmailOutboxMessage } from "../src/runtime/console.ts"
 
 const rootDir = "/app"
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
 
 function stream() {
   let value = ""
@@ -146,9 +142,7 @@ describe("Email outbox failure output", () => {
 
   it("applies the request timeout", async () => {
     const output = context()
-    const fetch = vi.fn((_url: string | URL | Request, request?: RequestInit) => new Promise<Response>((_resolve, reject) => {
-      request?.signal?.addEventListener("abort", () => reject(request.signal?.reason), { once: true })
-    }))
+    const fetch = abortableFetch()
     await expect(runEmailOutboxCli(["list", "--json", "--timeout", "10"], output.context, { fetch })).resolves.toBe(1)
     expect(JSON.parse(output.stdout.output())).toHaveProperty("error.message")
     expect(fetch).toHaveBeenCalledOnce()
@@ -311,11 +305,11 @@ describe("vitehub email outbox", () => {
 })
 
 async function templateProject(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-email-cli-"))
-  tempDirs.push(root)
-  await mkdir(join(root, "server", "emails", "billing"), { recursive: true })
-  await writeFile(join(root, "server", "emails", "welcome.md"), "# Hello {{ data.name }}\n\nWelcome to **ViteHub**.\n")
-  await writeFile(join(root, "server", "emails", "billing", "receipt.md"), "Receipt {{ data.id }}\n")
+  const root = await tempDir("vitehub-email-cli-")
+  await writeFiles(root, {
+    "server/emails/billing/receipt.md": "Receipt {{ data.id }}\n",
+    "server/emails/welcome.md": "# Hello {{ data.name }}\n\nWelcome to **ViteHub**.\n",
+  })
   return root
 }
 
