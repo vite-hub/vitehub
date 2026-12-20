@@ -10,7 +10,7 @@ import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
 import { fsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
-import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
+import { checkBlobReadSize } from "../internal/bounded-read.ts"
 import { bareETag } from "../internal/etag.ts"
 import { collectFoldedFolderBatch, createFolderPresenceCheck, invalidateFolderWitnesses, recordFolderWitnesses } from "../internal/fs-folder-index.ts"
 import { sha256, sha256File } from "../internal/fs-hash.ts"
@@ -190,18 +190,18 @@ function ignoreNotFound(error: unknown): undefined {
 }
 
 async function readBoundedPayload(path: string, pathname: string, maxBytes: number, stats: BigIntStats) {
-  checkBlobReadSize(pathname, maxBytes, Number(stats.size))
-  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | noFollow)
-  try {
-    const opened = await file.stat({ bigint: true })
-    if (fileVersion(opened) !== fileVersion(stats)) return
-    const body = file.readableWebStream()
-    // SAFETY: Node and DOM declare different method types for the same Web stream used by Response.
-    return await readBlobBytes(pathname, maxBytes, body as typeof body & ReadableStream)
+  const size = Number(stats.size)
+  checkBlobReadSize(pathname, maxBytes, size)
+  await using file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | noFollow)
+  if (fileVersion(await file.stat({ bigint: true })) !== fileVersion(stats)) return
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  while (offset < size) {
+    const { bytesRead } = await file.read(bytes, offset, Math.min(size - offset, 512 * 1024))
+    if (!bytesRead) return
+    offset += bytesRead
   }
-  finally {
-    await file.close()
-  }
+  return bytes
 }
 
 async function currentVersion(path: string): Promise<string | undefined> {

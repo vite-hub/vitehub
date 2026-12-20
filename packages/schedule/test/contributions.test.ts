@@ -1,5 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -8,11 +7,11 @@ import { describe, expect, it, vi } from "vitest"
 import { createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot } from "@vite-hub/internal/build/deployment-output"
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
 
-import { tempRoot } from "./support/temp-root.ts"
 import { collectScheduleContributions } from "../src/contributions.ts"
 import { discoverScheduleDefinitions } from "../src/discovery.ts"
 import { inspectScheduleConsoleRecords, inspectScheduleDefinitions } from "../src/inspect.ts"
 import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
+import { hookHandler, loadScheduleRegistry, resolvePluginConfig, runPluginConfig, runProviderOutputHooks, scheduleProject, scheduleSource, writeFiles } from "./support/setup.ts"
 
 import type { CollectedScheduleContribution, ScheduleContributingPlugin } from "../src/vite.ts"
 
@@ -20,24 +19,14 @@ const contentPlugin = "@vite-hub/content/vite"
 const reason = "server/content.ts uses the default store, which publishes scheduled documents."
 
 async function createRoot(options: { cron?: string, definition?: string, file?: boolean } = {}) {
-  const root = await tempRoot("vitehub-schedule-contributions-", tmpdir())
-  await mkdir(join(root, "dist", "client"), { recursive: true })
-  if (options.file !== false) {
-    await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "report.ts"), [
-      "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })",
-      "",
-    ].join("\n"), "utf8")
+  const files: Record<string, string> = {
+    ".vitehub/content/publish-schedule.ts": options.definition ?? scheduleSource(`{ cron: '${options.cron ?? "*/5 * * * *"}', manual: true, run: () => ({ published: 0 }) }`),
   }
-  const definition = join(root, ".vitehub", "content", "publish-schedule.ts")
-  await mkdir(join(root, ".vitehub", "content"), { recursive: true })
-  await writeFile(definition, options.definition ?? [
-    "import { defineSchedule } from '@vite-hub/schedule'",
-    `export default defineSchedule({ cron: '${options.cron ?? "*/5 * * * *"}', manual: true, run: () => ({ published: 0 }) })`,
-    "",
-  ].join("\n"), "utf8")
-  return { definition, root }
+  if (options.file !== false) {
+    files["server/schedules/report.ts"] = scheduleSource("{ cron: '0 9 * * *', run: () => {} }")
+  }
+  const root = await scheduleProject("vitehub-schedule-contributions-", files, ["dist/client"])
+  return { definition: join(root, ".vitehub", "content", "publish-schedule.ts"), root }
 }
 
 function contributor(schedules: NonNullable<ScheduleContributingPlugin["vitehub"]>["schedules"], name = contentPlugin): ScheduleContributingPlugin {
@@ -50,23 +39,6 @@ function publishContributor(module: string) {
 
 function collected(name: string, module: string, plugin = contentPlugin): CollectedScheduleContribution {
   return { definition: { export: "default", module }, name, plugin }
-}
-
-type ConfigHook = (config: Record<PropertyKey, unknown>, env: { command: "build" | "serve", mode: string }) => unknown
-
-async function runProviderOutputHooks(plugin: ReturnType<typeof hubSchedule>) {
-  await (plugin.buildEnd as (this: never) => Promise<void>).call({} as never)
-  await (plugin.closeBundle as { handler: (this: never) => Promise<void> }).handler.call({} as never)
-}
-
-async function resolvePlugin(plugin: ReturnType<typeof hubSchedule>, root: string, plugins: unknown[]) {
-  await (plugin.configResolved as (config: Record<string, unknown>) => Promise<void>)({
-    build: { outDir: "dist/client" },
-    command: "build",
-    plugins,
-    resolve: { alias: [] },
-    root,
-  })
 }
 
 const context = { projectRoot: "/app", root: "/app" }
@@ -217,7 +189,7 @@ describe("contributed Schedules on every host", () => {
       root,
     }
 
-    await (hubSchedule().config as ConfigHook)(userConfig, { command: "build", mode: "production" })
+    await runPluginConfig(hubSchedule(), userConfig)
 
     expect(userConfig).toMatchObject({
       nitro: {
@@ -259,8 +231,8 @@ describe("contributed Schedules on every host", () => {
     const plugins = [publishContributor(definition)]
     const plugin = hubSchedule({ projectRoot: root, providerOutput: "standalone" })
 
-    await (plugin.config as ConfigHook)({ plugins, root }, { command: "build", mode: "production" })
-    await resolvePlugin(plugin, root, plugins)
+    await runPluginConfig(plugin, { plugins, root })
+    await resolvePluginConfig(plugin, { plugins, root })
     await runProviderOutputHooks(plugin)
 
     await expect(readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8")).resolves.toContain("\"*/5 * * * *\"")
@@ -273,8 +245,8 @@ describe("contributed Schedules on every host", () => {
     const { definition, root } = await createRoot({ file: false })
     const plugin = hubSchedule({ cron: { "content/publish": "0 0 * * *" }, projectRoot: root, providerOutput: "standalone" })
 
-    await (plugin.config as ConfigHook)({ plugins: [], root }, { command: "build", mode: "production" })
-    await resolvePlugin(plugin, root, [publishContributor(definition)])
+    await runPluginConfig(plugin, { plugins: [], root })
+    await resolvePluginConfig(plugin, { plugins: [publishContributor(definition)], root })
     await runProviderOutputHooks(plugin)
 
     const vercel = JSON.parse(await readFile(join(root, ".vercel", "output", "config.json"), "utf8"))
@@ -283,9 +255,8 @@ describe("contributed Schedules on every host", () => {
 
   it("registers contributed Schedules in the Node Process Runtime registry", async () => {
     const { definition, root } = await createRoot()
-    const userConfig: Record<PropertyKey, unknown> = { plugins: [publishContributor(definition)], root }
 
-    await (hubSchedule({ providerOutput: false, runtime: { driver: "process" } }).config as ConfigHook)(userConfig, { command: "build", mode: "production" })
+    await runPluginConfig(hubSchedule({ providerOutput: false, runtime: { driver: "process" } }), { plugins: [publishContributor(definition)], root })
 
     const contents = await readFile(join(root, ".vitehub", "nitro", "schedule", "static-registry.js"), "utf8")
     expect(contents).toContain("[\"content/publish\"]: async () => import(\"../../content/publish-schedule.ts\")")
@@ -294,34 +265,28 @@ describe("contributed Schedules on every host", () => {
 
   it("serves contributed Schedules from the registry that `vitehub schedule run` loads", async () => {
     const { definition, root } = await createRoot({
-      definition: [
-        "import { defineSchedule } from '@vite-hub/schedule'",
-        "export default defineSchedule({ cron: '*/5 * * * *', manual: true, run: () => {} })",
-        "",
-      ].join("\n"),
+      definition: scheduleSource("{ cron: '*/5 * * * *', manual: true, run: () => {} }"),
     })
     const plugins = [publishContributor(definition)]
     const plugin = hubSchedule({ providerOutput: false })
-    await (plugin.config as ConfigHook)({ plugins, root }, { command: "serve", mode: "development" })
-    await resolvePlugin(plugin, root, plugins)
+    await runPluginConfig(plugin, { plugins, root }, "serve")
+    await resolvePluginConfig(plugin, { plugins, root })
 
-    const load = Reflect.get(Object(plugin.load), "handler") as (id: string) => string
-    expect(load("\0#vitehub/schedule/registry")).toContain(`["content/publish"]: async () => import(${JSON.stringify(definition)})`)
-    expect(load("\0#vitehub/schedule/targets")).toBeUndefined()
+    expect(await loadScheduleRegistry(plugin)).toContain(`["content/publish"]: async () => import(${JSON.stringify(definition)})`)
+    expect(hookHandler<(id: string) => unknown>(plugin.load)("\0#vitehub/schedule/targets")).toBeUndefined()
   })
 
   it("invalidates the registry when a contributed Definition module changes", async () => {
     const { definition, root } = await createRoot()
     const plugins = [publishContributor(definition)]
     const plugin = hubSchedule({ providerOutput: false })
-    await (plugin.config as ConfigHook)({ plugins, root }, { command: "serve", mode: "development" })
-    await resolvePlugin(plugin, root, plugins)
+    await runPluginConfig(plugin, { plugins, root }, "serve")
+    await resolvePluginConfig(plugin, { plugins, root })
     const registry = {}
     const invalidateModule = vi.fn()
     const send = vi.fn()
 
-    const hotUpdate = plugin.hotUpdate as (this: object, context: object) => void
-    hotUpdate.call({
+    hookHandler<(this: object, context: object) => void>(plugin.hotUpdate).call({
       environment: {
         config: { consumer: "server" },
         hot: { send },
@@ -363,17 +328,18 @@ describe("contributed Schedule inspection", () => {
     ])
 
     const plugin = hubSchedule()
-    await resolvePlugin(plugin, root, plugins)
+    await resolvePluginConfig(plugin, { plugins, root })
     const inspector = (plugin.vitehub!.inspect as () => { definitions: Array<{ list: () => Promise<unknown> }> })().definitions[0]!
     await expect(inspector.list()).resolves.toEqual(listed)
   })
 
   it("shows the declared time zone of a Static Schedule", async () => {
     const { root } = await createRoot({ file: false })
-    await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "brief.ts"), "export default defineSchedule({ cron: '15 6 * * 1-5', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "dynamic.ts"), "export default defineSchedule({ cron: '0 9 * * *', timeZone: zone, run: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "utc.ts"), "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })\n", "utf8")
+    await writeFiles(root, {
+      "server/schedules/brief.ts": "export default defineSchedule({ cron: '15 6 * * 1-5', timeZone: 'Europe/Madrid', run: () => {} })\n",
+      "server/schedules/dynamic.ts": "export default defineSchedule({ cron: '0 9 * * *', timeZone: zone, run: () => {} })\n",
+      "server/schedules/utc.ts": "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })\n",
+    })
 
     const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
     const record = (name: string) => records.find(entry => entry.id === `definition:${name}`)!
@@ -389,11 +355,12 @@ describe("contributed Schedule inspection", () => {
 
   it("lists Definitions that host cron output rejects without a host cron", async () => {
     const { root } = await createRoot({ file: false })
-    await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "zone.ts"), "export default defineSchedule({ cron: '0 9 * * *', timeZone: 'Mars/Olympus', run: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "range.ts"), "export default defineSchedule({ cron: '0 9 * JAN *', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "days.ts"), "export default defineSchedule({ cron: '0 9 1 * 1', timeZone: 'Europe/Madrid', run: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "computed.ts"), "export default defineSchedule({ cron: every, run: () => {} })\n", "utf8")
+    await writeFiles(root, {
+      "server/schedules/zone.ts": "export default defineSchedule({ cron: '0 9 * * *', timeZone: 'Mars/Olympus', run: () => {} })\n",
+      "server/schedules/range.ts": "export default defineSchedule({ cron: '0 9 * JAN *', timeZone: 'Europe/Madrid', run: () => {} })\n",
+      "server/schedules/days.ts": "export default defineSchedule({ cron: '0 9 1 * 1', timeZone: 'Europe/Madrid', run: () => {} })\n",
+      "server/schedules/computed.ts": "export default defineSchedule({ cron: every, run: () => {} })\n",
+    })
 
     const listed = await inspectScheduleDefinitions({ projectRoot: root, rootDir: root, serverRootDir: root })
     const labels = (name: string) => listed.find(entry => entry.name === name)!.fields.map(field => field.label)
@@ -407,9 +374,10 @@ describe("contributed Schedule inspection", () => {
 
   it("names manual runs with the word of the detail panel", async () => {
     const { root } = await createRoot({ file: false })
-    await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "manual.ts"), "export default defineSchedule({ cron: '0 9 * * *', manual: true, run: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "hosted.ts"), "export default defineSchedule({ cron: '0 9 * * *', manual: false, run: () => {} })\n", "utf8")
+    await writeFiles(root, {
+      "server/schedules/manual.ts": "export default defineSchedule({ cron: '0 9 * * *', manual: true, run: () => {} })\n",
+      "server/schedules/hosted.ts": "export default defineSchedule({ cron: '0 9 * * *', manual: false, run: () => {} })\n",
+    })
 
     const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
     const record = (name: string) => records.find(entry => entry.id === `definition:${name}`)!
@@ -421,8 +389,9 @@ describe("contributed Schedule inspection", () => {
 
   it("enables manual runs for a Definition with cron that does not set manual", async () => {
     const { root } = await createRoot({ file: false })
-    await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })\n", "utf8")
+    await writeFiles(root, {
+      "server/schedules/daily.ts": "export default defineSchedule({ cron: '0 9 * * *', run: () => {} })\n",
+    })
 
     const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
     expect(records.find(entry => entry.id === "definition:daily")?.cells.manual).toBe("Enabled")
