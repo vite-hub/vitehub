@@ -106,6 +106,7 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   await page.keyboard.press("Enter");
   await page.keyboard.type("New section");
   await demo.locator("article").getByRole("heading", { name: "New section", level: 2 }).waitFor();
+  await demo.locator("article li").getByText("Team", { exact: true }).waitFor();
   await demo.getByRole("radio", { name: "Terns above the cliffs" }).check();
   const article = demo.locator("article");
   await button("View published").click();

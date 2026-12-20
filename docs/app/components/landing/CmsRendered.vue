@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Markdown } from "@comark/vue";
+import { MarkdownDocument } from "@comark/vue";
 import { createMarkdownParser } from "comark";
 import { safeParse } from "markshape";
 import { comark, type ComarkNode } from "markshape/comark";
@@ -20,36 +20,34 @@ const blocks = {
   features: [Features, CmsFeatures],
 } as const;
 
-const split = (text: string) => {
-  const at = text.search(/^::[a-z]/m);
-  return at < 0 ? { before: text, fence: "" } : { before: text.slice(0, at), fence: text.slice(at) };
-};
-
 async function read(text: string) {
-  for (const node of (await parse(split(text).fence)).nodes) {
-    if (!Array.isArray(node) || node[0] === null) continue;
-    const entry = blocks[node[0] as keyof typeof blocks];
-    if (!entry) continue;
-    const result = safeParse(entry[0], reader.from(node as ComarkNode));
-    if (result.success) return { component: entry[1] as Component, output: result.output as Record<string, unknown> };
-  }
+  const { nodes } = await parse(text);
+  return nodes.map((node) => {
+    if (Array.isArray(node) && node[0] !== null && Object.hasOwn(blocks, node[0])) {
+      const [schema, component] = blocks[node[0] as keyof typeof blocks];
+      const result = safeParse(schema, reader.from(node as ComarkNode));
+      if (result.success) {
+        const { body = [], ...props } = result.output;
+        return { component: component as Component, body, props };
+      }
+    }
+    return { document: { nodes: [node] } };
+  });
 }
 
-const shown = shallowRef(await read(props.text));
+const initial = props.text;
+const shown = shallowRef(await read(initial));
 let run = 0;
 watch(() => props.text, async (text) => {
   const id = ++run;
   const next = await read(text);
-  if (id === run && next) shown.value = next;
-});
-const content = computed(() => {
-  const { body = [], ...rest } = shown.value?.output ?? {};
-  return { body: body as never, props: rest };
-});
+  if (id === run) shown.value = next;
+}, { immediate: initial !== props.text });
 </script>
 
 <template>
-  <Markdown v-if="split(text).before.trim()" :value="split(text).before" />
-  <component :is="shown.component" v-if="shown" v-bind="content.props"><Nodes :of="content.body" /></component>
-  <Markdown v-else-if="split(text).fence" :value="split(text).fence" />
+  <template v-for="(part, index) in shown" :key="index">
+    <MarkdownDocument v-if="part.document" :value="part.document" />
+    <component :is="part.component" v-else v-bind="part.props"><Nodes :of="part.body" /></component>
+  </template>
 </template>
