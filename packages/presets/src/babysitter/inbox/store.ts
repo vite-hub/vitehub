@@ -161,6 +161,7 @@ export interface PullRequestInboxOptions {
   priorityLabels?: readonly string[]
   /** Rank issue-closing PRs from other authors ahead of this author's, then ordinary PRs. */
   issuePriorityOwner?: string
+  repositoryPriorityMinutes?: Record<string, number>
   /** Head branch prefix of PRs that repair the base branch. They are claimed first and never exhaust `budgets.noProgress`. */
   mainRepairBranchPrefix?: string
   /** Claim a PR whose base is another open PR's branch. By default it waits until its parent merges. */
@@ -260,19 +261,25 @@ export class PullRequestInbox {
   private budgets: InboxBudgets
   private priorityLabels: string[]
   readonly issuePriorityOwner?: string
+  private queueAge: { sql: string; args: (string | number)[] }
   private mainRepairBranchPrefix?: string
   private claimStackChildren: boolean
   private invalidRow?: (row: InvalidInboxRow) => void
   private reportedRows = new Set<string>()
   private ingestQueue: PendingIngest[] = []
   private ingestFlushing = false
-  constructor({ path, storage, scope = '', repositories, filter, admitApproved = false, clock, budgets = {}, activityAuthors = [], activityAppId, priorityLabels = [], issuePriorityOwner, mainRepairBranchPrefix, claimStackChildren = false, invalidRow }: PullRequestInboxOptions) {
+  constructor({ path, storage, scope = '', repositories, filter, admitApproved = false, clock, budgets = {}, activityAuthors = [], activityAppId, priorityLabels = [], issuePriorityOwner, repositoryPriorityMinutes = {}, mainRepairBranchPrefix, claimStackChildren = false, invalidRow }: PullRequestInboxOptions) {
     validateBudgets(budgets)
     if ((path === undefined) === (storage === undefined)) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_INBOX_STORAGE_MISSING()
     if (storage?.dialect === 'postgresql') throw presetsErrorDiagnostics.PRESETS_BABYSITTER_INBOX_STORAGE_NOT_SQLITE()
     this.budgets = { ...budgets }
     this.issuePriorityOwner = issuePriorityOwner?.trim().toLowerCase()
     this.priorityLabels = [...new Set(priorityLabels.map(label => label.trim().toLowerCase()).filter(Boolean))]
+    const priorities = Object.entries(repositoryPriorityMinutes)
+    this.queueAge = {
+      sql: priorities.length ? `p.dirty_at - CASE p.repository ${priorities.map(() => 'WHEN ? THEN ?').join(' ')} ELSE 0 END` : 'p.dirty_at',
+      args: priorities.flatMap(([name, minutes]) => [name.toLowerCase(), minutes * 60_000]),
+    }
     this.mainRepairBranchPrefix = mainRepairBranchPrefix || undefined
     this.claimStackChildren = claimStackChildren
     this.invalidRow = invalidRow
@@ -1130,8 +1137,8 @@ export class PullRequestInbox {
           EXISTS (SELECT 1 FROM ${t.meta} m WHERE m.scope=p.scope AND m.key='review-assessment:' || p.repository || '#' || p.number AND CASE WHEN json_valid(m.value) THEN json_extract(m.value, '$.head') END=p.head_sha) DESC,
           COALESCE(CASE WHEN json_valid(p.summary) THEN json_extract(p.summary, '$.mergeReady') END, 0) DESC,
           (SELECT COUNT(*) FROM ${t.pullRequests} c WHERE c.scope=p.scope AND c.repository=p.repository AND c.state='open' AND c.base_ref=p.head_ref) DESC,
-          p.dirty_at, p.number`, [this.scope, ...repositories.args, now, now,
-        ...mainRepair === undefined ? [] : [mainRepair.length, mainRepair], ...this.priorityLabels])
+          ${this.queueAge.sql}, p.number`, [this.scope, ...repositories.args, now, now,
+        ...mainRepair === undefined ? [] : [mainRepair.length, mainRepair], ...this.priorityLabels, ...this.queueAge.args])
       for (const candidate of candidates) {
         options.signal?.throwIfAborted()
         if (claims.length >= limit) break

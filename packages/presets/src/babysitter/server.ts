@@ -252,6 +252,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       ...reviewPushBudget === false || minorReviewRounds === false ? {} : { minorReviewRounds },
       ...dailyPassBudget === false ? {} : { dailyPasses: dailyPassBudget } },
     issuePriorityOwner: presetOptions.issuePriorityOwner, priorityLabels: presetOptions.priorityLabels ?? [],
+    repositoryPriorityMinutes: presetOptions.repositoryPriorityMinutes,
     mainRepairBranchPrefix: presetOptions.mainRepairBranchPrefix,
     claimStackChildren: repairStackChildren || foldStacks,
     invalidRow: ({ repository, number, error }) => options.error?.("babysitter.inbox.invalid_row", error, { repository, pullRequest: number }),
