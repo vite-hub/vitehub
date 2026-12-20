@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { runInNewContext } from "node:vm"
@@ -10,9 +10,10 @@ import { isSerializedResponse, serializeResponse } from "@vite-hub/runtime/inter
 
 import type { Result } from "@vite-hub/runtime"
 import { checkDurability } from "@vite-hub/runtime/durability"
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest"
 
 import type { WorkflowDefinition } from "../src/types.ts"
+import { tempRoot } from "./support/temp-root.ts"
 import { normalizeWorkflowOptions } from "../src/config.ts"
 import { workflowDurability } from "../src/durability.ts"
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
@@ -1101,16 +1102,12 @@ describe("workflow runtime", () => {
 
   it.each(["postgres://localhost/app", "postgresql://localhost/app", "POSTGRES://localhost/app"])("rejects an implicit SQLite fallback for DATABASE_URL %s", async (url) => {
     process.env.DATABASE_URL = url
-    try {
-      const config = normalizeWorkflowOptions({ driver: "openworkflow" })!
-      expect(() => describeOpenWorkflowStorage(config)).toThrow(/DATABASE_URL/)
-      await expect(getOpenWorkflowRuntime(config)).rejects.toMatchObject({ code: "WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED" })
-      expect(openWorkflowMock.connect).not.toHaveBeenCalled()
-      expect(openWorkflowMock.sqliteConnect).not.toHaveBeenCalled()
-    }
-    finally {
-      delete process.env.DATABASE_URL
-    }
+    onTestFinished(() => void delete process.env.DATABASE_URL)
+    const config = normalizeWorkflowOptions({ driver: "openworkflow" })!
+    expect(() => describeOpenWorkflowStorage(config)).toThrow(/DATABASE_URL/)
+    await expect(getOpenWorkflowRuntime(config)).rejects.toMatchObject({ code: "WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED" })
+    expect(openWorkflowMock.connect).not.toHaveBeenCalled()
+    expect(openWorkflowMock.sqliteConnect).not.toHaveBeenCalled()
   })
 
   it.each(["libsql://db.turso.io", "file:.data/app.db"])("does not use DATABASE_URL %s without a Postgres Default Database", async (url) => {
@@ -1127,37 +1124,31 @@ describe("workflow runtime", () => {
 
   it("lets explicit storage override a legacy Postgres DATABASE_URL", () => {
     process.env.DATABASE_URL = "postgres://localhost/legacy"
-    try {
-      expect(describeOpenWorkflowStorage({ driver: "openworkflow", sqlite: { path: ":memory:" } })).toMatchObject({ backend: "sqlite", source: "configured" })
-      expect(describeOpenWorkflowStorage({ driver: "openworkflow", postgres: { url: "postgres://localhost/configured" } })).toMatchObject({ backend: "postgres", source: "configured" })
-      process.env.OPENWORKFLOW_SQLITE_PATH = ":memory:"
-      expect(describeOpenWorkflowStorage({ driver: "openworkflow" })).toMatchObject({ backend: "sqlite", source: "configured" })
-    }
-    finally {
+    onTestFinished(() => {
       delete process.env.DATABASE_URL
       delete process.env.OPENWORKFLOW_SQLITE_PATH
-    }
+    })
+    expect(describeOpenWorkflowStorage({ driver: "openworkflow", sqlite: { path: ":memory:" } })).toMatchObject({ backend: "sqlite", source: "configured" })
+    expect(describeOpenWorkflowStorage({ driver: "openworkflow", postgres: { url: "postgres://localhost/configured" } })).toMatchObject({ backend: "postgres", source: "configured" })
+    process.env.OPENWORKFLOW_SQLITE_PATH = ":memory:"
+    expect(describeOpenWorkflowStorage({ driver: "openworkflow" })).toMatchObject({ backend: "sqlite", source: "configured" })
   })
 
   it("uses the Postgres Default Database before DATABASE_URL, and the OpenWorkflow URL before both", async () => {
     process.env.DATABASE_URL = "postgres://localhost/ambient"
-    try {
-      setOpenWorkflowDatabaseUrl(() => "postgres://localhost/definition")
-      await getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)
-      expect(openWorkflowMock.connect).toHaveBeenLastCalledWith("postgres://localhost/definition", expect.anything())
-      expect(describeOpenWorkflowStorage(normalizeWorkflowOptions({ driver: "openworkflow" })!)).toEqual({ backend: "postgres", location: "schema openworkflow", source: "database" })
+    onTestFinished(() => void delete process.env.DATABASE_URL)
+    setOpenWorkflowDatabaseUrl(() => "postgres://localhost/definition")
+    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)
+    expect(openWorkflowMock.connect).toHaveBeenLastCalledWith("postgres://localhost/definition", expect.anything())
+    expect(describeOpenWorkflowStorage(normalizeWorkflowOptions({ driver: "openworkflow" })!)).toEqual({ backend: "postgres", location: "schema openworkflow", source: "database" })
 
-      process.env.OPENWORKFLOW_POSTGRES_URL = "postgres://localhost/openworkflow"
-      await getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)
-      expect(openWorkflowMock.connect).toHaveBeenLastCalledWith("postgres://localhost/openworkflow", expect.anything())
+    process.env.OPENWORKFLOW_POSTGRES_URL = "postgres://localhost/openworkflow"
+    await getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)
+    expect(openWorkflowMock.connect).toHaveBeenLastCalledWith("postgres://localhost/openworkflow", expect.anything())
 
-      delete process.env.OPENWORKFLOW_POSTGRES_URL
-      setOpenWorkflowDatabaseUrl(() => undefined)
-      await expect(getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)).rejects.toMatchObject({ code: "WORKFLOW_OPENWORKFLOW_DATABASE_URL_MISSING" })
-    }
-    finally {
-      delete process.env.DATABASE_URL
-    }
+    delete process.env.OPENWORKFLOW_POSTGRES_URL
+    setOpenWorkflowDatabaseUrl(() => undefined)
+    await expect(getOpenWorkflowRuntime(normalizeWorkflowOptions({ driver: "openworkflow" })!)).rejects.toMatchObject({ code: "WORKFLOW_OPENWORKFLOW_DATABASE_URL_MISSING" })
   })
 
   it.each([true, false])("passes runMigrations: %s to OpenWorkflow's Postgres backend", async (runMigrations) => {
@@ -1243,21 +1234,16 @@ describe("workflow runtime", () => {
   })
 
   it("preserves a configured SQLite filename that ends with a space", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-spaced-path-"))
+    const root = await tempRoot("vitehub-workflow-spaced-path-", tmpdir())
     const path = join(root, " workflow.sqlite ")
-    try {
-      const config = normalizeWorkflowOptions({ driver: "openworkflow", sqlite: { path } })!
-      const spaced = await getOpenWorkflowRuntime(config)
-      const unspaced = await getOpenWorkflowRuntime({ driver: "openworkflow", sqlite: { path: path.trim() } })
+    const config = normalizeWorkflowOptions({ driver: "openworkflow", sqlite: { path } })!
+    const spaced = await getOpenWorkflowRuntime(config)
+    const unspaced = await getOpenWorkflowRuntime({ driver: "openworkflow", sqlite: { path: path.trim() } })
 
-      expect(spaced).not.toBe(unspaced)
-      expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledTimes(2)
-      expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledWith(path, { namespaceId: "production" })
-      expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledWith(path.trim(), { namespaceId: "production" })
-    }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    expect(spaced).not.toBe(unspaced)
+    expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledTimes(2)
+    expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledWith(path, { namespaceId: "production" })
+    expect(openWorkflowMock.sqliteConnect).toHaveBeenCalledWith(path.trim(), { namespaceId: "production" })
   })
 
   it("resolves OpenWorkflow SQLite connection options from runtime config env declarations", async () => {
@@ -2773,18 +2759,14 @@ describe("workflow runtime", () => {
     setWorkflowRuntimeRegistry({})
     enterWorkflowRuntimeEvent({ waitUntil })
 
-    try {
-      useWorkflow("missing").defer({})
-      useWorkflow("missing").defer()
-      await Promise.all(waitUntil.mock.calls.map(([promise]) => promise))
+    onTestFinished(() => log.mockRestore())
+    useWorkflow("missing").defer({})
+    useWorkflow("missing").defer()
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise))
 
-      expect(waitUntil).toHaveBeenCalledTimes(2)
-      expect(log).toHaveBeenCalledTimes(2)
-      expect(log).toHaveBeenCalledWith("[vitehub] Deferred Workflow start failed for \"missing\"", expect.objectContaining({ code: "WORKFLOW_DEFINITION_NOT_FOUND" }))
-    }
-    finally {
-      log.mockRestore()
-    }
+    expect(waitUntil).toHaveBeenCalledTimes(2)
+    expect(log).toHaveBeenCalledTimes(2)
+    expect(log).toHaveBeenCalledWith("[vitehub] Deferred Workflow start failed for \"missing\"", expect.objectContaining({ code: "WORKFLOW_DEFINITION_NOT_FOUND" }))
   })
 
   it("uses request waitUntil for deferred Cloudflare workflow dispatch", async () => {

@@ -84,6 +84,53 @@ export default defineContent({
 - [Access](/docs/content/configure#access) lists every field that `authorize` gets, and shows how to give Agents less access than their user.
 - [Give editors only the Content section](/docs/content/console#give-editors-only-the-content-section) keeps editors out of other Console sections.
 
+## Tenants
+
+Set `tenants` to keep separate content for each customer of one app. Each tenant has its own files, history, schedules, and editor sessions in the same Blob store and Database. `content.tenant(id)` opens one tenant:
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  tenants: true,
+  collections: { posts },
+})
+```
+
+```ts [server/api/sites/[site]/posts.get.ts]
+import { defineEventHandler, getRouterParam } from 'vite-hub/server'
+import content from '../../../content'
+
+export default defineEventHandler(event =>
+  content.tenant(getRouterParam(event, 'site')!).collection('posts').list(),
+)
+```
+
+- **Blob + Database store only.** The GitHub store has one repository for all content, so `tenants` with `repo` throws `CONTENT_TENANTS_STORE_UNSUPPORTED`.
+- **A tenant starts empty.** `seed` fills only the base content, the content without a tenant. A tenant gets no files from `seed` or from the base. Reading a tenant that has no saves adds no rows.
+- **Top-level calls use the base.** With `tenants: true`, `content.collection()` and the other methods on `content` read and write the base content. `content.base` is the same runtime. Set `resolve` to take the tenant from the request instead.
+- **Tenant ids** are 1 to 63 lower-case letters, digits, dots, and dashes, as in `acme.example-1`. They start and end with a letter or digit and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
+
+`authorize` and `authorizeDraftRender` get the `tenant` of the call, or `null` for the base. [Tenants](/docs/content/server-api#tenants) lists the runtime API.
+
+### The tenant of a request
+
+Set `tenants.resolve` to serve each site from its own tenant. It maps a request to a tenant id, or to `null` for the base content. Content reads no host, header, or path itself:
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  tenants: {
+    resolve: ({ request }) => new URL(request.url).hostname.split('.')[0] ?? null,
+  },
+  collections: { posts },
+})
+```
+
+ViteHub runs every request of the app in the tenant that `resolve` returns, once per request. Inside a request, `content.collection()`, `content.get()`, `/api/content/**`, preview, and the other top-level calls use that tenant. Write `tenants` inline in `defineContent()`, so ViteHub sees it when it builds the app.
+
+- **Outside a request, top-level calls throw.** A Schedule, a Queue job, or a script has no tenant, so `content.collection()` throws `CONTENT_TENANT_REQUIRED` instead of reading the base. Use `content.tenant(id)` or `content.base` there, or wrap the call in `content.tenants.run(request, callback)`.
+- **Previews stay on their tenant.** A preview frame or a share link signed on one tenant gets 403 with `CONTENT_TENANT_MISMATCH` on another tenant or on the base content, and a base one on a tenant. A preview cookie of another tenant counts as no cookie, so the request reads published content.
+- **An invalid id** from `resolve` answers 400 with `CONTENT_TENANT_ID_INVALID`.
+- **No live co-editing.** With `resolve`, editors take turns with edit leases. Realtime rooms are not split by tenant yet.
+
 ## GitHub store
 
 Set `repo` to keep documents in a Git repository instead of Blob and the Database. Published content and drafts live on separate branches, and a publish is a commit. Use this store when someone edits content files in a checkout, so local and online edits meet in Git. Without `repo`, the Blob + Database store holds the content, not the files on collection paths. It needs no GitHub access.

@@ -60,6 +60,11 @@ function connect(url: string) {
   return sql
 }
 
+async function createConnectedDatabase() {
+  const url = await createDatabase()
+  return { sql: connect(url), url }
+}
+
 async function createProject(migrations: Array<{ sql: string, tag: string, when: number }>, definition: string[] = []) {
   const root = await mkdtemp(join(packageRoot, ".vitest-migrate-on-start-pg-"))
   cleanups.push(() => rm(root, { force: true, recursive: true }))
@@ -212,8 +217,7 @@ describe.skipIf(!adminUrl)("ensureMigrations on Postgres", () => {
   })
 
   it("applies once for two calls, and forgets a failed run so the next call applies", { timeout: 60_000 }, async () => {
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql } = await createConnectedDatabase()
     const gated = { dataLoss: [], hash: "gated", name: "20231114221320_gated", statements: ["INSERT INTO \"gate\" (\"id\") VALUES (1)"], when: init.when }
     let loads = 0
     const context = {
@@ -236,8 +240,7 @@ describe.skipIf(!adminUrl)("ensureMigrations on Postgres", () => {
 
 describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
   it("times out blocked DDL, rolls back pending migrations and releases the read queue", { timeout: 30_000 }, async () => {
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     const entry = (name: string, statements: string[]) => ({ dataLoss: [], hash: name, name, statements, when: 1_000 })
     const initial = entry("init", ["CREATE TABLE users (id integer PRIMARY KEY, name text)", "INSERT INTO users VALUES (1, 'Ada')"])
     await migratePostgres([{ client: sql, database: { migrations: [initial], name: "default" } }], { log: () => {} })
@@ -294,8 +297,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
 
   it("applies only the migrations that drizzle-orm 1.0 did not apply", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init, seed])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await migrate(drizzle({ client: sql }), { migrationsFolder: migrationsDir })
 
     await writeMigrations(root, [init, seed, addEmail])
@@ -310,8 +312,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
 
   it("rolls back every pending migration when one fails, and the server does not start", { timeout: 60_000 }, async () => {
     const { root } = await createProject([init])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await (await buildNodeServer(root, {})).start(url)
 
     await writeMigrations(root, [init, seed, addEmail, broken])
@@ -327,8 +328,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
 
   it("refuses a migration that loses data unless allowDataLoss is set", { timeout: 60_000 }, async () => {
     const { root } = await createProject([init])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await (await buildNodeServer(root, {})).start(url)
 
     const dropLegacy = { sql: "DROP TABLE \"legacy\";", tag: "20231114221321_drop_legacy", when: seed.when }
@@ -348,8 +348,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
 
   it("waits for the lock that `vitehub db migrate` and a starting server share", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init, seed])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     const server = await buildNodeServer(root, {})
 
     const holder = await holdLock(sql)
@@ -388,8 +387,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
 
   it("boots after `vitehub db migrate --allow-data-loss` commits a destructive migration under the lock", { timeout: 60_000 }, async () => {
     const { root } = await createProject([init])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await (await buildNodeServer(root, {})).start(url)
 
     const dropLegacy = { sql: "SELECT pg_sleep(4);\n--> statement-breakpoint\nDROP TABLE \"legacy\";", tag: "20231114221321_drop_legacy", when: seed.when }
@@ -449,8 +447,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
 
   it("upgrades a Drizzle Kit 0.x ledger like drizzle-orm 1.0 does", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init, seed])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     const reference = connect(await createDatabase())
     await writeDrizzleKit0xLedger(sql)
     await writeDrizzleKit0xLedger(reference)
@@ -466,8 +463,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
   })
 
   it.skipIf(!socketDir)("groups a Unix socket and a TCP connection to one database, and does not wait for its own lock", { timeout: 30_000 }, async () => {
-    const url = await createDatabase()
-    const tcp = connect(url)
+    const { sql: tcp, url } = await createConnectedDatabase()
     const socket = postgres({ database: new URL(url).pathname.slice(1), onnotice: () => {}, path: join(socketDir!, ".s.PGSQL.5432"), username: "postgres" })
     cleanups.push(() => socket.end())
     expect(await socket`select inet_server_addr() as address, inet_server_port() as port`).toEqual([{ address: null, port: null }])
@@ -486,8 +482,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const role = `vitehub_runtime_${randomUUID().replaceAll("-", "").slice(0, 8)}`
     await admin.unsafe(`create role ${role} login password 'runtime'`)
     cleanups.push(() => admin.unsafe(`drop role if exists ${role}`))
-    const url = await createDatabase()
-    const owner = connect(url)
+    const { sql: owner, url } = await createConnectedDatabase()
     const { migrationsDir, root } = await createProject([init, seed])
     const server = await buildNodeServer(root, {})
     await server.start(url)
@@ -516,8 +511,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     cleanups.push(() => admin.unsafe(`drop role if exists ${alpha}`))
     await admin.unsafe(`create role ${beta} login password 'test'`)
     cleanups.push(() => admin.unsafe(`drop role if exists ${beta}`))
-    const url = await createDatabase()
-    const owner = connect(url)
+    const { sql: owner, url } = await createConnectedDatabase()
     await owner.unsafe(`grant create on database ${new URL(url).pathname.slice(1)} to ${alpha}`)
     await owner.unsafe(`create schema ${alpha} authorization ${alpha}`)
     await owner.unsafe(`create schema ${beta} authorization ${beta}`)
@@ -536,8 +530,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
   })
 
   it("refuses different schema search paths for the same role on one database before creating any tables", { timeout: 30_000 }, async () => {
-    const url = await createDatabase()
-    const owner = connect(url)
+    const { sql: owner, url } = await createConnectedDatabase()
     await owner.unsafe("create schema alpha")
     await owner.unsafe("create schema beta")
     const alpha = postgres(url, { connection: { search_path: "alpha,public" }, onnotice: () => {} })
@@ -617,8 +610,7 @@ describe.skipIf(!adminUrl)("NuxtHub's _hub_migrations on Postgres", () => {
   it("refuses the same ambiguous history in preview and in the locked migration", { timeout: 60_000 }, async () => {
     const first = await createProject([init])
     const other = await createProject([{ ...init, tag: "20260102000000_init", sql: "CREATE TABLE widgets (id int);" }])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await writeNuxtHubHistory(sql, [init], ["0000_init"])
     const migrate = migrateCommand(first.root, postgresDatabase(url, first.migrationsDir), { ...postgresDatabase(url, other.migrationsDir), name: "other" })
     for (const flag of ["--dry-run", "--allow-data-loss"]) {
@@ -631,8 +623,7 @@ describe.skipIf(!adminUrl)("NuxtHub's _hub_migrations on Postgres", () => {
   })
   it("does not rerun the migrations that _hub_migrations lists, and records them", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init, seed])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await writeNuxtHubHistory(sql, [init, seed], ["0000_init", "0001_seed"])
     const server = await buildNodeServer(root, {})
 
@@ -651,8 +642,7 @@ describe.skipIf(!adminUrl)("NuxtHub's _hub_migrations on Postgres", () => {
 
   it("applies the one it does not list, and ignores names that match no folder", { timeout: 60_000 }, async () => {
     const { root } = await createProject([init, seed, addEmail])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await writeNuxtHubHistory(sql, [init, seed], ["0000_init", "0001_seed", "0007_removed"])
 
     const started = await (await buildNodeServer(root, {})).start(url)
@@ -667,8 +657,7 @@ describe.skipIf(!adminUrl)("NuxtHub's _hub_migrations on Postgres", () => {
 
   it("ignores _hub_migrations outside the search_path", { timeout: 60_000 }, async () => {
     const { root } = await createProject([init])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await sql.unsafe("CREATE SCHEMA other")
     await writeNuxtHubHistory(sql, [], ["0000_init"], "other._hub_migrations")
 
@@ -679,8 +668,7 @@ describe.skipIf(!adminUrl)("NuxtHub's _hub_migrations on Postgres", () => {
 
   it("adopts on node-postgres", { timeout: 60_000 }, async () => {
     const { migrationsDir } = await createProject([init, seed, addEmail])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await writeNuxtHubHistory(sql, [init, seed], ["0000_init", "0001_seed"])
     const pool = new pg.Pool({ connectionString: url, max: 2 })
     cleanups.push(() => pool.end())
@@ -697,8 +685,7 @@ describe.skipIf(!adminUrl)("NuxtHub's _hub_migrations on Postgres", () => {
 
   it("--dry-run prints Applied before, and `vitehub database migrate` records them", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init, seed, addEmail])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await writeNuxtHubHistory(sql, [init, seed], ["0000_init", "0001_seed", "0007_removed"])
     const run = migrateCommand(root, postgresDatabase(url, migrationsDir))
 
@@ -729,8 +716,7 @@ describe.skipIf(!adminUrl)("NuxtHub's _hub_migrations on Postgres", () => {
   ])("matches the NuxtHub file name that the folder %s keeps, in --dry-run and on start", { timeout: 60_000 }, async (tag, name) => {
     const kept = { ...init, tag }
     const { migrationsDir, root } = await createProject([kept, addEmail])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await writeNuxtHubHistory(sql, [kept], [name])
 
     const dryRun = await migrateCommand(root, postgresDatabase(url, migrationsDir))(["--dry-run"])
@@ -747,8 +733,7 @@ describe.skipIf(!adminUrl)("NuxtHub's _hub_migrations on Postgres", () => {
 
   it("adopts the history seen by --dry-run before creating a schema earlier on the search path", async () => {
     const { migrationsDir, root } = await createProject([init])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await writeNuxtHubHistory(sql, [init], ["0000_init"])
     await sql`alter database ${sql(new URL(url).pathname.slice(1))} set search_path to drizzle, public`
     const run = migrateCommand(root, postgresDatabase(url, migrationsDir))
@@ -765,8 +750,7 @@ describe.skipIf(!adminUrl)("NuxtHub's _hub_migrations on Postgres", () => {
   it("fails the check when _hub_migrations lists a migration that now has another number", { timeout: 60_000 }, async () => {
     const early = { sql: "SELECT 1;", tag: "20231114221319_early", when: 1_699_999_999_000 }
     const { migrationsDir, root } = await createProject([early, init])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await writeNuxtHubHistory(sql, [init], ["0000_init"])
 
     const [error] = await readMigrationPlan(postgresDatabase(url, migrationsDir), { env: {}, projectRoot: root })
@@ -789,8 +773,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("keeps the ledger in migrationsSchema and creates no drizzle schema", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init, seed], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await sql.unsafe("CREATE SCHEMA app")
 
     const started = await (await buildNodeServer(root, {})).start(url)
@@ -811,8 +794,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("fails with DATABASE_MIGRATION_SCHEMA_MISSING on start and in --dry-run, and creates no schema", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
 
     await expect(migratePostgres(startTarget(sql, migrationsDir), { log: () => {} })).rejects.toMatchObject({
       code: "DATABASE_MIGRATION_SCHEMA_MISSING",
@@ -826,8 +808,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("stops a folder that drizzle lists by name with other SQL without printing its row", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await migratePostgres([{ client: sql, database: { migrations: [{ dataLoss: [], hash: "other-sql", name: init.tag, statements: ["CREATE TABLE other_users (id int)"], when: init.when }], name: "other" } }], { log: () => {} })
     await sql.unsafe("CREATE SCHEMA app")
     const shared = await readLedger(sql)
@@ -843,8 +824,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("applies a migration when a Drizzle Kit 0.x row in drizzle has the same second and other SQL", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await sql.unsafe("CREATE SCHEMA \"drizzle\"")
     await sql.unsafe("CREATE TABLE \"drizzle\".\"__drizzle_migrations\" (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint)")
     await sql`insert into drizzle.__drizzle_migrations (hash, created_at) values (${"other-sql"}, ${init.when + 417})`
@@ -863,8 +843,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("fails with DATABASE_MIGRATION_LEDGER_MISPLACED when drizzle lists its migrations and the app ledger is empty, and the printed SQL fixes it", { timeout: 60_000 }, async () => {
     const app = await createProject([widgets, clearWidgets], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await migratePostgres([{ client: sql, database: { migrations: readStartMigrations(app.migrationsDir, "postgresql"), name: "default" } }], { log: () => {} })
     await sql.unsafe("INSERT INTO widgets (id) VALUES (1)")
     await sql.unsafe("CREATE SCHEMA app")
@@ -894,8 +873,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("applies a new folder with the SQL of a migration that the printed SQL copied to the app ledger", { timeout: 60_000 }, async () => {
     const app = await createProject([widgets, clearWidgets], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await migratePostgres([{ client: sql, database: { migrations: readStartMigrations(app.migrationsDir, "postgresql"), name: "default" } }], { log: () => {} })
     await sql.unsafe("CREATE SCHEMA app")
     const shared = await readLedger(sql)
@@ -917,8 +895,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("fails with DATABASE_MIGRATION_LEDGER_MISPLACED when the app ledger is partial and drizzle lists a pending migration", { timeout: 60_000 }, async () => {
     const app = await createProject([widgets, clearWidgets], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await migratePostgres([{ client: sql, database: { migrations: readStartMigrations(app.migrationsDir, "postgresql"), name: "default" } }], { log: () => {} })
     await sql.unsafe("INSERT INTO widgets (id) VALUES (1)")
     await sql.unsafe("CREATE SCHEMA app")
@@ -946,8 +923,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("stops a folder that drizzle records by name when the app ledger records another folder with the same SQL", { timeout: 60_000 }, async () => {
     const app = await createProject([widgets, clearWidgets], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await migratePostgres([{ client: sql, database: { migrations: readStartMigrations(app.migrationsDir, "postgresql"), name: "default" } }], { log: () => {} })
     await sql.unsafe("CREATE SCHEMA app")
     await writeAppLedger(sql, [widgets, clearAgain])
@@ -978,8 +954,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("stops a folder that a Drizzle Kit 0.x row records by hash and second when the app ledger records another folder with the same SQL", { timeout: 60_000 }, async () => {
     const app = await createProject([widgets, clearWidgets, clearAgain], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await sql.unsafe(widgets.sql)
     await sql.unsafe("CREATE SCHEMA \"drizzle\"")
     await sql.unsafe("CREATE TABLE \"drizzle\".\"__drizzle_migrations\" (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint)")
@@ -1001,8 +976,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("stops a renamed applied folder without printing its row", { timeout: 60_000 }, async () => {
     const app = await createProject([widgets], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await migratePostgres([{ client: sql, database: { migrations: readStartMigrations(app.migrationsDir, "postgresql"), name: "default" } }], { log: () => {} })
     await sql.unsafe("CREATE SCHEMA app")
     const renamed = { ...widgets, tag: "20260102000000_create_widgets" }
@@ -1040,8 +1014,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("starts without access to drizzle when the ledger in migrationsSchema lists every migration", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await migratePostgres([{ client: sql, database: { migrations: [{ dataLoss: [], hash: "other", name: "20200101000000_other", statements: ["CREATE TABLE other (id int)"], when: 1_577_836_800_000 }], name: "other" } }], { log: () => {} })
     await sql.unsafe("CREATE SCHEMA app")
     await migratePostgres(startTarget(sql, migrationsDir), { log: () => {} })
@@ -1059,8 +1032,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("applies its migrations when the role cannot read drizzle and the app ledger is empty", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init], inApp)
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await migratePostgres([{ client: sql, database: { migrations: [{ dataLoss: [], hash: "other", name: "20200101000000_other", statements: ["CREATE TABLE other (id int)"], when: 1_577_836_800_000 }], name: "other" } }], { log: () => {} })
     await sql.unsafe("CREATE SCHEMA app")
     const { role, runtime, url: runtimeUrl } = await createRuntimeRole(url)
@@ -1078,8 +1050,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("ignores a ledger in drizzle that lists none of its migrations", { timeout: 60_000 }, async () => {
     const { migrationsDir } = await createProject([init])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql } = await createConnectedDatabase()
     await migratePostgres([{ client: sql, database: { migrations: [{ dataLoss: [], hash: "other", name: "20200101000000_other", statements: ["CREATE TABLE other (id int)"], when: 1_577_836_800_000 }], name: "other" } }], { log: () => {} })
     await sql.unsafe("CREATE SCHEMA app")
     const log: string[] = []
@@ -1091,8 +1062,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
   })
 
   it("fails with DATABASE_MIGRATION_SCHEMA_CONFLICT when two Definitions on one database set different schemas", { timeout: 60_000 }, async () => {
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     const migration = (name: string) => ({ dataLoss: [], hash: name, name, statements: [`CREATE TABLE ${name} (id int)`], when: 1_000 })
 
     await expect(migratePostgres([
@@ -1105,8 +1075,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
   it("fails --dry-run with DATABASE_MIGRATION_SCHEMA_CONFLICT when two Definitions on one database set different schemas", { timeout: 60_000 }, async () => {
     const first = await createProject([init], inApp)
     const other = await createProject([{ sql: "CREATE TABLE widgets (id int);", tag: "20260102000000_widgets", when: 1_767_312_000_000 }])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await sql.unsafe("CREATE SCHEMA app")
 
     const dryRun = await migrateCommand(first.root, postgresDatabase(url, first.migrationsDir, "app"), { ...postgresDatabase(url, other.migrationsDir), name: "other" })(["--dry-run"])
@@ -1117,8 +1086,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
 
   it("reads _hub_migrations in migrationsSchema", { timeout: 60_000 }, async () => {
     const { migrationsDir, root } = await createProject([init, seed])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await sql.unsafe("CREATE SCHEMA app")
     await writeNuxtHubHistory(sql, [init], ["0000_init"], "app._hub_migrations")
     const log: string[] = []
@@ -1140,8 +1108,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
   it("prints repair SQL that names the migrationsSchema table outside the search path", { timeout: 60_000 }, async () => {
     const early = { sql: "SELECT 1;", tag: "20231114221319_early", when: 1_699_999_999_000 }
     const { migrationsDir, root } = await createProject([early, init])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await sql.unsafe("CREATE SCHEMA app")
     await writeNuxtHubHistory(sql, [init], ["0000_init"], "app._hub_migrations")
 
@@ -1163,8 +1130,7 @@ describe.skipIf(!adminUrl)("migrationsSchema on Postgres", () => {
   it("names each history table that lists a renumbered migration", { timeout: 60_000 }, async () => {
     const early = { sql: "SELECT 1;", tag: "20231114221319_early", when: 1_699_999_999_000 }
     const { migrationsDir, root } = await createProject([early, init])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await sql.unsafe("CREATE SCHEMA \"My App\"")
     await writeNuxtHubHistory(sql, [init], ["0000_init"], "\"My App\"._hub_migrations")
     await writeNuxtHubHistory(sql, [], ["0000_init"])
@@ -1182,8 +1148,7 @@ describe.skipIf(!adminUrl)("a role without the privileges for the migration ledg
     const role = `vitehub_denied_${randomUUID().replaceAll("-", "").slice(0, 8)}`
     await admin.unsafe(`create role ${role} login password 'denied'`)
     cleanups.push(() => admin.unsafe(`drop role if exists ${role}`))
-    const url = await createDatabase()
-    const owner = connect(url)
+    const { sql: owner, url } = await createConnectedDatabase()
     await owner.unsafe(`grant usage, create on schema public to ${role}`)
     const roleUrl = new URL(url)
     roleUrl.username = role
@@ -1304,8 +1269,7 @@ describe.skipIf(!adminUrl)("-- vitehub:no-transaction migrations on Postgres", (
 
   it("records a marked file in migrationsSchema and creates no drizzle schema", { timeout: 60_000 }, async () => {
     const { root } = await createProject([init, seed, usersName], ['  migrationsSchema: "app",'])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await sql.unsafe("CREATE SCHEMA app")
 
     const started = await (await buildNodeServer(root, {})).start(url)
@@ -1321,8 +1285,7 @@ describe.skipIf(!adminUrl)("-- vitehub:no-transaction migrations on Postgres", (
 
   it("records the migrations that _hub_migrations lists, then runs only the pending marked file", { timeout: 60_000 }, async () => {
     const { root } = await createProject([init, seed, usersName])
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await writeNuxtHubHistory(sql, [init, seed], ["0000_init", "0001_seed"])
 
     const started = await (await buildNodeServer(root, {})).start(url)
@@ -1338,8 +1301,7 @@ describe.skipIf(!adminUrl)("-- vitehub:no-transaction migrations on Postgres", (
   })
 
   it("a waiting process does not deadlock CREATE INDEX CONCURRENTLY", { timeout: 30_000 }, async () => {
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql, url } = await createConnectedDatabase()
     await sql`create table items (id integer)`
     const holder = await connect(url).reserve()
     cleanups.push(async () => holder.release())
@@ -1355,8 +1317,7 @@ describe.skipIf(!adminUrl)("-- vitehub:no-transaction migrations on Postgres", (
   })
 
   it("keeps the statements before a failed one, records nothing, lists the invalid index, and applies on the next run", { timeout: 30_000 }, async () => {
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql } = await createConnectedDatabase()
     await sql`create table users (id integer primary key, email text)`
     await sql`insert into users values (1, 'ada@example.com'), (2, 'ada@example.com')`
     await sql`create table other (id integer)`
@@ -1393,8 +1354,7 @@ describe.skipIf(!adminUrl)("-- vitehub:no-transaction migrations on Postgres", (
   })
 
   it("runs BEGIN, COMMIT, and an unnamed CREATE INDEX CONCURRENTLY in a marked file", { timeout: 30_000 }, async () => {
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql } = await createConnectedDatabase()
     await sql`create table items (id integer)`
     const marked = entry("a1_marked", 1_000, ["BEGIN;", "INSERT INTO \"items\" VALUES (1);", "INSERT INTO \"items\" VALUES (2);", "COMMIT;", "CREATE INDEX CONCURRENTLY ON \"items\" (\"id\");"], true)
 
@@ -1448,8 +1408,7 @@ describe.skipIf(!adminUrl)("-- vitehub:no-transaction migrations on Postgres", (
   })
 
   it("names the marker when Postgres refuses a statement in the transaction, and keeps a marked file applied before a failure", { timeout: 30_000 }, async () => {
-    const url = await createDatabase()
-    const sql = connect(url)
+    const { sql } = await createConnectedDatabase()
     await sql`create table items (id integer)`
     const index = entry("a1_index", 1_000, ["CREATE INDEX CONCURRENTLY IF NOT EXISTS \"items_id\" ON \"items\" (\"id\")"])
     const migrate = (migrations: Array<ReturnType<typeof entry>>) => migratePostgres([{ client: sql, database: { migrations, name: "default" } }], { log: () => {} })

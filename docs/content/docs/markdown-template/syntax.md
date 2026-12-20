@@ -46,7 +46,7 @@ No active batch.
 - Close each component, including `else-if` and `else`, with its own `::` line. Nested chains follow the same Comark rules.
 - `else` takes no props and comes last.
 
-Conditions never run JavaScript, call functions, or read globals. Compute compound logic in TypeScript and pass a boolean.
+Compute compound logic in TypeScript and pass a boolean.
 
 ## Repeat content for each item
 
@@ -79,20 +79,7 @@ Use `{{ data.summary }}` for escaped text and `:insert{:markdown="data.summary"}
 | `{{ data.summary }}` | Literal text `**Ready**`, with the asterisks escaped. |
 | `:insert{:markdown="data.summary"}` | Markdown `**Ready**`, which renders as **Ready**. |
 
-`Insert` is a ViteHub component in Comark syntax. `:markdown` reads a string from `data`. To insert headings, lists, or several paragraphs, put `:insert` on its own line with blank lines around it:
-
-```md
-:insert{:markdown="data.summary"}
-```
-
-The container form also works:
-
-```md
-::insert{:markdown="data.summary"}
-::
-```
-
-Next to punctuation, Comark does not parse the colon shorthand. Use the paired tag form instead:
+`Insert` is a ViteHub component in Comark syntax, and `:markdown` reads a string from `data`. To insert headings, lists, or several paragraphs, place `:insert{:markdown="data.summary"}` on its own line with blank lines around it, or use the container form (`::insert{:markdown="data.summary"}` closed by `::`). Next to punctuation, Comark does not parse the colon shorthand, so use the paired tag form:
 
 ```md
 Use (<Insert :markdown="data.policy"></Insert>).
