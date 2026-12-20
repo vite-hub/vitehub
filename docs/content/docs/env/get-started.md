@@ -106,8 +106,6 @@ The route returns:
 {"appName":"Acme"}
 ```
 
-Your code read the default value that you declared in your config.
-
 ::
 
 ## Next steps

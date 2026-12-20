@@ -19,17 +19,9 @@ Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub
 import { Markdown } from "vite-hub/ui";
 ```
 
-Or add the `@vitehub/markdown` registry item, which writes the component files to `components/vitehub/markdown/`. It also adds `@vitehub/code-block` and `@vite-hub/ui`, which loads the renderer:
-
-```sh
-npx shadcn-vue@latest add @vitehub/markdown
-```
+Or run `npx shadcn-vue@latest add @vitehub/markdown` to write the component files to `components/vitehub/markdown/` and add `@vitehub/code-block` and `@vite-hub/ui` for the renderer.
 
 ## Usage
-
-```ts
-import { Markdown } from "vite-hub/ui";
-```
 
 ```vue
 <Markdown :value="part.text" :streaming="part.state === 'streaming'" />
@@ -56,14 +48,6 @@ You need no separate Comark install, preset, component map, or stylesheet. `comp
 ## Composition
 
 `Markdown` picks the string parser or the document renderer from the value. Comark UI gives the block components. Code fences use the [Code block](/docs/ui/code-block) parts. Images use ViteHub previews. String formulas use lazy-loaded KaTeX. Replace single renderers with the `components` prop.
-
-## Features
-
-- Parses partial Markdown while text streams.
-- Renders string formulas with lazy KaTeX and keeps pre-rendered math in Content pages.
-- Shows images as thumbnails that open a full preview.
-- Takes Comark components, parser options, and plugins.
-- Raw HTML in strings stays off. Parsed Content pages render their existing nodes.
 
 ## Streaming
 
@@ -175,5 +159,4 @@ The `img` of `Markdown`. A thumbnail button that opens the image in a dialog.
 
 ## Related
 
-- [Message parts](/docs/ui/message-parts) uses `Markdown` for text parts.
-- [Code block](/docs/ui/code-block) has the parts of a code fence.
+See [Message parts](/docs/ui/message-parts) and [Code block](/docs/ui/code-block).
