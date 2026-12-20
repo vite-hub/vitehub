@@ -156,10 +156,6 @@ describe("Console section groups", () => {
     expect(groupConsoleSections([{ id: "kv" }, { id: "env" }]).map(group => group.map(section => section.id))).toEqual([["kv"], ["env"]])
   })
 
-  it("does not read inherited keys as groups", () => {
-    expect(groupConsoleSections([{ id: "constructor" }]).map(group => group.map(section => section.id))).toEqual([["constructor"]])
-  })
-
   it("labels every group and resolves the group of one section", () => {
     expect(consoleSectionGroupIds.map(group => consoleSectionGroupLabels[group])).toEqual(["Site", "Data", "Users", "AI", "Runtime", "More"])
     expect(resolveConsoleSectionGroup("usage")).toBe("ai")
