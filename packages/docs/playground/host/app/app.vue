@@ -4,7 +4,10 @@ const query = ref("")
 const results = ref<Awaited<ReturnType<typeof search>>>([])
 const input = useTemplateRef<HTMLInputElement>("input")
 
-watch(query, async value => results.value = await search(value, 5))
+watch(query, async (value) => {
+  const matches = await search(value, 5)
+  if (query.value === value) results.value = matches
+})
 function open(path: string) {
   query.value = ""
   return navigateTo(path)

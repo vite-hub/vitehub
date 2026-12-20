@@ -88,3 +88,16 @@ it("searches the docs from the host search box and opens a result", async () => 
   await view.get("li a").trigger("click")
   expect(navigateTo).toHaveBeenCalledWith("/docs#install")
 })
+
+it("keeps results hidden when the search clears before the index loads", async () => {
+  const { view, search } = await mountHost()
+  const pending = Promise.withResolvers<typeof hit[]>()
+  search.mockReturnValueOnce(pending.promise).mockResolvedValueOnce([])
+  const input = view.get("input")
+  await input.setValue("install")
+  await input.setValue("")
+  await flushPromises()
+  pending.resolve([hit])
+  await flushPromises()
+  expect(view.find("li a").exists()).toBe(false)
+})
