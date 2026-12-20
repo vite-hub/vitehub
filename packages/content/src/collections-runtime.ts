@@ -2025,6 +2025,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           const overridden = overlay.own?.files.has(path) || published.opened?.overlay?.own?.files.has(path)
           status.origin = !overlay.base.files.has(path) ? "own" : overridden ? "override" : "base"
         }
+        else if (overridable && options.base) status.origin = "own"
         return status
       }
       if (id !== undefined) return statusOf(id)
