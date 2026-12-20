@@ -5,7 +5,7 @@ import { babysitter } from "../src/babysitter.ts"
 import { readBabysitterFeedback } from "../src/babysitter/feedback.ts"
 import { assertPromptFits } from "../src/babysitter/inbox/snapshot-prompt.ts"
 import { PullRequestInbox } from "../src/babysitter/inbox/store.ts"
-import { presetsErrorDiagnostics } from "../src/error-diagnostics.ts"
+import { expectDiagnosticFixes } from "./support/diagnostics.ts"
 
 const codes = [
   "PRESETS_BABYSITTER_ADMISSION_CHECK_INVALID",
@@ -35,11 +35,7 @@ const codes = [
 ] as const
 
 it("gives each Babysitter pass and inbox code a fix and its own docs page", () => {
-  for (const code of codes) {
-    const error = (presetsErrorDiagnostics[code] as (params: { message: string }) => Error & { fix?: string, docs?: string })({ message: "m" })
-    expect(error.fix, code).toMatch(/\S/)
-    expect(error.docs, code).toBe(`https://vitehub.dev/docs/presets/diagnostics/${code.toLowerCase()}`)
-  }
+  expectDiagnosticFixes(codes)
 })
 
 it("reports feedback that is not in the pull request with a code and a fix", () => {
