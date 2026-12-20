@@ -91,6 +91,7 @@ The preset prompt already carries the generic repair rules: it classes findings 
 | `minorReviewRounds` | `false` | Heads in a row whose automated review has no valid finding above P2. Then automated review settles as if `reviewPushBudget` were spent ([Stop review ping-pong](#stop-review-ping-pong)). Needs `reviewPushBudget`. |
 | `reviewConvergencePushes` | `false` | Review-driven pushes after which each pass is asked to fix a recurring class of finding at its root instead of one more case. |
 | `ignoreAssessedBotThreads` | `false` | Unresolved review threads with only bot comments stop blocking a direct merge and stop waking the PR once a pass assessed their comments. |
+| `codeReview` | `false` | Each pass reviews the commit it leaves with a read-only reviewer subagent, fixes the valid P0 and P1 findings, and keeps the review off GitHub. `{ maxRounds, instructions }` caps reviewer rounds per pass (default `3`) and replaces the built-in instructions ([In-pass code review](#in-pass-code-review)). |
 | `install` | `true` | Host install before the model starts. `true` runs a frozen pnpm, npm, or Yarn install from the lockfile. `{ command, args }` replaces the command, `{ cache: { directory, entries } }` sets the pnpm cache, `{ concurrency }` sets parallel installs (default `2`), `{ required: true }` parks the PR on failure (default `false`), and `{ refreshes }` limits `refreshDependencies` calls per pass (default no limit). `false` skips it. See [Dependency installation](#dependency-installation). |
 | `ciRecovery` | `true` | Rerun failed GitHub Actions runs once before a model pass repairs them. |
 | `warmWorkspaces` | `false` | Keep one workspace per open PR between passes, so a pass on the head the last pass left skips the clone, copy, and install. `{ resumeThreads: true }` also continues the last pass's provider thread. `{ budgetGb, idleDays, minFreePercent, sweepMinutes }` bound the disk it uses ([Warm workspaces](#warm-workspaces)). |
@@ -449,6 +450,12 @@ Review bots rarely run out of findings, but after a few rounds they are mostly e
 - `minorReviewRounds: 2` asks each pass to report the highest class of valid finding in the automated reviews of its head, from P0 (security hole, data loss, broken main path) to P3 (style). Two heads in a row with nothing above P2 spend the review push budget. A P0 or P1 starts the count again. `minorHeads` lists those heads.
 - `reviewConvergencePushes: 2` adds a prompt block from the second review-driven push on. It asks the pass to check whether a new finding is another case of a class an earlier push fixed, and if so to fix the class at its root in one push or decline the remaining P2 cases.
 - `ignoreAssessedBotThreads: true` lets a direct merge and a waiting PR ignore an unresolved thread that only bots commented on, once a pass assessed those comments. A new bot comment still needs a pass, and a thread with a person's comment still blocks. Without it, such threads stop blocking only after the budget is spent.
+
+### In-pass code review
+
+`codeReview: {}` replaces a review bot with a review inside the pass. Before the pass pushes, or for a head no earlier pass reviewed, the worker starts a reviewer subagent (`spawn_agent` in Codex, the Task tool in Claude Code). The reviewer reads the diff against the PR's base and returns a JSON verdict with P0, P1 and P2 findings. The worker checks each finding, fixes the valid P0 and P1 ones, and starts another round for the new commits only after a P0 or a large P1 fix, up to `maxRounds` rounds per pass (default `3`).
+
+The review never reaches GitHub. The pass reports it in its result as `codeReview: { head, rounds, verdict, findings }`, the host logs `babysitter.code_review.reported`, and a later pass on the same head is told the head already had its review. The reviewer follows `codeReviewInstructions`, exported from `@vite-hub/presets/babysitter` and adapted from Pullfrog's review mode; `instructions` replaces it. A review bot in `reviewChecks` keeps gating merges until you remove it.
 
 ### Limit passes per pull request
 
