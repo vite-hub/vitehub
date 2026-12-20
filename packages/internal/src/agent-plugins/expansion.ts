@@ -7,9 +7,10 @@
  * The containment checks here are lexical. A caller that has a filesystem passes its `realpath` to
  * `resolveContainedPath`, which then also rejects a link that leaves the base directory.
  */
-import { posix, resolve } from "node:path"
+import { resolve } from "node:path"
 
 import { isPathInside } from "../paths.ts"
+import { stdioCwdForm } from "./lexical.ts"
 
 export interface PluginDirectories {
   /** Absolute path of the plugin root. */
@@ -21,18 +22,6 @@ export interface PluginDirectories {
 /** Replace each `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` once. Other placeholder-like text and the replacements stay literal. */
 export function expandPluginPlaceholders(text: string, directories: PluginDirectories): string {
   return text.replace(/\$\{PLUGIN_(ROOT|DATA)\}/g, (_match, name: string) => name === "ROOT" ? directories.root : directories.data)
-}
-
-/** Whether a relative path stays below the directory that it is resolved against, for any such directory. */
-export function isLexicallyContained(relativePath: string): boolean {
-  return isPathInside("/base", posix.resolve("/base", relativePath))
-}
-
-/** The directory that a stdio `cwd` value is rooted in and the rest of the path, or `undefined` for another form. */
-export function stdioCwdForm(cwd: string): { base: keyof PluginDirectories, rest: string } | undefined {
-  if (cwd.startsWith("./")) return { base: "root", rest: cwd.slice(2) }
-  const [, name, rest] = /^\$\{PLUGIN_(ROOT|DATA)\}(?:\/(.*))?$/s.exec(cwd) ?? []
-  return name ? { base: name === "ROOT" ? "root" : "data", rest: rest ?? "" } : undefined
 }
 
 export interface ContainedPath {
