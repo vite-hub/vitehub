@@ -1,5 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
@@ -13,11 +11,12 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import pg from "pg"
 import postgres from "postgres"
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
 import { createDatabaseLeaseStore } from "../src/runtime/leases.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { IdempotencyDatabase } from "../src/runtime/idempotency.ts"
 
@@ -159,41 +158,33 @@ it("returns RUNTIME_LEASE_FAILED when a D1 binding is not active, and reads the 
 
 it("warns that leases in a local libSQL file are for one process only", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-  const root = await mkdtemp(join(tmpdir(), "vitehub-leases-"))
+  const root = await tempDir("vitehub-leases-")
   const client = createClient({ url: `file:${join(root, "app.sqlite")}` })
-  try {
-    vi.resetModules()
-    const { createDatabaseLeaseStore: fresh } = await import("../src/runtime/leases.ts")
-    await fresh(drizzleLibsql({ client })).get("leader")
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("local libSQL file"))
-  }
-  finally {
-    client.close()
-    await rm(root, { force: true, recursive: true })
-  }
+  onTestFinished(() => client.close())
+  vi.resetModules()
+  const { createDatabaseLeaseStore: fresh } = await import("../src/runtime/leases.ts")
+  await fresh(drizzleLibsql({ client })).get("leader")
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining("local libSQL file"))
 })
 
 describe("useLeases()", () => {
   it("keeps the leases in the default Database of the app", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-leases-"))
+    const root = await tempDir("vitehub-leases-")
     const mode = enableViteHubTestMode({ root })
-    try {
-      const { db, useLeases } = await import("../src/index.ts")
-
-      expect(useLeases()).toBe(useLeases())
-      const [, lease] = await useLeases().acquire("sync:github-issues", { ttl: "30s", owner: "web-1" })
-      expect(lease).not.toBeNull()
-      expect(await db.all(sql`SELECT "key", owner FROM vitehub_leases`)).toEqual([{ key: "sync:github-issues", owner: "web-1" }])
-
-      await mode.reset()
-      expect(await useLeases().get("sync:github-issues")).toEqual([undefined, null])
-      expect((await useLeases().acquire("sync:github-issues", { ttl: "30s" }))[1]).not.toBeNull()
-      expect(() => useLeases({ database: "analytics" })).toThrow(expect.objectContaining({ code: "DATABASE_NOT_FOUND" }))
-    }
-    finally {
+    onTestFinished(async () => {
       await mode.reset()
       Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-      await rm(root, { force: true, recursive: true })
-    }
+    })
+    const { db, useLeases } = await import("../src/index.ts")
+
+    expect(useLeases()).toBe(useLeases())
+    const [, lease] = await useLeases().acquire("sync:github-issues", { ttl: "30s", owner: "web-1" })
+    expect(lease).not.toBeNull()
+    expect(await db.all(sql`SELECT "key", owner FROM vitehub_leases`)).toEqual([{ key: "sync:github-issues", owner: "web-1" }])
+
+    await mode.reset()
+    expect(await useLeases().get("sync:github-issues")).toEqual([undefined, null])
+    expect((await useLeases().acquire("sync:github-issues", { ttl: "30s" }))[1]).not.toBeNull()
+    expect(() => useLeases({ database: "analytics" })).toThrow(expect.objectContaining({ code: "DATABASE_NOT_FOUND" }))
   })
 })
