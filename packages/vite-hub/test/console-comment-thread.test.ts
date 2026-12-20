@@ -2,8 +2,6 @@
 import type { CommentThread as Thread } from "@vite-hub/comments/client"
 import type { CommentCan } from "@vite-hub/ui"
 import type { ConsoleOperationView } from "../src/console/runtime/definitions"
-import { createRenderer, ssrContextKey } from "vue"
-import { createMemoryHistory, createRouter } from "vue-router"
 import { afterEach, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
@@ -16,12 +14,8 @@ vi.mock("../src/console/runtime/components/console-frame.vue", () => ({ default:
 vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default: {} }))
 import Panel from "../src/console/runtime/components/console-comment-thread.vue"
 import OperationView from "../src/console/runtime/components/console-operation-view.vue"
+import { memoryRouter, mountHeadless } from "./support/console-harness.ts"
 
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
 const view: ConsoleOperationView = {
   kind: "operation-view", operation: "comments.list", notice: "", columns: [{ key: "id", label: "ID" }],
   detail: { kind: "comment-thread" },
@@ -32,9 +26,7 @@ const thread: Thread = {
   id: "hidden", n: 5, author: { id: "ana" }, subject: { id: "/pricing", kind: "page" }, anchor: { kind: "page" },
   messages: [], scope: "site", status: "resolved", createdAt: 1, updatedAt: 1,
 }
-const mounted: Array<() => void> = []
 afterEach(() => {
-  for (const unmount of mounted.splice(0)) unmount()
   mocks.request.mockReset()
 })
 
@@ -44,11 +36,7 @@ it("derives Open page and action permissions from a fetched thread outside the a
   mocks.request.mockImplementation(async (operation) => operation === "comments.get" ? thread : {
     canWrite: false, user: { id: "ana" }, capabilities: { reply: false, resolve: true, deleteThread: false, edit: [own.id], delete: [other.id] },
   })
-  const app = renderer.createApp({ ...Panel, render: () => null }, { id: thread.id, view })
-  app.provide(ssrContextKey, {})
-  const instance = app.mount({})
-  mounted.push(() => app.unmount())
-  const state = (instance.$ as unknown as { setupState: { link?: string, loading: boolean, can: CommentCan } }).setupState
+  const { state } = mountHeadless<{ link?: string, loading: boolean, can: CommentCan }>(Panel, { id: thread.id, view })
   expect(state.can("resolve", { thread })).toBe(false)
   await vi.waitFor(() => expect(state.loading).toBe(false))
   expect(state.link).toBe("/pricing?comment=5")
@@ -66,16 +54,10 @@ it("reloads the active operation after changes and deletions to preserve filters
   const first = { ...thread, id: "first", status: "open" }
   const second = { ...first, id: "second" }
   mocks.request.mockResolvedValueOnce([first, second]).mockResolvedValueOnce([second, first]).mockResolvedValueOnce([second]).mockResolvedValueOnce([])
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/comments", component: OperationView }] })
-  await router.push("/comments?filter=open&thread=first")
-  const app = renderer.createApp({ ...OperationView, render: () => null }, {
+  const router = await memoryRouter([{ path: "/comments", component: OperationView }], "/comments?filter=open&thread=first")
+  const { state } = mountHeadless<{ items: typeof first[], selectedId?: string, refreshItems: () => void }>(OperationView, {
     definitionsBase: "/definitions", sectionsBase: "/sections", details: { id: "comments", label: "Comments", view },
-  })
-  app.use(router)
-  app.provide(ssrContextKey, {})
-  const instance = app.mount({})
-  mounted.push(() => app.unmount())
-  const state = (instance.$ as unknown as { setupState: { items: typeof first[], selectedId?: string, refreshItems: () => void } }).setupState
+  }, { plugins: [router] })
   await vi.waitFor(() => expect(state.items).toEqual([first, second]))
   state.refreshItems()
   await vi.waitFor(() => expect(state.items).toEqual([second, first]))

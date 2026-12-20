@@ -1,8 +1,7 @@
 import { existsSync } from "node:fs"
 import { execFile as execFileCallback } from "node:child_process"
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, readdir, realpath, symlink, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
-import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
@@ -13,6 +12,7 @@ import { createBuilder, resolveConfig, type Plugin, type PluginOption } from "vi
 import { vitehub } from "vite-hub"
 import { expect, it } from "vitest"
 
+import { tempDir } from "../utils/temp-dir.ts"
 
 const execFile = promisify(execFileCallback)
 
@@ -50,7 +50,7 @@ it("disables Workflow in the Netlify consumer fixture", async () => {
 })
 
 it("preserves Nitro Netlify output when emitting the ViteHub deployment manifest", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-netlify-output-"))
+  const root = await tempDir("vitehub-netlify-output-")
   let nitro: Awaited<ReturnType<typeof createNitro>> | undefined
   try {
     await mkdir(join(root, "server/routes"), { recursive: true })
@@ -99,16 +99,12 @@ it("preserves Nitro Netlify output when emitting the ViteHub deployment manifest
       runtime: "node",
     })
   } finally {
-    try {
-      await nitro?.close()
-    } finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    await nitro?.close()
   }
 })
 
 it("bundles the Agent AI SDK module into Nitro Cloudflare output", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-ai-cloudflare-output-"))
+  const root = await tempDir("vitehub-agent-ai-cloudflare-output-")
   let nitro: Awaited<ReturnType<typeof createNitro>> | undefined
   try {
     await symlink(join(import.meta.dirname, "../../node_modules"), join(root, "node_modules"), "dir")
@@ -148,16 +144,12 @@ it("bundles the Agent AI SDK module into Nitro Cloudflare output", async () => {
     const handler = (await import(pathToFileURL(route).href) as { default: (event: unknown) => Promise<unknown> }).default
     await expect(handler({})).resolves.toEqual(["agent-ai-route", "function"])
   } finally {
-    try {
-      await nitro?.close()
-    } finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    await nitro?.close()
   }
 }, 30_000)
 
 it("derives Cloudflare provider output from the Workers Builds target", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-cloudflare-provider-output-"))
+  const root = await tempDir("vitehub-cloudflare-provider-output-")
   const deploymentName = "vitehub-drop-preview"
   const generatedQueue = `${deploymentName}-image-optimization`
   const manualQueue = "manual-queue"
@@ -284,64 +276,59 @@ it("derives Cloudflare provider output from the Workers Builds target", async ()
   } finally {
     if (typeof previousProviderName === "undefined") delete process.env.WRANGLER_CI_OVERRIDE_NAME
     else process.env.WRANGLER_CI_OVERRIDE_NAME = previousProviderName
-    await rm(root, { force: true, recursive: true })
   }
 }, 30_000)
 
 it("loads the generated Schedule module and emits each Cloudflare cron once", async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "vitehub-cloudflare-schedule-output-")))
+  const root = await realpath(await tempDir("vitehub-cloudflare-schedule-output-"))
   const cron = "0 * * * *"
-  try {
-    await symlink(join(import.meta.dirname, "../../node_modules"), join(root, "node_modules"), "dir")
-    await mkdir(join(root, "server/schedules"), { recursive: true })
-    await writeFile(join(root, "package.json"), JSON.stringify({ name: "schedule-cloudflare-fixture" }), "utf8")
-    await writeFile(join(root, "index.html"), "<!doctype html><title>ViteHub</title>\n", "utf8")
-    await writeFile(join(root, "server/schedules/cleanup.ts"), [
-      'import { defineSchedule } from "vite-hub/schedule"',
-      `export default defineSchedule({ cron: ${JSON.stringify(cron)}, run: () => undefined })`,
-      "",
-    ].join("\n"), "utf8")
+  await symlink(join(import.meta.dirname, "../../node_modules"), join(root, "node_modules"), "dir")
+  await mkdir(join(root, "server/schedules"), { recursive: true })
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "schedule-cloudflare-fixture" }), "utf8")
+  await writeFile(join(root, "index.html"), "<!doctype html><title>ViteHub</title>\n", "utf8")
+  await writeFile(join(root, "server/schedules/cleanup.ts"), [
+    'import { defineSchedule } from "vite-hub/schedule"',
+    `export default defineSchedule({ cron: ${JSON.stringify(cron)}, run: () => undefined })`,
+    "",
+  ].join("\n"), "utf8")
 
-    const builder = await createBuilder({
-      nitro: {
-        cloudflare: {
-          wrangler: {
-            triggers: { crons: [cron] },
-          },
+  const builder = await createBuilder({
+    nitro: {
+      cloudflare: {
+        wrangler: {
+          triggers: { crons: [cron] },
         },
-        compatibilityDate: "2026-07-20",
-        serverDir: true,
       },
-      plugins: [
-        vitehub({
-          host: "cloudflare",
-          agent: false,
-          blob: false,
-          database: false,
-          env: false,
-          kv: false,
-          queue: false,
-          rateLimit: false,
-          schedule: true,
-          workflow: false,
-          workspace: false,
-        }),
-        nitro(),
-      ],
-      root,
-    })
-    await builder.buildApp()
+      compatibilityDate: "2026-07-20",
+      serverDir: true,
+    },
+    plugins: [
+      vitehub({
+        host: "cloudflare",
+        agent: false,
+        blob: false,
+        database: false,
+        env: false,
+        kv: false,
+        queue: false,
+        rateLimit: false,
+        schedule: true,
+        workflow: false,
+        workspace: false,
+      }),
+      nitro(),
+    ],
+    root,
+  })
+  await builder.buildApp()
 
-    expect(existsSync(join(root, ".vitehub/nitro/schedule/module.mjs"))).toBe(true)
-    const wrangler = JSON.parse(await readFile(join(root, ".output/server/wrangler.json"), "utf8"))
-    expect(wrangler.triggers?.crons).toEqual([cron])
-  } finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  expect(existsSync(join(root, ".vitehub/nitro/schedule/module.mjs"))).toBe(true)
+  const wrangler = JSON.parse(await readFile(join(root, ".output/server/wrangler.json"), "utf8"))
+  expect(wrangler.triggers?.crons).toEqual([cron])
 }, 30_000)
 
 it.skipIf(process.platform !== "linux" || process.arch !== "x64")("uploads and executes native packages when updating an existing Deno app", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-deno-native-update-"))
+  const root = await tempDir("vitehub-deno-native-update-")
   const workspaceRoot = resolve(import.meta.dirname, "../..")
   const require = createRequire(join(workspaceRoot, "packages/internal/package.json"))
   const sharpEntry = await realpath(require.resolve("sharp"))
@@ -350,16 +337,15 @@ it.skipIf(process.platform !== "linux" || process.arch !== "x64")("uploads and e
   const sharpAddon = `sharp-linux-x64-${(sharpRequire("@img/sharp-linux-x64/package") as { version: string }).version}.node`
   const libvipsLibrary = basename(sharpRequire.resolve("@img/sharp-libvips-linux-x64/binary"))
   const output = join(root, ".output")
-  const remote = await mkdtemp(join(tmpdir(), "vitehub-deno-native-remote-"))
+  const remote = await tempDir("vitehub-deno-native-remote-")
   const bin = join(root, "bin")
   const invocationsFile = join(root, "invocations.jsonl")
-  try {
-    await mkdir(join(root, "node_modules"), { recursive: true })
-    await mkdir(join(root, "server/api"), { recursive: true })
-    await symlink(sharpRoot, join(root, "node_modules/sharp"), "dir")
-    await writeFile(join(root, "package.json"), JSON.stringify({ name: "deno-native-fixture" }), "utf8")
-    await writeFile(join(root, "index.html"), "<!doctype html><title>ViteHub</title>\n", "utf8")
-    await writeFile(join(root, "server/api/optimize.get.ts"), `import { createRequire } from "node:module"
+  await mkdir(join(root, "node_modules"), { recursive: true })
+  await mkdir(join(root, "server/api"), { recursive: true })
+  await symlink(sharpRoot, join(root, "node_modules/sharp"), "dir")
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "deno-native-fixture" }), "utf8")
+  await writeFile(join(root, "index.html"), "<!doctype html><title>ViteHub</title>\n", "utf8")
+  await writeFile(join(root, "server/api/optimize.get.ts"), `import { createRequire } from "node:module"
 import { join, relative } from "node:path"
 import { defineHandler } from "nitro/h3"
 import sharp from "sharp"
@@ -373,43 +359,43 @@ export default defineHandler(async () => {
   return [...png.subarray(0, 4)]
 })
 `, "utf8")
-    const builder = await createBuilder({
-      nitro: { serverDir: true },
-      plugins: [
-        vitehub({
-          host: "deno",
-          agent: false,
-          blob: false,
-          database: false,
-          env: false,
-          queue: false,
-          rateLimit: false,
-          workflow: false,
-          workspace: false,
-        }),
-        nitro(),
-      ],
-      root,
-    })
-    await builder.buildApp()
+  const builder = await createBuilder({
+    nitro: { serverDir: true },
+    plugins: [
+      vitehub({
+        host: "deno",
+        agent: false,
+        blob: false,
+        database: false,
+        env: false,
+        queue: false,
+        rateLimit: false,
+        workflow: false,
+        workspace: false,
+      }),
+      nitro(),
+    ],
+    root,
+  })
+  await builder.buildApp()
 
-    const artifactRequire = createRequire(join(output, "server/index.mjs"))
-    const nativeFiles = [
-      join(dirname(artifactRequire.resolve("@img/sharp-linux-x64/package")), "lib", sharpAddon),
-      join(dirname(artifactRequire.resolve("@img/sharp-libvips-linux-x64/package")), "lib", libvipsLibrary),
-    ].map(file => relative(output, file))
-    for (const file of nativeFiles) {
-      expect(file, "Native packages must be inside the Deno artifact").not.toMatch(/^\.\./)
-      expect(existsSync(join(output, file)), file).toBe(true)
-    }
-    const entry = "server/index.mjs"
-    expect(existsSync(join(output, entry))).toBe(true)
-    expect(existsSync(join(output, "server/index.ts"))).toBe(true)
-    await execFile("deno", ["check", entry], { cwd: output, timeout: 30_000 })
-    await execFile("deno", ["check", "server/index.ts"], { cwd: output, timeout: 30_000 })
-    await mkdir(bin, { recursive: true })
-    const fakeDeno = join(bin, "deno")
-    await writeFile(fakeDeno, `#!/usr/bin/env node
+  const artifactRequire = createRequire(join(output, "server/index.mjs"))
+  const nativeFiles = [
+    join(dirname(artifactRequire.resolve("@img/sharp-linux-x64/package")), "lib", sharpAddon),
+    join(dirname(artifactRequire.resolve("@img/sharp-libvips-linux-x64/package")), "lib", libvipsLibrary),
+  ].map(file => relative(output, file))
+  for (const file of nativeFiles) {
+    expect(file, "Native packages must be inside the Deno artifact").not.toMatch(/^\.\./)
+    expect(existsSync(join(output, file)), file).toBe(true)
+  }
+  const entry = "server/index.mjs"
+  expect(existsSync(join(output, entry))).toBe(true)
+  expect(existsSync(join(output, "server/index.ts"))).toBe(true)
+  await execFile("deno", ["check", entry], { cwd: output, timeout: 30_000 })
+  await execFile("deno", ["check", "server/index.ts"], { cwd: output, timeout: 30_000 })
+  await mkdir(bin, { recursive: true })
+  const fakeDeno = join(bin, "deno")
+  await writeFile(fakeDeno, `#!/usr/bin/env node
 import { appendFile, cp, mkdir, readdir, rm } from "node:fs/promises"
 import { spawnSync } from "node:child_process"
 import { join, relative, sep } from "node:path"
@@ -448,32 +434,26 @@ Deno.exit(0)
 const result = spawnSync(process.env.VITEHUB_REAL_DENO, ["eval", probe], { cwd: remote, env: process.env, stdio: "inherit" })
 process.exit(result.status ?? 1)
 `, "utf8")
-    await chmod(fakeDeno, 0o755)
-    const realDeno = (await execFile("which", ["deno"])).stdout.trim()
-    await execFile(process.execPath, [join(output, "deploy.mjs")], {
-      env: {
-        ...process.env,
-        DENO_DEPLOY_APP: "existing-native-app",
-        DENO_DEPLOY_ORG: "vitehub",
-        PATH: `${bin}${delimiter}${process.env.PATH || ""}`,
-        VITEHUB_DENO_ENTRY: "server/index.ts",
-        VITEHUB_DENO_INVOCATIONS: invocationsFile,
-        VITEHUB_DENO_REMOTE: remote,
-        VITEHUB_REAL_DENO: realDeno,
-      },
-      timeout: 30_000,
-    })
+  await chmod(fakeDeno, 0o755)
+  const realDeno = (await execFile("which", ["deno"])).stdout.trim()
+  await execFile(process.execPath, [join(output, "deploy.mjs")], {
+    env: {
+      ...process.env,
+      DENO_DEPLOY_APP: "existing-native-app",
+      DENO_DEPLOY_ORG: "vitehub",
+      PATH: `${bin}${delimiter}${process.env.PATH || ""}`,
+      VITEHUB_DENO_ENTRY: "server/index.ts",
+      VITEHUB_DENO_INVOCATIONS: invocationsFile,
+      VITEHUB_DENO_REMOTE: remote,
+      VITEHUB_REAL_DENO: realDeno,
+    },
+    timeout: 30_000,
+  })
 
-    const invocations = (await readFile(invocationsFile, "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[])
-    expect(invocations).toHaveLength(2)
-    expect(invocations[0]!.slice(0, 3)).toEqual(["deploy", "create", "."])
-    expect(invocations[1]!.slice(0, 2)).toEqual(["deploy", "."])
-    for (const invocation of invocations) expect(invocation).toContain("--allow-node-modules")
-    for (const file of nativeFiles) expect(existsSync(join(remote, file)), file).toBe(true)
-  } finally {
-    await Promise.all([
-      rm(root, { force: true, recursive: true }),
-      rm(remote, { force: true, recursive: true }),
-    ])
-  }
+  const invocations = (await readFile(invocationsFile, "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[])
+  expect(invocations).toHaveLength(2)
+  expect(invocations[0]!.slice(0, 3)).toEqual(["deploy", "create", "."])
+  expect(invocations[1]!.slice(0, 2)).toEqual(["deploy", "."])
+  for (const invocation of invocations) expect(invocation).toContain("--allow-node-modules")
+  for (const file of nativeFiles) expect(existsSync(join(remote, file)), file).toBe(true)
 }, 60_000)

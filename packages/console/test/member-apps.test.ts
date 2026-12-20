@@ -1,17 +1,12 @@
-import { createHmac } from "node:crypto"
-import { fileURLToPath } from "node:url"
-
-import { createClient } from "@libsql/client"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
 import { organization } from "better-auth/plugins"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { ConsoleDatabase } from "../src/projects.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { decodeCallerHeader, jsonPost, signedSessionCookie } from "./support/auth.ts"
+import { consoleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown }))
 
@@ -26,40 +21,27 @@ const { consoleOperationMember } = await import("../server/console-operations/co
 const { runConsoleOperation } = await import("../server/console-operations/index.ts")
 const { callProjectOperation, createApiKeyFor } = await import("../server/utils/console.ts")
 
-const secret = "c".repeat(64)
-const origin = "https://console.test"
-const request = new Request(origin)
-const clients: ReturnType<typeof createClient>[] = []
+const request = new Request(consoleOrigin)
 
-beforeEach(() => vi.stubEnv("VITEHUB_CONSOLE_SECRET", secret))
+beforeEach(() => vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleTestSecret))
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
-  clients.splice(0).forEach(client => client.close())
 })
 
 async function setup() {
-  const client = createClient({ url: ":memory:" })
-  clients.push(client)
-  await client.execute("PRAGMA foreign_keys = ON")
-  const db = drizzle({ client })
-  await migrate(db, { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
-  state.db = db
-  const now = Date.now()
-  for (const [id, name] of [["u-ada", "Ada"], ["u-bob", "Bob"], ["u-cy", "Cy"]]) {
-    await client.execute({ sql: "insert into user (id, name, email, email_verified, created_at, updated_at) values (?, ?, ?, 0, ?, ?)", args: [id!, name!, `${name!.toLowerCase()}@example.com`, now, now] })
-  }
-  for (const team of ["t-old", "t-new"]) {
-    await client.execute({ sql: "insert into organization (id, name, slug, created_at) values (?, ?, ?, ?)", args: [team, team.toUpperCase(), team, now] })
-  }
-  for (const [id, team, user, role] of [["m1", "t-old", "u-ada", "owner"], ["m2", "t-old", "u-bob", "member"], ["m3", "t-old", "u-cy", "admin"], ["m4", "t-new", "u-ada", "owner"]]) {
-    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: [id!, team!, user!, role!, now] })
-  }
-  const database = db as ConsoleDatabase
-  const store = createConsoleProjectStore(database, secret, "t-old")
+  const { client, db: database, rows } = await openConsoleDatabase({
+    seed: {
+      users: [["u-ada", "Ada"], ["u-bob", "Bob"], ["u-cy", "Cy"]],
+      teams: [["t-old", "T-OLD", "t-old"], ["t-new", "T-NEW", "t-new"]],
+      members: [["m1", "t-old", "u-ada", "owner"], ["m2", "t-old", "u-bob", "member"], ["m3", "t-old", "u-cy", "admin"], ["m4", "t-new", "u-ada", "owner"]],
+    },
+  })
+  state.db = database
+  const store = createConsoleProjectStore(database, consoleTestSecret, "t-old")
   const docs = (await store.create({ createdBy: "u-ada", label: "Docs", url: "https://docs.example.com" }))!
   const shop = (await store.create({ createdBy: "u-ada", label: "Shop", url: "https://shop.example.com" }))!
-  const elsewhere = (await createConsoleProjectStore(database, secret, "t-new").create({ createdBy: "u-ada", url: "https://elsewhere.example.com" }))!
+  const elsewhere = (await createConsoleProjectStore(database, consoleTestSecret, "t-new").create({ createdBy: "u-ada", url: "https://elsewhere.example.com" }))!
   const run = (name: string, input: Record<string, unknown>, userId = "u-ada") =>
     runConsoleOperation(name, { team: "t-old", ...input }, { identity: { user: { id: userId }, team: "t-old" }, request, surface: "cli" })
   const restrict = (id: string, projectIds: string[] | null) => run("members.update", { id, projectIds })
@@ -69,7 +51,6 @@ async function setup() {
     return async (name: string, payload: Record<string, unknown> = {}) =>
       runConsoleOperation(name, payload, { identity: { key: (await verifyConsoleApiKey(database, key))! }, request, surface: "cli" })
   }
-  const rows = async (sql: string) => (await client.execute(sql)).rows
   return { client, database, docs, elsewhere, keyOf, restrict, rows, appIds, run, shop, store }
 }
 
@@ -189,15 +170,12 @@ describe("cleanup of member app lists", () => {
     await restrict("m2", [])
     expect(await appIds(run("apps.list", {}, "u-bob"))).toEqual([])
 
-    const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(database, { provider: "sqlite", schema: authSqliteSchema }), plugins: [organization()] })
+    const auth = betterAuth({ baseURL: consoleOrigin, secret: consoleTestSecret, logger: { disabled: true }, database: drizzleAdapter(database, { provider: "sqlite", schema: authSqliteSchema }), plugins: [organization()] })
     const context = await auth.$context
     const post = async (endpoint: string, userId: string, body: Record<string, unknown>) => {
       const { token } = await context.internalAdapter.createSession(userId)
-      const signature = createHmac("sha256", secret).update(token).digest("base64")
-      const cookie = `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${signature}`)}`
-      const response = await auth.handler(new Request(`${origin}/api/auth/organization/${endpoint}`, {
-        method: "POST", headers: { cookie, origin, "content-type": "application/json" }, body: JSON.stringify(body),
-      }))
+      const cookie = signedSessionCookie(token, consoleTestSecret, true)
+      const response = await auth.handler(jsonPost(`${consoleOrigin}/api/auth/organization/${endpoint}`, body, { cookie, origin: consoleOrigin }))
       const result: unknown = await response.json()
       expect(response.status, JSON.stringify(result)).toBe(200)
     }
@@ -344,7 +322,7 @@ describe("the default access of a member", () => {
     vi.stubGlobal("fetch", async (target: Request | string | URL, init?: RequestInit) => {
       const body = new TextDecoder().decode(init?.body as ArrayBuffer)
       const { operation } = operationRpcRequest(target, body)
-      callers.push(JSON.parse(Buffer.from(new Headers(init?.headers).get("x-vitehub-caller") ?? "", "base64url").toString()))
+      callers.push(decodeCallerHeader(new Headers(init?.headers)))
       return operationRpcResponse(target, { ok: true, output: operation === "site.access" ? { write: true, roles: [{ id: "comments-write", label: "Comment" }] } : { reference: [] } })
     })
     return callers
