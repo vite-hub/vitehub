@@ -15,7 +15,7 @@ import { decodeRealtimeBusMessage, encodeRealtimeBusMessage, realtimeBusMessageT
 import { applyRealtimeSyncMessage, encodeSyncStep1, encodeSyncUpdate, realtimeRoomKey } from "../src/internal/server.ts"
 import { decodeRealtimeControlPayload, messageAwareness, messageRealtimeControl } from "../src/protocol.ts"
 import { createRealtimeHandler } from "../src/internal/server.ts"
-import { appendParagraph, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, registryOf, settle } from "./harness.ts"
+import { appendParagraph, awarenessFrame, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, registryOf, settle } from "./harness.ts"
 
 vi.hoisted(() => {
   vi.useFakeTimers()
@@ -380,10 +380,7 @@ function sendTo(client: ModelClient, data: Uint8Array) {
 }
 
 function ownAwareness(client: ModelClient): Uint8Array {
-  const encoder = encoding.createEncoder()
-  encoding.writeVarUint(encoder, messageAwareness)
-  encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(client.awareness, [client.doc.clientID]))
-  return encoding.toUint8Array(encoder)
+  return awarenessFrame(client.awareness, client.doc.clientID)
 }
 
 function createModelClient(id: number): ModelClient {
