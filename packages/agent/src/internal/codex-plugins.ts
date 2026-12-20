@@ -55,7 +55,7 @@ if (command.startsWith("./")) {
 }
 const args = (handler.args ?? []).map(arg => arg.replace(/\\$\\{PLUGIN_(ROOT|DATA)\\}/g, (_, name) => name === "ROOT" ? root : config.data))
 let raw = ""
-for await (const chunk of process.stdin) raw += chunk
+for await (const chunk of process.stdin.setEncoding("utf8")) raw += chunk
 const native = JSON.parse(raw)
 const fields = { UserPromptSubmit: ["prompt"], PreToolUse: ["tool_use_id", "tool_name", "tool_input"], PostToolUse: ["tool_use_id", "tool_name", "tool_input", "tool_result"], Stop: ["continuation_active"] }
 const portable = { ...native, tool_result: native.tool_response, continuation_active: native.stop_hook_active }

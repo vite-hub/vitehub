@@ -166,7 +166,7 @@ describe("the Codex hook shim", () => {
     await writeFile(join(root, "bin/handler.mjs"), `#!${process.execPath}
 import { writeFileSync } from "node:fs"
 let input = ""
-for await (const chunk of process.stdin) input += chunk
+for await (const chunk of process.stdin.setEncoding("utf8")) input += chunk
 writeFileSync(process.argv[2], JSON.stringify({ input: JSON.parse(input), env: process.env, cwd: process.cwd() }))
 process.stdout.write(${JSON.stringify(stdout)})
 process.exit(${exitCode})
@@ -208,6 +208,13 @@ process.exit(${exitCode})
   ])("maps %s output %s", async (event, stdout, expected) => {
     const { command } = await shim(event, stdout)
     await expect(runHook(command, { ...nativeInput, hook_event_name: event, prompt: "p", stop_hook_active: true })).resolves.toEqual({ code: 0, stdout: JSON.stringify(expected) })
+  })
+
+  posix("preserves UTF-8 prompts across input chunks", async () => {
+    const { command, data } = await shim("UserPromptSubmit", "")
+    const prompt = "界".repeat(100_000)
+    await expect(runHook(command, { prompt })).resolves.toEqual({ code: 0, stdout: "" })
+    expect(await readJson(join(data, "seen.json"))).toMatchObject({ input: { prompt } })
   })
 
   posix("renames tool_response and stop_hook_active", async () => {
