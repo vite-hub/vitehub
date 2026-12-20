@@ -1,8 +1,8 @@
 import { defineAgent } from "@vite-hub/agent"
 import { expect, it } from "vitest"
 
-import { presetsErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { cleanupLabeller, labeller } from "../src/labeller.ts"
+import { expectDiagnosticFixes } from "./support/diagnostics.ts"
 
 const codes = [
   "PRESETS_LABELLER_ACTIONS_INVALID",
@@ -39,11 +39,7 @@ function inbox(options: Record<string, unknown>) {
 }
 
 it("gives each Labeller code a fix and its own docs page", () => {
-  for (const code of codes) {
-    const error = (presetsErrorDiagnostics[code] as (params: { message: string }) => Error & { fix?: string, docs?: string })({ message: "m" })
-    expect(error.fix, code).toMatch(/\S/)
-    expect(error.docs, code).toBe(`https://vitehub.dev/docs/presets/diagnostics/${code.toLowerCase()}`)
-  }
+  expectDiagnosticFixes(codes)
 })
 
 it("reports a Labeller without labels with a code and a fix", () => {
