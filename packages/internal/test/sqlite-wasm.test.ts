@@ -317,6 +317,8 @@ describe("localSqliteFilePath", () => {
     expect(localSqliteFilePath("file:journal&mode=memory")).toBe(join(process.cwd(), "journal&mode=memory"))
     expect(localSqliteFilePath("file:journal?name=?mode=memory")).toBe(join(process.cwd(), "journal"))
     expect(localSqliteFilePath("file:journal?cache=shared&mode=memory")).toBeUndefined()
+    expect(localSqliteFilePath("file:journal?cache=shared#note&mode=memory")).toBe(join(process.cwd(), "journal"))
+    expect(localSqliteFilePath("file:journal?mode=memory#note")).toBeUndefined()
     expect(localSqliteFilePath(":memory:")).toBeUndefined()
     expect(localSqliteFilePath("file::memory:?cache=shared")).toBeUndefined()
     expect(localSqliteFilePath("libsql://db.turso.io")).toBeUndefined()
