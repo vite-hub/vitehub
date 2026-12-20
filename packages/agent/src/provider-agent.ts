@@ -3181,7 +3181,7 @@ async function startProviderDriver<
   const privateHome = gateway?.home ? gateway.environment[gateway.home.env] : undefined
   const colocated = context.context.get(colocatedAgentSkillsContextKey)
   const providerSkills = await selectProviderSkills({
-    colocated: ownsRoot ? colocated : { ...(inlineSourceSkills(context.workspaceDefinition?.sources)), ...(colocated as object) },
+    colocated: ownsRoot ? colocated : { ...inlineSourceSkills(context.workspaceDefinition?.sources), ...(isRuntimeRecord(colocated) ? colocated : {}) },
     cwd: state.providerCwd,
     privateHome: privateHome !== undefined,
     provider: options.provider,
