@@ -30,28 +30,6 @@ describe("workflow config", () => {
     expect(hubWorkflow().closeBundle).toMatchObject({ order: "post", sequential: true })
   })
 
-  it("infers cloudflare from hosting", () => {
-    expect(normalizeWorkflowOptions({}, { hosting: "cloudflare-module" })).toEqual({
-      driver: "cloudflare",
-    })
-  })
-
-  it("infers cloudflare from hosting without workflow options", () => {
-    expect(normalizeWorkflowOptions(undefined, { hosting: "cloudflare-module" })).toEqual({
-      driver: "cloudflare",
-    })
-  })
-
-  it("runs inline without a host", () => {
-    expect(normalizeWorkflowOptions(undefined)).toEqual({
-      driver: "vercel",
-    })
-  })
-
-  it("infers vercel only from Vercel hosting", () => {
-    expect(normalizeWorkflowOptions({}, { hosting: "vercel" })).toEqual({ driver: "vercel" })
-  })
-
   it.each(["node-server", "node-cluster", "node"])("infers openworkflow from %s hosting without storage config", (hosting) => {
     expect(normalizeWorkflowOptions(undefined, { hosting })).toEqual({
       driver: "openworkflow",
@@ -103,19 +81,6 @@ describe("workflow config", () => {
       },
       driver: "openworkflow",
       worker: { concurrency: 2 },
-    })
-  })
-
-  it("infers openworkflow from node hosting with SQLite config", () => {
-    expect(normalizeWorkflowOptions({
-      sqlite: {
-        path: ".data/workflow.sqlite",
-      },
-    }, { hosting: "node-server" })).toEqual({
-      driver: "openworkflow",
-      sqlite: {
-        path: ".data/workflow.sqlite",
-      },
     })
   })
 

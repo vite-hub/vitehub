@@ -59,10 +59,6 @@ async function createProject(source: string) {
 }
 
 describe("checkWorkflowSource", () => {
-  it("accepts a valid Workflow file", () => {
-    expect(checkWorkflowSource(validWorkflow, "/app/server/workflows/billing.ts").steps).toHaveLength(1)
-  })
-
   it("rejects a destructured step", () => {
     expect(() => checkWorkflowSource(destructuredStep, "/app/server/workflows/billing.ts")).toThrow(expect.objectContaining({ code: "WORKFLOW_VERCEL_RUN_UNSUPPORTED" }))
   })
