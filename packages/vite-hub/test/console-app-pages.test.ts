@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils"
 import { afterEach, expect, it, vi } from "vitest"
-import { createMemoryHistory, createRouter } from "vue-router"
 
 import { operationRpcRequest, operationRpcResponse } from "./support/operation-rpc.ts"
+import { autoUnmount, memoryRouter } from "./support/console-harness.ts"
 import { setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { parseConsoleNavigation, seedConsoleNavigation } from "../src/console/runtime/client/sections.ts"
 import AppPage from "../src/console/runtime/components/console-app-page.vue"
@@ -35,39 +35,34 @@ it("shows one group per app, selects its index and highlights the page opened fr
   const routes = describeConsoleSectionRoutes(navigation.contributions.shop!).map(route => route.redirect
     ? { name: route.name, path: route.path, redirect: route.redirect }
     : { component: {}, name: route.name, path: route.path, meta: { consolePage: route.page } })
-  const router = createRouter({ history: createMemoryHistory(), routes })
-  await router.push("/shop/-/orders")
+  const router = await memoryRouter(routes, "/shop/-/orders")
   expect(router.currentRoute.value.path).toBe("/shop")
-  const wrapper = mount(Rail, {
+  const wrapper = autoUnmount(mount(Rail, {
     props: { active: "shop", sectionsBase },
     global: {
       plugins: [router],
       stubs: { ConsoleSidebar: { template: "<aside><slot /></aside>" }, ConsoleSectionIcon: true, ConsoleTooltip: { template: "<slot />" }, Icon: true },
     },
-  })
-  try {
-    await expect.poll(() => wrapper.find('[role="group"]').exists()).toBe(true)
-    const group = wrapper.get('[aria-label="Shop"]')
-    const buttons = group.findAll("button")
-    expect(buttons.map(button => button.text())).toEqual(["Orders", "Stock"])
-    expect(group.get('[aria-current="page"]').text()).toBe("Orders")
-    await buttons[1]!.trigger("click")
-    await expect.poll(() => router.currentRoute.value.path).toBe("/shop/-/stock")
-    expect(group.get('[aria-current="page"]').text()).toBe("Stock")
-    await buttons[0]!.trigger("click")
-    await expect.poll(() => router.currentRoute.value.path).toBe("/shop")
-  } finally { wrapper.unmount() }
+  }))
+  await expect.poll(() => wrapper.find('[role="group"]').exists()).toBe(true)
+  const group = wrapper.get('[aria-label="Shop"]')
+  const buttons = group.findAll("button")
+  expect(buttons.map(button => button.text())).toEqual(["Orders", "Stock"])
+  expect(group.get('[aria-current="page"]').text()).toBe("Orders")
+  await buttons[1]!.trigger("click")
+  await expect.poll(() => router.currentRoute.value.path).toBe("/shop/-/stock")
+  expect(group.get('[aria-current="page"]').text()).toBe("Stock")
+  await buttons[0]!.trigger("click")
+  await expect.poll(() => router.currentRoute.value.path).toBe("/shop")
 })
 
 it("does not fetch an app before the reader trusts a remote project", () => {
   setConsoleProject({ remote: true, origin: "", base: "/p/other" })
   const fetch = vi.fn()
   vi.stubGlobal("fetch", fetch)
-  const wrapper = mount(AppPage, { props, global: { stubs } })
-  try {
-    expect(wrapper.findComponent({ name: "ConsolePluginComponent" }).exists()).toBe(false)
-    expect(fetch).not.toHaveBeenCalled()
-  } finally { wrapper.unmount() }
+  const wrapper = autoUnmount(mount(AppPage, { props, global: { stubs } }))
+  expect(wrapper.findComponent({ name: "ConsolePluginComponent" }).exists()).toBe(false)
+  expect(fetch).not.toHaveBeenCalled()
 })
 
 it("loads an async page without a list and binds reads and writes to the original project", async () => {
@@ -95,22 +90,20 @@ it("loads an async page without a list and binds reads and writes to the origina
     return operationRpcResponse(_url, { ok: true, value })
   })
   const capture = vi.fn<(call: (name: string) => Promise<unknown>) => void>()
-  const wrapper = mount(AppPage, { props, global: { provide: { capture }, stubs } })
-  try {
-    await expect.poll(() => wrapper.text()).toContain("Pack tea")
-    await wrapper.get("button").trigger("click")
-    await expect.poll(() => wrapper.text()).toContain("Packed")
-    expect(requests).toEqual([
-      { operation: "sections.viewer", input: { section: "shop", entry: "orders" } },
-      { operation: "shop.orders", input: {} },
-      { operation: "shop.pack", input: { id: "tea" } },
-    ])
-    const call = capture.mock.calls[0]![0]
-    const pending = call("shop.pack")
-    setConsoleProject({ origin: "", base: "/p/other" })
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" })
-    await expect(call("shop.pack")).rejects.toMatchObject({ name: "AbortError" })
-    expect(requests).toHaveLength(4)
-    expect(requests.at(-1)).toEqual({ operation: "shop.pack", input: {} })
-  } finally { wrapper.unmount() }
+  const wrapper = autoUnmount(mount(AppPage, { props, global: { provide: { capture }, stubs } }))
+  await expect.poll(() => wrapper.text()).toContain("Pack tea")
+  await wrapper.get("button").trigger("click")
+  await expect.poll(() => wrapper.text()).toContain("Packed")
+  expect(requests).toEqual([
+    { operation: "sections.viewer", input: { section: "shop", entry: "orders" } },
+    { operation: "shop.orders", input: {} },
+    { operation: "shop.pack", input: { id: "tea" } },
+  ])
+  const call = capture.mock.calls[0]![0]
+  const pending = call("shop.pack")
+  setConsoleProject({ origin: "", base: "/p/other" })
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" })
+  await expect(call("shop.pack")).rejects.toMatchObject({ name: "AbortError" })
+  expect(requests).toHaveLength(4)
+  expect(requests.at(-1)).toEqual({ operation: "shop.pack", input: {} })
 })

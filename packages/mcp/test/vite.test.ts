@@ -223,7 +223,7 @@ describe("hubMcp", () => {
       "server/mcp/tools/add.ts": tool,
     })
     const serverInfo = { icons: [{ src: "/favicon.svg" }], title: "Drop" }
-    const { plugin } = configure(root, { allowedOrigins: ["https://app.example.com/"], instructions: "Read the skill first.", publicRoute: "/mcp/public", serverInfo })
+    const { plugin } = configure(root, { allowedOrigins: ["https://app.example.com/"], cache: { ttlMs: 300_000 }, instructions: "Read the skill first.", publicRoute: "/mcp/public", serverInfo })
     const entry = readFileSync(join(root, ".vitehub/nitro/mcp/handler.ts"), "utf8")
     expect(entry).toContain(`import prompt0 from ${JSON.stringify(join(root, "server/mcp/prompts/review.ts"))}`)
     expect(entry).toContain(`import resource0 from ${JSON.stringify(join(root, "server/mcp/resources/changelog.ts"))}`)
@@ -232,7 +232,9 @@ describe("hubMcp", () => {
     expect(entry).toContain("  instructions: \"Read the skill first.\",")
     expect(entry).toContain(`  serverInfo: ${JSON.stringify(serverInfo)},`)
     expect(entry).toContain("  allowedOrigins: [\"https://app.example.com\"],")
+    expect(entry).toContain("  cacheTtlMs: 300000,")
     expect(readFileSync(join(root, ".vitehub/nitro/mcp/public.ts"), "utf8")).toContain("filter(([, prompt]) => prompt.access === \"public\")")
+    expect(readFileSync(join(root, ".vitehub/nitro/mcp/public.ts"), "utf8")).toContain("  cacheTtlMs: 300000,")
 
     const inspect = plugin.vitehub.inspect as () => ViteHubInspectionContributor
     const inspectors = inspect().definitions ?? []
@@ -311,6 +313,7 @@ describe("hubMcp", () => {
 
     const twice = app({ "app/mcp.ts": tool, "server/mcp.ts": tool })
     expect(() => configure(twice, {}, { [VITEHUB_SERVER_DIRS]: [join(twice, "server"), join(twice, "app")] })).toThrow(expect.objectContaining({ name: "MCP_B0004" }))
+    for (const ttlMs of [-1, 1.5]) expect(() => configure(root, { cache: { ttlMs } })).toThrow(expect.objectContaining({ name: "MCP_CACHE_TTL_INVALID" }))
   })
 
   it("rejects publicRoute without auth, because every tool on route is public then", () => {

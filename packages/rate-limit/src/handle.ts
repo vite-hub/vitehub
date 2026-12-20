@@ -99,7 +99,7 @@ export function createRateLimitHandle(name: string, policyOf: () => ResolvedRate
       if (isRateLimitPrerender()) return prerenderResult(policy)
       const [error, limiter] = await resolveLimiter(scope(), name, policy)
       if (error) return [error, undefined]
-      return await limiter.consume({ cost: options?.cost, key })
+      return await limiter.consume({ cost: options?.cost, key, limit: options?.limit })
     },
     async peek(key) {
       const policy = policyOrThrow()
