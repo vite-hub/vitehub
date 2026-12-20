@@ -213,7 +213,7 @@ export function linearTickets(options: LinearTicketsOptions): Required<TicketPro
           withComments: more.comments,
           ...cursors,
         }
-        // SAFETY: the query selects exactly these fields, and request() threw unless Linear answered with data.
+        // SAFETY: eventsQuery selects the creator and includes each event connection only while it has pages left.
         const page = await request(eventsQuery, variables, signal) as {
           issues: LinearPage<{
             identifier: string
@@ -278,7 +278,7 @@ export function linearTickets(options: LinearTicketsOptions): Required<TicketPro
       if (!keys.size && !thread.url) return []
       const parts = [keys.size && "issues(filter: $filter) { nodes { identifier } }", thread.url && "attachmentsForURL(url: $url) { nodes { issue { identifier } } }"].filter(Boolean)
       const declared = [keys.size && "$filter: IssueFilter", thread.url && "$url: String!"].filter(Boolean)
-      // SAFETY: the query selects exactly these fields, and request() threw unless Linear answered with data.
+      // SAFETY: each selected lookup returns issue identifiers, and the result type allows either lookup to be absent.
       const data = await request(`query(${declared.join(", ")}) { ${parts.join(" ")} }`, { ...(thread.url && { url: thread.url }), ...(keys.size && { filter }) }, signal) as {
         issues?: LinearPage<{ identifier: string }>
         attachmentsForURL?: { nodes: Array<{ issue: { identifier: string } }> }
@@ -299,7 +299,7 @@ export function linearTickets(options: LinearTicketsOptions): Required<TicketPro
   }
 
   async function update(id: string, input: Record<string, unknown>, signal?: AbortSignal) {
-    // SAFETY: the query selects exactly these fields, and request() threw unless Linear answered with data.
+    // SAFETY: updateQuery selects the success flag and request() rejects GraphQL errors before returning data.
     const { issueUpdate } = await request(updateQuery, { id, input }, signal) as { issueUpdate: { success: boolean } }
     if (!issueUpdate.success) throw new ForgeApiError("Linear did not update the issue.", 200, "", context)
   }

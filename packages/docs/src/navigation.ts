@@ -518,6 +518,18 @@ export function isDocsWorkspaceLayout(layout: DocsLayout | undefined): layout is
   return layout === "playground" || layout === "learn"
 }
 
+/**
+ * The Nuxt layout of a docs page. A workspace page, and a page in a section, at the root or behind a start link, render
+ * in the docs shell. A home page and any other page use `article`, the article layout of the app.
+ */
+export function docsLayoutFor<Article extends string>(
+  page: { layout?: DocsLayout, path: string },
+  options: { article: Article, root?: string, section: boolean, startLink: boolean },
+): "docs" | Article {
+  if (isDocsWorkspaceLayout(page.layout)) return "docs"
+  return page.layout !== "home" && (options.section || page.path === options.root || options.startLink) ? "docs" : options.article
+}
+
 /** Whether a docs page starts with its sidebar collapsed: `sidebar: "collapsed"`, or a code panel tutorial that keeps it. */
 export function docsSidebarCollapses(page: Pick<DocsPage, "sidebar" | "codePanel">): boolean {
   return page.sidebar === "collapsed" || (page.codePanel === true && page.sidebar !== false)
