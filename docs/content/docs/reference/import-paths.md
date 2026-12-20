@@ -23,6 +23,7 @@ the same behavior.
 | `vite-hub/server` | The H3 server API of Nitro 3: `defineHandler()`, `HTTPError`, `readBody()`, and the rest of `nitro/h3`. Import route helpers from here, not from `h3`. |
 | `vite-hub/seo` | `defineSitemap()` for the pages of `server/sitemap.ts`. See [Sitemap and robots.txt](/docs/hosts/sitemap). |
 | `vite-hub/skills` | Define and serve [Agent Skills](/docs/console/skills) through HTTP discovery and MCP. |
+| `vite-hub/agent-plugins` | `definePlugin()`, `pluginFiles()`, `pluginArchive()`, `pluginDigest()`, and `servePlugin()`: package the app's Skills and MCP server as an Agent Plugins 1.1.0 package and serve it over HTTP. |
 | `vite-hub/agent/vite` | Process Agent host and generated health and Workspace routes for Vite. |
 | `vite-hub/agent` | Agent Definition, invocation, trigger, and Agent Invoker APIs. |
 | `vite-hub/agent/capabilities` | Official Capability factories. |
