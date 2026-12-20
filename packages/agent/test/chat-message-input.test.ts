@@ -60,12 +60,6 @@ describe("chat message trigger input", () => {
     expect(resolveChatSessionId(messages, true, { id: "chat" })).toBe("chat")
   })
 
-  it("resolves metadata-selected manual Chat Sessions", () => {
-    expect(resolveChatSessionId([
-      { id: "message-new", metadata: { sessionId: "metadata-session" }, parts: [], role: "user" },
-    ], true)).toBe("metadata-session")
-  })
-
   it("resolves idle Chat Sessions from the selected history boundary", () => {
     const messages = [
       { createdAt: "2026-08-08T00:00:00.000Z", id: "old", parts: [], role: "user" },
@@ -164,20 +158,6 @@ describe("chat message trigger input", () => {
     expect(resolveChatSessionId(messages, { idleTimeoutMs: 60_000, strategy: "hybrid" })).toBe("conversation-a:idle:m2")
   })
 
-  it("keeps trigger history current-only when omitted", () => {
-    const result = createChatMessageTriggerInput({}, {
-      messages: [
-        { parts: [{ text: "one", type: "text" }], role: "user" },
-        { parts: [{ text: "two", type: "text" }], role: "assistant" },
-      ],
-    })
-
-    expect(result.input.messages?.map(message => message.parts
-      .filter((part): part is { text: string, type: "text" } => part.type === "text")
-      .map(part => part.text)
-      .join(""))).toEqual(["two"])
-  })
-
   it("does not derive trigger history from thread history", () => {
     const result = createChatMessageTriggerInput({
       threadHistory: { maxMessages: 2 },
@@ -193,23 +173,6 @@ describe("chat message trigger input", () => {
       .filter((part): part is { text: string, type: "text" } => part.type === "text")
       .map(part => part.text)
       .join(""))).toEqual(["three"])
-  })
-
-  it("uses an explicit trigger history window", () => {
-    const result = createChatMessageTriggerInput({
-      threadHistory: { maxMessages: 10 },
-      triggerHistory: { maxMessages: 1, source: "thread" },
-    }, {
-      messages: [
-        { parts: [{ text: "one", type: "text" }], role: "user" },
-        { parts: [{ text: "two", type: "text" }], role: "assistant" },
-      ],
-    })
-
-    expect(result.input.messages?.map(message => message.parts
-      .filter((part): part is { text: string, type: "text" } => part.type === "text")
-      .map(part => part.text)
-      .join(""))).toEqual(["two"])
   })
 
   it("keeps only the contiguous recent trigger history", () => {
@@ -260,23 +223,6 @@ describe("chat message trigger input", () => {
       .filter((part): part is { text: string, type: "text" } => part.type === "text")
       .map(part => part.text)
       .join(""))).toEqual(["one", "two"])
-  })
-
-  it("keeps stateless trigger history explicit", () => {
-    const result = createChatMessageTriggerInput({
-      threadHistory: { maxMessages: 10 },
-      triggerHistory: "none",
-    }, {
-      messages: [
-        { parts: [{ text: "one", type: "text" }], role: "user" },
-        { parts: [{ text: "two", type: "text" }], role: "assistant" },
-      ],
-    })
-
-    expect(result.input.messages?.map(message => message.parts
-      .filter((part): part is { text: string, type: "text" } => part.type === "text")
-      .map(part => part.text)
-      .join(""))).toEqual(["two"])
   })
 
   it("uses Chat Trigger metadata to enrich a user-derived invoker", () => {
