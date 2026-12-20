@@ -8,13 +8,7 @@ The Console, the ViteHub MCP, and the `vitehub` CLI run the same operations for 
 
 ## Who may call them
 
-These operations act on your own keys and connections, so there is no team role to check. The caller is one of:
-
-- Your Console session.
-- The ViteHub MCP, signed in as you. The write tools need the `keys:write` OAuth scope.
-- An account-wide key from `vitehub login`.
-
-A key that you made in the Console or with `keys create` is team-bound and cannot manage keys, connections, or your account: it answers `CONSOLE_API_KEY_FORBIDDEN`. A key that is limited to some projects is refused too. This stops a limited key from making a wider one.
+These operations act on your own keys and connections (no team role check) for your Console session, the ViteHub MCP signed in as you (`keys:write` scope for writes), or an account-wide key from `vitehub login`. Team-bound keys (made in the Console or with `keys create`) and project-limited keys are refused with `CONSOLE_API_KEY_FORBIDDEN` so a limited key cannot create a wider one.
 
 ## Operations
 

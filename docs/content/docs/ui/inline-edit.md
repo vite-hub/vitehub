@@ -29,7 +29,7 @@ Bind the value with `v-model`. The field takes the font, size, and color of its 
 </template>
 ```
 
-`v-model` changes only after a save. The field holds the draft until then.
+`v-model` changes only after a save; the field holds the draft until then. It always renders a real `input` or `textarea` (so native undo, spell check, IME, autofill, and mobile keyboards work), hovers to show editability, focuses to show a field, and sets `data-status` on the root (`idle`, `saving`, `saved`, `invalid`, or `error`). Escape cancels an unsaved draft, but cannot undo a write already in progress.
 
 ### Save to the server
 
@@ -51,37 +51,17 @@ A second save waits for the first, then saves the last draft. A value that arriv
 
 ### Validate
 
-`validate` returns a message, or nothing when the value is good. The field keeps the focus, shakes, and shows the message until the text is good again:
-
-```vue
-<template>
-  <InlineEdit v-model="slug" :validate="value => !/^[a-z0-9-]+$/.test(value) && 'Use lowercase words joined by dashes'" />
-</template>
-```
-
-`required` puts the saved value back when the field is empty. The field trims spaces before it saves; set `keep-spaces` to keep them.
+`validate` returns a message, or nothing when the value is good (for example `:validate="value => !/^[a-z0-9-]+$/.test(value) && 'Use lowercase words joined by dashes'"`). The field keeps focus, shakes, and shows the message until the text is valid again. `required` puts the saved value back when the field is empty. The field trims spaces before it saves; set `keep-spaces` to keep them.
 
 ### Several lines
 
-`multiline` renders a text area that grows with its text. Enter adds a line, and Ctrl or Cmd with Enter saves. With `submit-on-enter`, Enter saves and Shift with Enter adds a line, as in a chat box:
-
-```vue
-<template>
-  <InlineEdit v-model="description" multiline placeholder="Add a description" />
-</template>
-```
+`multiline` renders a text area that grows with its text (for example `<InlineEdit v-model="description" multiline placeholder="Add a description" />`). Enter adds a line, and Ctrl or Cmd with Enter saves. With `submit-on-enter`, Enter saves and Shift with Enter adds a line, as in a chat box.
 
 ### Save while typing
 
-`autosave` saves after a pause in typing: `true` waits 500 ms, or pass a number of ms. The field also saves on blur. Both wait for IME composition to finish.
+`autosave` saves after a pause in typing (`true` waits 500 ms, or pass a number of ms, as in `<InlineEdit v-model="note" multiline autosave :save="saveNote" />`). The field also saves on blur. Both wait for IME composition to finish.
 
 On unmount, a field with unsaved, finalized text attempts a save. Without a `save` callback, it updates `v-model` before removal. An async `save` can finish after removal, but the field won't emit model updates, `save`, or `error` after unmount. If you need those events, wait for the exposed `commit()` before removing the field.
-
-```vue
-<template>
-  <InlineEdit v-model="note" multiline autosave :save="saveNote" />
-</template>
-```
 
 ### Show the status yourself
 
@@ -116,15 +96,6 @@ const body = useInlineEdit({ value: () => doc.body, save: saveBody, autosave: tr
 ```
 
 Call `body.commit()` before the page leaves, so a draft from the last pause is saved. `useInlineEdit` is also in `vite-hub/ui/headless`.
-
-## Features
-
-- Always a real `input` or `textarea`: native undo, spell check, IME, autofill, and mobile keyboards work.
-- No edit mode: a hover shows that the text is editable, and the focus shows a field.
-- Enter, blur, or a pause saves. Escape cancels an unsaved draft, but cannot undo a write already in progress. Saves don't start while an IME composes text.
-- One save at a time, and the last draft wins.
-- A failed save keeps the draft and offers Retry.
-- `data-status` on the root is `idle`, `saving`, `saved`, `invalid`, or `error`, for your own styles.
 
 ## Accessibility
 
@@ -202,5 +173,4 @@ Name the field with `label`, because it has no visible label. An error sets `ari
 
 ## Related
 
-- [Markdown Editor](/docs/ui/markdown-editor) edits a whole document in place.
-- [Sync Status](/docs/ui/sync-status) shows the save state of a page.
+See [Markdown Editor](/docs/ui/markdown-editor) and [Sync Status](/docs/ui/sync-status).

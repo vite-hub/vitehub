@@ -6,17 +6,16 @@ navigation.group: Build
 icon: i-lucide-boxes
 ---
 
-Each Server Primitive package adds its own commands. A namespace shows in `vitehub --help` only when its package is on.
+Each Server Primitive package adds its own commands. A namespace shows in `vitehub --help` only when its package is on. Commands that call a running app run its [operations](/docs/console/operations) against the local dev server by default, or against a deployed app with `--url <origin>`. They share `--json`, `--timeout <ms>`, destructive confirmation (`--yes` in scripts, ignored from coding agents), and the [result document](/docs/cli/inspect#result-document); see [Run any operation](/docs/cli/inspect#run-any-operation).
 
 ## Read and write blobs
 
-Start the dev server, then run `vitehub blob` in another terminal. Each command runs a `blob.*` [operation](/docs/console/operations) of the app, so it uses the app's blobs. With `--url`, it runs on a deployed app with the Console on, using the credentials in [Run any operation](/docs/cli/inspect#run-any-operation).
+Each `vitehub blob` command runs a `blob.*` operation (`blob.list`, `blob.head`, `blob.get`, `blob.put`, `blob.delete`, `blob.media`, `blob.variants`) in the `blob` Console section, the same operations the Console Blob page uses.
 
 ```bash [Terminal]
 pnpm vitehub blob list --prefix avatars/ --limit 20
 pnpm vitehub blob head avatars/ada.png
 pnpm vitehub blob get avatars/ada.png --output ./ada.png
-pnpm vitehub blob get reports/2026.csv > report.csv
 pnpm vitehub blob put avatars/ada.png ./ada.png --content-type image/png
 pnpm vitehub blob delete avatars/ada.png
 pnpm vitehub blob media avatars/ada.png
@@ -30,7 +29,7 @@ Created blob avatars/ada.png in store default (48213 B, image/png).
 Deleted blob avatars/ada.png from store default.
 ```
 
-Every command takes `--store <name>`, `--json`, `--url <url>` for a deployed app, and `--timeout <ms>`. The default Blob store is used unless you pass `--store`. Store names come from `blob.stores`. An unknown store fails and lists the stores, `default` first.
+Every command uses the default Blob store unless you pass `--store <name>` (from `blob.stores`). An unknown store fails and lists the stores, `default` first.
 
 - `list` prints pathname, size, content type, and upload time. `--limit` defaults to 100, at most 250. When more blobs exist, stderr shows the `--cursor` for the next page.
 - `head` prints one blob's metadata. A missing blob exits with status 1.
@@ -43,9 +42,7 @@ Every command takes `--store <name>`, `--json`, `--url <url>` for a deployed app
 
 Files travel as base64 in a JSON call, so `put` and `get` handle up to 8 MiB. The CLI checks an upload's size before it reads the file. Larger blobs fail with `BLOB_UPLOAD_TOO_LARGE` or `BLOB_DOWNLOAD_TOO_LARGE`, so use the app or your provider's tools. There is no `sign` command. `list` shows every object, including those under `_vitehub/` that the Console hides by default.
 
-Errors go to stderr, or to `{ "error": { "code", "message" } }` on stdout with `--json`. The commands print no object URLs, because a signed URL can carry credentials. `media` prints the record's served route URL, which carries none. Metadata values under secret names, such as `token`, are redacted.
-
-The operations are `blob.list`, `blob.head`, `blob.get`, `blob.put`, `blob.delete`, `blob.media`, and `blob.variants`, in the `blob` Console section. They run in the Nitro runtime and answer through the Console RPC, so you need access to the `blob` section. `blob.put` writes and `blob.delete` is destructive. `vitehub blob delete` asks for confirmation on a terminal and refuses elsewhere. Scripts pass `--yes` (or `-y`). The Console Blob page uses the same operations.
+Errors go to stderr, or to `{ "error": { "code", "message" } }` on stdout with `--json`. The commands print no object URLs, because a signed URL can carry credentials. `media` prints the record's served route URL, which carries none. Metadata values under secret names, such as `token`, are redacted. `blob.put` writes and `blob.delete` is destructive (`--yes` or `-y` in scripts).
 
 ## Inspect the Email development outbox
 
@@ -57,9 +54,7 @@ pnpm vitehub email outbox get <id> --html
 pnpm vitehub email outbox clear
 ```
 
-Add `--json` for machine-readable output. The outbox exists only in `vite dev` and empties when the server restarts. `vitehub email preview <template>` renders a `server/emails` template without sending it, in your terminal, with no server.
-
-The commands run `email.outbox-list`, `email.outbox-show`, and `email.outbox-clear` in the `email` Console section, so you need access to that section. `email.outbox-clear` is destructive: `vitehub email outbox clear` asks for confirmation on a terminal and refuses elsewhere. Scripts pass `--yes` (or `-y`). The `email.preview` operation renders a template through the same RPC. The written `vitehub email preview` command renders in your terminal without a server. The generated commands `vitehub email outbox list`, `outbox get`, and `outbox clear` print JSON.
+The outbox exists only in `vite dev` and empties when the server restarts. `vitehub email preview <template>` renders a `server/emails` template in your terminal without a server (while the `email.preview` operation renders through the RPC). The commands run `email.outbox-list`, `email.outbox-show`, and destructive `email.outbox-clear` (`--yes` or `-y` in scripts) in the `email` Console section; the generated outbox commands print JSON.
 
 ## Read and reset Rate Limit counters
 
@@ -70,9 +65,7 @@ pnpm vitehub rate-limit peek <id> <key>
 pnpm vitehub rate-limit reset <id> <key> [--yes]
 ```
 
-`<id>` is the stable ID of `requireRateLimit()`. `<key>` is the limited key, such as a client IP or user ID. Put `--` before a key that starts with a dash. Both commands take `--json`, `--url <url>`, and `--timeout <ms>`. Without `--url`, they call this project's dev server. With `--url https://app.example.com`, they call a deployed app with the [Console](/docs/console) on, and sign with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`.
-
-The commands run `rate-limit.peek` (a read) and `rate-limit.reset` in the `rate-limits` Console section. `reset` is destructive: it asks for confirmation on a terminal and refuses elsewhere, so scripts pass `--yes`. The CLI ignores `--yes` from a coding agent. The Console **Rate limits** page uses the same operations.
+`<id>` is the stable ID of `requireRateLimit()`, and `<key>` is the limited key, such as a client IP or user ID (put `--` before a key starting with a dash). They run `rate-limit.peek` (read) and destructive `rate-limit.reset` in the `rate-limits` Console section, the same operations the Console **Rate limits** page uses.
 
 - The memory provider keeps counters in the server process, so you see only the counters of the process that answers.
 - The Cloudflare binding has only `limit()`, which uses a token, so both commands report `unsupported` and exit with status 1.
@@ -82,17 +75,14 @@ The commands run `rate-limit.peek` (a read) and `rate-limit.reset` in the `rate-
 These commands report the status of declared Server Env values, without the values.
 
 ```bash [Terminal]
-pnpm vitehub env list [--stage <name>] [--json]
+pnpm vitehub env list [--stage <name>] [--url <app>] [--json]
 pnpm vitehub env check [--stage <name>] [--json]
-```
-
-Both load the Vite config in the stage mode, with `.env.<stage>` files, and process values win. They list each declared variable with status, source, and required and secret flags. `--json` also lists the host variable `names` of each env declaration, in read order. `env check` exits with status `1` when Server Env would fail to load, so it can gate CI or deploys.
-
-`env example` writes `.env.example` from the same declarations: one empty assignment per env-backed value, under the name that Server Env reads first, with its description and `@required` or `@optional` and `@sensitive` markers. It never writes a value or a default. With `--check`, it writes nothing and exits with status `1` when `.env.example` lacks a declared variable. It also lists the variables that the file assigns and no declaration reads.
-
-```bash [Terminal]
 pnpm vitehub env example [--check] [--stage <name>] [--json]
 ```
+
+`env list` and `env check` load the Vite config in the stage mode, with `.env.<stage>` files, and process values win. They list each declared variable with status, source, and required and secret flags. `--json` also lists the host variable `names` of each env declaration, in read order. `env check` exits with status `1` when Server Env would fail to load, so it can gate CI or deploys. With `--url <app>`, `env list` queries the running app through `env.inspect` and returns `ok`, status, `names`, `name` that supplied the value, and required, secret, and blocking flags without values leaving the app.
+
+`env example` writes `.env.example` from the same declarations: one empty assignment per env-backed value, under the name that Server Env reads first, with its description and `@required` or `@optional` and `@sensitive` markers. It never writes a value or a default. With `--check`, it writes nothing and exits with status `1` when `.env.example` lacks a declared variable. It also lists the variables that the file assigns and no declaration reads.
 
 ## Check and push host env
 
@@ -135,8 +125,7 @@ A secret from an env file must come from a file that git ignores and does not tr
 
 ```bash [Terminal]
 pnpm vitehub env diff --to github
-pnpm vitehub env push --to github --yes
-pnpm vitehub env push --to github --repo acme/web --environment production --yes
+pnpm vitehub env push --to github [--repo acme/web] [--environment production] --yes
 ```
 
 - `--repo`: the repository as `owner/name`. Without it, the GitHub repository of the git remote `origin`.
@@ -212,13 +201,6 @@ The GitHub API refused a request, for example because the token cannot write sec
 ### `SETUP_ENV_VALUE_UNSUPPORTED`
 
 The host cannot safely store this value, such as a Deno value with a single quote or a line break, a secret name Deno cannot classify, or an existing Netlify variable without Functions scope or secret storage. Set it in the host dashboard. The command exits with `3`.
-`env list --url <app>` asks the running app instead of a local stage, through the `env.inspect` [operation](/docs/console/operations). Pass `--url` to check a deployment:
-
-```bash [Terminal]
-pnpm vitehub env list --url https://my-app.example.com
-```
-
-It returns `ok` and, for each declaration, the status, the `names` it reads, the `name` that supplied the value, and the required, secret, and blocking flags. Values never leave the app.
 
 ## Generate and derive secrets
 
@@ -235,10 +217,8 @@ pnpm vitehub secret console-key ci
 The Database commands refresh the Database Definitions before generating or applying migrations. Commands that use Drizzle Kit run once per generated Drizzle config and stop at the first failure.
 
 ```bash [Terminal]
-pnpm vitehub database generate
-pnpm vitehub database generate --name add-audit-log
-pnpm vitehub database generate --custom --name backfill-state
-pnpm vitehub database generate --custom --schema-snapshot --name move-tables
+pnpm vitehub database generate [--name add-audit-log]
+pnpm vitehub database generate --custom [--schema-snapshot] --name move-tables
 pnpm vitehub database migrate
 pnpm vitehub database up
 ```
@@ -251,12 +231,7 @@ pnpm vitehub database up
 
 ## Export a Database
 
-`database export` writes a SQL dump of each database, with no build. It reads the local SQLite file by default. `--remote` reads Cloudflare D1 (through the Cloudflare API), D1 HTTP, remote libSQL, or Postgres (through `pg_dump`).
-
-```bash [Terminal]
-pnpm vitehub database export
-pnpm vitehub database export --remote --stage production --output backups/database.sql
-```
+`vitehub database export` writes a SQL dump of each database with no build, reading the local SQLite file by default, or Cloudflare D1 (through the Cloudflare API), D1 HTTP, remote libSQL, or Postgres (through `pg_dump`) with `--remote`. See [Export a database](/docs/database/manage-data#export-a-database) for examples, each driver, and the dump format.
 
 | Option | Description |
 | --- | --- |
@@ -266,18 +241,9 @@ pnpm vitehub database export --remote --stage production --output backups/databa
 | `--output <file>` | Write this file. Defaults to `.vitehub/exports/database/<name>-<local\|remote>-<time>.sql`. |
 | `--timeout-ms <ms>` | Set the total time limit for each export through the Cloudflare D1 API, from lookup through download. Defaults to 600000 ms (10 minutes). For a large dump, use a larger value, such as `--timeout-ms 1800000` for 30 minutes. |
 
-See [Export a database](/docs/database/manage-data#export-a-database) for each driver and the dump format.
-
 ## Run SQL on a Database
 
-`database sql` runs SQL on one database and prints the rows of each statement as a table. Without a SQL argument, it reads stdin. `database drop` drops every table of one database and its migrations table. It asks first, and needs `--yes` without a terminal. `database reset` drops the same way, then applies the migrations of that database again. They use the local SQLite file or PGlite folder by default. Any other database needs `--remote`.
-
-```bash [Terminal]
-pnpm vitehub database sql "select id, email from users limit 5"
-pnpm vitehub database sql --json < report.sql
-pnpm vitehub database drop --yes
-pnpm vitehub database reset --yes
-```
+`vitehub database sql` runs SQL from an argument or stdin and prints rows as a table. `database drop` drops every table and its migrations table (prompting unless `--yes`), and `database reset` drops then applies migrations again. They target the local SQLite file or PGlite folder by default; other databases need `--remote`. See [Run SQL and drop tables](/docs/database/manage-data#run-sql-and-drop-tables) for examples and what `drop` removes on each driver.
 
 | Option | Description |
 | --- | --- |
@@ -287,15 +253,12 @@ pnpm vitehub database reset --yes
 | `--json` | `sql` only. Print one JSON array with `{ columns, rows, rowsAffected }` for each statement. |
 | `--yes` | `drop` and `reset` only. Drop without asking. |
 
-See [Run SQL and drop tables](/docs/database/manage-data#run-sql-and-drop-tables) for what `drop` drops on each driver.
-
 ## Seed data
 
 `vitehub seed` writes the starting data of the app: the seed file of each Database, the KV values in `server/seed/kv/`, and the Blob files in `server/seed/blob/`. It writes local data by default.
 
 ```bash [Terminal]
-pnpm vitehub seed
-pnpm vitehub seed kv blob
+pnpm vitehub seed [kv blob]
 pnpm vitehub seed --remote --stage production
 ```
 
@@ -316,9 +279,8 @@ Without `--remote`, KV and Blob write the stores of the running dev server, so s
 
 ```bash [Terminal]
 pnpm vitehub database tables
-pnpm vitehub database rows users --limit 20 --sort email --direction desc
-pnpm vitehub database rows users --search ada --json
-pnpm vitehub database rows users --database analytics --offset 20 --url https://app.example.com
+pnpm vitehub database rows users --limit 20 --sort email --direction desc --search ada
+pnpm vitehub database rows users --database analytics --offset 20 --url https://app.example.com --json
 ```
 
 `database rows` reads at most 100 rows at a time and cuts cells at 32 KiB. `--offset` pages, `--sort <column>` and `--direction asc|desc` sort, and `--search <text>` matches any column. Without a table, it reads the tables only. A table that does not exist fails with `CONSOLE_NOT_FOUND`. `--database` picks a named database. Access needs the `databases` section, and `databases:read` is enough.
@@ -340,8 +302,7 @@ pnpm vitehub events replay obx_123 --yes
 `database migrations` runs `databases.migrations`. It lists the migrations that the app ships, and says for each one whether the live database has applied it or it is still pending. A pending migration lists the data loss that `vitehub database migrate` and `migrateOnStart` would refuse, such as a dropped column. It reads the migrations table of the running app's database and never writes, so it works on D1 and Postgres where the Console runs, without Wrangler or `psql`.
 
 ```bash [Terminal]
-pnpm vitehub database migrations
-pnpm vitehub database migrations --database analytics --json --url https://app.example.com
+pnpm vitehub database migrations [--database analytics] [--json] [--url https://app.example.com]
 ```
 
 A Database that cannot be read has a `problem` and no migrations. A build for a hosted provider ships the migration names and their data loss findings, so the status works there too, but it still cannot apply migrations. See [Migrations](/docs/database/migrations#check-what-is-applied).
@@ -351,8 +312,7 @@ A Database that cannot be read has a `problem` and no migrations. A build for a 
 With `cache` set in `vitehub()`, `vitehub cache` reads Nitro's `cache` mount, where `defineCachedFunction()` and `defineCachedHandler()` keep their entries. The commands run the `cache.*` [operations](/docs/console/operations) of the Console Cache section, on the dev server or with `--url` on a deployed app.
 
 ```bash [Terminal]
-pnpm vitehub cache list
-pnpm vitehub cache list --prefix nitrofunctions --limit 20
+pnpm vitehub cache list [--prefix nitrofunctions] [--limit 20]
 pnpm vitehub cache get 'nitrofunctions.Cm3ZWo:getStars:a1b2.json'
 pnpm vitehub cache delete 'nitrofunctions.Cm3ZWo:getStars:a1b2.json'
 pnpm vitehub cache delete --prefix 'nitrofunctions.Cm3ZWo:getStars'
@@ -367,7 +327,7 @@ pnpm vitehub cache delete --prefix 'nitrofunctions.Cm3ZWo:getStars'
 
 ## Read and write KV keys
 
-Start the dev server, then run `vitehub kv` in another terminal. Each command runs a `kv.*` [operation](/docs/console/operations) of the app, so it uses the app's keys. With `--url`, it runs on a deployed app with the Console on, using the credentials in [Run any operation](/docs/cli/inspect#run-any-operation).
+Each `vitehub kv` command runs a `kv.*` operation (`kv.list`, `kv.get`, `kv.has`, `kv.set`, destructive `kv.delete` with `--yes`/`-y`) in the `kv` Console section, the same operations the Console KV page uses.
 
 ```bash [Terminal]
 pnpm vitehub kv list --prefix users: --limit 20
@@ -387,7 +347,7 @@ Created key session:42 in store default (string, TTL 3600 s).
 Deleted key settings from store default.
 ```
 
-Every command takes `--store <name>`, `--json`, `--url <url>` for an app other than the dev server of this project, and `--timeout <ms>`. Commands use the default KV store. `--store` picks a named store from `kv.stores`. An unknown store fails and lists the stores, `default` first.
+Commands use the default KV store unless you pass `--store <name>` (from `kv.stores`). An unknown store fails and lists the stores, `default` first.
 
 - `list` prints one key per line. Use `--json` when keys contain line breaks. `--limit` defaults to 100, at most 1000. When more keys exist, stderr shows the `--cursor` for the next page. Some drivers count scanned entries toward the limit, so a page can hold fewer keys, or none, and still have a next cursor.
 - `get` writes a string value unchanged, with no added newline, and other JSON values as formatted JSON. Binary values go to stdout as bytes, or as base64 with `"encoding": "base64"` in `--json` output. A missing key exits with status 1.
@@ -399,9 +359,6 @@ Every command takes `--store <name>`, `--json`, `--url <url>` for an app other t
 KV storage parses stored strings that look like JSON, so `"2026"` can read back as the number `2026`. There is no `clear` command, so each delete is explicit.
 
 Errors go to stderr, or to `{ "error": { "code", "message" } }` on stdout with `--json`. Like the Console KV page, the commands print values as stored, without redaction. Do not store credentials in keys you inspect in shared logs.
-
-The operations are `kv.list`, `kv.get`, `kv.has`, `kv.set`, and `kv.delete`, in the `kv` Console section. They run in the Nitro runtime and answer through the Console RPC, so you need access to the `kv` section. `kv.delete` is destructive: `vitehub kv delete` asks for confirmation on a terminal and refuses elsewhere. Scripts pass `--yes` (or `-y`). The Console KV page uses the same operations.
-
 
 ## Run Choices
 
@@ -421,8 +378,7 @@ Run one with: vitehub choices run server/utils/forecast-choices.ts "<text>"
 `choices run <file> <text>` loads the file, calls `resolve()` with the text, and prints the selection as JSON. It calls the definition's gateway, so it reads the app's keys, such as `AI_GATEWAY_API_KEY` or `TYPESAFE_API_KEY`, from the shell or the project's `.env` files. `--inspect` prints the questions and state that `resolve()` would send, without a model call.
 
 ```sh
-pnpm vitehub choices run server/utils/forecast-choices.ts "nord parts except vak supply"
-pnpm vitehub choices run server/utils/forecast-choices.ts "nord parts" --inspect
+pnpm vitehub choices run server/utils/forecast-choices.ts "nord parts except vak supply" [--inspect]
 ```
 
 The first command's output, with the offline gateway of the [Choices tutorial](/docs/choices/get-started):
@@ -460,23 +416,9 @@ pnpm vitehub i18n prune --yes
 
 A task is a [Nitro task](https://nitro.build/docs/tasks): a file in `server/tasks/` that default-exports `defineTask()`. Use tasks for seeds, backfills, data repair, and one-off admin jobs. `vitehub()` registers each file and turns on Nitro tasks, so you do not set `nitro.serverDir` or `nitro.experimental.tasks`. The task name is the path with `/` replaced by `:`, so `server/tasks/db/seed.ts` is `db:seed`.
 
-This seed task adds a row to the `notes` table of the default Database:
+This seed task adds a row to the `notes` table of the default Database (defined as in [Database get started](/docs/database/get-started)):
 
-```ts [server/databases/default.ts]
-import { defineDatabase } from 'vite-hub/database'
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-
-export default defineDatabase({
-  schema: {
-    notes: sqliteTable('notes', {
-      id: integer('id').primaryKey({ autoIncrement: true }),
-      title: text('title').notNull(),
-    }),
-  },
-})
-```
-
-```ts [server/tasks/db/seed.ts]
+```ts [server/tasks/db/seed.ts] fragment
 import { useDatabase } from 'vite-hub/database'
 import { defineTask } from 'nitro/task'
 
@@ -495,22 +437,8 @@ Start the dev server, then run the task in another terminal. It runs in that ser
 
 ```bash [Terminal]
 pnpm vitehub task list
-pnpm vitehub task run db:seed '{"title":"First note"}' --yes
 pnpm vitehub task run db:seed '{"title":"First note","count":3}' --json --yes
 pnpm vitehub task run db:seed --url https://app.example.com --yes
-```
-
-```json [Output]
-{
-  "tasks": [
-    { "description": "Add one demo note", "name": "db:seed" }
-  ]
-}
-{
-  "durationMs": 14,
-  "name": "db:seed",
-  "result": { "id": 1, "title": "First note" }
-}
 ```
 
 - The argument after the task name is the payload, a JSON object. Without it the payload is `{}`. `--input '{"name":"db:seed","payload":{...}}'` or `--input @file.json` passes the whole input.
@@ -520,7 +448,7 @@ pnpm vitehub task run db:seed --url https://app.example.com --yes
 
 `vitehub inspect definitions --kind task` lists the files in `server/tasks/` with no server. `task list` asks the running app, so it also shows tasks that `nitro.tasks` declares in the Vite config.
 
-`task list` and `task run` are the `task.list` and `task.run` [operations](/docs/console/operations) in the `tasks` section. They exist when the app has task files or declares `nitro.tasks`. A generated Nitro plugin gives them Nitro's registry, so they also work on a deployment with `--url` and the Console credentials (`task run` needs `console.invoke`). `task run` is `destructive`, so a terminal asks first and a script passes `--yes`. The `tasks` section has no Console page. Grant it in `console.authorize` with `sections: ['tasks']`, or `'tasks:read'` for listing only.
+`task list` and `task run` are the `task.list` and destructive `task.run` operations in the `tasks` section, installed when the app has task files or declares `nitro.tasks`. A generated Nitro plugin gives them Nitro's registry for `--url` (`task run` needs `console.invoke`). The `tasks` section has no Console page; grant `tasks` or `tasks:read` in `console.authorize`.
 
 > [!WARNING]
 > A task can change anything the app can. Give `tasks` only to people who may run a seed or a backfill.
@@ -531,49 +459,27 @@ Set `nitro: { experimental: { tasks: false } }` to turn tasks off. A task that `
 
 ## Edit and publish Content
 
-Start the dev server, then run `vitehub content` in another terminal. Each command runs a `content.*` [operation](/docs/console/operations) with the app's `server/content.ts`, so it sees the app's drafts and published documents.
-
-```bash [Terminal]
-pnpm vitehub content collections
-pnpm vitehub content list posts
-pnpm vitehub content edit posts hello
-pnpm vitehub content diff posts hello
-pnpm vitehub content publish --collection posts --id hello
-pnpm vitehub content schedule --collection posts --id hello --at 2026-10-20T09:00:00+02:00
-```
-
-- `edit` opens the draft in `$EDITOR`, or saves `--file`, and prints the draft's field issues. While another session holds the edit lease, it fails with `CONTENT_LEASE_HELD`, unless you pass `--override-lease`.
-- `publish` and `schedule` list the pending changes with their draft digests (content hashes), ask for confirmation, and pin exactly those digests. If a draft is saved in between, the command fails and nothing is published. `--yes` skips the prompt, and `--dry-run` only lists the changes. Without an interactive terminal, they need `--yes`.
-- Omit the id for a singleton.
-
-Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. Without `--url`, it calls this project's dev server (see [Run any operation](/docs/cli/inspect#run-any-operation)). With `--url`, it calls a deployed app with the Console on, using the credentials from [the table below](/docs/cli/agents#inspect-and-cancel-on-a-deployed-app). See [Content CLI](/docs/content/cli) for each command's output.
+`vitehub content` runs `content.*` operations against the app's `server/content.ts` to list, inspect, edit (`$EDITOR` or `--file`, failing with `CONTENT_LEASE_HELD` unless `--override-lease`), diff, publish, and schedule documents (omitting the id for a singleton). `publish` and `schedule` pin the pending draft digests (with `--dry-run` or `--yes`). See [Content CLI](/docs/content/cli) for every command, flag, and output.
 
 ## Run a Schedule on demand
 
 `schedule run` starts a Static Schedule Definition, and prints the run status, duration, run id, and scheduled time. `--json` prints the run record in `output`. A failed run still exits with `0`, so read `status` or `error`. An unknown name fails with `SCHEDULE_DEFINITION_NOT_FOUND` (`404`). A definition with `manual: false` fails with `SCHEDULE_MANUAL_RUN_DISABLED` (`403`).
 
 ```bash [Terminal]
-pnpm vitehub schedule run sync
-pnpm vitehub schedule run sync --at 2026-01-31T23:59:00Z
+pnpm vitehub schedule run sync [--at 2026-01-31T23:59:00Z]
 pnpm vitehub schedule run sync --url https://app.example.com
 ```
 
 `--at` runs the definition as if its cron fired at that time, without checking the cron. `run` gets it as `scheduledAt`, and `vitehub schedule runs list <name>` lists the run under it. Use it to test code that depends on the fire time, such as a job near midnight or on a month's last day. The value is an ISO 8601 date-time with `Z` or an offset, such as `2026-01-31T23:59:00+01:00`. No time zone, a date only, or a day that does not exist (`2026-02-30`) fails with `SCHEDULE_INVALID_SCHEDULED_AT` (`400`), and nothing runs.
 
-`schedule run` is the `schedule.run` [operation](/docs/console/operations) of the Schedules section. Without `--url`, the dev server runs the definition in its Nitro runtime, with the app's Nitro plugins and dev bindings, and the run shows in `vitehub schedule runs list <name>`. With `--url`, it calls the deployment with the [credentials below](/docs/cli/agents#inspect-and-cancel-on-a-deployed-app). The deployment runs only definitions that the [Console](/docs/console) installed with `invoke: true`, which is on in development and off in a production build.
-
-A CI job needs no Console login. Make a key pair with `vitehub secret console-key ci`, set `VITEHUB_CONSOLE_KEY_CI` on the app with `console: true`, and set `VITEHUB_CONSOLE_PRIVATE_KEY_CI` as a secret of the job. `vitehub schedule run <name> --url <origin>` then [signs the call](/docs/console/signed-requests), the same as every other command with `--url`.
-
-The Console Schedules page runs the same operation. A read-only grant (`"schedules:read"`) can list runs but cannot run a Schedule.
+`schedule run` is the `schedule.run` operation of the Schedules section, the same one the Console Schedules page runs. A deployment needs `console.invoke: true` (off in production builds), and a `schedules:read` grant can list runs but cannot run a Schedule. A CI job can sign `--url` calls with a key from [`vitehub secret console-key`](/docs/console/signed-requests#make-a-key-for-the-cli) without a Console login.
 
 ## Run and inspect Schedules
 
-Start the dev server, then run `vitehub schedule` in another terminal. `runs list` and `runs get` read that server's Schedule Run store, so they show the runs the app recorded: manual runs and Process Runtime runs.
+`vitehub schedule runs list` and `runs get` read the running server's Schedule Run store (manual runs and Process Runtime runs).
 
 ```bash [Terminal]
-pnpm vitehub schedule runs list
-pnpm vitehub schedule runs list digest --limit 5
-pnpm vitehub schedule runs list digest --json
+pnpm vitehub schedule runs list [digest] [--limit 5] [--json]
 pnpm vitehub schedule runs get srun_static_digest_2026-05-22T07:00:00.000Z
 ```
 
@@ -598,21 +504,17 @@ pr-upkeep      */15 * * * *
 pnpm vitehub schedule start reminder --at 2026-11-08T09:00:00Z
 pnpm vitehub schedule start reminder --input '{"name":"reminder","cron":"0 9 * * 1-5","timeZone":"Europe/Madrid","payload":{"text":"Stand-up"}}'
 pnpm vitehub schedule list
-pnpm vitehub schedule runs list sched_mh1x2y3z_ab12cd34
 pnpm vitehub schedule cancel sched_mh1x2y3z_ab12cd34 --yes
 ```
 
-Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. `schedule run` skips the default 30-second CLI deadline for the app request. Transport and host limits still apply. The other commands and Console discovery keep the 30-second default. `runs list` takes `--limit <n>`. With `--json` or in a pipe, they print the [result document](/docs/cli/inspect#result-document). `schedule.runs` and `schedule.attempts` are `read` operations of the Schedules section.
-
-The output redacts URLs with credentials, bearer tokens, and secret assignments in error messages. An unknown run id fails with `SCHEDULE_RUN_NOT_FOUND` (`404`).
+`runs list` takes `--limit <n>`. `schedule.runs` and `schedule.attempts` are `read` operations of the Schedules section. Output redacts URLs with credentials, bearer tokens, and secret assignments in error messages. An unknown run id fails with `SCHEDULE_RUN_NOT_FOUND` (`404`).
 
 ## Run Workflows in development
 
 Turn on Workflow and start the dev server.
 
 ```bash [Terminal]
-pnpm vitehub workflow start welcome '{"name":"Ada"}'
-pnpm vitehub workflow start welcome '{"name":"Ada"}' --id welcome-ada --delay 10m
+pnpm vitehub workflow start welcome '{"name":"Ada"}' [--id welcome-ada] [--delay 10m]
 pnpm vitehub workflow start-batch welcome '[{"payload":{"name":"Ada"}},{"payload":{"name":"Grace"},"id":"welcome-grace"}]'
 pnpm vitehub workflow list welcome --status running --limit 20
 pnpm vitehub workflow runs get <runId>
@@ -624,7 +526,7 @@ pnpm vitehub workflow cancel <runId> --yes
 pnpm vitehub workflow runs clear --yes
 ```
 
-The commands are generated from the `workflow.start`, `start-batch`, `list`, `get`, `send-event`, `pause`, `resume`, `restart`, and `cancel` [operations](/docs/console/operations). Each one calls the matching method of `useWorkflow(name)`, so a host that cannot run it fails with `WORKFLOW_OPERATION_UNSUPPORTED` (see the [host capabilities](/docs/workflow/hosts)). They call the Console RPC of the running app, so app and CLI runs share state, and `--url <origin>` calls a deployed app that serves the Console RPC. The argument after the Workflow name or run id is the payload, a JSON value. `start-batch` takes a JSON array of `{ payload, id?, delay? }` with 1 to 100 items, and an item that fails is listed with its index while the others start. `--input '{"workflow":"welcome","payload":{...}}'` or `--input @file.json` passes the whole input. `cancel`, `restart`, and `runs clear` ask for confirmation unless you pass `--yes`. All commands accept `--json`, `--url`, and `--timeout`. With `--json` or in a pipe, they print the [result document](/docs/cli/inspect#result-document). On OpenWorkflow, `runs get`, `cancel`, `pause`, `resume`, `restart`, and `send-event` find the Workflow of a stored run from its id. On other providers, a run that this runtime did not start needs `--workflow <name>`. A `console.authorize` grant of `workflows` allows them all; `workflows:read` allows only `runs get` and `list`.
+The commands are generated from the `workflow.*` operations (`start`, `start-batch`, `list`, `get`, `send-event`, `pause`, `resume`, `restart`, `cancel`), calling the matching method of `useWorkflow(name)` so an unsupported host fails with `WORKFLOW_OPERATION_UNSUPPORTED` (see [host capabilities](/docs/workflow/hosts)). The argument after the Workflow name or run id is the JSON payload (`--input '{"workflow":"welcome","payload":{...}}'` or `--input @file.json` passes the whole input). `start-batch` takes a JSON array of 1 to 100 `{ payload, id?, delay? }` items, listing any failed item with its index while starting the rest. `cancel`, `restart`, and `runs clear` are destructive (`--yes`). On OpenWorkflow, run commands resolve the Workflow from the run id; other providers need `--workflow <name>` for runs not started by this runtime. In `console.authorize`, `workflows` allows all of them and `workflows:read` allows `runs get` and `list`.
 
 `list` is `useWorkflow(name).list()`: one page of the runs of one Workflow, newest first, with id, status, and dates. Filter with `--status queued|running|waiting|paused|completed|failed|cancelled`. Set the page size with `--limit <n>` (1 to 100). The output ends with the `--cursor` for older runs. Cloudflare has no list call, so `list` fails there with `WORKFLOW_OPERATION_UNSUPPORTED`. `send-event` sends the event that `step.waitForEvent()` waits for, with a type and an optional JSON payload. `restart` runs the Workflow again from the start with the same id and payload, and drops the stored step results.
 
@@ -638,65 +540,38 @@ The history lives in the memory of the dev server. It keeps the newest 200 runs 
 
 ## Run Workspace commands during development
 
-Use `vitehub workspace dev` to run a command in a Workspace without an Agent.
-Start the dev server, then run it in another terminal.
+Use `vitehub workspace dev` to run a command in a Workspace Session on the Compatible Vite Development Server without an Agent (see [Run sessions from the CLI](/docs/workspace/server-api#run-sessions-from-the-cli)).
 
 ```bash [Terminal]
-pnpm vitehub workspace dev --url http://localhost:5173 docs exec pnpm test --filter api
-pnpm vitehub workspace dev --timeout 180000 docs exec "npm run lint"
-pnpm vitehub workspace dev --path guides --path examples docs exec pnpm test
+pnpm vitehub workspace dev --url http://localhost:5173 --timeout 180000 docs exec pnpm test --filter api
+pnpm vitehub workspace dev --path guides --path examples docs exec "npm run lint"
 ```
 
-The command runs through the Workspace dev endpoint on the Compatible Vite Development Server.
-ViteHub creates a Workspace Session, runs the command, prints stdout and stderr, and commits the session when the command succeeds.
-Put options before the Workspace target, and `exec` before one-shot command args.
-Repeat `--path <path>` to load only those paths into the session.
-Without a command in an interactive terminal, the CLI opens a prompt for repeated commands.
-
-```txt [Output]
-Connected to docs at http://localhost:5173
-> pnpm test
-```
+Put options before the Workspace target, and `exec` before one-shot command args. Repeat `--path <path>` to load only those paths into the session. Without a command in an interactive terminal, the CLI opens a prompt for repeated commands.
 
 ## Work on Workspace files in a local folder
 
-`vitehub pull` and `vitehub push` keep a folder of the project in sync with one ref of a Workspace, as `git pull` and `git push` do with a branch. Edit the files in your editor, and edit the same ref in the Console. The first pull names the folder and the ref and writes `vitehub.lock`; commit that file. See [Work on a ref in a local folder](/docs/workspace/server-api#work-on-a-ref-in-a-local-folder).
-
-```bash [Terminal]
-pnpm vitehub pull site --dir content --ref draft --url https://docs.example.com
-pnpm vitehub pull --dry-run
-pnpm vitehub push --message "Fix the install guide"
-```
-
-Run `pnpm vitehub hooks install` once to check for conflicts before each commit and to push the checkout folders when you push the default branch. A push of another branch leaves the remote ref alone, so work in progress does not reach the shared draft. The Workspace push updates `vitehub.lock`, and Git cannot add it to a push that already started, so the hook stops that Git push. Commit `vitehub.lock` and any pulled files, then run `git push` again. Skip the hooks for one Git command with `--no-verify`.
+`vitehub pull` and `vitehub push` sync a local folder with one Workspace ref and record the checkout in `vitehub.lock` (commit that file). Run `pnpm vitehub hooks install` to check for conflicts before each commit and push checkout folders on pushes to the default branch (skip one Git command with `--no-verify`). See [Work on a ref in a local folder](/docs/workspace/server-api#work-on-a-ref-in-a-local-folder) for commands, merge rules, and hooks.
 
 ## Read Workspace history during development
 
-`vitehub workspace history`, `refs`, and `get` read a Workspace's [retained history](/docs/workspace/server-api#retained-folder-history): its refs, such as `draft` and `published`, and the revisions on each. Run them next to the dev server, or pass `--url <origin>` for a deployed app. They only read, and never commit or move a ref.
+`vitehub workspace history`, `refs`, and `get` run the read-only `workspace.history`, `workspace.refs`, and `workspace.show` operations (allowed by `workspaces` or `workspaces:read`) against a Workspace's [retained history](/docs/workspace/server-api#retained-folder-history).
 
 ```bash [Terminal]
-pnpm vitehub workspace history content
-pnpm vitehub workspace history content --ref draft --limit 10
+pnpm vitehub workspace history content [--ref draft] [--limit 10]
 pnpm vitehub workspace refs content
 pnpm vitehub workspace get content draft
 pnpm vitehub workspace get content published posts/hello.md
-pnpm vitehub workspace get content 9a97b4caf7ed04dd7d590ab9192ee21211375d0fb7652c586bd506049bd39f3a posts/hello.md
 ```
 
 ```txt [Output]
 REVISION                                                          REF        CREATED AT                AUTHOR  FILES  MESSAGE
 bc4cf2341f4244c405de80d58ff6b53b5855b27e22dfb9b61567c9cfc44a4f3d  draft      2026-10-15T12:12:47.744Z  ada     2      Edit hello
 9a97b4caf7ed04dd7d590ab9192ee21211375d0fb7652c586bd506049bd39f3a  published  2026-10-15T12:12:47.733Z  editor  1      Publish hello
-c08f4415a5303b77a6a0e58436b885215950ed298e3e6cebbc85c18f2b97edb9  draft      2026-10-15T12:12:47.727Z  ada     2      Save hello
-8d104bde6b19e80361256ab8f6f0bfee81c2756210c864c5db1ea95a25e40d0f  main       2026-10-15T12:12:47.716Z  -       1      Start content
 ```
 
 - `history <workspace>` lists revisions newest first. Without `--ref`, it merges all refs and shows the newest `--limit` revisions (default `20`, at most `100`). With `--ref <ref>`, it lists one ref and prints the `--cursor` of the next page.
 - `refs <workspace>` lists each ref with its head revision.
-- `get <workspace> <ref|revision> [path]` takes a ref name or full revision id. A ref name wins when both match. Without a path, it prints the revision and its files with size, media type, and SHA-256 digest. With a file path, it prints the file as it was then. A binary file prints a notice instead. To save a text file, take its text from the JSON: `vitehub workspace get docs draft hello.md | jq -j .output.file.content > hello.md`. `--json` returns the bytes of a binary file as `base64`. With a directory path, it lists the files under it.
+- `get <workspace> <ref|revision> [path]` takes a ref name or full revision id (ref name wins on collision). Without a path, it prints the revision and its files with size, media type, and SHA-256 digest. With a file path, it prints the file as it was then (a binary file prints a notice; use `vitehub workspace get docs draft hello.md | jq -j .output.file.content > hello.md` to save text, or `--json` for `base64` bytes). With a directory path, it lists the files under it.
 
-`AUTHOR` is the revision `metadata.author`, or `-`. Times are ISO 8601 UTC. Blob + Database revision ids are SHA-256 digests of the revision manifest. Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. With `--json` or in a pipe, the CLI prints the [result document](/docs/cli/inspect#result-document). Its `output` holds revision objects with `id`, `ref`, `parentId`, `createdAt`, `message`, `metadata`, `author`, `files`, and `bytes`, and `get` returns content as `utf8` text or `base64` bytes. A failed command exits with status 1.
-
-A Workspace whose Store keeps no revisions fails with `WORKSPACE_OPERATION_UNSUPPORTED` and names the [Blob + Database Store](/docs/workspace/stores#blob-database-store), which keeps refs and revisions.
-
-The commands are the `workspace.history`, `workspace.refs`, and `workspace.show` [operations](/docs/console/operations) of the Workspaces section. They run in the app's Nitro runtime, so they work on the dev server and on a deployed app. All three read, so `console.authorize` grants them with `workspaces` or `workspaces:read`.
+`AUTHOR` is `metadata.author` or `-`, times are ISO 8601 UTC, and Blob + Database revision ids are SHA-256 digests of the manifest. In `--json`, `output` holds revision objects (`id`, `ref`, `parentId`, `createdAt`, `message`, `metadata`, `author`, `files`, `bytes`) and `get` returns `utf8` text or `base64` bytes. A Store without revisions fails with `WORKSPACE_OPERATION_UNSUPPORTED` and names the [Blob + Database Store](/docs/workspace/stores#blob-database-store).

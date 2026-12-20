@@ -16,9 +16,7 @@ A ViteHub MCP server mounts as a generated Nitro Streamable HTTP route (`POST /m
 | `node-server`, `node`, `node-middleware`, `bun`, `deno-server` | Supported | Supported. With clients older than `2026-07-28`, follow-up requests must reach the same server process. `host: 'deno'` uses `deno-server` by default. |
 | Cloudflare Workers, Vercel, Netlify, Deno Deploy, `node-cluster` | Supported | Supported with `VITEHUB_SECRET`, for clients with MCP `2026-07-28`. Unsupported for older clients, also with sticky routing. |
 
-On MCP `2026-07-28`, the client sends the state of the tool call back with the answer, so any instance can continue. The instances check the signature of that state with `VITEHUB_SECRET`. Set the same secret on each instance.
-
-On older revisions, a pending elicitation stays in the memory of the process that requested it. If you run multiple instances with a supported preset, route the client's follow-up to that same process.
+For `2026-07-28`, set the same `VITEHUB_SECRET` on each instance so any instance can verify the signed elicitation state. On older revisions, route follow-up requests to the process that started the call.
 
 ## Authentication and origins per host
 
@@ -26,8 +24,4 @@ On older revisions, a pending elicitation stays in the memory of the process tha
 - Relative `serverInfo.websiteUrl` and icon `src` paths starting with `/` resolve against the incoming request origin, so one build works across preview and production domains.
 - If a host sits behind a TLS-terminating proxy, enable `advanced.trustedProxyHeaders` in Auth or set `vitehub({ publicUrl })` so discovery URLs use `https://`.
 
-## Related pages
-
-- [MCP server configuration](/docs/mcp/configure)
-- [MCP server limits and errors](/docs/mcp/limits-and-errors)
-- [Auth hosts](/docs/auth/hosts)
+See [MCP server configuration](/docs/mcp/configure), [MCP server limits and errors](/docs/mcp/limits-and-errors), and [Auth hosts](/docs/auth/hosts).
