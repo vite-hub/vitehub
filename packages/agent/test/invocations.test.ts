@@ -2937,12 +2937,13 @@ describe("Agent Invocations", () => {
     ])
   })
 
-  it("persists queued outcomes when the active observation reaches the finish deadline", async () => {
+  it.each([100, 1_000])("persists queued outcomes at the %i ms finish deadline", async (flushTimeoutMs) => {
     vi.useFakeTimers()
     const memory = createMemoryAgentInvocationStore()
     const { promise: activeStarted, resolve: reportActiveStarted } = deferred()
+    const writes: string[] = []
     const invocations = defineAgentInvocations({
-      observations: { maxCount: 256 },
+      observations: { maxCount: 256, flushTimeoutMs },
       store: {
         ...memory,
         async update(id, input, claimId) {
@@ -2950,6 +2951,7 @@ describe("Agent Invocations", () => {
             reportActiveStarted()
             return await new Promise(() => {})
           }
+          if (input.observation) writes.push(input.observation.name)
           return await memory.update(id, input, claimId)
         },
       },
@@ -2966,6 +2968,7 @@ describe("Agent Invocations", () => {
     await finishing
 
     const record = await invocations.getByRunId("finish-deadline-outcomes")
+    if (flushTimeoutMs < 1_000) expect(writes).toEqual(["agent.stream.error", "agent.invocation.finish"])
     expect(record).toMatchObject({ status: "failed" })
     expect(record?.observations).toContainEqual(expect.objectContaining({ name: "agent.stream.error" }))
     expect(record?.observations.at(-1)).toMatchObject({ name: "agent.invocation.finish" })
