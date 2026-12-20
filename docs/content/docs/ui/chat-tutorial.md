@@ -102,35 +102,10 @@ To send messages, your app needs a chat endpoint, an API route that answers. Whe
 pnpm add @ai-sdk/vue
 ```
 
-```ts [composables/use-chat.ts]
-import { useChat } from "@ai-sdk/vue";
-
-export function useAppChat() {
-  return useChat();
-}
-```
-
-Then:
-
-1. Configure `useChat()` for your endpoint.
-2. Call `useAppChat()` in `<script setup>` of your component. Nuxt imports the files in `composables/` for you.
-3. Pass the values that it returns to [`Chat`](/docs/ui/chat), such as `const { messages, status } = useAppChat()`.
-4. Put [`PromptInput`](/docs/ui/prompt-input) in the `composer` slot of `Chat`, so users can type.
+Then configure `useChat()` from `@ai-sdk/vue` for your endpoint, pass `{ messages, status }` to [`Chat`](/docs/ui/chat), and put [`PromptInput`](/docs/ui/prompt-input) in the `composer` slot of `Chat` so users can type.
 
 ::
 
 ## Next steps
 
-::card-group
-:::card{title="Chat" icon="i-lucide-messages-square" to="/docs/ui/chat"}
-See every prop and slot of the `Chat` component.
-:::
-
-:::card{title="Prompt input" icon="i-lucide-text-cursor-input" to="/docs/ui/prompt-input"}
-Add the box where users type their message.
-:::
-
-:::card{title="Chat App block" icon="i-lucide-layout-panel-left" to="/docs/ui/blocks/chat-app"}
-Build a full chat app with sessions and attachments.
-:::
-::
+See [Chat](/docs/ui/chat), [Prompt input](/docs/ui/prompt-input), and the [Chat App block](/docs/ui/blocks/chat-app).

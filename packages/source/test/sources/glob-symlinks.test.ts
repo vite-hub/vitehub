@@ -1,22 +1,16 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "../support/temp-root.ts"
 import { glob } from "../../src/index.ts"
 
-const tempDirs: string[] = []
-
 async function createRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-source-glob-symlinks-"))
-  tempDirs.push(root)
+  const root = await tempRoot("vitehub-source-glob-symlinks-", tmpdir())
   return root
 }
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(path => rm(path, { recursive: true, force: true })))
-})
 
 describe("@vite-hub/source glob symbolic links", () => {
   it.each([

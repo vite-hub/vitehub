@@ -10,6 +10,7 @@ export default defineConfig({
     dts: true,
     entry: [
       "src/abort.ts",
+      "src/agent-plugins/index.ts",
       "src/agent-workflow.ts",
       "src/arrays.ts",
       "src/ast.ts",

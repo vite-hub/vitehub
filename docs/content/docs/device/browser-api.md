@@ -10,16 +10,7 @@ Device stores server responses in the browser so the page renders them while a f
 
 ## `openDevice()`
 
-Reads the stored copies into memory. Await it before `app.mount()`, so the first render of `useStoredData()` reads them. This is also correct in an app that the server renders: see [Server rendering](#server-rendering).
-
-```ts [src/main.ts]
-import { createApp } from 'vue'
-import { openDevice } from 'vite-hub/device'
-import App from './App.vue'
-
-await openDevice({ version: import.meta.env.VITE_DATA_VERSION ?? '1' })
-createApp(App).mount('#app')
-```
+Reads the stored copies into memory. Await `openDevice({ version })` before `app.mount()` (for example, `version: import.meta.env.VITE_DATA_VERSION ?? '1'`; see [Open the device](/docs/device/get-started#open-the-device)), so the first render of `useStoredData()` reads them. This also works with [server rendering](#server-rendering).
 
 | Option | Default | Does |
 | --- | --- | --- |
@@ -143,14 +134,7 @@ It takes the options of `useStoredData()`: `default`, `maxAge`, and `account`. I
 
 ## Nuxt
 
-When the app installs `@vite-hub/device`, the `vite-hub/nuxt` module adds a client plugin and auto-imports `useStoredData()`, `useStoredFetch()`, `setDeviceAccount()`, `clearDevice()`, and `inspectDevice()`. The plugin calls `openDevice()`, so it is not auto-imported.
-
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { device: { version: '2' } },
-})
-```
+When the app installs `@vite-hub/device`, the `vite-hub/nuxt` module adds a client plugin and auto-imports `useStoredData()`, `useStoredFetch()`, `setDeviceAccount()`, `clearDevice()`, and `inspectDevice()`. The plugin calls `openDevice()`, so it is not auto-imported. Configure `vitehub.device` in `nuxt.config.ts` (see [Open the device](/docs/device/get-started#open-the-device)):
 
 | Option | Default | Does |
 | --- | --- | --- |

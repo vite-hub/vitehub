@@ -8,13 +8,10 @@ icon: i-lucide-circle-alert
 
 ## Limitations
 
-- Compress wraps Nitro 3 Fetch responses. A native Node `res` handler is outside the wrapper.
-- ViteHub compresses `text/*` except `text/event-stream`, JSON, JavaScript, XML, SVG, `+json`, `+xml`, and `application/wasm`. Images, video, and archives stay as they are.
-- When the client accepts uncompressed data, ViteHub skips compression for buffered bodies below `threshold` (1,024 bytes by default) or when compression saves no bytes.
-- ViteHub generates [ETags](/docs/compress/server-api#etag-and-304) only for bodies it can buffer immediately within 1 MiB.
-- Only Node runs zstd in the server. Cloudflare and Deno run only gzip in `always` mode. Vercel and Netlify run brotli and gzip.
-- `Cache-Control: no-transform` prevents compression. ETag and 304 handling still apply.
-- Static precompression with `static: true` runs on the `node` host only.
+- Compress wraps Nitro 3 Fetch responses only (native Node `res` handlers are outside the wrapper), skips images, video, and archives, and compresses only the [eligible media types](/docs/compress/server-api#what-gets-compressed).
+- When the client accepts uncompressed data, ViteHub skips compression below `threshold` (1,024 bytes by default) or when compression saves no bytes.
+- ViteHub generates [ETags](/docs/compress/server-api#etag-and-304) only for bodies it can buffer immediately within 1 MiB. `Cache-Control: no-transform` skips compression while keeping ETag and 304 handling.
+- Supported encodings depend on the [host](/docs/compress/hosts), and static precompression (`static: true`) runs on Node only.
 
 ## HTTP 406
 
