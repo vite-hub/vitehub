@@ -298,8 +298,9 @@ function seoValue(data: Record<string, unknown>, key: string): unknown {
 
 function withTemplate(title: string | undefined, template: string | undefined): string | undefined {
   if (!title || !template?.includes("%s")) return title
-  const around = template.replaceAll("%s", "").trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
-  return around && title.toLowerCase().includes(around.toLowerCase()) ? title : template.replaceAll("%s", () => title)
+  const parts = template.split("%s")
+  const around = parts.length === 2 && parts.join("").trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+  return around && title.toLowerCase().includes(around.toLowerCase()) ? title : parts.join(title)
 }
 
 function pageUrl(item: ContentFile, pattern: ContentDocumentUrl | undefined): string | null {
