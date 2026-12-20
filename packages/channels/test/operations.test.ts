@@ -1,13 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import { defineChannel } from "../src/index.ts"
 import { channelOperations, formatChannelCursors } from "../src/operations.ts"
-import { setChannelRuntimeRegistry, useChannel } from "../src/server.ts"
+import { useChannel } from "../src/server.ts"
+import { cursorStore, useRegistry } from "./support/runtime.ts"
 
 import type { ChannelCursorsResult } from "../src/operations.ts"
-import type { ChannelFirehoseConnectOptions, ChannelFirehoseItem, ChannelStore } from "../src/index.ts"
+import type { ChannelFirehoseConnectOptions, ChannelFirehoseItem } from "../src/index.ts"
 
 const registry = createOperationRegistry([{ operations: channelOperations }])
 const context = { access: { mode: "console" as const, sections: "all" as const }, surface: "cli" as const, user: null }
@@ -21,15 +22,6 @@ const ticker = {
     await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }))
   },
   pull: () => ({ events: [], cursor: "page-7" }),
-}
-
-function cursorStore(): ChannelStore & { values: Map<string, unknown> } {
-  const values = new Map<string, unknown>()
-  return {
-    values,
-    withIdempotency: async (_key, fn) => [undefined, await fn()],
-    cursors: { get: async key => values.get(key), set: async (key, value) => void values.set(key, value) },
-  }
 }
 
 async function read(input: { name?: string }) {
@@ -50,12 +42,10 @@ async function keepFirehoseCursor(name: string) {
   expect(done).toMatchObject({ channel: name, cursor: "2" })
 }
 
-afterEach(() => setChannelRuntimeRegistry(undefined))
-
 describe("channels.cursors", () => {
   it("shows the cursors that a standalone Channel kept in its store", async () => {
     const store = cursorStore()
-    setChannelRuntimeRegistry({
+    useRegistry({
       ticks: async () => defineChannel({ adapter: ticker }),
       plain: async () => defineChannel({ adapter: { kind: "plain", send: async () => ({}) } }),
     }, undefined, { store })
@@ -78,7 +68,7 @@ describe("channels.cursors", () => {
   })
 
   it("reads the in-memory cursor of a Channel without a cursor store", async () => {
-    setChannelRuntimeRegistry({ ticks: async () => defineChannel({ adapter: ticker }) })
+    useRegistry({ ticks: async () => defineChannel({ adapter: ticker }) })
     await keepFirehoseCursor("ticks")
     const result = await read({ name: "ticks" })
     expect(result.channels[0]).toMatchObject({ cursorScope: "runtime", cursors: { firehose: "2" } })
@@ -86,7 +76,7 @@ describe("channels.cursors", () => {
   })
 
   it("prints a table for the CLI and fails for a Channel that does not exist", async () => {
-    setChannelRuntimeRegistry({ ticks: async () => defineChannel({ adapter: ticker }) }, async name => name === "inline" ? ticker : undefined, { store: cursorStore() })
+    useRegistry({ ticks: async () => defineChannel({ adapter: ticker }) }, async name => name === "inline" ? ticker : undefined, { store: cursorStore() })
     await keepFirehoseCursor("ticks")
 
     expect(formatChannelCursors(await read({}))).toBe([
