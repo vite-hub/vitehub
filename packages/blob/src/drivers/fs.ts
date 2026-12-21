@@ -1,16 +1,16 @@
 import type { BigIntStats, Dirent } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
-import { constants, createReadStream } from "node:fs"
+import { constants } from "node:fs"
 import { copyFile, lstat, mkdir, open, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, relative, resolve, sep } from "node:path"
 import { number, object, optional, parse, record, safeParse, string } from "valibot"
 
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
-import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
+import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverStreamOptions, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
 import { fsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
-import { checkBlobReadSize } from "../internal/bounded-read.ts"
+import { fileVersion, readBoundedPayload, sha256File, streamPayload } from "../internal/fs-read.ts"
 import { bareETag } from "../internal/etag.ts"
 import { collectFoldedFolderBatch, createFolderPresenceCheck, invalidateFolderWitnesses, recordFolderWitnesses } from "../internal/fs-folder-index.ts"
 import isBlob from "../internal/is-blob.ts"
@@ -188,21 +188,6 @@ function ignoreNotFound(error: unknown): undefined {
   throw error
 }
 
-async function readBoundedPayload(path: string, pathname: string, maxBytes: number, stats: BigIntStats) {
-  const size = Number(stats.size)
-  checkBlobReadSize(pathname, maxBytes, size)
-  await using file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | noFollow)
-  if (fileVersion(await file.stat({ bigint: true })) !== fileVersion(stats)) return
-  const bytes = new Uint8Array(size)
-  let offset = 0
-  while (offset < size) {
-    const { bytesRead } = await file.read(bytes, offset, Math.min(size - offset, 512 * 1024))
-    if (!bytesRead) return
-    offset += bytesRead
-  }
-  return bytes
-}
-
 async function currentVersion(path: string): Promise<string | undefined> {
   const stats = await stat(path, { bigint: true }).catch(ignoreNotFound)
   return stats && fileVersion(stats)
@@ -222,10 +207,6 @@ function isDirectoryError(error: unknown): boolean {
 
 async function bodyToBytes(body: BlobPutBody) {
   return new Uint8Array(await new Response(body as any).arrayBuffer())
-}
-
-function fileVersion(stats: BigIntStats) {
-  return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`
 }
 
 function sidecarFolderOf(root: string, hash: string) {
@@ -313,12 +294,6 @@ async function generationSidecars(sidecars: Sidecars): Promise<string[]> {
 
 function sha256(bytes: Uint8Array) {
   return createHash("sha256").update(bytes).digest("hex")
-}
-
-async function sha256File(path: string) {
-  const hash = createHash("sha256")
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest("hex")
 }
 
 function metadataKey(metadata: FsBlobMetadata) {
@@ -539,9 +514,9 @@ async function readEntry(root: string, pathname: string): Promise<FsBlobEntry | 
       const cached = await readHash(sidecars)
       let contentHash = cached?.fileVersion === version ? cached.contentHash : undefined
       if (!contentHash) {
-        const bytes = await readFile(path).catch(ignoreNotFound)
-        if (!bytes || version !== await currentVersion(path)) continue
-        contentHash = sha256(bytes)
+        const hashed = await sha256File(path).catch(ignoreNotFound)
+        if (!hashed || version !== await currentVersion(path)) continue
+        contentHash = hashed
         await writeHash(root, pathname, { contentHash, fileVersion: version }).catch((error) => {
           logFsFailure("fs-hash-cache-write", "Blob filesystem hash cache write failed", error, () => console.error("[vitehub/blob] Filesystem hash cache write failed", error))
         })
@@ -953,6 +928,24 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       }
       catch (error) {
         if (isNotFound(error) || isDirectoryError(error)) return null
+        throw error
+      }
+    },
+    async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const payload = await resolvePayload(root, pathname)
+          const entry = payload && await readEntry(root, pathname)
+          if (!payload || !entry) return null
+          const object = toBlobObject(entry)
+          if (etag && object.etag !== etag) return false
+          const body = await streamPayload(payload.path, payload.stats, range).catch(ignoreNotFound)
+          if (body) return { body, object: { ...object, size: Number(payload.stats.size) } }
+        }
+        throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
+      }
+      catch (error) {
+        if (isNotFound(error)) return null
         throw error
       }
     },
