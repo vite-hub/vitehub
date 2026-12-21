@@ -1,5 +1,5 @@
 import { effectScope, nextTick, ref } from "vue"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const betterAuth = vi.hoisted(() => ({
   created: [] as unknown[],
@@ -55,18 +55,33 @@ function stubBrowser(): Browser {
   return browser
 }
 
+function sessionRef(overrides: Partial<{ data: unknown, error: unknown, isPending: boolean, isRefetching: boolean, refetch: () => Promise<void> }> = {}) {
+  return ref({ data: null as unknown, error: null, isPending: true, isRefetching: false, refetch: async () => {}, ...overrides })
+}
+
+function seedBrowser(seed: unknown = signedIn) {
+  const browser = stubBrowser()
+  setSessionSeedResolver(() => seed)
+  return browser
+}
+
+function inScope<T>(run: () => T) {
+  const scope = effectScope()
+  onTestFinished(() => scope.stop())
+  return { scope, value: scope.run(run)! }
+}
+
 async function settle(): Promise<void> {
   for (let tick = 0; tick < 5; tick++) await new Promise(resolve => setTimeout(resolve, 0))
 }
 
 beforeEach(() => {
-  betterAuth.session = ref({ data: null, error: null, isPending: true, isRefetching: false, refetch: async () => {} })
+  betterAuth.session = sessionRef()
 })
 
 afterEach(() => {
   setNuxtAppResolver(undefined)
   setSessionSeedResolver(undefined)
-  setNuxtAppResolver(undefined)
   setSignOutHandler(undefined)
   setDefaultAuthBasePath(undefined)
   betterAuth.created.length = 0
@@ -100,14 +115,14 @@ describe("Vue Auth composables", () => {
     vi.stubGlobal("window", {})
     const client = createAuthClient({ basePath: "/custom-auth" })
     setNuxtAppResolver(() => ({ runWithContext: run => run(), $vitehubAuthClient: client }))
-    const real = ref({ data: null, error: null, isPending: true, isRefetching: false, refetch: async () => {} })
+    const real = sessionRef()
     betterAuth.session = real
     const state = useAuthClient().useSession()
     const session = useUserSession()
 
     expect(useAuthClient()).toBe(client)
     await vi.waitFor(() => expect(betterAuth.created).toEqual([{ basePath: "/custom-auth" }]))
-    real.value = { ...real.value, isPending: false, data: { session: { id: "s" }, user: { id: "u" } } as never }
+    real.value = { ...real.value, isPending: false, data: { session: { id: "s" }, user: { id: "u" } } }
     await nextTick()
     expect(state.value.data?.user.id).toBe("u")
     expect(session.user.value?.id).toBe("u")
@@ -145,15 +160,14 @@ describe("Vue Auth composables", () => {
 
   it("follows Better Auth's session in the browser once it has loaded, after the first caller's scope stops", async () => {
     vi.stubGlobal("window", {})
-    const real = ref({ data: null, error: null, isPending: true, isRefetching: false, refetch: async () => {} })
+    const real = sessionRef()
     betterAuth.session = real
     const client = createAuthClient()
-    const scope = effectScope()
-    const session = scope.run(() => useUserSession(client))!
+    const { scope, value: session } = inScope(() => useUserSession(client))
     expect(session.ready.value).toBe(false)
 
     await vi.waitFor(() => expect(betterAuth.created).toHaveLength(1))
-    real.value = { ...real.value, isPending: false, data: { session: { id: "s" }, user: { id: "u" } } as never }
+    real.value = { ...real.value, isPending: false, data: { session: { id: "s" }, user: { id: "u" } } }
     await nextTick()
     expect(session.loggedIn.value).toBe(true)
     expect(session.user.value).toEqual({ id: "u" })
@@ -166,7 +180,6 @@ describe("Vue Auth composables", () => {
 
   it("shares one state and one Better Auth subscription between all components of the app", async () => {
     vi.stubGlobal("window", {})
-    betterAuth.session = ref({ data: null, error: null, isPending: true, isRefetching: false, refetch: async () => {} })
     const client = createAuthClient()
     const sessions = Array.from({ length: 100 }, () => effectScope().run(() => useUserSession(client))!)
 
@@ -179,25 +192,25 @@ describe("Vue Auth composables", () => {
 
   it("reads once for callers at the same time and returns the session from refresh()", async () => {
     vi.stubGlobal("window", {})
-    const signedIn = { session: { id: "s" }, user: { id: "u" } }
-    const real = ref({ data: null as unknown, error: null, isPending: true, isRefetching: false, refetch: async () => {} })
+    const active = { session: { id: "s" }, user: { id: "u" } }
+    const real = sessionRef()
     const refetch = vi.fn(async () => {
       await Promise.resolve()
-      real.value = { ...real.value, isPending: false, data: signedIn }
+      real.value = { ...real.value, isPending: false, data: active }
     })
     real.value.refetch = refetch
     betterAuth.session = real
     const session = useUserSession(createAuthClient())
 
-    await expect(Promise.all([session.refresh(), session.refresh()])).resolves.toEqual([signedIn, signedIn])
+    await expect(Promise.all([session.refresh(), session.refresh()])).resolves.toEqual([active, active])
     expect(refetch).toHaveBeenCalledOnce()
     expect(session.user.value).toEqual({ id: "u" })
   })
 
   it("returns the answer of a later Better Auth read that cancelled the read of refresh()", async () => {
     vi.stubGlobal("window", {})
-    const signedIn = { session: { id: "s" }, user: { id: "u" } }
-    const real = ref({ data: null as unknown, error: null, isPending: false, isRefetching: false, refetch: async () => {} })
+    const active = { session: { id: "s" }, user: { id: "u" } }
+    const real = sessionRef({ isPending: false })
     real.value.refetch = async () => {
       real.value = { ...real.value, isRefetching: true }
       await Promise.resolve()
@@ -210,8 +223,8 @@ describe("Vue Auth composables", () => {
     await vi.waitFor(() => expect(real.value.isRefetching).toBe(true))
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(answer).toBe("waiting")
-    real.value = { ...real.value, isRefetching: false, data: signedIn }
-    await vi.waitFor(() => expect(answer).toEqual(signedIn))
+    real.value = { ...real.value, isRefetching: false, data: active }
+    await vi.waitFor(() => expect(answer).toEqual(active))
   })
 
   it("returns the request's session from refresh() on the server without loading Better Auth", async () => {
@@ -258,10 +271,8 @@ describe("Vue Auth composables", () => {
   })
 
   it("keeps the server's session in the browser until Better Auth has its own", async () => {
-    vi.stubGlobal("window", {})
-    const { page } = stubBrowser()
-    setSessionSeedResolver(() => ({ session: { id: "s" }, user: { id: "u" } }))
-    const real = ref({ data: null, error: null, isPending: true, isRefetching: false, refetch: async () => {} })
+    const { page } = seedBrowser({ session: { id: "s" }, user: { id: "u" } })
+    const real = sessionRef()
     betterAuth.session = real
     const session = useUserSession(createAuthClient())
     page.dispatchEvent(new Event("visibilitychange"))
@@ -274,17 +285,14 @@ describe("Vue Auth composables", () => {
   })
 
   it("hydrates with the server's session without loading Better Auth or reading the session again", async () => {
-    stubBrowser()
-    setSessionSeedResolver(() => signedIn)
-    const scope = effectScope()
+    seedBrowser()
     const client = createAuthClient()
-    const [session, can] = scope.run(() => [useUserSession(client), client.useSession()] as const)!
+    const { value: [session, can] } = inScope(() => [useUserSession(client), client.useSession()] as const)
     await settle()
     expect(session.loggedIn.value).toBe(true)
     expect(can!.value.data).toEqual(signedIn)
     expect(betterAuth.created).toEqual([])
     expect(betterAuth.calls).toEqual([])
-    scope.stop()
   })
 
   it.each([
@@ -292,11 +300,9 @@ describe("Vue Auth composables", () => {
     ["the tab shows again", ({ page }: Browser) => page.dispatchEvent(new Event("visibilitychange"))],
     ["the network comes back", ({ window }: Browser) => window.dispatchEvent(new Event("online"))],
   ])("loads Better Auth and reads the session once when %s", async (_, trigger) => {
-    const browser = stubBrowser()
-    setSessionSeedResolver(() => signedIn)
+    const browser = seedBrowser()
     const client = createAuthClient()
-    const scope = effectScope()
-    const session = scope.run(() => useUserSession(client))!
+    const { scope, value: session } = inScope(() => useUserSession(client))
     scope.run(() => useUserSession(client))
     browser.window.dispatchEvent(Object.assign(new Event("storage"), { key: "theme" }))
     browser.page.visibilityState = "hidden"
@@ -311,12 +317,10 @@ describe("Vue Auth composables", () => {
     expect(betterAuth.created).toHaveLength(1)
     expect(betterAuth.calls).toEqual([["useSession"]])
     expect(session.loggedIn.value).toBe(true)
-    scope.stop()
   })
 
   it("does not wake on a visible tab when Better Auth's refetchOnWindowFocus is false", async () => {
-    const { page } = stubBrowser()
-    setSessionSeedResolver(() => signedIn)
+    const { page } = seedBrowser()
     useUserSession(createAuthClient({ sessionOptions: { refetchOnWindowFocus: false } }))
     page.dispatchEvent(new Event("visibilitychange"))
     await settle()
@@ -325,9 +329,8 @@ describe("Vue Auth composables", () => {
 
   it("reads the session when the server's session expires", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
-    stubBrowser()
     vi.setSystemTime(new Date("2027-01-01T00:00:00.000Z"))
-    setSessionSeedResolver(() => ({ session: { id: "s", expiresAt: new Date("2027-01-01T01:00:00.000Z") }, user: { id: "u" } }))
+    seedBrowser({ session: { id: "s", expiresAt: new Date("2027-01-01T01:00:00.000Z") }, user: { id: "u" } })
     useUserSession(createAuthClient())
     await vi.advanceTimersByTimeAsync(59 * 60_000)
     expect(betterAuth.created).toEqual([])
@@ -337,8 +340,7 @@ describe("Vue Auth composables", () => {
   })
 
   it("follows Better Auth before the first call runs, so the call's session signal reaches the hook", async () => {
-    stubBrowser()
-    setSessionSeedResolver(() => signedIn)
+    seedBrowser()
     const client = createAuthClient()
     useUserSession(client)
     await client.signOut()
@@ -346,10 +348,9 @@ describe("Vue Auth composables", () => {
   })
 
   it("waits for Better Auth's read when a hook with the server's session refreshes", async () => {
-    stubBrowser()
-    setSessionSeedResolver(() => signedIn)
+    seedBrowser()
     const refetch = vi.fn(async () => {})
-    betterAuth.session = ref({ data: null, error: null, isPending: true, isRefetching: false, refetch })
+    betterAuth.session = sessionRef({ refetch })
     const session = useUserSession(createAuthClient())
     await session.refresh()
     expect(refetch).toHaveBeenCalledOnce()
@@ -357,8 +358,7 @@ describe("Vue Auth composables", () => {
   })
 
   it("starts Better Auth's session with the server's when a hook with it wakes", async () => {
-    const { page } = stubBrowser()
-    setSessionSeedResolver(() => signedIn)
+    const { page } = seedBrowser()
     useUserSession(createAuthClient())
     page.dispatchEvent(new Event("visibilitychange"))
     await settle()
@@ -375,10 +375,9 @@ describe("Vue Auth composables", () => {
   })
 
   it("waits while the browser is offline and wakes when the network comes back", async () => {
-    const browser = stubBrowser()
+    const browser = seedBrowser()
     const navigator = { onLine: false }
     vi.stubGlobal("navigator", navigator)
-    setSessionSeedResolver(() => signedIn)
     useUserSession(createAuthClient())
     browser.page.dispatchEvent(new Event("visibilitychange"))
     browser.window.dispatchEvent(Object.assign(new Event("storage"), { key: "better-auth.message" }))
@@ -391,8 +390,7 @@ describe("Vue Auth composables", () => {
   })
 
   it("keeps the session and retries when connectivity drops while loading the client on reconnect", async () => {
-    const browser = stubBrowser()
-    setSessionSeedResolver(() => signedIn)
+    const browser = seedBrowser()
     const session = useUserSession(createAuthClient())
     betterAuth.failures = 1
     browser.window.dispatchEvent(new Event("online"))
@@ -405,10 +403,8 @@ describe("Vue Auth composables", () => {
   })
 
   it("stops waiting when the last component that waits unmounts", async () => {
-    const { page } = stubBrowser()
-    setSessionSeedResolver(() => signedIn)
-    const scope = effectScope()
-    scope.run(() => useUserSession(createAuthClient()))
+    const { page } = seedBrowser()
+    const { scope } = inScope(() => useUserSession(createAuthClient()))
     scope.stop()
     page.dispatchEvent(new Event("visibilitychange"))
     await settle()
@@ -428,26 +424,36 @@ describe("Vue Auth composables", () => {
     const useFetch = () => undefined
     await client.useSession(useFetch as never)
     expect(runWithContext).toHaveBeenCalledOnce()
-    setNuxtAppResolver(undefined)
   })
 })
 
 describe("signOut() of useUserSession()", () => {
   const pageLoads = vi.fn()
+  const logout = "https://idp.example.com/logout?id_token_hint=token"
 
-  function signedIn({ browser = true } = {}) {
+  function providerSignOut(url = logout, redirect = false) {
+    return { data: { success: true, url, redirect }, error: null }
+  }
+
+  function addSignOutListener(listener: Parameters<typeof onSignOut>[0]) {
+    onTestFinished(onSignOut(listener))
+  }
+
+  function signedIn({ browser = true, result }: { browser?: boolean, result?: unknown } = {}) {
     pageLoads.mockClear()
     if (browser) vi.stubGlobal("window", {})
     vi.stubGlobal("location", { assign: pageLoads })
     const real = ref<Record<string, unknown>>({ data: { session: { id: "s" }, user: { id: "u" } }, error: null, isPending: false, isRefetching: false, refetch: async () => {} })
     betterAuth.session = real
     betterAuth.store = { atoms: { session: { get: () => real.value, set: (value: Record<string, unknown>) => { real.value = value } } } }
+    if (result !== undefined) betterAuth.signOutResult = result
+    const client = createAuthClient()
+    const session = useUserSession(client)
+    return { client, session, signOut: session.signOut }
   }
 
   it("shows the sign-out in every component at once, before Better Auth reads the session again", async () => {
-    signedIn()
-    const client = createAuthClient()
-    const header = useUserSession(client)
+    const { client, session: header } = signedIn()
     const menu = useUserSession(client)
     await vi.waitFor(() => expect(header.loggedIn.value).toBe(true))
 
@@ -461,8 +467,7 @@ describe("signOut() of useUserSession()", () => {
   })
 
   it("gives Better Auth its own options and opens redirectTo", async () => {
-    signedIn()
-    const { signOut } = useUserSession(createAuthClient())
+    const { signOut } = signedIn()
 
     await signOut({ redirectTo: "/goodbye", fetchOptions: { headers: { "x-reason": "menu" } } })
 
@@ -471,9 +476,8 @@ describe("signOut() of useUserSession()", () => {
   })
 
   it("gives Better Auth its second argument, the fetch options, merged with the first", async () => {
-    signedIn()
+    const { signOut } = signedIn()
     const onSuccess = vi.fn()
-    const { signOut } = useUserSession(createAuthClient())
 
     await signOut(undefined, { onSuccess, headers: { "x-reason": "menu" } })
 
@@ -485,8 +489,7 @@ describe("signOut() of useUserSession()", () => {
     ["the options", (body: object) => [{ fetchOptions: { body } }]],
     ["the second argument", (body: object) => [undefined, { body }]],
   ])("keeps disableRedirect when the fetch options of %s set their own body", async (_name, call) => {
-    signedIn()
-    const { signOut } = useUserSession(createAuthClient())
+    const { signOut } = signedIn()
 
     await (signOut as (...args: unknown[]) => Promise<unknown>)(...call({ disableRedirect: false, reason: "menu" }))
 
@@ -494,42 +497,35 @@ describe("signOut() of useUserSession()", () => {
   })
 
   it("opens the provider's sign-out page and runs every listener when one listener fails", async () => {
-    signedIn()
+    const { signOut } = signedIn({ result: providerSignOut() })
     const steps: string[] = []
     vi.stubGlobal("location", { assign: (url: string) => void steps.push(`open ${url}`) })
     vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const stops = [
-      onSignOut(() => { throw new Error("sync failure") }),
-      onSignOut(async () => { throw new Error("async failure") }),
-      onSignOut(() => void steps.push("last listener")),
-    ]
-    betterAuth.signOutResult = { data: { success: true, url: logout, redirect: false }, error: null }
-    const { signOut } = useUserSession(createAuthClient())
+    addSignOutListener(() => { throw new Error("sync failure") })
+    addSignOutListener(async () => { throw new Error("async failure") })
+    addSignOutListener(() => void steps.push("last listener"))
 
     await signOut()
-    for (const stop of stops) stop()
 
     expect(steps).toEqual(["last listener", `open ${logout}`])
     expect(console.error).toHaveBeenCalledTimes(2)
   })
 
   it("runs the success hook of the caller after the onSignOut() listeners", async () => {
-    signedIn()
+    const { signOut } = signedIn()
     const steps: string[] = []
-    const stop = onSignOut(async () => {
+    addSignOutListener(async () => {
       await new Promise(resolve => setTimeout(resolve, 1))
       steps.push("listener done")
     })
-    const { signOut } = useUserSession(createAuthClient())
 
     await signOut({ fetchOptions: { onSuccess: () => void steps.push("caller success") } })
-    stop()
 
     expect(steps).toEqual(["listener done", "caller success"])
   })
 
   it("waits for the onSignOut() listeners after the server ended the session, and before the next page opens", async () => {
-    signedIn()
+    const { signOut } = signedIn()
     const steps: string[] = []
     setSignOutHandler(redirectTo => void steps.push(`open ${redirectTo}`))
     const stop = onSignOut(async () => {
@@ -537,7 +533,6 @@ describe("signOut() of useUserSession()", () => {
       await new Promise(resolve => setTimeout(resolve, 1))
       steps.push("listener done")
     })
-    const { signOut } = useUserSession(createAuthClient())
 
     await signOut({ redirectTo: "/goodbye" })
     stop()
@@ -547,10 +542,9 @@ describe("signOut() of useUserSession()", () => {
   })
 
   it("lets the Nuxt module open the next page", async () => {
-    signedIn()
+    const { signOut } = signedIn()
     const handler = vi.fn()
     setSignOutHandler(handler)
-    const { signOut } = useUserSession(createAuthClient())
 
     await signOut({ redirectTo: "/goodbye" })
     await signOut()
@@ -559,27 +553,22 @@ describe("signOut() of useUserSession()", () => {
     expect(pageLoads).not.toHaveBeenCalled()
   })
 
-  const logout = "https://idp.example.com/logout?id_token_hint=token"
-
   it.each([
-    ["{ data, error }", { data: { success: true, url: logout, redirect: false }, error: null }, { data: { success: true, url: logout, redirect: true }, error: null }],
+    ["{ data, error }", providerSignOut(logout, false), providerSignOut(logout, true)],
     ["fetchOptions.throw", { success: true, url: logout, redirect: false }, { success: true, url: logout, redirect: true }],
   ])("opens the provider's sign-out page after the onSignOut() listeners (%s)", async (_name, answer, returned) => {
-    signedIn()
+    const { session } = signedIn({ result: answer })
     const steps: string[] = []
     vi.stubGlobal("location", { assign: (url: string) => void steps.push(`open ${url}`) })
     const handler = vi.fn()
     setSignOutHandler(handler)
-    const stop = onSignOut(async () => {
+    addSignOutListener(async () => {
       await new Promise(resolve => setTimeout(resolve, 1))
       steps.push("listener done")
     })
-    betterAuth.signOutResult = answer
-    const session = useUserSession(createAuthClient())
     await vi.waitFor(() => expect(session.loggedIn.value).toBe(true))
 
     const result = await session.signOut({ redirectTo: "/goodbye" })
-    stop()
 
     expect(betterAuth.calls.at(-1)).toEqual(["signOut", { disableRedirect: true, fetchOptions: { body: { disableRedirect: true }, onSuccess: expect.any(Function) } }])
     expect(steps).toEqual(["listener done", `open ${logout}`])
@@ -589,10 +578,8 @@ describe("signOut() of useUserSession()", () => {
   })
 
   it.each(["javascript:alert(1)", "data:text/html,bye", "myapp://logout", "/logout"])("does not open a provider sign-out page that is not http(s): %s", async (url) => {
-    signedIn()
-    const answer = { data: { success: true, url, redirect: false }, error: null }
-    betterAuth.signOutResult = answer
-    const { signOut } = useUserSession(createAuthClient())
+    const answer = providerSignOut(url)
+    const { signOut } = signedIn({ result: answer })
 
     await expect(signOut({ redirectTo: "/goodbye" })).resolves.toEqual(answer)
 
@@ -600,10 +587,8 @@ describe("signOut() of useUserSession()", () => {
   })
 
   it("returns the provider's sign-out page with disableRedirect, and opens redirectTo", async () => {
-    signedIn()
-    const answer = { data: { success: true, url: logout, redirect: false }, error: null }
-    betterAuth.signOutResult = answer
-    const { signOut } = useUserSession(createAuthClient())
+    const answer = providerSignOut()
+    const { signOut } = signedIn({ result: answer })
 
     await expect(signOut({ redirectTo: "/goodbye", disableRedirect: true })).resolves.toEqual(answer)
 
@@ -611,8 +596,7 @@ describe("signOut() of useUserSession()", () => {
   })
 
   it("leaves the shared session store alone on the server", async () => {
-    signedIn({ browser: false })
-    const { signOut } = useUserSession(createAuthClient())
+    const { signOut } = signedIn({ browser: false })
 
     await signOut({ redirectTo: "/goodbye" })
 
@@ -621,11 +605,9 @@ describe("signOut() of useUserSession()", () => {
   })
 
   it("keeps the session and the page when Better Auth cannot sign out", async () => {
-    signedIn()
     const handler = vi.fn()
     setSignOutHandler(handler)
-    betterAuth.signOutResult = { data: null, error: { status: 500 } }
-    const session = useUserSession(createAuthClient())
+    const { session } = signedIn({ result: { data: null, error: { status: 500 } } })
     await vi.waitFor(() => expect(session.loggedIn.value).toBe(true))
 
     await expect(session.signOut({ redirectTo: "/goodbye" })).resolves.toEqual({ data: null, error: { status: 500 } })
