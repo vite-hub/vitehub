@@ -1,22 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { installChannelKV } from "../src/runtime/optional-kv.ts"
-
-const store = new Map<string, unknown>()
-
-const kvModule = {
-  kv: {
-    get: async (key: string) => [null, store.get(key) ?? null],
-    set: async (key: string, value: unknown) => {
-      store.set(key, value)
-      return [null, undefined]
-    },
-    delete: async (key: string) => {
-      store.delete(key)
-      return [null, undefined]
-    },
-  },
-}
+import { useFakeKV, useFakeTimers } from "./support/runtime.ts"
 
 function createAdapter() {
   let next = 100
@@ -40,13 +24,10 @@ function createAdapter() {
 
 const channel = "slack:C123"
 
-beforeEach(() => {
-  store.clear()
-  installChannelKV(kvModule as never)
-})
+let store: Map<string, unknown>
 
-afterEach(() => {
-  installChannelKV(undefined)
+beforeEach(() => {
+  store = useFakeKV().values
 })
 
 async function setup() {
@@ -62,28 +43,23 @@ describe("slack() send", () => {
     const { createChannel } = await import("../src/index.ts")
     const client = createChannel(thread ? "paced-thread" : "paced-recipient", { adapter: slack({ adapter: adapter as never }) })
     const options = { recipient: channel, thread, idempotencyKey: "one", interval: "1s" } as const
-    vi.useFakeTimers()
-    try {
-      const [, first] = await client.send("First", options)
-      expect(first?.id).toBeDefined()
-      const message = client.message(String(first?.id), { recipient: String(first?.recipient) })
-      const [, edited] = await message.update("Edited")
-      expect(edited?.id).toBe(first?.id)
-      expect(adapter.editMessage).toHaveBeenCalledOnce()
-      const [paced] = await client.send("Second", { ...options, idempotencyKey: "two" })
-      expect(paced?.code).toBe("CHANNEL_SEND_PACED")
-      expect(adapter.postMessage).toHaveBeenCalledOnce()
+    useFakeTimers()
+    const [, first] = await client.send("First", options)
+    expect(first?.id).toBeDefined()
+    const message = client.message(String(first?.id), { recipient: String(first?.recipient) })
+    const [, edited] = await message.update("Edited")
+    expect(edited?.id).toBe(first?.id)
+    expect(adapter.editMessage).toHaveBeenCalledOnce()
+    const [paced] = await client.send("Second", { ...options, idempotencyKey: "two" })
+    expect(paced?.code).toBe("CHANNEL_SEND_PACED")
+    expect(adapter.postMessage).toHaveBeenCalledOnce()
 
-      vi.advanceTimersByTime(1001)
-      expect((await client.send("Replay", options))[1]?.id).toBe(first?.id)
-      expect((await client.send("Second", { ...options, idempotencyKey: "two" }))[0]).toBeUndefined()
-      expect((await message.delete())[0]).toBeUndefined()
-      expect(adapter.postMessage).toHaveBeenCalledTimes(2)
-      expect(adapter.deleteMessage).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    vi.advanceTimersByTime(1001)
+    expect((await client.send("Replay", options))[1]?.id).toBe(first?.id)
+    expect((await client.send("Second", { ...options, idempotencyKey: "two" }))[0]).toBeUndefined()
+    expect((await message.delete())[0]).toBeUndefined()
+    expect(adapter.postMessage).toHaveBeenCalledTimes(2)
+    expect(adapter.deleteMessage).toHaveBeenCalledOnce()
   })
 
   it("posts to a channel and opens direct messages for user recipients", async () => {
