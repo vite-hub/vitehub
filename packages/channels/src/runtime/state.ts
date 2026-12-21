@@ -208,15 +208,17 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
     throw channelsErrorDiagnostics.CHANNELS_R0003({ message: "`useChannel()` requires a non-empty channel name." })
   }
 
-  const onMessage = async (id: string, options: unknown, run: (message: ChannelMessageHandle<unknown>) => Promise<ChannelMessageOutcome>): Promise<ChannelMessageOutcome> => {
-    let channel: ChannelClient<unknown, unknown, unknown, unknown>
+  async function withChannel<TResult>(
+    run: (channel: RuntimeClient) => Promise<TResult> | TResult,
+  ): Promise<TResult | [ReturnType<typeof channelErrors.CHANNEL_DEFINITION_FAILED>, undefined]> {
+    let channel: RuntimeClient
     try {
       channel = await resolveCachedChannel(name)
     }
     catch (cause) {
       return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
     }
-    return await run(channel.message(id, options))
+    return await run(channel)
   }
 
   return {
@@ -229,61 +231,20 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
       const runtime = getRuntime()
       return runtime.loaded.has(name) || peekCapabilities(name, runtime) !== undefined
     },
-    async loadCapabilities() {
-      try {
-        return [undefined, (await resolveCachedChannel(name)).capabilities]
-      }
-      catch (cause) {
-        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
-      }
-    },
+    loadCapabilities: () => withChannel((channel): [undefined, ChannelCapabilities] => [undefined, channel.capabilities]),
     message(id: string, options?: unknown) {
+      const onMessage = (run: (message: ChannelMessageHandle<unknown>) => Promise<ChannelMessageOutcome>): Promise<ChannelMessageOutcome> =>
+        withChannel(channel => run(channel.message(id, options)))
       return {
         id,
-        update: async (message: unknown) => await onMessage(id, options, handle => handle.update(message)),
-        delete: async () => await onMessage(id, options, handle => handle.delete()),
-        react: async (emoji: string) => await onMessage(id, options, handle => handle.react(emoji)),
+        update: (message: unknown) => onMessage(handle => handle.update(message)),
+        delete: () => onMessage(handle => handle.delete()),
+        react: (emoji: string) => onMessage(handle => handle.react(emoji)),
       }
     },
-    async send(message: unknown, options?: ChannelDeliveryOptions) {
-      let channel: ChannelClient<unknown, unknown, unknown, unknown>
-      try {
-        channel = await resolveCachedChannel(name)
-      }
-      catch (cause) {
-        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
-      }
-      return await channel.send(message, options)
-    },
-    async receive(event: unknown) {
-      let channel: ChannelClient<unknown, unknown, unknown, unknown>
-      try {
-        channel = await resolveCachedChannel(name)
-      }
-      catch (cause) {
-        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
-      }
-      return await channel.receive(event)
-    },
-    async pull(options?: ChannelPullOptions) {
-      let channel: ChannelClient<unknown, unknown, unknown, unknown>
-      try {
-        channel = await resolveCachedChannel(name)
-      }
-      catch (cause) {
-        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
-      }
-      return await channel.pull(options)
-    },
-    async firehose(options: ChannelFirehoseOptions) {
-      let channel: ChannelClient<unknown, unknown, unknown, unknown>
-      try {
-        channel = await resolveCachedChannel(name)
-      }
-      catch (cause) {
-        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
-      }
-      return await channel.firehose(options)
-    },
+    send: (message: unknown, options?: ChannelDeliveryOptions) => withChannel(channel => channel.send(message, options)),
+    receive: (event: unknown) => withChannel(channel => channel.receive(event)),
+    pull: (options?: ChannelPullOptions) => withChannel(channel => channel.pull(options)),
+    firehose: (options: ChannelFirehoseOptions) => withChannel(channel => channel.firehose(options)),
   }
 }
