@@ -945,8 +945,24 @@ function traceRunSpanId(run: TraceRunView): string {
   return firstString(...run.events.map(event => event.attributes?.["agent.invocation.id"]), run.id) || run.id
 }
 
+function stepSpanId(runSpanId: string, stepId: string): string {
+  return openTelemetryId(`${runSpanId}:${stepId}`, 16)
+}
+
+function stepSpanName(step: TraceStepView): string {
+  const operation = step.attributes?.["gen_ai.operation.name"]
+  const target = operation === "chat"
+    ? step.attributes?.["gen_ai.request.model"]
+    : operation === "execute_tool"
+      ? step.attributes?.["gen_ai.tool.name"] ?? step.attributes?.["tool.name"]
+      : undefined
+  return operation === "chat" || operation === "execute_tool"
+    ? typeof target === "string" && target ? `${operation} ${target}` : operation
+    : step.name
+}
+
 function isOpenTelemetryId(value: string, length: number): boolean {
-  return value.length === length && /^[0-9a-f]+$/.test(value)
+  return value.length === length && /^[0-9a-f]+$/.test(value) && !/^0+$/.test(value)
 }
 
 function openTelemetryId(value: string, length: 16 | 32): string {
@@ -990,7 +1006,7 @@ export function traceEventsToOpenTelemetryLogRecords(events: Iterable<TraceEvent
           : error
             ? { severityNumber: 17, severityText: "ERROR" }
             : {}),
-        spanId: id ? openTelemetryId(`${spanId}:${id}`, 16) : spanId,
+        spanId: id ? stepSpanId(spanId, id) : spanId,
         time: event.timestamp,
         traceId,
       }
@@ -1042,9 +1058,11 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
     attributes: traceEventAttributes(entry, options.content === "metadata" ? "metadata" : "content"),
   }))
   return deriveTraceRuns(entries).flatMap((run) => {
-    const rawParentSpanId = traceRunParentId(run)
+    const rawParentSpanId = firstString(...run.events.map(event => event.attributes?.["agent.invocation.parent.invocation.id"])) ?? traceRunParentId(run)
     const rawTraceId = traceRunTraceId(run)
-    const parentSpanId = rawParentSpanId ? openTelemetryId(rawParentSpanId, 16) : undefined
+    const parentToolId = firstString(...run.events.map(event => event.attributes?.["agent.invocation.parent.tool.id"]))
+    const parentRunSpanId = rawParentSpanId ? openTelemetryId(rawParentSpanId, 16) : undefined
+    const parentSpanId = parentRunSpanId && parentToolId ? stepSpanId(parentRunSpanId, parentToolId) : parentRunSpanId
     const spanId = openTelemetryId(traceRunSpanId(run), 16)
     const traceId = openTelemetryId(rawTraceId, 32)
     const attributes = aggregateTraceAttributes(Object.assign({}, ...run.events.filter(event => !stepId(event)).map(event => event.attributes || {})))
@@ -1082,9 +1100,9 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
         },
         endTime: step.endTime || run.endTime,
         events: spanEvents(step.events),
-        name: step.name,
+        name: stepSpanName(step),
         parentSpanId: spanId,
-        spanId: openTelemetryId(`${spanId}:${step.id}`, 16),
+        spanId: stepSpanId(spanId, step.id),
         startTime: step.startTime,
         status: {
           code: step.status === "failed" || (!step.endTime && run.status === "failed")
