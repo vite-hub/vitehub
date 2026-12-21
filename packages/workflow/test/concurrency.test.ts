@@ -52,6 +52,25 @@ describe("defineWorkflow({ concurrency })", () => {
 })
 
 describe("inline runs", () => {
+  it("skips a run cancelled while it waits for a place and admits the next run", async () => {
+    const started: string[] = []
+    const definition = defineWorkflow({
+      concurrency: 1,
+      run: async ({ id }, step) => {
+        started.push(id)
+        if (id === "first") await step.waitForEvent("release")
+      },
+    })
+    setWorkflowRuntimeRegistry({ review: async () => ({ default: definition }) })
+    const review = useWorkflow("review")
+    for (const id of ["first", "cancelled", "next"]) await unwrap(review.start(undefined, { id }))
+    await unwrap(review.cancel("cancelled"))
+    await unwrap(review.sendEvent("first", { type: "release" }))
+
+    await expect.poll(async () => (await unwrap(review.get("next"))).status).toBe("completed")
+    expect(started).toEqual(["first", "next"])
+  })
+
   it("never runs more runs at once than the limit, and runs all of them", async () => {
     const { state, work } = trackActive()
     const definition = defineWorkflow({ concurrency: 2, run: async () => await work(20) })

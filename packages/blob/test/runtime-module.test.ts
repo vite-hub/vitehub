@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { execFile } from "node:child_process"
@@ -9,19 +9,18 @@ import { promisify } from "node:util"
 import { BlobNotFoundError, BlobStoreNotFoundError } from "@vercel/blob"
 import { build as bundle } from "esbuild"
 import { S3Client } from "@aws-sdk/client-s3"
-import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { normalizeBlobOptions } from "../src/config.ts"
 import { createBundledVercelBlobDriver, createDriver as createInternalVercelBlobDriver } from "../src/drivers/vercel-bundled.ts"
 import { renderBlobRuntimeModule } from "../src/internal/nitro-runtime.ts"
 import { createBlobStorage } from "../src/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 import type { BlobOptions, BlobStorage, ResolvedBlobModuleOptions } from "../src/types.ts"
 
 const execFileAsync = promisify(execFile)
 const playgroundDir = resolve(import.meta.dirname, "../../../playground/vite")
-const tempDirs: string[] = []
-const testServers: ReturnType<typeof createServer>[] = []
 const vercelBlobMock = vi.hoisted(() => ({
   del: vi.fn(async () => {}),
   get: vi.fn(async (pathname: string) => ({
@@ -97,22 +96,30 @@ vi.mock("files-sdk/vercel-blob", () => ({
 async function createWorkspaceTempDir(prefix: string) {
   const baseDir = join(playgroundDir, ".vitest-tmp")
   await mkdir(baseDir, { recursive: true })
-  const rootDir = await mkdtemp(join(baseDir, prefix))
-  tempDirs.push(rootDir)
-  return rootDir
+  return tempRoot(prefix, baseDir)
 }
 
-function resolveVercelBlob(blob: BlobOptions): ResolvedBlobModuleOptions {
-  const resolved = normalizeBlobOptions(blob, { hosting: "vercel" })
+function resolveBlob(blob: BlobOptions, options?: Parameters<typeof normalizeBlobOptions>[1]): ResolvedBlobModuleOptions {
+  const resolved = normalizeBlobOptions(blob, options)
   if (!resolved) throw new Error("Blob config must resolve to a store.")
   return resolved
 }
 
-async function writeVercelRuntimeModule(rootDir: string, resolved: ResolvedBlobModuleOptions) {
-  const file = join(rootDir, ".vitehub", "blob", "vercel-runtime.mjs")
-  await mkdir(join(rootDir, ".vitehub", "blob"), { recursive: true })
-  await writeFile(file, renderBlobRuntimeModule(file, resolved, "vercel"), "utf8")
+async function writeRuntimeModule(
+  rootDir: string,
+  resolved: ResolvedBlobModuleOptions,
+  options: { extra?: string, file?: string, host?: Parameters<typeof renderBlobRuntimeModule>[2] } = {},
+) {
+  const file = join(rootDir, options.file ?? "runtime.mjs")
+  await mkdir(resolve(file, ".."), { recursive: true })
+  const source = renderBlobRuntimeModule(file, resolved, options.host)
+  await writeFile(file, options.extra ? `${source}\n${options.extra}\n` : source, "utf8")
   return file
+}
+
+async function importRuntimeModule<T = { blob: BlobStorage }>(file: string, cacheBust = false) {
+  const href = pathToFileURL(file).href
+  return await import(cacheBust ? `${href}?t=${Date.now()}` : href) as T
 }
 
 function stubVercelBlobApi() {
@@ -140,12 +147,7 @@ const testCredentialEnv = {
   TEST_R2_SECRET_ACCESS_KEY: "secret-key",
 }
 
-afterAll(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-afterEach(async () => {
-  await Promise.all(testServers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve()))))
+afterEach(() => {
   delete process.env.BLOB_READ_WRITE_TOKEN
   delete process.env.MINIO_ACCESS_KEY_ID
   delete process.env.MINIO_ROOT_PASSWORD
@@ -164,7 +166,7 @@ describe("Blob Nitro runtime module", () => {
   it.each(["lazy", "eager"])("uses native and HTTP R2 per development store when only one is remote (%s)", async (kind) => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-remote-r2-")
     Object.assign(process.env, testCredentialEnv)
-    const resolved = normalizeBlobOptions({
+    const resolved = resolveBlob({
       stores: {
         default: { binding: "BLOB", bucketName: "local-assets", driver: "cloudflare" },
         remote: {
@@ -179,7 +181,6 @@ describe("Blob Nitro runtime module", () => {
         },
       },
     }, { dev: true })
-    if (!resolved) throw new Error("Blob config must resolve to a store.")
     const localList = vi.fn(async () => ({ objects: [], truncated: false }))
     const localPut = vi.fn(async () => ({ key: "local.txt", size: 5 }))
     vi.stubGlobal("BLOB", { list: localList, put: localPut })
@@ -192,9 +193,8 @@ describe("Blob Nitro runtime module", () => {
       send.mockRestore()
       warn.mockRestore()
     })
-    const file = join(rootDir, "runtime.mjs")
-    await writeFile(file, `${renderBlobRuntimeModule(file, resolved, "cloudflare")}\nexport { createGeneratedBlobStorage }\n`, "utf8")
-    const runtime = await import(pathToFileURL(file).href) as { blob: BlobStorage, createGeneratedBlobStorage: () => BlobStorage }
+    const file = await writeRuntimeModule(rootDir, resolved, { extra: "export { createGeneratedBlobStorage }", host: "cloudflare" })
+    const runtime = await importRuntimeModule<{ blob: BlobStorage, createGeneratedBlobStorage: () => BlobStorage }>(file)
     const storage = kind === "lazy" ? runtime.blob : runtime.createGeneratedBlobStorage()
 
     expect(storage.capabilities.signPut).toBe(false)
@@ -215,16 +215,14 @@ describe("Blob Nitro runtime module", () => {
 
   it("uses the R2 binding in generated output without the HTTP credential env variables that the config names", async () => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-r2-binding-secrets-")
-    const resolved = normalizeBlobOptions({ accessKeyId: "test-key", binding: "MEDIA", bucketName: "media", driver: "cloudflare", secretAccessKey: "test-secret" }, {
+    const resolved = resolveBlob({ accessKeyId: "test-key", binding: "MEDIA", bucketName: "media", driver: "cloudflare", secretAccessKey: "test-secret" }, {
       env: { TEST_MEDIA_KEY: "test-key", TEST_MEDIA_SECRET: "test-secret" },
     })
-    if (!resolved) throw new Error("Blob config must resolve to a store.")
     const list = vi.fn(async () => ({ objects: [], truncated: false }))
     vi.stubGlobal("MEDIA", { list })
-    const file = join(rootDir, "runtime.mjs")
-    await writeFile(file, renderBlobRuntimeModule(file, resolved, "cloudflare"), "utf8")
+    const file = await writeRuntimeModule(rootDir, resolved, { host: "cloudflare" })
     expect(await readFile(file, "utf8")).not.toMatch(/test-key|test-secret/)
-    const runtime = await import(pathToFileURL(file).href) as { blob: BlobStorage }
+    const runtime = await importRuntimeModule(file)
 
     expect(await runtime.blob.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
     expect(list).toHaveBeenCalledOnce()
@@ -354,22 +352,13 @@ describe("Blob Nitro runtime module", () => {
 
   it("rehydrates masked Vercel tokens from generated runtime output", { timeout: 30_000 }, async () => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-vite-vercel-runtime-")
-
-    await writeVercelRuntimeModule(rootDir, resolveVercelBlob({}))
+    const file = await writeRuntimeModule(rootDir, resolveBlob({}, { hosting: "vercel" }), { file: ".vitehub/blob/vercel-runtime.mjs", host: "vercel" })
 
     process.env.BLOB_READ_WRITE_TOKEN = "secret-token"
     const fetchMock = stubVercelBlobApi()
-    const runtimeModulePath = `${pathToFileURL(join(rootDir, ".vitehub", "blob", "vercel-runtime.mjs")).href}?t=${Date.now()}`
-    const runtimeModule = await import(runtimeModulePath) as {
-      blob: {
-        put: (pathname: string, body: string) => Promise<unknown>
-        store: (name: string) => {
-          put: (pathname: string, body: string) => Promise<unknown>
-        }
-      }
-    }
+    const runtimeModule = await importRuntimeModule(file, true)
 
-    const [error] = await runtimeModule.blob.put("notes/generated.txt", "hello") as [unknown, unknown]
+    const [error] = await runtimeModule.blob.put("notes/generated.txt", "hello")
     expect(error).toBeUndefined()
 
     expect(fetchMock).toHaveBeenCalledWith(
@@ -385,33 +374,18 @@ describe("Blob Nitro runtime module", () => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-vite-named-runtime-")
     Object.assign(process.env, testCredentialEnv)
 
-    await writeVercelRuntimeModule(rootDir, resolveVercelBlob({
+    const file = await writeRuntimeModule(rootDir, resolveBlob({
       serve: { access: "public", route: "/", store: "assets" },
       stores: {
-        assets: {
-          access: "public",
-          driver: "vercel",
-          token: "assets-token",
-        },
-        default: {
-          access: "public",
-          driver: "vercel",
-          token: "default-token",
-        },
+        assets: { access: "public", driver: "vercel", token: "assets-token" },
+        default: { access: "public", driver: "vercel", token: "default-token" },
       },
-    }))
+    }, { hosting: "vercel" }), { file: ".vitehub/blob/vercel-runtime.mjs", host: "vercel" })
 
     const fetchMock = stubVercelBlobApi()
-    const runtimeModulePath = `${pathToFileURL(join(rootDir, ".vitehub", "blob", "vercel-runtime.mjs")).href}?t=${Date.now()}`
-    const runtimeModule = await import(runtimeModulePath) as {
-      blob: {
-        store: (name: string) => {
-          put: (pathname: string, body: string) => Promise<unknown>
-        }
-      }
-    }
+    const runtimeModule = await importRuntimeModule(file, true)
 
-    const [error, object] = await runtimeModule.blob.store("assets").put("notes/assets.txt", "hello") as [unknown, { url?: string }]
+    const [error, object] = await runtimeModule.blob.store("assets").put("notes/assets.txt", "hello")
     expect(error).toBeUndefined()
     expect(object).toMatchObject({ url: "/notes/assets.txt" })
 
@@ -432,23 +406,20 @@ describe("Blob Nitro runtime module", () => {
     })
     expect(fetchMock).not.toHaveBeenCalled()
 
-    const runtimeContents = await readFile(join(rootDir, ".vitehub", "blob", "vercel-runtime.mjs"), "utf8")
+    const runtimeContents = await readFile(file, "utf8")
     expect(runtimeContents).toContain("resolveRuntimeVercelBlobStore(resolveRuntimeBlobSecrets(store, blobRuntimeEnv()), process.env)")
     expect(runtimeContents).not.toMatch(/assets-token|default-token/)
   })
 
   it.each(["default", "assets"])("enforces bounded reads in the generated %s store", async (name) => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-bounded-runtime-")
-    const resolved = normalizeBlobOptions({
+    const resolved = resolveBlob({
       stores: {
         default: { base: join(rootDir, "default"), driver: "fs" },
         assets: { base: join(rootDir, "assets"), driver: "fs" },
       },
     })
-    if (!resolved) throw new Error("Blob config must resolve to a store.")
-    const file = join(rootDir, "runtime.mjs")
-    await writeFile(file, renderBlobRuntimeModule(file, resolved), "utf8")
-    const { blob } = await import(pathToFileURL(file).href) as { blob: BlobStorage }
+    const { blob } = await importRuntimeModule(await writeRuntimeModule(rootDir, resolved))
     const storage = name === "default" ? blob : blob.store(name)
     expect(await storage.put("proof.txt", "hello")).toMatchObject([undefined, { size: 5 }])
 
@@ -464,7 +435,7 @@ describe("Blob Nitro runtime module", () => {
   it.each(["lazy", "eager"] as const)("applies read mode to %s generated handles", { timeout: 30_000 }, async (kind) => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-read-mode-runtime-")
     Object.assign(process.env, testCredentialEnv)
-    const resolved = normalizeBlobOptions({
+    const resolved = resolveBlob({
       serve: { access: "public", route: "/reports", store: "reports" },
       stores: {
         default: { base: join(rootDir, "default"), driver: "fs" },
@@ -479,10 +450,8 @@ describe("Blob Nitro runtime module", () => {
         },
       },
     })
-    if (!resolved) throw new Error("Blob config must resolve to a store.")
-    const file = join(rootDir, "runtime.mjs")
-    await writeFile(file, `${renderBlobRuntimeModule(file, resolved, "cloudflare")}\nexport { createGeneratedBlobStorage }\n`, "utf8")
-    const runtimeModule = await import(pathToFileURL(file).href) as { blob: BlobStorage, createGeneratedBlobStorage: () => BlobStorage }
+    const file = await writeRuntimeModule(rootDir, resolved, { extra: "export { createGeneratedBlobStorage }", host: "cloudflare" })
+    const runtimeModule = await importRuntimeModule<{ blob: BlobStorage, createGeneratedBlobStorage: () => BlobStorage }>(file)
     const storage = kind === "lazy" ? runtimeModule.blob : runtimeModule.createGeneratedBlobStorage()
 
     expect((await storage.store("reports").put("q1.txt", "revenue"))[0]).toBeUndefined()
@@ -522,18 +491,14 @@ describe("Blob Nitro runtime module", () => {
 
   it("exposes media records on the generated default and named stores", { timeout: 30_000 }, async () => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-vite-media-runtime-")
-    const resolved = normalizeBlobOptions({
+    const resolved = resolveBlob({
       serve: { access: "public", route: "/media", store: "default" },
       stores: {
         archive: { base: join(rootDir, "archive"), driver: "fs" },
         default: { base: join(rootDir, "default"), driver: "fs" },
       },
     })
-    if (!resolved) throw new Error("Blob config must resolve to a store.")
-    const file = join(rootDir, ".vitehub", "blob", "runtime.mjs")
-    await mkdir(join(rootDir, ".vitehub", "blob"), { recursive: true })
-    await writeFile(file, renderBlobRuntimeModule(file, resolved), "utf8")
-    const runtimeModule = await import(`${pathToFileURL(file).href}?t=${Date.now()}`) as { blob: BlobStorage }
+    const runtimeModule = await importRuntimeModule(await writeRuntimeModule(rootDir, resolved, { file: ".vitehub/blob/runtime.mjs" }), true)
     const svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"></svg>"
 
     const [putError, record] = await runtimeModule.blob.media.put("posts/cover.svg", svg, { alt: "Cover" })
@@ -552,15 +517,13 @@ describe("Blob Nitro runtime module", () => {
   it("checks the filesystem roots of generated stores", async () => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-health-")
     const broken = join(rootDir, "archive")
-    const resolved = normalizeBlobOptions({
+    const resolved = resolveBlob({
       stores: {
         archive: { base: broken, driver: "fs" },
         default: { base: join(rootDir, "default"), driver: "fs" },
       },
     })
-    if (!resolved) throw new Error("Blob config must resolve to a store.")
-    const runtime = join(rootDir, "runtime.mjs")
-    await writeFile(runtime, renderBlobRuntimeModule(runtime, resolved))
+    const runtime = await writeRuntimeModule(rootDir, resolved)
     await writeFile(broken, "not a directory")
 
     const storage = new URL("../dist/runtime/storage.js", import.meta.url).href
@@ -575,12 +538,9 @@ describe("Blob Nitro runtime module", () => {
 
   it("generates Netlify Blobs driver reachability for selected stores", { timeout: 30_000 }, async () => {
     const rootDir = await createWorkspaceTempDir("vitehub-blob-vite-netlify-runtime-")
+    const file = await writeRuntimeModule(rootDir, resolveBlob({}, { hosting: "netlify" }), { file: ".vitehub/blob/vercel-runtime.mjs", host: "vercel" })
 
-    const netlifyBlob = normalizeBlobOptions({}, { hosting: "netlify" })
-    if (!netlifyBlob) throw new Error("Netlify Blob config must resolve to a store.")
-    await writeVercelRuntimeModule(rootDir, netlifyBlob)
-
-    const runtimeContents = await readFile(join(rootDir, ".vitehub", "blob", "vercel-runtime.mjs"), "utf8")
+    const runtimeContents = await readFile(file, "utf8")
     expect(runtimeContents).toContain("drivers/netlify-blobs")
     expect(runtimeContents).toContain("\"driver\": \"netlify-blobs\"")
     expect(runtimeContents).toContain("\"name\": \"vitehub-blob\"")
@@ -593,7 +553,7 @@ describe("Blob Nitro runtime module", () => {
       response.writeHead(200, { etag: '"etag"' })
       response.end()
     })
-    testServers.push(server)
+    onTestFinished(() => new Promise<void>(resolve => server.close(() => resolve())))
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject)
       server.listen(0, "127.0.0.1", resolve)
@@ -603,7 +563,7 @@ describe("Blob Nitro runtime module", () => {
     const endpoint = `http://127.0.0.1:${address.port}`
 
     const rootDir = await createWorkspaceTempDir("vitehub-blob-vite-minio-runtime-")
-    const blobConfig = normalizeBlobOptions({ driver: "minio" }, {
+    const blobConfig = resolveBlob({ driver: "minio" }, {
       env: {
         BLOB_BUCKET_NAME: "assets",
         MINIO_ENDPOINT: endpoint,
@@ -611,22 +571,15 @@ describe("Blob Nitro runtime module", () => {
         MINIO_ROOT_USER: "build-user",
       },
     })
-
-    if (!blobConfig) throw new Error("MinIO Blob config must resolve to a store.")
-    await writeVercelRuntimeModule(rootDir, blobConfig)
+    const file = await writeRuntimeModule(rootDir, blobConfig, { file: ".vitehub/blob/vercel-runtime.mjs", host: "vercel" })
 
     process.env.MINIO_ROOT_PASSWORD = "runtime-password"
     process.env.MINIO_ROOT_USER = "runtime-user"
-    const runtimeModulePath = `${pathToFileURL(join(rootDir, ".vitehub", "blob", "vercel-runtime.mjs")).href}?t=${Date.now()}`
-    const runtimeModule = await import(runtimeModulePath) as {
-      blob: {
-        put: (pathname: string, body: string) => Promise<unknown>
-      }
-    }
-    const [error] = await runtimeModule.blob.put("notes/generated.txt", "hello") as [unknown, unknown]
+    const runtimeModule = await importRuntimeModule(file, true)
+    const [error] = await runtimeModule.blob.put("notes/generated.txt", "hello")
     expect(error).toBeUndefined()
 
-    const runtimeContents = await readFile(join(rootDir, ".vitehub", "blob", "vercel-runtime.mjs"), "utf8")
+    const runtimeContents = await readFile(file, "utf8")
 
     expect(runtimeContents).toContain("drivers/minio")
     expect(runtimeContents).toContain("\"driver\": \"minio\"")

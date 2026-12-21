@@ -314,6 +314,10 @@ export const docsPanelWindow = 60
  */
 export function docsPanelGroupWindow<Page extends Pick<DocsAppPage, "path">>(pages: readonly Page[], currentPath: string, size: number = docsPanelWindow): Page[] {
   const index = pages.findIndex(page => normalizeDocsPath(page.path) === normalizeDocsPath(currentPath))
+  return pageWindow(pages, index, size)
+}
+
+function pageWindow<Page>(pages: readonly Page[], index: number, size: number): Page[] {
   if (index < 0) return []
   if (pages.length <= size) return [...pages]
   const start = Math.max(0, Math.min(index - Math.floor(size / 2), pages.length - size))
@@ -362,6 +366,14 @@ export function docsPanelPages<Page extends DocsAppPage = DocsPage>(section: Pic
   const panels = section.pages.filter(candidate => candidate.panel)
   if (!panels.length) return panel ? [] : [...section.pages]
   return section.pages.filter(page => panelOf(panels, page)?.id === panel?.id)
+}
+
+/** The same sequence for the page route and its raw Markdown copy. */
+export function docsPageNavigation(found: { page: DocsPage, section: DocsSection | null } | null): { panel: DocsPage | null, pages: DocsPage[], index: number } {
+  const section = found?.section
+  const panel = found?.section ? docsPanelOf(found.section, found.page) : null
+  const pages = section ? docsPanelPages(section, panel).filter(page => page.navigation) : []
+  return { panel, pages, index: pages.findIndex(page => page.path === found?.page.path) }
 }
 
 /** The listed panels of a section, each with the number of listed pages inside it. The section sidebar links to each one. */
@@ -479,19 +491,21 @@ export const docsRawSectionLinksMarker = "\n<!-- vitehub-docs:section-links -->\
 /**
  * The end of a page's raw Markdown copy: the pages of its section in sidebar order, the next page, and the llms.txt
  * index. An agent that reads one page finds the pages beside it without loading the index of the whole site. A sidebar
- * group other than the page's own shows as one link to its first page, so a large section stays short.
+ * group other than the page's own shows as one link to its first page. Inside a panel, show its Overview and up to
+ * three nearby pages so a long list of error codes stays short.
  * `siteUrl` is the public origin with the app base, such as `https://docs.example.com/portal`.
  */
 export function docsRawSectionLinks(manifest: DocsManifest, path: string, siteUrl: string): string {
   const found = findDocsPage(manifest, path)
   const section = found?.section
-  const pages = section?.pages.filter(page => page.navigation) ?? []
-  const index = pages.findIndex(page => page.path === found?.page.path)
+  const { panel, pages, index } = docsPageNavigation(found)
   const url = (page: DocsPage) => `${siteUrl}${docsRawPath(page.path)}`
   const item = (page: DocsPage) => `[${page.title}](${url(page)})${page === pages[index] ? " (this page)" : ""}`
   const blocks: string[] = []
   if (section && pages.length > 1) {
-    const lines = docsSidebarGroups(section).flatMap(({ label, pages: grouped }) => {
+    const listed = panel ? pageWindow(pages, index, 3) : pages
+    if (panel?.navigation && !listed.includes(panel)) listed.unshift(panel)
+    const lines = sidebarGroups(listed, section.fold).flatMap(({ label, pages: grouped }) => {
       if (label === null) return grouped.map(page => `- ${item(page)}`)
       if (!grouped.includes(pages[index]!)) return [`- [${label}](${url(grouped[0]!)})`]
       return [`- ${label}`, ...grouped.map(page => `  - ${item(page)}`)]
