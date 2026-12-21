@@ -2,7 +2,7 @@ import { signWebhook } from "@vite-hub/env"
 import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
 import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
-import { webhooksErrors } from "./errors.ts"
+import { jsonStringify, tryStore, webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
 import { readTrimmedString, serverEnv } from "./server-env.ts"
 import { subscriptionAgent } from "./database.ts"
@@ -298,31 +298,19 @@ async function enqueue(name: string, body: unknown, options: { event: string, ke
   if (!definition) throw webhooksErrors.WEBHOOKS_NOT_FOUND({ name: JSON.stringify(name) })
   const [targetError] = resolveTarget(name, definition)
   if (targetError) return [targetError, undefined]
-  let text: string | undefined
-  try {
-    text = JSON.stringify(body)
-  }
-  catch {
-    text = undefined
-  }
+  const text = jsonStringify(body)
   if (text === undefined) return [webhooksErrors.WEBHOOKS_BODY_INVALID({ webhook: name }), undefined]
   const now = Date.now()
-  let recorded: { id: string, revision: number }
-  try {
-    recorded = await installed.store.record({
-      id: createDeliveryId(),
-      webhook: name,
-      key: options.key,
-      event: options.event,
-      body: text,
-      dueAt: now + options.delayMs,
-      now,
-    })
-  }
-  catch (error) {
-    if (webhooksErrors.WEBHOOKS_STORE_FAILED.is(error) || webhooksErrors.WEBHOOKS_DATABASE_MISSING.is(error)) return [error, undefined]
-    throw error
-  }
+  const [recordError, recorded] = await tryStore(async () => [undefined, await installed.store.record({
+    id: createDeliveryId(),
+    webhook: name,
+    key: options.key,
+    event: options.event,
+    body: text,
+    dueAt: now + options.delayMs,
+    now,
+  })])
+  if (recordError) return [recordError, undefined]
   const wakeError = await wake(installed, { ...recorded, webhook: name }, options.delayMs)
   if (wakeError) return [wakeError, undefined]
   return [undefined, { id: recorded.id, status: "pending" }]
