@@ -51,6 +51,10 @@ const contentPrewarmQueue = "vitehub-content-prewarm"
 const contentPreviewRoutesEntry = ".vitehub/content/preview-routes.mjs"
 const contentTypesPluginEntry = ".vitehub/content/types.mjs"
 const contentTypesEntry = ".vitehub/types/content.d.ts"
+const contentSnapshotEntries = [contentRouteEntry, contentPreviewEntry, contentSitemapEntry, contentRobotsEntry, contentMarkdownEntry, contentRssEntry, contentLlmsEntry, contentSqliteEntry, contentTypesPluginEntry, contentTypesEntry] as const
+const snapshotFixedEntries = [collectionTypesEntry, sourceTypesEntry, sourceRegistryEntry, ...contentSnapshotEntries] as const
+const contentArtifactEntries = [...contentSnapshotEntries, contentMcpEntry, contentGitHubWebhookEntry, contentPrewarmQueueEntry, contentPreviewRoutesEntry] as const
+const contentOwnedRoutes = new Set(["/api/content/**", "/_vitehub/content/github", "/sitemap.xml", "/robots.txt", "/rss.xml", "/mcp"])
 const authServerModuleId = "#vitehub/auth/server"
 const initialHostRefreshRetryDelay = 25
 const maximumHostRefreshRetryDelay = 1_000
@@ -159,6 +163,31 @@ interface GeneratedSourceArtifactsSnapshot {
   files: Map<string, string>
 }
 
+function isEnoent(error: unknown): boolean {
+  return error instanceof Error && Reflect.get(error, "code") === "ENOENT"
+}
+
+function copyNitroConfig(value: unknown): NitroGeneratedConfig {
+  const nitro: NitroGeneratedConfig = {}
+  if (Object(value) === value && !Array.isArray(value)) Object.assign(nitro, value)
+  return nitro
+}
+
+function findContentTypesPlugin(handlers: GeneratedSourceHandler[]): GeneratedSourcePlugin | undefined {
+  return handlers.find((handler): handler is GeneratedSourcePlugin =>
+    Boolean(handler.plugin) && handler.handler.replaceAll("\\", "/").endsWith(`/${contentTypesPluginEntry}`))
+}
+
+function enqueueByRoot<T>(queues: Map<string, Promise<unknown>>, root: string, task: () => Promise<T>): Promise<T> {
+  const previous = queues.get(root) ?? Promise.resolve()
+  const next = previous.then(task, task)
+  queues.set(root, next)
+  void next.finally(() => {
+    if (queues.get(root) === next) queues.delete(root)
+  }).catch(() => {})
+  return next
+}
+
 async function snapshotDirectoryFiles(directory: string, files: Map<string, string>): Promise<void> {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name)
@@ -169,36 +198,20 @@ async function snapshotDirectoryFiles(directory: string, files: Map<string, stri
 
 async function snapshotGeneratedSourceArtifacts(projectRoot: string): Promise<GeneratedSourceArtifactsSnapshot> {
   const files = new Map<string, string>()
-  const fixedEntries = [
-    collectionTypesEntry,
-    sourceTypesEntry,
-    sourceRegistryEntry,
-    contentRouteEntry,
-    contentPreviewEntry,
-    contentSitemapEntry,
-    contentRobotsEntry,
-    contentMarkdownEntry,
-    contentRssEntry,
-    contentLlmsEntry,
-    contentSqliteEntry,
-    contentTypesPluginEntry,
-    contentTypesEntry,
-  ]
-  for (const entry of fixedEntries) {
+  for (const entry of snapshotFixedEntries) {
     const path = resolve(projectRoot, entry)
     try {
       files.set(path, await readFile(path, "utf8"))
     }
     catch (error) {
-      if (!(error instanceof Error && Reflect.get(error, "code") === "ENOENT")) throw error
+      if (!isEnoent(error)) throw error
     }
   }
-  const routesDirectory = resolve(projectRoot, collectionRoutesDirectory)
   try {
-    await snapshotDirectoryFiles(routesDirectory, files)
+    await snapshotDirectoryFiles(resolve(projectRoot, collectionRoutesDirectory), files)
   }
   catch (error) {
-    if (!(error instanceof Error && Reflect.get(error, "code") === "ENOENT")) throw error
+    if (!isEnoent(error)) throw error
   }
   return { files }
 }
@@ -207,23 +220,8 @@ async function restoreGeneratedSourceArtifacts(
   projectRoot: string,
   snapshot: GeneratedSourceArtifactsSnapshot,
 ): Promise<void> {
-  const routesDirectory = resolve(projectRoot, collectionRoutesDirectory)
-  await rm(routesDirectory, { force: true, recursive: true })
-  for (const entry of [
-    collectionTypesEntry,
-    sourceTypesEntry,
-    sourceRegistryEntry,
-    contentRouteEntry,
-    contentPreviewEntry,
-    contentSitemapEntry,
-    contentRobotsEntry,
-    contentMarkdownEntry,
-    contentRssEntry,
-    contentLlmsEntry,
-    contentSqliteEntry,
-    contentTypesPluginEntry,
-    contentTypesEntry,
-  ]) {
+  await rm(resolve(projectRoot, collectionRoutesDirectory), { force: true, recursive: true })
+  for (const entry of snapshotFixedEntries) {
     const path = resolve(projectRoot, entry)
     if (!snapshot.files.has(path)) await rm(path, { force: true })
   }
@@ -238,7 +236,7 @@ function methodsOverlap(left: string | undefined, right: string | undefined): bo
 }
 
 function generatedRouteOwner(handler: GeneratedSourceRoute): "Collection" | "Content" {
-  return handler.middleware || handler.route === "/api/content/**" || handler.route === "/_vitehub/content/github" || handler.route === "/sitemap.xml" || handler.route === "/robots.txt" || handler.route === "/rss.xml" || handler.route === "/mcp" ? "Content" : "Collection"
+  return handler.middleware || contentOwnedRoutes.has(handler.route) ? "Content" : "Collection"
 }
 
 function generatedRouteDescription(handler: GeneratedSourceRoute): string {
@@ -263,7 +261,7 @@ function generatedRouteGuard(generatedHandlers: GeneratedSourceHandler[]) {
     name: "vite-hub/generated-route-guard",
     async setup(nitro: NitroRouteGuard) {
       nitro.hooks.hook("build:before", () => assertGeneratedRoutes(nitro, generatedHandlers))
-      const typesPlugin = generatedHandlers.find(handler => handler.plugin && handler.handler.replaceAll("\\", "/").endsWith(`/${contentTypesPluginEntry}`))
+      const typesPlugin = findContentTypesPlugin(generatedHandlers)
       if (typesPlugin) await installContentTypesWriter(nitro, typesPlugin.handler)
     },
   }
@@ -273,8 +271,7 @@ export function mergeGeneratedSourceNitroConfig(
   value: unknown,
   generatedHandlers: GeneratedSourceHandler[],
 ): NitroGeneratedConfig {
-  const nitro: NitroGeneratedConfig = {}
-  if (Object(value) === value && !Array.isArray(value)) Object.assign(nitro, value)
+  const nitro = copyNitroConfig(value)
   if (generatedHandlers.length === 0) return nitro
   const kit = createNitroServerKit(nitro)
   // SAFETY: The kit materializes Nitro handler entries as the generated route shape, plus Nitro's middleware flag.
@@ -416,7 +413,7 @@ export async function findContentEntry(options: Pick<SourceGenerationOptions, "p
       entries = await readdir(serverDir, { withFileTypes: true })
     }
     catch (error) {
-      if (error instanceof Error && Reflect.get(error, "code") === "ENOENT") continue
+      if (isEnoent(error)) continue
       throw error
     }
     candidates.push(...entries
@@ -515,8 +512,16 @@ function importsContentSqlite(program: unknown, contentImportBase?: string): boo
     .some(statement => statement.type === "ImportDeclaration" && isAstNode(statement.source) && modules.has(String(statement.source.value)))
 }
 
+function isFalseLiteral(node: unknown): boolean {
+  return isAstNode(node) && node.type === "Literal" && node.value === false
+}
+
+const defaultContentOptions: Omit<ContentEntryFeatures, "github" | "sqlite"> = { route: true, collections: false, sitemap: false, robots: false, markdown: false, rss: false, mcp: false, llms: false, live: true, previews: false }
+const allSeoFeatures: Pick<ContentEntryFeatures, "sitemap" | "robots" | "markdown" | "rss" | "mcp" | "llms"> = { sitemap: true, robots: true, markdown: true, rss: true, mcp: "unknown", llms: true }
+const allContentOptions: Omit<ContentEntryFeatures, "github" | "sqlite"> = { ...defaultContentOptions, ...allSeoFeatures, collections: true, previews: true }
+
 function inspectContentOptions(program: unknown, contentImportBase?: string): Omit<ContentEntryFeatures, "github" | "sqlite"> {
-  const maybe: Omit<ContentEntryFeatures, "github" | "sqlite"> = { route: true, collections: true, sitemap: false, robots: false, markdown: false, rss: false, mcp: false, llms: false, live: true, previews: false }
+  const maybe: Omit<ContentEntryFeatures, "github" | "sqlite"> = { ...defaultContentOptions, collections: true }
   const body = isAstNode(program) ? astNodes(program.body) : []
   const constants = new Map<string, unknown>()
   const defineContentNames = new Set<string>()
@@ -591,25 +596,19 @@ function inspectContentOptions(program: unknown, contentImportBase?: string): Om
     && astName(calleeNode.property) === "defineContent"
   if ((!callee || !defineContentNames.has(callee)) && !namespaceCall) return maybe
   const [argument, ...rest] = Array.isArray(call.arguments) ? call.arguments : []
-  if (argument === undefined) return { route: true, collections: false, sitemap: false, robots: false, markdown: false, rss: false, mcp: false, llms: false, live: true, previews: false }
+  if (argument === undefined) return { ...defaultContentOptions }
   const options = rest.length ? undefined : properties(resolveNode(argument))
-  if (!options) return { route: true, collections: true, sitemap: true, robots: true, markdown: true, rss: true, mcp: "unknown", llms: true, live: true, previews: true }
+  if (!options) return { ...allContentOptions }
 
   const route = resolveNode(options.get("route"))
   const live = unwrapAst(options.get("live"))
   const previews = resolveNode(options.get("previews"))
   const tenants = resolveNode(options.get("tenants"))
   const features: Omit<ContentEntryFeatures, "github" | "sqlite"> = {
-    route: !(isAstNode(route) && route.type === "Literal" && route.value === false),
-    collections: false,
-    sitemap: false,
-    robots: false,
-    markdown: false,
-    rss: false,
-    mcp: false,
-    llms: false,
-    live: !(isAstNode(live) && live.type === "Literal" && live.value === false),
-    previews: options.has("previews") && !(isAstNode(previews) && previews.type === "Literal" && previews.value === false),
+    ...defaultContentOptions,
+    route: !isFalseLiteral(route),
+    live: !isFalseLiteral(live),
+    previews: options.has("previews") && !isFalseLiteral(previews),
     ...options.has("tenants") && !(isAstNode(tenants) && tenants.type === "Literal") ? { tenants: true } : {},
   }
   if (options.has("collections")) {
@@ -618,12 +617,12 @@ function inspectContentOptions(program: unknown, contentImportBase?: string): Om
   }
   if (options.has("seo")) {
     const seo = properties(resolveNode(options.get("seo")))
-    if (!seo) return { ...features, sitemap: true, robots: true, markdown: true, rss: true, mcp: "unknown", llms: true }
+    if (!seo) return { ...features, ...allSeoFeatures }
     for (const key of ["sitemap", "robots", "markdown", "rss", "mcp", "llms"] as const) {
       if (!seo.has(key)) continue
       const value = key === "mcp" ? resolveNode(seo.get(key)) : unwrapAst(seo.get(key))
       if (key === "mcp" && (!isAstNode(value) || (value.type !== "Literal" && value.type !== "ObjectExpression"))) features.mcp = "unknown"
-      else features[key] = !(isAstNode(value) && value.type === "Literal" && value.value === false)
+      else features[key] = !isFalseLiteral(value)
     }
     if (features.llms) features.markdown = true
   }
@@ -643,55 +642,62 @@ export async function inspectContentEntry(file: string, contentImportBase?: stri
   }
   catch (error) {
     if (!isRecord(error) || error.code !== "PARSE_ERROR") throw error
-    return { route: true, collections: true, sitemap: true, robots: true, markdown: true, rss: true, mcp: "unknown", llms: true, live: true, previews: true, sqlite: false, github: false }
+    return { ...allContentOptions, sqlite: false, github: false }
   }
+}
+
+async function writeOptionalArtifact(path: string, enabled: boolean, lines: () => string[]): Promise<boolean> {
+  if (!enabled) {
+    await rm(path, { force: true })
+    return false
+  }
+  await writeFileIfChanged(path, `${lines().join("\n")}\n`)
+  return true
 }
 
 async function writeContentArtifact(
   options: SourceGenerationOptions,
   file: string | undefined,
 ): Promise<GeneratedSourceHandler[]> {
-  const output = resolve(options.projectRoot, contentRouteEntry)
-  const preview = resolve(options.projectRoot, contentPreviewEntry)
-  const sitemap = resolve(options.projectRoot, contentSitemapEntry)
-  const robots = resolve(options.projectRoot, contentRobotsEntry)
-  const markdown = resolve(options.projectRoot, contentMarkdownEntry)
-  const rss = resolve(options.projectRoot, contentRssEntry)
-  const mcp = resolve(options.projectRoot, contentMcpEntry)
-  const llms = resolve(options.projectRoot, contentLlmsEntry)
-  const sqlite = resolve(options.projectRoot, contentSqliteEntry)
-  const githubWebhook = resolve(options.projectRoot, contentGitHubWebhookEntry)
-  const prewarmQueue = resolve(options.projectRoot, contentPrewarmQueueEntry)
-  const previewRoutes = resolve(options.projectRoot, contentPreviewRoutesEntry)
-  const typesPlugin = resolve(options.projectRoot, contentTypesPluginEntry)
-  const types = resolve(options.projectRoot, contentTypesEntry)
+  const artifact = (entry: string) => resolve(options.projectRoot, entry)
   if (!file) {
-    await Promise.all([output, preview, sitemap, robots, markdown, rss, mcp, llms, sqlite, githubWebhook, prewarmQueue, previewRoutes, typesPlugin, types].map(path => rm(path, { force: true })))
+    await Promise.all(contentArtifactEntries.map(entry => rm(artifact(entry), { force: true })))
     return []
   }
-  const importBase = JSON.stringify(options.contentImportBase ?? "@vite-hub/content")
+  const contentImport = options.contentImportBase ?? "@vite-hub/content"
+  const importBase = JSON.stringify(contentImport)
+  const previewImport = JSON.stringify(`${contentImport}/preview`)
   const contentModule = JSON.stringify(toRuntimeModuleSpecifier(file))
-  const inspected = await inspectContentEntryForGeneration(file, options.contentImportBase ?? "@vite-hub/content")
+  const lazyContent = `() => import(${contentModule}).then(module => module.default)`
+  const inspected = await inspectContentEntryForGeneration(file, contentImport)
   const features = { ...inspected, ...options.appSeo?.sitemap ? { sitemap: false } : {}, ...options.appSeo?.robots ? { robots: false } : {} }
   const sessionUser = (useAuth: string) => `async request => (await ${useAuth}(request).api.getSession({ headers: request.headers }))?.user ?? null`
   const authImport = options.auth ? [`import { useAuth } from ${JSON.stringify(authServerModuleId)}`] : []
   const readerOptions = options.auth ? `, { user: ${sessionUser("useAuth")} }` : ""
-  const lazyUser = options.auth ? `user: ${sessionUser(`(await import(${JSON.stringify(authServerModuleId)})).useAuth`)}` : ""
-  if (features.route) await writeFileIfChanged(output, [
+  const lazyUser = options.auth ? `, user: ${sessionUser(`(await import(${JSON.stringify(authServerModuleId)})).useAuth`)}` : ""
+
+  const output = artifact(contentRouteEntry)
+  const preview = artifact(contentPreviewEntry)
+  const sqlite = artifact(contentSqliteEntry)
+  const typesPlugin = artifact(contentTypesPluginEntry)
+  const types = artifact(contentTypesEntry)
+  const githubWebhook = artifact(contentGitHubWebhookEntry)
+  const previewRoutes = artifact(contentPreviewRoutesEntry)
+  const markdown = artifact(contentMarkdownEntry)
+
+  await writeOptionalArtifact(output, features.route, () => [
     `import { defineContentHandler } from ${importBase}`,
     ...authImport,
     `import content from ${contentModule}`,
     "",
     `export default defineContentHandler(content${readerOptions})`,
-    "",
-  ].join("\n"))
-  else await rm(output, { force: true })
+  ])
   const handlers: GeneratedSourceHandler[] = []
-  await writeFileIfChanged(preview, (features.tenants
+  await writeFileIfChanged(preview, `${(features.tenants
     ? [
-        `import { defineContentPreviewPlugin, defineContentTenantsPlugin } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/preview`)}`,
+        `import { defineContentPreviewPlugin, defineContentTenantsPlugin } from ${previewImport}`,
         "",
-        `const content = () => import(${contentModule}).then(module => module.default)`,
+        `const content = ${lazyContent}`,
         "const preview = defineContentPreviewPlugin(content)",
         "const tenants = defineContentTenantsPlugin(content)",
         "",
@@ -699,77 +705,56 @@ async function writeContentArtifact(
         "  preview(nitroApp)",
         "  tenants(nitroApp)",
         "}",
-        "",
       ]
     : [
-        `import { defineContentPreviewPlugin } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/preview`)}`,
+        `import { defineContentPreviewPlugin } from ${previewImport}`,
         "",
-        `export default defineContentPreviewPlugin(() => import(${contentModule}).then(module => module.default))`,
-        "",
-      ]).join("\n"))
+        `export default defineContentPreviewPlugin(${lazyContent})`,
+      ]).join("\n")}\n`)
   handlers.push({ handler: preview, plugin: true, position: "start" })
-  if (features.sqlite) {
-    await writeFileIfChanged(sqlite, [
-      `import { sqlite } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/sqlite`)}`,
-      "",
-      "// Returning the import keeps it in the bundle. A bare import is dropped, because the packages have no side effects.",
-      "export default () => sqlite",
-      "",
-    ].join("\n"))
+  if (await writeOptionalArtifact(sqlite, features.sqlite, () => [
+    `import { sqlite } from ${JSON.stringify(`${contentImport}/sqlite`)}`,
+    "",
+    "// Returning the import keeps it in the bundle. A bare import is dropped, because the packages have no side effects.",
+    "export default () => sqlite",
+  ])) {
     handlers.push({ handler: sqlite, plugin: true })
   }
-  else await rm(sqlite, { force: true })
   await writeFileIfChanged(typesPlugin, renderContentTypesPlugin(importBase, contentModule))
   handlers.push({ handler: typesPlugin, plugin: true })
   if (!await readFile(types, "utf8").then(() => true, () => false)) await writeFileIfChanged(types, "export {}\n")
   if (features.route) handlers.push({ handler: output, route: "/api/content/**" })
-  if (features.github) {
-    const queueImport = JSON.stringify(options.queueImport ?? "@vite-hub/queue")
-    await writeFileIfChanged(githubWebhook, options.queue
-      ? [
-          `import { defineContentGitHubWebhookHandler } from ${importBase}`,
-          `import { useQueue } from ${queueImport}`,
-          `import content from ${contentModule}`,
-          "",
-          `export default defineContentGitHubWebhookHandler(content, { prewarm: job => useQueue(${JSON.stringify(contentPrewarmQueue)}).send(job) })`,
-          "",
-        ].join("\n")
-      : [
-          `import { defineContentGitHubWebhookHandler } from ${importBase}`,
-          `import content from ${contentModule}`,
-          "",
-          "export default defineContentGitHubWebhookHandler(content)",
-          "",
-        ].join("\n"))
+  if (await writeOptionalArtifact(githubWebhook, features.github, () => [
+    `import { defineContentGitHubWebhookHandler } from ${importBase}`,
+    ...options.queue ? [`import { useQueue } from ${JSON.stringify(options.queueImport ?? "@vite-hub/queue")}`] : [],
+    `import content from ${contentModule}`,
+    "",
+    options.queue
+      ? `export default defineContentGitHubWebhookHandler(content, { prewarm: job => useQueue(${JSON.stringify(contentPrewarmQueue)}).send(job) })`
+      : "export default defineContentGitHubWebhookHandler(content)",
+  ])) {
     handlers.push({ handler: githubWebhook, meta: { ...ownAccessRouteMeta }, method: "post", route: "/_vitehub/content/github" })
   }
-  else await rm(githubWebhook, { force: true })
-  if (!features.github || !options.queue) await rm(prewarmQueue, { force: true })
-  if (features.previews) {
-    await writeFileIfChanged(previewRoutes, [
-      `import { defineContentPreviewRoutesPlugin } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/preview`)}`,
-      'import { useRuntimeConfig } from "nitro/runtime-config"',
-      "",
-      `export default defineContentPreviewRoutesPlugin(() => import(${contentModule}).then(module => module.default), { app: useRuntimeConfig().app${lazyUser ? `, ${lazyUser}` : ""} })`,
-      "",
-    ].join("\n"))
+  if (!features.github || !options.queue) await rm(artifact(contentPrewarmQueueEntry), { force: true })
+  if (await writeOptionalArtifact(previewRoutes, features.previews, () => [
+    `import { defineContentPreviewRoutesPlugin } from ${previewImport}`,
+    'import { useRuntimeConfig } from "nitro/runtime-config"',
+    "",
+    `export default defineContentPreviewRoutesPlugin(${lazyContent}, { app: useRuntimeConfig().app${lazyUser} })`,
+  ])) {
     handlers.push({ handler: previewRoutes, plugin: true, position: "start" })
   }
-  else await rm(previewRoutes, { force: true })
-  for (const [enabled, path, helper, routes] of [
-    [features.sitemap, sitemap, "defineContentSitemapHandler", ["/sitemap.xml"]],
-    [features.robots, robots, "defineContentRobotsHandler", ["/robots.txt"]],
-    [features.rss, rss, "defineContentRssHandler", ["/rss.xml"]],
-    [features.mcp, mcp, "defineContentMcpHandler", ["/mcp"]],
-    [features.llms, llms, "defineContentLlmsHandler", ["/llms.txt", "/llms-full.txt", "/:locale/llms-full.txt", "/sitemap.md"]],
+  for (const [enabled, entry, helper, routes] of [
+    [features.sitemap, contentSitemapEntry, "defineContentSitemapHandler", ["/sitemap.xml"]],
+    [features.robots, contentRobotsEntry, "defineContentRobotsHandler", ["/robots.txt"]],
+    [features.rss, contentRssEntry, "defineContentRssHandler", ["/rss.xml"]],
+    [features.mcp, contentMcpEntry, "defineContentMcpHandler", ["/mcp"]],
+    [features.llms, contentLlmsEntry, "defineContentLlmsHandler", ["/llms.txt", "/llms-full.txt", "/:locale/llms-full.txt", "/sitemap.md"]],
   ] as const) {
-    if (!enabled) {
-      await rm(path, { force: true })
-      continue
-    }
+    const path = artifact(entry)
     const conditionalMcp = routes[0] === "/mcp" && enabled === "unknown"
     const helperOptions = helper === "defineContentRobotsHandler" ? "" : readerOptions
-    await writeFileIfChanged(path, [
+    if (!await writeOptionalArtifact(path, Boolean(enabled), () => [
       `import { ${helper} } from ${importBase}`,
       ...helperOptions ? authImport : [],
       `import content from ${contentModule}`,
@@ -781,21 +766,17 @@ async function writeContentArtifact(
         "  return await handler.fetch(event.req)",
         "}",
       ] : [`export default ${helper}(content${helperOptions})`],
-      "",
-    ].join("\n"))
+    ])) continue
     for (const route of routes) handlers.push(conditionalMcp ? { handler: path, middleware: true, route } : route === "/mcp" ? { handler: path, route } : { handler: path, method: "get", route })
   }
-  if (features.markdown) {
-    await writeFileIfChanged(markdown, [
-      `import { defineContentMarkdownHandler } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/markdown`)}`,
-      `import { serverFetch } from "nitro"`,
-      "",
-      `export default defineContentMarkdownHandler(() => import(${contentModule}).then(module => module.default), { render: request => serverFetch(request)${lazyUser ? `, ${lazyUser}` : ""} })`,
-      "",
-    ].join("\n"))
+  if (await writeOptionalArtifact(markdown, features.markdown, () => [
+    `import { defineContentMarkdownHandler } from ${JSON.stringify(`${contentImport}/markdown`)}`,
+    `import { serverFetch } from "nitro"`,
+    "",
+    `export default defineContentMarkdownHandler(${lazyContent}, { render: request => serverFetch(request)${lazyUser} })`,
+  ])) {
     handlers.push({ handler: markdown, middleware: true, lazy: false, route: "/**" })
   }
-  else await rm(markdown, { force: true })
   return handlers
 }
 
@@ -834,21 +815,17 @@ function generatedSourceNitroContribution(
   value: unknown,
   generatedHandlers: GeneratedSourceHandler[],
 ): NitroGeneratedConfig | undefined {
-  let existing: NitroGeneratedConfig = {}
-  if (Object(value) === value && !Array.isArray(value)) {
-    // SAFETY: the runtime guard excludes primitives and arrays before treating the config as a Nitro config record.
-    existing = value as NitroGeneratedConfig
-  }
+  const existing = copyNitroConfig(value)
   const merged = mergeGeneratedSourceNitroConfig(existing, generatedHandlers)
   const handlers = merged.handlers?.slice(Array.isArray(existing.handlers) ? existing.handlers.length : 0)
   const modules = merged.modules?.slice(Array.isArray(existing.modules) ? existing.modules.length : 0)
   const plugins = merged.plugins?.filter(plugin => !existing.plugins?.includes(plugin))
   if (!handlers?.length && !modules?.length && !plugins?.length) return
-  const contribution: NitroGeneratedConfig = {}
-  if (handlers?.length) contribution.handlers = handlers
-  if (modules?.length) contribution.modules = modules
-  if (plugins?.length) contribution.plugins = plugins
-  return contribution
+  return {
+    ...(handlers?.length ? { handlers } : {}),
+    ...(modules?.length ? { modules } : {}),
+    ...(plugins?.length ? { plugins } : {}),
+  }
 }
 
 function sourceDefinitionPath(file: string, projectRoot: string, serverDirs: string[] | undefined): boolean {
@@ -910,41 +887,35 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
     listener: GeneratedSourceHandlersListener
     projectRoot?: string
   }>()
+  const resolveProjectRoot = (viteConfig: SourcePluginConfig, fallback: string) =>
+    viteConfig[VITEHUB_PROJECT_ROOT]
+      ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
+      : resolveViteHubProjectRoot(viteConfig.root || fallback)
   const prepareSources = (
     input: Omit<SourceGenerationOptions, "appSeo" | "auth" | "contentImportBase" | "importBase" | "queue" | "queueImport">,
   ) => {
     const root = resolve(input.projectRoot)
-    const previousPreparation = sourcePreparationByRoot.get(root) ?? Promise.resolve()
-    const runPreparation = () => {
+    return enqueueByRoot(sourcePreparationByRoot, root, async () => {
       const auth = typeof options.auth === "function"
         ? options.auth({ projectRoot: root, serverDirs: input.serverDirs })
         : options.auth && Boolean(refreshAuthByRoot.get(root)?.())
-      return prepareSourceArtifacts({
+      const { content, handlers } = await prepareSourceArtifacts({
         ...input,
         auth,
         ...options.appSeo ? { appSeo: options.appSeo } : {},
         importBase: options.importBase,
         contentImportBase: options.contentImportBase,
         ...options.queue ? { queue: true, ...options.queueImport ? { queueImport: options.queueImport } : {} } : {},
-      }).then(({ content, handlers }) => {
-        if (content) contentDefinitionByRoot.set(root, content)
-        else contentDefinitionByRoot.delete(root)
-        return handlers
       })
-    }
-    const preparation = previousPreparation.then(runPreparation, runPreparation)
-    sourcePreparationByRoot.set(root, preparation)
-    void preparation.finally(() => {
-      if (sourcePreparationByRoot.get(root) === preparation) sourcePreparationByRoot.delete(root)
-    }).catch(() => {})
-    return preparation
+      if (content) contentDefinitionByRoot.set(root, content)
+      else contentDefinitionByRoot.delete(root)
+      return handlers
+    })
   }
   const refresh = async (viteConfig?: SourcePluginConfig) => {
-    const projectRoot = viteConfig?.[VITEHUB_PROJECT_ROOT]
-      ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
-      : viteConfig?.root
-        ? resolveViteHubProjectRoot(viteConfig.root)
-        : latestProjectRoot
+    const projectRoot = viteConfig?.[VITEHUB_PROJECT_ROOT] || viteConfig?.root
+      ? resolveProjectRoot(viteConfig, process.cwd())
+      : latestProjectRoot
     if (!projectRoot) return
     await prepareSources({
       projectRoot,
@@ -975,22 +946,15 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
     handlers: GeneratedSourceHandler[],
     configuredNitroContribution: NitroGeneratedConfig | undefined,
   ): NitroGeneratedConfig => {
-    let nitro: NitroGeneratedConfig = {}
-    if (Object(value) === value && !Array.isArray(value)) {
-      // SAFETY: Excluding primitives and arrays allows spreading the configured NitroGeneratedConfig fields.
-      nitro = { ...(value as NitroGeneratedConfig) }
+    const nitro = copyNitroConfig(value)
+    if (Array.isArray(nitro.handlers) && configuredNitroContribution?.handlers?.length) {
+      nitro.handlers = nitro.handlers.filter(handler => !configuredNitroContribution.handlers!.includes(handler))
     }
-    const contributedHandlers = configuredNitroContribution?.handlers ?? []
-    if (Array.isArray(nitro.handlers) && contributedHandlers.length > 0) {
-      nitro.handlers = nitro.handlers.filter(handler => !contributedHandlers.includes(handler))
+    if (Array.isArray(nitro.modules) && configuredNitroContribution?.modules?.length) {
+      nitro.modules = nitro.modules.filter(module => !configuredNitroContribution.modules!.includes(module))
     }
-    const contributedModules = configuredNitroContribution?.modules ?? []
-    if (Array.isArray(nitro.modules) && contributedModules.length > 0) {
-      nitro.modules = nitro.modules.filter(module => !contributedModules.includes(module))
-    }
-    const contributedPlugins = configuredNitroContribution?.plugins ?? []
-    if (Array.isArray(nitro.plugins) && contributedPlugins.length > 0) {
-      nitro.plugins = nitro.plugins.filter(plugin => !contributedPlugins.includes(plugin))
+    if (Array.isArray(nitro.plugins) && configuredNitroContribution?.plugins?.length) {
+      nitro.plugins = nitro.plugins.filter(plugin => !configuredNitroContribution.plugins!.includes(plugin))
     }
     return mergeGeneratedSourceNitroConfig(nitro, handlers)
   }
@@ -1089,14 +1053,11 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         return
       }
       legacyServerBuild = env.command === "build" && config.build?.ssr === true
-      const projectRoot = viteConfig[VITEHUB_PROJECT_ROOT]
-        ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
-        : resolveViteHubProjectRoot(viteConfig.root || process.cwd())
+      const projectRoot = resolveProjectRoot(viteConfig, process.cwd())
       latestProjectRoot = projectRoot
       bindUnresolvedListenerRoots(projectRoot)
       const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
-      const previousTransition = configurationTransitionByRoot.get(projectRoot) ?? Promise.resolve()
-      const runTransition = async () => {
+      const transition = enqueueByRoot(configurationTransitionByRoot, projectRoot, async () => {
         const previousLifecycle = hostRefreshLifecycleByRoot.get(projectRoot)
         const previousConfiguredState = configuredStateByRoot.get(projectRoot)
         previousLifecycle?.pause()
@@ -1109,12 +1070,11 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
             nitroContribution: nitro,
             serverDirs: serverDirs?.slice(),
           })
-          const contribution: SourcePluginConfig = {
+          previousLifecycle?.close()
+          return {
             define: { __VITEHUB_APP_BASE_URL__: JSON.stringify(applicationBaseURL(viteConfig)) },
             ...(nitro ? { nitro } : {}),
           }
-          previousLifecycle?.close()
-          return contribution
         }
         catch (error) {
           try {
@@ -1130,14 +1090,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
           }
           throw error
         }
-      }
-      const transition = previousTransition.then(runTransition, runTransition)
-      configurationTransitionByRoot.set(projectRoot, transition)
-      void transition.finally(() => {
-        if (configurationTransitionByRoot.get(projectRoot) === transition) {
-          configurationTransitionByRoot.delete(projectRoot)
-        }
-      }).catch(() => {})
+      })
       // SAFETY: Vite merges the contribution into its user config. Its `nitro` key is Nitro's own config shape, which
       // this package types loosely so it does not depend on Nitro's types.
       return transition as Promise<Omit<UserConfig, "plugins"> | undefined>
@@ -1147,9 +1100,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
       resolvedConfig = config
       // SAFETY: Vite's resolved config retains the ViteHub symbols added during the config hook.
       const viteConfig = config as SourcePluginConfig
-      const projectRoot = viteConfig[VITEHUB_PROJECT_ROOT]
-        ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
-        : resolveViteHubProjectRoot(config.root)
+      const projectRoot = resolveProjectRoot(viteConfig, config.root)
       latestProjectRoot = projectRoot
       bindUnresolvedListenerRoots(projectRoot)
       const authPlugin = (config.plugins ?? []).flat(Infinity).find(plugin => plugin.name === "@vite-hub/auth/vite")
@@ -1158,8 +1109,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
       else refreshAuthByRoot.delete(projectRoot)
       viteConfig.define ??= {}
       viteConfig.define.__VITEHUB_APP_BASE_URL__ = JSON.stringify(applicationBaseURL(config))
-      const previousTransition = configurationTransitionByRoot.get(projectRoot) ?? Promise.resolve()
-      const runTransition = async () => {
+      return enqueueByRoot(configurationTransitionByRoot, projectRoot, async () => {
         const configuredState = configuredStateByRoot.get(projectRoot)
         const serverDirs = viteConfig[VITEHUB_SERVER_DIRS] ?? configuredState?.serverDirs
         const handlers = await prepareSources({ projectRoot, serverDirs })
@@ -1175,7 +1125,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
           nitroHost.options.handlers = nitro.handlers
           nitroHost.options.plugins = nitro.plugins
           nitroHandlers.splice(0, nitroHandlers.length, ...handlers)
-          const typesPlugin = handlers.find(handler => handler.plugin && handler.handler.replaceAll("\\", "/").endsWith(`/${contentTypesPluginEntry}`))
+          const typesPlugin = findContentTypesPlugin(handlers)
           if (typesPlugin) await installContentTypesWriter(nitroHost, typesPlugin.handler)
           nitroHost.routing.sync()
         }
@@ -1191,22 +1141,12 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
             configuredState?.nitroContribution,
           )
         }
-      }
-      const transition = previousTransition.then(runTransition, runTransition)
-      configurationTransitionByRoot.set(projectRoot, transition)
-      void transition.finally(() => {
-        if (configurationTransitionByRoot.get(projectRoot) === transition) {
-          configurationTransitionByRoot.delete(projectRoot)
-        }
-      }).catch(() => {})
-      return transition
+      })
     },
     configureServer(server) {
       // SAFETY: SourcePluginConfig only adds ViteHub's symbol-keyed metadata to Vite's resolved config.
       const viteConfig = server.config as SourcePluginConfig
-      const root = viteConfig[VITEHUB_PROJECT_ROOT]
-        ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
-        : resolveViteHubProjectRoot(server.config.root ?? latestProjectRoot ?? process.cwd())
+      const root = resolveProjectRoot(viteConfig, latestProjectRoot ?? process.cwd())
       const configuredState = configuredStateByRoot.get(root)
       const lifecycleServerDirs = configuredState?.serverDirs?.slice()
       let activeHandlerKey = configuredState?.handlerKey ?? "[]"
@@ -1249,60 +1189,44 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
       for (const environment of Object.values(server.environments)) {
         closeHostRefreshByEnvironment.set(environment, closeHostRefresh)
       }
+      const haltRefresh = (file: string) => {
+        if (serverClosed) return true
+        if (serverPaused) {
+          pausedHostRefreshRetryFile = file
+          return true
+        }
+        return false
+      }
       const scheduleHostRefreshRetry = (file: string) => {
         if (hostRefreshRetry) return
         hostRefreshRetry = setTimeout(() => {
           hostRefreshRetry = undefined
-          if (serverClosed) return
-          if (serverPaused) {
-            pausedHostRefreshRetryFile = file
-            return
-          }
+          if (haltRefresh(file)) return
           void queueHostRefresh(file)
         }, hostRefreshRetryDelay)
         hostRefreshRetry.unref?.()
         hostRefreshRetryDelay = Math.min(hostRefreshRetryDelay * 2, maximumHostRefreshRetryDelay)
       }
+      const rollbackAndRetry = async (file: string, previousArtifacts: GeneratedSourceArtifactsSnapshot) => {
+        await restoreGeneratedSourceArtifacts(root, previousArtifacts)
+        scheduleHostRefreshRetry(file)
+      }
       function queueHostRefresh(file: string) {
-        if (serverClosed || !root || !sourceDefinitionPath(file, root, lifecycleServerDirs)) return
-        if (serverPaused) {
-          pausedHostRefreshRetryFile = file
-          return
-        }
+        if (!root || !sourceDefinitionPath(file, root, lifecycleServerDirs) || haltRefresh(file)) return
         const result = refreshQueue.then(async () => {
-          if (serverClosed) return
-          if (serverPaused) {
-            pausedHostRefreshRetryFile = file
-            return
-          }
+          if (haltRefresh(file)) return
           const previousArtifacts = await snapshotGeneratedSourceArtifacts(root)
           const handlers = await prepareSources({ projectRoot: root, serverDirs: lifecycleServerDirs })
-          if (serverClosed) return
-          if (serverPaused) {
-            pausedHostRefreshRetryFile = file
-            return
-          }
+          if (haltRefresh(file)) return
           const handlerKey = await generatedHandlerKey(handlers)
-          if (serverClosed) return
-          if (serverPaused) {
-            pausedHostRefreshRetryFile = file
-            return
-          }
-          if (handlerKey === activeHandlerKey) return
-          const listeners = [...generatedHandlersListeners].filter(listenerOptions =>
-            listenerOptions.projectRoot === root,
-          )
-          const passiveListeners = listeners.filter(listenerOptions =>
-            !listenerOptions.handlesHostRestart,
-          )
-          for (const { listener } of passiveListeners) {
+          if (haltRefresh(file) || handlerKey === activeHandlerKey) return
+          const listeners = [...generatedHandlersListeners].filter(listenerOptions => listenerOptions.projectRoot === root)
+          for (const { listener } of listeners.filter(listenerOptions => !listenerOptions.handlesHostRestart)) {
             void Promise.resolve()
               .then(() => listener(handlers))
               .catch(error => server.config.logger.error(String(error)))
           }
-          const hostRestartOwners = listeners.filter(listenerOptions =>
-            listenerOptions.handlesHostRestart,
-          )
+          const hostRestartOwners = listeners.filter(listenerOptions => listenerOptions.handlesHostRestart)
           const listenerResults = hostRestartOwners.map(async ({ listener }) => {
             try {
               await listener(handlers)
@@ -1314,41 +1238,33 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
             }
           })
           let ownerSettlementTimeout: ReturnType<typeof setTimeout> | undefined
-          const ownerSettlement = Promise.race([
+          const hostRestartHandled = await Promise.race([
             Promise.all(listenerResults).then(results => results.some(Boolean)),
-            Promise.any(listenerResults.map(async result => (await result) || Promise.reject())).then(
-              () => true,
-              () => false,
-            ),
+            Promise.any(listenerResults.map(async result => (await result) || Promise.reject())).then(() => true, () => false),
             new Promise<false>((resolve) => {
               ownerSettlementTimeout = setTimeout(() => resolve(false), hostRestartOwnerSettlementTimeout)
               ownerSettlementTimeout.unref?.()
             }),
           ])
-          const hostRestartHandled = await ownerSettlement
           if (ownerSettlementTimeout) clearTimeout(ownerSettlementTimeout)
           if (serverClosed) return
-          const hasHostRestartOwner = hostRestartOwners.length > 0
-          if (hasHostRestartOwner && !hostRestartHandled) {
-            await restoreGeneratedSourceArtifacts(root, previousArtifacts)
-            scheduleHostRefreshRetry(file)
+          if (hostRestartOwners.length > 0 && !hostRestartHandled) {
+            await rollbackAndRetry(file, previousArtifacts)
             return
           }
-          if (!hasHostRestartOwner) {
+          if (hostRestartOwners.length === 0) {
             const previousEnvironments = server.environments
             try {
               await server.restart()
             }
             catch (error) {
               if (serverClosed) return
-              await restoreGeneratedSourceArtifacts(root, previousArtifacts)
-              scheduleHostRefreshRetry(file)
+              await rollbackAndRetry(file, previousArtifacts)
               throw error
             }
             if (serverClosed) return
             if (server.environments === previousEnvironments) {
-              await restoreGeneratedSourceArtifacts(root, previousArtifacts)
-              scheduleHostRefreshRetry(file)
+              await rollbackAndRetry(file, previousArtifacts)
               return
             }
           }
@@ -1366,9 +1282,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         hostRefreshRetryDelay = initialHostRefreshRetryDelay
         return queueHostRefresh(file)
       }
-      server.watcher.on("add", refreshHost)
-      server.watcher.on("change", refreshHost)
-      server.watcher.on("unlink", refreshHost)
+      for (const event of ["add", "change", "unlink"] as const) server.watcher.on(event, refreshHost)
     },
     buildStart() {
       // SAFETY: SourcePluginConfig only adds ViteHub's symbol-keyed metadata to the hook config.
