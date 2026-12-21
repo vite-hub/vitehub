@@ -1,16 +1,11 @@
-import { build } from "esbuild";
-import { Miniflare } from "miniflare";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
+import { startMiniflareWorker } from "./support/providers.ts";
 
 it("transfers generated process logs across a Workers Durable Object RPC boundary", async () => {
-  const bundle = await build({
-    bundle: true,
-    external: ["cloudflare:*"],
-    format: "esm",
-    platform: "neutral",
-    stdin: {
-      resolveDir: import.meta.dirname,
-      contents: `
+  const worker = await startMiniflareWorker({
+    miniflare: { durableObjects: { SANDBOX: "Sandbox" } },
+    resolveDir: import.meta.dirname,
+    contents: `
         import { DurableObject } from "cloudflare:workers";
         import { createCloudflareSandboxDurableObject } from "../src/internal/cloudflare-durable-object.ts";
         const Implementation = createCloudflareSandboxDurableObject({
@@ -72,16 +67,7 @@ it("transfers generated process logs across a Workers Durable Object RPC boundar
           },
         };
       `,
-    },
-    write: false,
   });
-  const worker = new Miniflare({
-    compatibilityDate: "2026-07-30",
-    durableObjects: { SANDBOX: "Sandbox" },
-    modules: true,
-    script: bundle.outputFiles![0]!.text,
-  });
-  onTestFinished(() => worker.dispose());
   const response = await worker.dispatchFetch("https://example.com/");
   const events = await response.text();
   expect(response.status).toBe(200);

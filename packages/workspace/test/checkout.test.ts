@@ -303,6 +303,25 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect((await local.run("pull")).stdout).toBe(`content: up to date with draft (${first.id}).\n`)
   })
 
+  it("preserves the UTF-8 byte order mark on pull and push and still detects conflict markers", async () => {
+    const remoteApp = await app()
+    const original = "\uFEFFid,name\r\n1,José\r\n"
+    await remoteApp.edit({ put: { "list.csv": original } })
+    const local = await project(remoteApp.fetch, "bom")
+    await local.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)
+    expect(await local.read("list.csv")).toBe(original)
+
+    const edited = `${original}2,Ana\r\n`
+    await local.write("list.csv", edited)
+    expect((await local.run("push")).code).toBe(0)
+    const head = await remoteApp.history.head({ ref: "draft" })
+    const view = await remoteApp.history.open(head!.id)
+    expect(await view.readFile("list.csv", { encoding: "binary" })).toEqual(new TextEncoder().encode(edited))
+
+    await local.write("list.csv", "\uFEFF<<<<<<< local\nA\n=======\nB\n>>>>>>> draft\n")
+    expect((await local.status())[0]!.local.conflicted).toEqual(["list.csv"])
+  })
+
   it("pushes local edits, additions, and deletions in one revision", async () => {
     const remoteApp = await app()
     await remoteApp.edit({ put: { "posts/hello.md": post("Hello", "First post."), "posts/old.md": post("Old", "Remove me.") } })
