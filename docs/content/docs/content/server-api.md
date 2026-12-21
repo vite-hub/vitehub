@@ -111,6 +111,8 @@ export const getPost = defineCachedFunction(
 
 `content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`. In a [tenant](#tenants), the tags carry it: `content.tenant("acme").tags("posts")` returns `["content@acme:posts"]`. With `tenants.resolve`, `content.tags()` inside a request does the same, and outside a request it throws `CONTENT_TENANT_REQUIRED`.
 
+Tags drop entries but don't split them: requests with the same cache key share one result, whatever their tenant. A cached handler's default key includes the host, which is enough when each tenant has its own host. A `getKey` like the one above, or a tenant chosen by a header, needs the tenant in the key: ``getKey: (id: string) => `${content.tenants.current() ?? ""}:${id}` ``.
+
 ### Types
 
 `vite dev` types the `data` of `content.get()`, `content.list()`, and `content.query()` for you. When the server starts, and again after Content changes, ViteHub writes `.vitehub/types/content.d.ts` from the schema of each Source and collection. A collection uses its fields. Comark infers the schema of a Source from its documents.
