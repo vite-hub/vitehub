@@ -1,13 +1,11 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { resolveSandbox } from "../src/internal/resolve.ts";
-import { type SandboxRuntime } from "../src/index.ts";
 import { openRemoteSandbox } from "../src/internal/remote.ts";
 import type { RuntimeSession } from "../src/internal/session.ts";
 import {
@@ -18,6 +16,8 @@ import {
   resolveNodeVersion,
 } from "../src/internal/toolchain.ts";
 import { createTrustedHostRuntime } from "../src/internal/trusted-host.ts";
+import { writableTempRoot } from "./support/fs.ts";
+import { openSession, probeRuntime } from "./support/sandbox.ts";
 import {
   fixtureNodeVersion,
   fixturePnpmVersion,
@@ -29,7 +29,6 @@ import {
 } from "./toolchain-fixtures.ts";
 
 const execFileAsync = promisify(execFile);
-const roots: string[] = [];
 const project = normalizeToolchain("project")!;
 let fixture: Awaited<ReturnType<typeof startToolchainFixture>> | undefined;
 
@@ -42,10 +41,6 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await fixture?.close();
   fixture = undefined;
-  await Promise.all(roots.splice(0).map(async (root) => {
-    await execFileAsync("chmod", ["-R", "u+w", root]).catch(() => undefined);
-    await rm(root, { force: true, recursive: true });
-  }));
 });
 
 async function useFixture(options?: Parameters<typeof startToolchainFixture>[0]) {
@@ -54,11 +49,7 @@ async function useFixture(options?: Parameters<typeof startToolchainFixture>[0])
   return fixture;
 }
 
-async function temporaryRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-toolchain-test-"));
-  roots.push(root);
-  return root;
-}
+const temporaryRoot = () => writableTempRoot("vitehub-toolchain-test-");
 
 const pinsFrom = (files: Record<string, string | object>, toolchain = project) => readToolchainPins(
   toolchain,
@@ -250,14 +241,9 @@ describe("trusted-host toolchain", () => {
     const cwd = join(root, "project");
     const runtime = createTrustedHostRuntime({ stateRoot: join(root, "state") });
     await writeProject(cwd, { ".node-version": fixtureNodeVersion, "package.json": { packageManager: `yarn@${fixtureYarnVersion}+sha512.${yarnSha512Hex}` } });
-    const sandbox = await resolveSandbox({ cwd, runtime, toolchain: "project" }, {});
-    const session = await sandbox.open();
-    try {
-      expect((await session.exec("yarn", ["--version"])).stdout.trim()).toBe(fixtureYarnVersion);
-    }
-    finally {
-      await session.close();
-    }
+    const session = await openSession({ cwd, runtime, toolchain: "project" });
+    expect((await session.exec("yarn", ["--version"])).stdout.trim()).toBe(fixtureYarnVersion);
+    await session.close();
     await writeProject(cwd, { "package.json": { packageManager: `yarn@${fixtureYarnVersion}+sha512.${"0".repeat(128)}` } });
     const invalid = await resolveSandbox({ cwd, runtime, toolchain: "project" }, {});
     await expect(invalid.open()).rejects.toMatchObject({ code: "SANDBOX_R0153", message: expect.stringContaining("package.json#packageManager") });
@@ -311,23 +297,12 @@ describe("trusted-host toolchain", () => {
     const root = await temporaryRoot();
     await writeProject(root, { ".node-version": fixtureNodeVersion });
     const close = vi.fn(async () => {});
-    const runtime: SandboxRuntime = {
+    const runtime = probeRuntime({
       name: "custom",
       async open() {
         return { close, cwd: "/", executionAuthority: undefined as never, exec: async () => ({ code: 0, ok: true, stderr: "", stdout: "" }), fs: {} as never, id: "custom" };
       },
-      async prepare(input) {
-        return {
-          cache: { state: "disposable" },
-          environment: { env: {} },
-          executionAuthority: { credentials: "none", environment: "selected", filesystem: { access: "none", scope: "sandbox" }, isolation: "container", network: "none", processes: "none" },
-          identity: input.identity,
-          requirements: [],
-          runtime: "custom",
-          workspace: { state: "disposable" },
-        };
-      },
-    };
+    });
     const sandbox = await resolveSandbox({ cwd: root, runtime, toolchain: "project" }, {});
     await expect(sandbox.open()).rejects.toMatchObject({ code: "SANDBOX_R0156" });
     expect(close).toHaveBeenCalledOnce();
