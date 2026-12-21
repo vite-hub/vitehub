@@ -1,14 +1,25 @@
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
+import type { SandboxDefinition } from "../src/index.ts";
 import { resolveSandbox } from "../src/internal/resolve.ts";
 import { createTrustedHostRuntime } from "../src/internal/trusted-host.ts";
 import { sandboxProvider, type TestSession } from "./helpers.ts";
+import { withEnvironment, writeExecutable } from "./support/fs.ts";
+import { openTestSession, openTrustedHost } from "./support/sandbox.ts";
 import { tempRoot } from "./support/temp-root.ts";
+
+const temporaryRoot = () => tempRoot("vitehub-sandbox-test-");
+const resolveTrustedHost = (
+  definition: Omit<SandboxDefinition, "runtime"> = {},
+  stateRoot?: string,
+) => resolveSandbox(
+  { ...definition, runtime: createTrustedHostRuntime(stateRoot ? { stateRoot } : undefined) },
+  {},
+);
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
@@ -17,13 +28,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 describe("createTrustedHostRuntime", () => {
   it("keeps the default workspace separate from runtime-owned paths", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = (await sandboxProvider(sandbox).createSession()) as
-      TestSession & { root: string };
-
-    onTestFinished(async () => {
-      await session.destroy?.();
-    });
+    const session = await openTestSession();
     expect(session.defaultWorkingDirectory).toBe(join(session.root, "workspace"));
     await expect(stat(session.defaultWorkingDirectory)).resolves.toMatchObject({});
     expect(session.defaultWorkingDirectory).not.toBe(session.root);
@@ -33,10 +38,7 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it("keeps a path whose first name starts with .. inside the session", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
-
-    onTestFinished(() => session.close());
+    const session = await openTrustedHost();
     await session.fs.writeFile("..notes/today.txt", new TextEncoder().encode("inside"));
 
     await expect(session.fs.readFile("..notes/today.txt")).resolves.toEqual(new TextEncoder().encode("inside"));
@@ -44,10 +46,7 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it("reports dangling symlinks as existing files", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
-
-    onTestFinished(() => session.close());
+    const session = await openTrustedHost();
     await symlink("missing.txt", join(session.cwd, "dangling.txt"));
 
     await expect(session.fs.exists("workspace/dangling.txt")).resolves.toBe(true);
@@ -63,14 +62,8 @@ describe("createTrustedHostRuntime", () => {
     await mkdir(workspace);
     await writeFile(join(workspace, "marker.txt"), "workspace");
 
-    const sandbox = await resolveSandbox(
-      { cwd: relative(process.cwd(), workspace), runtime: createTrustedHostRuntime() },
-      {},
-    );
-    const session = await sandboxProvider(sandbox).createSession();
-
+    const session = await openTestSession({ cwd: relative(process.cwd(), workspace) });
     await expect(session.readTextFile({ path: "workspace/marker.txt" })).resolves.toBe("workspace");
-    await session.destroy?.();
   });
 
   it("anchors deferred Home files to the resolved workspace", async () => {
@@ -116,7 +109,7 @@ describe("createTrustedHostRuntime", () => {
     await Promise.all([
       writeFile(join(workspace, ".vitehub", "sandbox", "gitconfig"), "[credential]\n\thelper = test\n"),
       writeFile(join(ambientHome, ".codex", "auth.json"), "ambient"),
-      executable(bin, "gh", 'test "$GH_TOKEN" = declared && test -f "$HOME/.gitconfig"'),
+      writeExecutable(bin, "gh", 'test "$GH_TOKEN" = declared && test -f "$HOME/.gitconfig"'),
     ]);
 
     const sandbox = await withEnvironment(
@@ -400,8 +393,7 @@ describe("createTrustedHostRuntime", () => {
 
   it("drops completed command process groups before teardown", async () => {
     if (process.platform === "win32") return;
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandboxProvider(sandbox).createSession();
+    const session = await openTestSession();
     await session.run({ command: "true" });
 
     const kill = vi.spyOn(process, "kill");
@@ -411,8 +403,7 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it.skipIf(process.platform !== "linux")("stops commands that left their process group when the session closes", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandboxProvider(sandbox).createSession();
+    const session = await openTestSession();
     const result = await session.run({ command: "setsid sh -c 'echo $$; exec sleep 600 >/dev/null 2>&1' &" });
     const leftover = Number(result.stdout.trim());
     onTestFinished(() => {
@@ -427,10 +418,7 @@ describe("createTrustedHostRuntime", () => {
 
   it("closes stdin for exec() unless the caller passes input", async () => {
     if (process.platform === "win32") return;
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
-
-    onTestFinished(() => session.close());
+    const session = await openTrustedHost();
     await expect(session.exec("cat", [], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: "" });
     await expect(session.exec("wc", ["-l"], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: expect.stringMatching(/^\s*0\n$/) });
 
@@ -440,8 +428,7 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it("closes completed command sessions idempotently", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandboxProvider(sandbox).createSession();
+    const session = await openTestSession();
 
     await session.run({ command: "true" });
     await session.destroy?.();
@@ -571,8 +558,7 @@ describe("createTrustedHostRuntime", () => {
   it("does not start commands with an already-aborted signal", async () => {
     const root = await temporaryRoot();
     const marker = join(root, "started");
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandboxProvider(sandbox).createSession();
+    const session = await openTestSession();
     const controller = new AbortController();
     controller.abort(new Error("cancelled"));
 
@@ -580,14 +566,11 @@ describe("createTrustedHostRuntime", () => {
       session.run({ abortSignal: controller.signal, command: `touch '${marker}'` }),
     ).rejects.toThrow("cancelled");
     await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
-    await session.destroy?.();
   });
 
   it.each(["SIGKILL", "KILL", undefined])("terminates a SIGTERM-ignoring process with %s", async (signal) => {
     if (process.platform === "win32") return;
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
-    onTestFinished(() => session.close());
+    const session = await openTrustedHost();
     const child = await session.spawn!(process.execPath, ["-e",
       "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)",
     ]);
@@ -650,9 +633,7 @@ describe("createTrustedHostRuntime", () => {
 
   it("normalizes portable signal names before forwarding them to Node", async () => {
     if (process.platform === "win32") return;
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
-    onTestFinished(() => session.close());
+    const session = await openTrustedHost();
     const child = await session.spawn!(process.execPath, ["-e",
       "console.log('ready'); setInterval(() => {}, 1000)",
     ]);
@@ -666,14 +647,10 @@ describe("createTrustedHostRuntime", () => {
   it("does not start commands cancelled during working-directory resolution", async () => {
     const root = await temporaryRoot();
     const marker = join(root, "started");
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandboxProvider(sandbox).createSession();
+    const session = await openTestSession();
     const controller = new AbortController();
     const reason = new Error("cancelled");
 
-    onTestFinished(async () => {
-      await session.destroy?.();
-    });
     const running = session.run({
       abortSignal: controller.signal,
       command: `touch '${marker}'`,
@@ -685,8 +662,7 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it("preserves cancellation when abort listener registration starts late", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandboxProvider(sandbox).createSession();
+    const session = await openTestSession();
     const controller = new AbortController();
     const reason = new Error("cancelled");
     const addEventListener = controller.signal.addEventListener.bind(controller.signal);
@@ -697,10 +673,7 @@ describe("createTrustedHostRuntime", () => {
         addEventListener(type, listener, options);
       });
 
-    onTestFinished(async () => {
-      registration.mockRestore();
-      await session.destroy?.();
-    });
+    onTestFinished(() => registration.mockRestore());
     const child = await session.spawn({
       abortSignal: controller.signal,
       command: `node -e "setInterval(() => {}, 1000)"`,
@@ -721,15 +694,13 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it("observes an aborted background process before wait is called", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandboxProvider(sandbox).createSession();
+    const session = await openTestSession();
     const controller = new AbortController();
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
-    onTestFinished(async () => {
+    onTestFinished(() => {
       process.off("unhandledRejection", onUnhandled);
-      await session.destroy?.();
     });
     const child = await session.spawn({
       abortSignal: controller.signal,
@@ -745,8 +716,7 @@ describe("createTrustedHostRuntime", () => {
     if (process.platform === "win32") return;
     const root = await temporaryRoot();
     const marker = join(root, "ready");
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandboxProvider(sandbox).createSession();
+    const session = await openTestSession();
     const controller = new AbortController();
     const reason = new Error("cancelled");
     const child = await session.spawn({
@@ -755,9 +725,6 @@ describe("createTrustedHostRuntime", () => {
       env: { READY_MARKER: marker },
     });
 
-    onTestFinished(async () => {
-      await session.destroy?.();
-    });
     await vi.waitFor(() => expect(stat(marker)).resolves.toMatchObject({}));
     const settled = child.wait().then(
       () => undefined,
@@ -863,8 +830,7 @@ describe("createTrustedHostRuntime", () => {
   it("validates generic requirements after materialization", async () => {
     const root = await temporaryRoot();
     const bin = join(root, "bin");
-    await mkdir(bin);
-    await executable(bin, "acme", 'test "$HOME" != "$AMBIENT_HOME" && test "$ACME_TOKEN" = ready');
+    await writeExecutable(bin, "acme", 'test "$HOME" != "$AMBIENT_HOME" && test "$ACME_TOKEN" = ready');
 
     const sandbox = await withEnvironment({ PATH: bin }, () =>
       resolveSandbox(
@@ -887,8 +853,7 @@ describe("createTrustedHostRuntime", () => {
   it("validates requirements with the Windows Path environment key", async () => {
     const root = await temporaryRoot();
     const bin = join(root, "bin");
-    await mkdir(bin);
-    await executable(bin, "acme", "exit 0");
+    await writeExecutable(bin, "acme", "exit 0");
 
     const sandbox = await withEnvironment({ PATH: "", Path: bin }, () =>
       resolveSandbox({ requires: ["acme"], runtime: createTrustedHostRuntime() }, {}),
@@ -901,13 +866,9 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it("does not validate requirements from the ambient process directory", async () => {
-    const sandbox = await resolveSandbox(
-      {
-        requires: [{ command: "sh", args: ["-c", "test -f package.json"] }],
-        runtime: createTrustedHostRuntime(),
-      },
-      {},
-    );
+    const sandbox = await resolveTrustedHost({
+      requires: [{ command: "sh", args: ["-c", "test -f package.json"] }],
+    });
 
     await expect(sandboxProvider(sandbox).createSession()).rejects.toThrow(
       'Sandbox requirement "sh -c test -f package.json" failed',
@@ -915,21 +876,17 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it("reports trusted-host requirement errors without exposing Sandbox environment values", async () => {
-    const sandbox = await resolveSandbox(
-      {
-        env: { ACCESS_TOKEN: "trusted-host-secret" },
-        requires: [{
-          command: "sh",
-          args: [
-            "-c",
-            'printf "credential %s was rejected\\n" "$ACCESS_TOKEN" >&2; exit 3',
-            "trusted-host-secret",
-          ],
-        }],
-        runtime: createTrustedHostRuntime(),
-      },
-      {},
-    );
+    const sandbox = await resolveTrustedHost({
+      env: { ACCESS_TOKEN: "trusted-host-secret" },
+      requires: [{
+        command: "sh",
+        args: [
+          "-c",
+          'printf "credential %s was rejected\\n" "$ACCESS_TOKEN" >&2; exit 3',
+          "trusted-host-secret",
+        ],
+      }],
+    });
 
     const failure = await sandboxProvider(sandbox).createSession()
       .catch((error: unknown) => error as Error) as Error;
@@ -940,17 +897,10 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it("reports trusted-host requirement errors without exposing Home file contents", async () => {
-    const sandbox = await resolveSandbox(
-      {
-        home: { files: { ".acme/token": { contents: "file-backed-secret\n" } } },
-        requires: [{
-          command: "sh",
-          args: ["-c", 'cat "$HOME/.acme/token" >&2; exit 3'],
-        }],
-        runtime: createTrustedHostRuntime(),
-      },
-      {},
-    );
+    const sandbox = await resolveTrustedHost({
+      home: { files: { ".acme/token": { contents: "file-backed-secret\n" } } },
+      requires: [{ command: "sh", args: ["-c", 'cat "$HOME/.acme/token" >&2; exit 3'] }],
+    });
 
     const failure = await sandboxProvider(sandbox).createSession()
       .catch((error: unknown) => error as Error) as Error;
@@ -959,27 +909,20 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it("bounds trusted-host requirement checks with their configured timeout", async () => {
-    const sandbox = await resolveSandbox(
-      {
-        requires: [{
-          command: process.execPath,
-          args: [
-            "-e",
-            "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
-          ],
-          timeout: 20,
-        }],
-        runtime: createTrustedHostRuntime(),
-      },
-      {},
-    );
+    const sandbox = await resolveTrustedHost({
+      requires: [{
+        command: process.execPath,
+        args: ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"],
+        timeout: 20,
+      }],
+    });
 
     await expect(sandboxProvider(sandbox).createSession()).rejects.toThrow("timed out after 20ms");
   });
 
   it("suppresses requirement output when durable Home state is mounted", async () => {
     const root = await temporaryRoot();
-    const sandbox = await resolveSandbox(
+    const sandbox = await resolveTrustedHost(
       {
         home: {
           state: {
@@ -989,13 +932,9 @@ describe("createTrustedHostRuntime", () => {
             },
           },
         },
-        requires: [{
-          command: "sh",
-          args: ["-c", 'cat "$HOME/.acme/token" >&2; exit 3'],
-        }],
-        runtime: createTrustedHostRuntime({ stateRoot: join(root, "state") }),
+        requires: [{ command: "sh", args: ["-c", 'cat "$HOME/.acme/token" >&2; exit 3'] }],
       },
-      {},
+      join(root, "state"),
     );
 
     const failure = await sandboxProvider(sandbox).createSession()
@@ -1007,125 +946,42 @@ describe("createTrustedHostRuntime", () => {
   it("resolves relative requirement executables from the Sandbox workspace", async () => {
     const root = await temporaryRoot();
     const workspace = join(root, "workspace");
-    await mkdir(join(workspace, "bin"), { recursive: true });
-    await executable(join(workspace, "bin"), "check", "exit 0");
-    const sandbox = await resolveSandbox(
-      {
-        cwd: workspace,
-        requires: [{ command: "./bin/check", args: [] }],
-        runtime: createTrustedHostRuntime(),
-      },
-      {},
-    );
-
-    const session = await sandboxProvider(sandbox).createSession();
-    await session.destroy?.();
+    await writeExecutable(join(workspace, "bin"), "check", "exit 0");
+    await openTestSession({ cwd: workspace, requires: [{ command: "./bin/check", args: [] }] });
   });
 
   it("rejects invalid targets and reserved environment variables", async () => {
-    await expect(
-      resolveSandbox(
-        {
-          home: { files: { "../auth.json": { contents: "secret" } } },
-          runtime: createTrustedHostRuntime(),
-        },
-        {},
-      ),
-    ).rejects.toThrow("relative POSIX path");
-    await expect(
-      resolveSandbox(
-        {
-          env: { HOME: "/ambient" },
-          runtime: createTrustedHostRuntime(),
-        },
-        {},
-      ),
-    ).rejects.toThrow("HOME is managed by the Sandbox runtime");
-    await expect(
-      resolveSandbox(
-        {
-          env: { CODEX_HOME: "/ambient" },
-          runtime: createTrustedHostRuntime(),
-        },
-        {},
-      ),
-    ).rejects.toThrow("CODEX_HOME is managed by the Sandbox runtime");
-    await expect(
-      resolveSandbox(
-        {
-          home: {
-            files: { ".config": { contents: "file" }, ".config/acme": { contents: "nested" } },
-          },
-          runtime: createTrustedHostRuntime(),
-        },
-        {},
-      ),
-    ).rejects.toThrow("home.files targets conflict");
-    await expect(
-      resolveSandbox(
-        {
-          home: {
-            state: {
-              ".first": { key: "shared" },
-              ".second": { key: "shared" },
-            },
-          },
-          runtime: createTrustedHostRuntime({ stateRoot: "/tmp/vitehub-duplicate-state-test" }),
-        },
-        {},
-      ),
-    ).rejects.toThrow("Sandbox state keys must be unique");
-    await expect(
-      resolveSandbox(
-        {
-          home: {
-            files: { ".acme/foo/bar": { contents: "static" } },
-            state: {
-              ".acme": {
-                key: "seed-file-ancestor",
-                seed: { foo: { contents: "seed" } },
-              },
-            },
-          },
-          runtime: createTrustedHostRuntime(),
-        },
-        {},
-      ),
-    ).rejects.toThrow("home.state .acme projected targets conflict");
-    await expect(
-      resolveSandbox(
-        {
-          home: {
-            files: { ".acme/auth.json": { contents: "static" } },
-            state: {
-              ".acme": {
-                key: "same-file",
-                seed: { "auth.json": { contents: "seed" } },
-              },
-            },
-          },
-          runtime: createTrustedHostRuntime(),
-        },
-        {},
-      ),
-    ).rejects.toThrow("home.state .acme projected targets conflict");
-    await expect(
-      resolveSandbox(
-        {
-          home: {
-            files: { ".acme/foo": { contents: "static" } },
-            state: {
-              ".acme": {
-                key: "static-file-ancestor",
-                seed: { "foo/bar": { contents: "seed" } },
-              },
-            },
-          },
-          runtime: createTrustedHostRuntime(),
-        },
-        {},
-      ),
-    ).rejects.toThrow("home.state .acme projected targets conflict");
+    await expect(resolveTrustedHost({ home: { files: { "../auth.json": { contents: "secret" } } } }))
+      .rejects.toThrow("relative POSIX path");
+    await expect(resolveTrustedHost({ env: { HOME: "/ambient" } }))
+      .rejects.toThrow("HOME is managed by the Sandbox runtime");
+    await expect(resolveTrustedHost({ env: { CODEX_HOME: "/ambient" } }))
+      .rejects.toThrow("CODEX_HOME is managed by the Sandbox runtime");
+    await expect(resolveTrustedHost({
+      home: { files: { ".config": { contents: "file" }, ".config/acme": { contents: "nested" } } },
+    })).rejects.toThrow("home.files targets conflict");
+    await expect(resolveTrustedHost(
+      { home: { state: { ".first": { key: "shared" }, ".second": { key: "shared" } } } },
+      "/tmp/vitehub-duplicate-state-test",
+    )).rejects.toThrow("Sandbox state keys must be unique");
+    await expect(resolveTrustedHost({
+      home: {
+        files: { ".acme/foo/bar": { contents: "static" } },
+        state: { ".acme": { key: "seed-file-ancestor", seed: { foo: { contents: "seed" } } } },
+      },
+    })).rejects.toThrow("home.state .acme projected targets conflict");
+    await expect(resolveTrustedHost({
+      home: {
+        files: { ".acme/auth.json": { contents: "static" } },
+        state: { ".acme": { key: "same-file", seed: { "auth.json": { contents: "seed" } } } },
+      },
+    })).rejects.toThrow("home.state .acme projected targets conflict");
+    await expect(resolveTrustedHost({
+      home: {
+        files: { ".acme/foo": { contents: "static" } },
+        state: { ".acme": { key: "static-file-ancestor", seed: { "foo/bar": { contents: "seed" } } } },
+      },
+    })).rejects.toThrow("home.state .acme projected targets conflict");
   });
 
   it("preserves a caller-owned state root and resolves symlinked ancestors", async () => {
@@ -1135,29 +991,19 @@ describe("createTrustedHostRuntime", () => {
     await Promise.all([mkdir(workspace), mkdir(stateRoot, { mode: 0o755 })]);
     await chmod(stateRoot, 0o755);
 
-    const sandbox = await resolveSandbox(
-      {
-        home: { state: { ".acme": { key: "portable-sandbox-test/root-mode" } } },
-        runtime: createTrustedHostRuntime({ stateRoot }),
-      },
-      {},
-    );
-    const session = await sandboxProvider(sandbox).createSession();
+    const session = await openTestSession({
+      home: { state: { ".acme": { key: "portable-sandbox-test/root-mode" } } },
+      stateRoot,
+    });
     expect((await stat(stateRoot)).mode & 0o777).toBe(0o755);
     await session.destroy?.();
 
     const linkedRoot = join(root, "linked");
     await symlink(workspace, linkedRoot);
-    await expect(
-      resolveSandbox(
-        {
-          cwd: workspace,
-          home: { state: { ".acme": { key: "portable-sandbox-test/symlink-root" } } },
-          runtime: createTrustedHostRuntime({ stateRoot: join(linkedRoot, "state") }),
-        },
-        {},
-      ),
-    ).rejects.toThrow("outside the authoritative workspace");
+    await expect(resolveTrustedHost(
+      { cwd: workspace, home: { state: { ".acme": { key: "portable-sandbox-test/symlink-root" } } } },
+      join(linkedRoot, "state"),
+    )).rejects.toThrow("outside the authoritative workspace");
   });
 
   it("pins a canonical state root from prepare through open", async () => {
@@ -1167,10 +1013,10 @@ describe("createTrustedHostRuntime", () => {
     const linked = join(root, "linked");
     await Promise.all([mkdir(first), mkdir(second)]);
     await symlink(first, linked);
-    const sandbox = await resolveSandbox({
-      home: { state: { ".acme": { key: "portable-sandbox-test/pinned-root", seed: { marker: { contents: "first" } } } } },
-      runtime: createTrustedHostRuntime({ stateRoot: join(linked, "state") }),
-    }, {});
+    const sandbox = await resolveTrustedHost(
+      { home: { state: { ".acme": { key: "portable-sandbox-test/pinned-root", seed: { marker: { contents: "first" } } } } } },
+      join(linked, "state"),
+    );
 
     await rm(linked);
     await symlink(second, linked);
@@ -1182,52 +1028,13 @@ describe("createTrustedHostRuntime", () => {
   });
 
   it("requires a durable root for writable state", async () => {
-    await expect(
-      resolveSandbox(
-        {
-          home: { state: { ".codex": { key: "codex" } } },
-          runtime: createTrustedHostRuntime(),
-        },
-        {},
-      ),
-    ).rejects.toThrow("stateRoot");
-    await expect(
-      resolveSandbox(
-        {
-          home: { state: { ".codex": { key: "codex" } } },
-          runtime: createTrustedHostRuntime({ stateRoot: "relative" }),
-        },
-        {},
-      ),
-    ).rejects.toThrow("absolute path");
+    await expect(resolveTrustedHost({ home: { state: { ".codex": { key: "codex" } } } }))
+      .rejects.toThrow("stateRoot");
+    await expect(resolveTrustedHost({ home: { state: { ".codex": { key: "codex" } } } }, "relative"))
+      .rejects.toThrow("absolute path");
   });
 });
-
-function temporaryRoot() {
-  return tempRoot("vitehub-sandbox-test-", tmpdir());
-}
-
-async function executable(bin: string, name: string, body: string) {
-  const path = join(bin, name);
-  await writeFile(path, `#!/bin/sh\n${body}\n`);
-  await chmod(path, 0o755);
-}
 
 const sessionWithEnv = {} as TestSession & {
   env: Record<string, string>;
 };
-
-async function withEnvironment<T>(environment: Record<string, string>, run: () => Promise<T>) {
-  const original = Object.fromEntries(
-    Object.keys(environment).map((name) => [name, process.env[name]]),
-  );
-  Object.assign(process.env, environment);
-  try {
-    return await run();
-  } finally {
-    for (const [name, value] of Object.entries(original)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
-}
