@@ -68,8 +68,49 @@ async function statusJson(root: string) {
 
 type AddResult = SetupAddPlan & { error?: SetupError, missing?: SetupMissing[], rerun?: string, snippet?: string }
 
+const drizzleOrm = "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"
+const drizzleKit = "drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"
+
 function add(args: string[], root: string, spawn?: ViteHubCliSpawn) {
   return runSetup<AddResult>(["add", ...args, "--json"], root, {}, { spawn })
+}
+
+function addNoInstall(args: string[], root: string, spawn?: ViteHubCliSpawn) {
+  return add([...args, "--no-install", "--yes"], root, spawn)
+}
+
+function runRerun(rerun: string | undefined, root: string) {
+  return runSetup<AddResult>(rerun!.split(" ").slice(1), root)
+}
+
+async function expectConfigKey(root: string, key: string, value: unknown, file = "vite.config.ts") {
+  const config = await locateConfig(root, file)
+  expect(config.ok && config.site.keys[key]).toMatchObject({ value })
+}
+
+async function expectFeatureEnabled(root: string, id: string, enabled = "on") {
+  expect((await statusJson(root)).features.find(feature => feature.id === id)?.enabled).toBe(enabled)
+}
+
+async function expectUnchanged(args: string[], root: string, spawn?: ViteHubCliSpawn) {
+  expect((await add(args, root, spawn)).json.status).toBe("unchanged")
+}
+
+async function expectRejectedUnchanged(
+  root: string,
+  args: string[],
+  expected: { code?: string, exitCode?: number, stdout?: string, why?: string },
+) {
+  const before = await snapshot(root)
+  const spawn = vi.fn(async () => ({ exitCode: 0 }))
+  const result = await add(args, root, spawn)
+  if (expected.exitCode !== undefined) expect(result.exitCode, result.stdout).toBe(expected.exitCode)
+  if (expected.code !== undefined) expect(result.json.error?.code).toBe(expected.code)
+  if (expected.why !== undefined) expect(result.json.error?.why).toContain(expected.why)
+  if (expected.stdout !== undefined) expect(result.stdout).toContain(expected.stdout)
+  expect(spawn).not.toHaveBeenCalled()
+  expect(await snapshot(root)).toEqual(before)
+  return result
 }
 
 const fixtures: ReadonlyArray<readonly [string, ViteHubHost, string]> = [
@@ -107,14 +148,7 @@ describe("vitehub add", () => {
     ['{ host: "node", agent: { runtime: "deno" } }', ["observability", "--option", "observability.service=api"]],
     ['{ host: "node" }', ["agent", "observability", "--option", "agent.runtime=deno", "--option", "observability.service=api"]],
   ] as const)("rejects Observability with non-Nitro Agents before installing or writing (%s)", async (options, args) => {
-    const root = await viteProject(options)
-    const before = await snapshot(root)
-    const spawn = vi.fn(async () => ({ exitCode: 0 }))
-    const result = await add([...args, "--yes"], root, spawn)
-    expect(result.exitCode, result.stdout).toBe(3)
-    expect(result.json.error?.why).toContain("Nitro-hosted Agents")
-    expect(spawn).not.toHaveBeenCalled()
-    expect(await snapshot(root)).toEqual(before)
+    await expectRejectedUnchanged(await viteProject(options), [...args, "--yes"], { exitCode: 3, why: "Nitro-hosted Agents" })
   })
 
   it.each(['{ host: "netlify", agent: false }', '{ host: "node", agent: true }'])("accepts compatible Observability and Agent configuration (%s)", async (options) => {
@@ -186,26 +220,23 @@ describe("vitehub add", () => {
 
   it("writes Sandbox Task provider options to the framework config", async () => {
     const root = await viteProject('{ host: "cloudflare" }')
-    const result = await add(["sandbox", "--option", "sandbox.tasks.driver=cloudflare", "--option", "sandbox.tasks.keepAlive=true", "--option", "sandbox.tasks.migrationTag=v2", "--no-install", "--yes"], root)
+    const result = await addNoInstall(["sandbox", "--option", "sandbox.tasks.driver=cloudflare", "--option", "sandbox.tasks.keepAlive=true", "--option", "sandbox.tasks.migrationTag=v2"], root)
     expect(result.exitCode, result.stdout).toBe(0)
-    const config = await locateConfig(root)
-    expect(config.ok && config.site.keys.sandbox).toMatchObject({ value: { tasks: { driver: "cloudflare", keepAlive: true, migrationTag: "v2" } } })
+    await expectConfigKey(root, "sandbox", { tasks: { driver: "cloudflare", keepAlive: true, migrationTag: "v2" } })
   })
 
   it("enables Sandbox Tasks as sandbox.tasks", async () => {
     const root = await viteProject()
-    const result = await add(["sandbox", "--no-install", "--yes"], root)
+    const result = await addNoInstall(["sandbox"], root)
     expect(result.exitCode, result.stdout).toBe(0)
-    const config = await locateConfig(root)
-    expect(config.ok && config.site.keys.sandbox).toMatchObject({ value: { tasks: true } })
+    await expectConfigKey(root, "sandbox", { tasks: true })
   })
 
   it("keeps sandbox.driver when it enables Sandbox Tasks", async () => {
     const root = await viteProject('{ host: "node", sandbox: { driver: "container" } }')
-    const result = await add(["sandbox", "--no-install", "--yes"], root)
+    const result = await addNoInstall(["sandbox"], root)
     expect(result.exitCode, result.stdout).toBe(0)
-    const config = await locateConfig(root)
-    expect(config.ok && config.site.keys.sandbox).toMatchObject({ value: { driver: "container", tasks: true } })
+    await expectConfigKey(root, "sandbox", { driver: "container", tasks: true })
   })
 
   it("enables Server Env and installs PostHog when selected", async () => {
@@ -215,9 +246,8 @@ describe("vitehub add", () => {
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.features).toContain("env")
     expect(result.json.install.packages).toContain("posthog-node")
-    const config = await locateConfig(root)
-    expect(config.ok && config.site.keys.env).toMatchObject({ value: {} })
-    expect((await add(args, root)).json.status).toBe("unchanged")
+    await expectConfigKey(root, "env", {})
+    await expectUnchanged(args, root)
   })
 
   it.each(['{ host: "node" }', '{ host: "node", workspace: false }'])("enables Workspace for the Realtime starter (%s)", async (options) => {
@@ -227,9 +257,8 @@ describe("vitehub add", () => {
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.features).toContain("workspace")
     expect(result.json.install.packages).toContain("@vite-hub/workspace")
-    const config = await locateConfig(root)
-    expect(config.ok && config.site.keys.workspace).toMatchObject({ value: true })
-    expect((await add(args, root)).json.status).toBe("unchanged")
+    await expectConfigKey(root, "workspace", true)
+    await expectUnchanged(args, root)
   })
 
   it.each([
@@ -238,7 +267,7 @@ describe("vitehub add", () => {
   ] as const)("preserves disabled Comments and Database when %s requires only Console", async (feature, options) => {
     for (const comments of [undefined, false]) {
       const root = await viteProject(`{ host: "deno", ${comments === false ? "comments: false," : ""} database: false }`)
-      const result = await add([feature, ...options, "--option", "console.auth=false", "--no-install", "--yes"], root)
+      const result = await addNoInstall([feature, ...options, "--option", "console.auth=false"], root)
       expect(result.exitCode, result.stdout).toBe(0)
       expect(result.json.install.packages).not.toContain("@vite-hub/comments")
       expect(result.json.install.packages).not.toContain("@vite-hub/database")
@@ -259,14 +288,7 @@ describe("vitehub add", () => {
     '{ host: "netlify" }',
     '{ host: "node", agent: { runtime: "deno" } }',
   ])("rejects papercut reporting without Nitro-hosted Agents (%s)", async (options) => {
-    const root = await viteProject(options)
-    const before = await snapshot(root)
-    const spawn = vi.fn(async () => ({ exitCode: 0 }))
-    const result = await add(["observability", "--option", "observability.service=api", "--option", "observability.papercuts=true", "--yes"], root, spawn)
-    expect(result.exitCode, result.stdout).toBe(3)
-    expect(result.json.error?.why).toContain("Nitro-hosted Agents")
-    expect(spawn).not.toHaveBeenCalled()
-    expect(await snapshot(root)).toEqual(before)
+    await expectRejectedUnchanged(await viteProject(options), ["observability", "--option", "observability.service=api", "--option", "observability.papercuts=true", "--yes"], { exitCode: 3, why: "Nitro-hosted Agents" })
   })
 
   it("turns the Console on for papercut reporting, with signed calls", async () => {
@@ -277,64 +299,53 @@ describe("vitehub add", () => {
       expect(applied.exitCode, applied.stdout).toBe(0)
       expect(applied.json.features).toEqual(expect.arrayContaining(["observability", "console", "agent"]))
       expect(applied.json.install.packages).not.toContain("@vite-hub/database")
-      const config = await locateConfig(root)
-      expect(config.ok && config.site.keys.console).toMatchObject({ value: true })
-      expect(config.ok && config.site.keys.agent).toMatchObject({ value: true })
-      expect((await add(args, root)).json.status).toBe("unchanged")
+      await expectConfigKey(root, "console", true)
+      await expectConfigKey(root, "agent", true)
+      await expectUnchanged(args, root)
     }
   })
 
   it("adds the Connections management API without the Console", async () => {
     const root = await viteProject('{ host: "node", console: false }')
-    const applied = await add(["connections", "--option", "connections.management=true", "--no-install", "--yes"], root)
+    const applied = await addNoInstall(["connections", "--option", "connections.management=true"], root)
     expect(applied.exitCode, applied.stdout).toBe(0)
     expect(applied.json.features).not.toContain("console")
-    const config = await locateConfig(root)
-    expect(config.ok && config.site.keys.console).toMatchObject({ value: false })
+    await expectConfigKey(root, "console", false)
   })
 
   it("turns the Console on with signed calls, and needs no access choice", async () => {
     const root = await viteProject()
-    const added = await add(["console", "--no-install", "--yes"], root)
+    const added = await addNoInstall(["console"], root)
     expect(added.exitCode, added.stdout).toBe(0)
     expect(added.json.install.packages).not.toContain("@vite-hub/console-client")
     expect(await readText(root, "vite.config.ts")).toContain("console: true")
-    expect((await add(["console", "--no-install", "--yes"], root)).json.status).toBe("unchanged")
+    await expectUnchanged(["console", "--no-install", "--yes"], root)
   })
 
   it.each(["agent.invocations=database", "agent.invocations.store=database"])("enables Database for %s on native and explicit hosts", async (option) => {
     for (const host of ["node", "vercel"]) {
       const root = await viteProject(`{ host: "${host}", database: false }`)
-      const before = await snapshot(root)
       const args = ["agent", "--option", option, "--no-install", "--yes"]
       if (host === "vercel") {
-        const missing = await add(args, root)
-        expect(missing.exitCode, missing.stdout).toBe(2)
+        const missing = await expectRejectedUnchanged(root, args, { exitCode: 2 })
         expect(missing.json.missing).toEqual([{ field: "database.connection" }])
-        expect(await snapshot(root)).toEqual(before)
         args.push("--option", "database.connection.url=libsql://example.com")
       }
       const result = await add(args, root)
       expect(result.exitCode, result.stdout).toBe(0)
       expect(result.json.features).toContain("database")
-      expect(result.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/database", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"]))
-      expect(result.json.install.devPackages).toContain("drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0")
-      const config = await locateConfig(root)
-      expect(config.ok && config.site.keys.database).toMatchObject({ value: host === "node" ? true : { connection: { url: "libsql://example.com" } } })
-      expect((await add(args, root)).json.status).toBe("unchanged")
+      expect(result.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/database", drizzleOrm]))
+      expect(result.json.install.devPackages).toContain(drizzleKit)
+      await expectConfigKey(root, "database", host === "node" ? true : { connection: { url: "libsql://example.com" } })
+      await expectUnchanged(args, root)
     }
   })
 
   it.each([false, true])("rejects the Agent Deno runtime on Deno (existing: %s) before installing or writing", async (existing) => {
     const root = await viteProject(`{ host: "deno"${existing ? ', agent: { runtime: "deno" }' : ""} }`)
-    const before = await snapshot(root)
-    const spawn = vi.fn(async () => ({ exitCode: 0 }))
-    const result = await add(["agent", ...existing ? [] : ["--option", "agent.runtime=deno"], "--name", "helper", "--yes"], root, spawn)
-    expect(result.exitCode, result.stdout).toBe(3)
-    expect(result.json.error?.code).toBe("SETUP_FEATURE_UNSUPPORTED")
-    expect(result.json.error?.why).toContain("Nitro runtime")
-    expect(spawn).not.toHaveBeenCalled()
-    expect(await snapshot(root)).toEqual(before)
+    await expectRejectedUnchanged(root, ["agent", ...existing ? [] : ["--option", "agent.runtime=deno"], "--name", "helper", "--yes"], {
+      exitCode: 3, code: "SETUP_FEATURE_UNSUPPORTED", why: "Nitro runtime",
+    })
   })
 
   it.each([
@@ -342,14 +353,9 @@ describe("vitehub add", () => {
     ["cloudflare", "realtime", "realtime.driver=memory"],
     ["netlify", "cache", "cache.driver=fs-lite"],
   ])("rejects conflicting provider options on %s: %s %s before installing or writing", async (host, feature, option) => {
-    const root = await viteProject(`{ host: "${host}" }`)
-    const before = await snapshot(root)
-    const spawn = vi.fn(async () => ({ exitCode: 0 }))
-    const result = await add([feature, "--option", option, "--yes"], root, spawn)
-    expect(result.exitCode, result.stdout).toBe(3)
-    expect(result.json.error?.code).toBe("SETUP_FEATURE_UNSUPPORTED")
-    expect(spawn).not.toHaveBeenCalled()
-    expect(await snapshot(root)).toEqual(before)
+    await expectRejectedUnchanged(await viteProject(`{ host: "${host}" }`), [feature, "--option", option, "--yes"], {
+      exitCode: 3, code: "SETUP_FEATURE_UNSUPPORTED",
+    })
   })
 
   it.each([
@@ -360,25 +366,20 @@ describe("vitehub add", () => {
     ["cloudflare", "realtime", "realtime.driver=auto"],
     ["node", "cache", "cache.driver=fs-lite"],
   ])("preserves supported provider options on %s: %s %s", async (host, feature, option) => {
-    const root = await viteProject(`{ host: "${host}" }`)
-    expect((await add([feature, "--option", option, "--no-install", "--yes"], root)).exitCode).toBe(0)
+    expect((await addNoInstall([feature, "--option", option], await viteProject(`{ host: "${host}" }`))).exitCode).toBe(0)
   })
 
   it.each(["agent.invocations=memory", "agent.invocations=database", "agent.invocations.store=database"])("rejects %s on Netlify before installing or writing", async (option) => {
-    const root = await viteProject('{ host: "netlify", database: { connection: { url: "libsql://example.com" } } }')
-    const before = await snapshot(root)
-    const spawn = vi.fn(async () => ({ exitCode: 0 }))
-    const result = await add(["agent", "--option", option, "--name", "helper", "--yes"], root, spawn)
-    expect(result.exitCode, result.stdout).toBe(3)
-    expect(result.json.error?.code).toBe("SETUP_FEATURE_UNSUPPORTED")
-    expect(result.json.error?.why).toContain("agent.invocations")
-    expect(spawn).not.toHaveBeenCalled()
-    expect(await snapshot(root)).toEqual(before)
+    await expectRejectedUnchanged(
+      await viteProject('{ host: "netlify", database: { connection: { url: "libsql://example.com" } } }'),
+      ["agent", "--option", option, "--name", "helper", "--yes"],
+      { exitCode: 3, code: "SETUP_FEATURE_UNSUPPORTED", why: "agent.invocations" },
+    )
   })
 
   it("allows disabled Agent invocations on Netlify", async () => {
     const root = await viteProject('{ host: "netlify" }')
-    const result = await add(["agent", "--option", "agent.invocations=false", "--no-install", "--yes"], root)
+    const result = await addNoInstall(["agent", "--option", "agent.invocations=false"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(await readText(root, "vite.config.ts")).toContain("agent: { invocations: false }")
   })
@@ -389,8 +390,8 @@ describe("vitehub add", () => {
     const result = await add(["comments", "--dry-run"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.implied).not.toContain("database")
-    expect(result.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/comments", "@vite-hub/database", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"]))
-    expect(result.json.install.devPackages).toContain("drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0")
+    expect(result.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/comments", "@vite-hub/database", drizzleOrm]))
+    expect(result.json.install.devPackages).toContain(drizzleKit)
     expect(await snapshot(root)).toEqual(before)
   })
 
@@ -407,7 +408,7 @@ describe("vitehub add", () => {
     })
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.install.packages).toContain("@libsql/client")
-    expect(result.json.install.packages.filter(name => name === "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0")).toHaveLength(1)
+    expect(result.json.install.packages.filter(name => name === drizzleOrm)).toHaveLength(1)
     expect(calls[0]).toContain("@libsql/client")
     expect(result.json.install.packages).not.toContain("@better-auth/oauth-provider")
   })
@@ -434,17 +435,13 @@ describe("vitehub add", () => {
     ["devtools: false", { ".nuxtrc": "devtools=true\ndevtools[]=false\n" }],
   ])("rejects Nuxt starters when the application server directory is unresolved: %s %j", async (options, files) => {
     const root = await nuxtProject(`modules: ["vite-hub/nuxt"], ${options}, vitehub: { host: "node" }`, files)
-    const before = await snapshot(root)
-    const result = await add(["queue", "--name", "jobs", "--no-install", "--yes"], root)
-    expect(result.exitCode).toBe(3)
-    expect(result.json.error?.code).toBe("SETUP_SERVER_DIR_MANUAL")
-    expect(await snapshot(root)).toEqual(before)
-    expect((await add(["queue", "--no-install", "--yes"], root)).exitCode).toBe(0)
+    await expectRejectedUnchanged(root, ["queue", "--name", "jobs", "--no-install", "--yes"], { exitCode: 3, code: "SETUP_SERVER_DIR_MANUAL" })
+    expect((await addNoInstall(["queue"], root)).exitCode).toBe(0)
   })
 
   it("replaces an explicit opt-out when adding a Queue starter", async () => {
     const root = await viteProject("{ queue: false }")
-    const result = await add(["queue", "--name", "jobs", "--yes", "--no-install"], root)
+    const result = await addNoInstall(["queue", "--name", "jobs"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(await readText(root, "vite.config.ts")).toContain("queue: true")
     expect(existsSync(join(root, "server/queues/jobs.ts"))).toBe(true)
@@ -452,7 +449,7 @@ describe("vitehub add", () => {
 
   it("requires a ViteHub call before adding a Queue starter", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": "export default { plugins: [] }\n" })
-    const result = await add(["queue", "--name", "jobs", "--yes", "--no-install"], root)
+    const result = await addNoInstall(["queue", "--name", "jobs"], root)
     expect(result.json.error).toMatchObject({ code: "SETUP_CONFIG_MANUAL" })
     expect(existsSync(join(root, "server/queues/jobs.ts"))).toBe(false)
   })
@@ -460,7 +457,7 @@ describe("vitehub add", () => {
   it("adds the Content starter and its packages without a vitehub() key", async () => {
     const config = viteConfig('{ host: "node" }')
     const root = await viteProject()
-    const result = await add(["content", "--no-install", "--yes"], root)
+    const result = await addNoInstall(["content"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/content.ts"]])
     expect(await readText(root, "server/content.ts")).toBe(contentStarter)
@@ -472,10 +469,9 @@ describe("vitehub add", () => {
       expect.stringContaining("Run `vitehub database generate`"),
       expect.stringContaining("https://vitehub.dev/docs/content/get-started"),
     ]))
-    const status = await statusJson(root)
-    expect(status.features.find(feature => feature.id === "content")?.enabled).toBe("on")
+    await expectFeatureEnabled(root, "content")
 
-    const again = await add(["content", "--no-install", "--yes"], root)
+    const again = await addNoInstall(["content"], root)
     expect(again.exitCode, again.stdout).toBe(0)
     expect(again.json).toMatchObject({ changes: [], status: "unchanged" })
   })
@@ -587,20 +583,17 @@ describe("vitehub add", () => {
     ['{ host: "node", database: { connection: { url: "postgres://localhost/app" } } }', {}, "SQLite Default Database"],
     ['{ host: "node" }', { "server/databases/default.ts": 'export default defineDatabase({ dialect: "postgresql", schema: {} })' }, "SQLite Default Database"],
   ])("rejects an unusable Webhooks starter for %s", async (options, files, message) => {
-    const root = await viteProject(options, files)
-    const before = await snapshot(root)
-    const result = await add(["webhooks", "--no-install", "--yes"], root)
-    expect(result.json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED" })
-    expect(result.stdout).toContain(message)
-    expect(await snapshot(root)).toEqual(before)
+    await expectRejectedUnchanged(await viteProject(options, files), ["webhooks", "--no-install", "--yes"], {
+      code: "SETUP_FEATURE_UNSUPPORTED", stdout: message,
+    })
   })
 
   it("keeps hosted SQLite options when adding Webhooks", async () => {
     const root = await viteProject('{ host: "vercel" }')
-    const missing = await add(["webhooks", "--no-install", "--yes"], root)
+    const missing = await addNoInstall(["webhooks"], root)
     expect(missing.json.error).toMatchObject({ code: "SETUP_INPUT_NEEDED" })
     expect(existsSync(join(root, "server/webhooks/notify.ts"))).toBe(false)
-    const added = await add(["webhooks", "--option", "database.connection.url=libsql://db.example.test", "--no-install", "--yes"], root)
+    const added = await addNoInstall(["webhooks", "--option", "database.connection.url=libsql://db.example.test"], root)
     expect(added.exitCode, added.stdout).toBe(0)
     const config = await readText(root, "vite.config.ts")
     expect(config).toContain("libsql://db.example.test")
@@ -611,7 +604,7 @@ describe("vitehub add", () => {
     const config = viteConfig('{ host: "node" }')
     const root = await viteProject()
 
-    const first = await add(["sync", "--no-install", "--yes"], root)
+    const first = await addNoInstall(["sync"], root)
     expect(first.exitCode, first.stdout).toBe(0)
     expect(first.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/sync/todos.ts"]])
     const todos = await readText(root, "server/sync/todos.ts")
@@ -624,18 +617,16 @@ describe("vitehub add", () => {
       expect.stringMatching(/create `server\/databases\/default\.ts`.*import.*`server\/sync\/todos\.ts`.*`schema`/u),
       expect.stringMatching(/vitehub database generate.*vitehub database migrate/u),
     ]))
+    await expectFeatureEnabled(root, "sync")
 
-    const status = await statusJson(root)
-    expect(status.features.find(feature => feature.id === "sync")?.enabled).toBe("on")
-
-    const named = await add(["sync", "--name", "project-items", "--no-install", "--yes"], root)
+    const named = await addNoInstall(["sync", "--name", "project-items"], root)
     expect(named.exitCode, named.stdout).toBe(0)
     expect(await readText(root, "server/sync/project-items.ts")).toContain('export const projectItems = sqliteTable("project_items"')
   })
 
   it.each(["2026-todos", "team--todos", "default", "text", "sqlite-table", "todo-"])("generates valid Sync source for %s", async (name) => {
     const root = await viteProject()
-    const result = await add(["sync", "--name", name, "--no-install", "--yes"], root)
+    const result = await addNoInstall(["sync", "--name", name], root)
     expect(result.exitCode, result.stdout).toBe(0)
     const path = `server/sync/${name}.ts`
     const source = await readText(root, path)
@@ -650,13 +641,9 @@ describe("vitehub add", () => {
     ["only", '{ host: "node" }', { "server/databases/reporting.ts": 'const db = defineDatabase({ name: "reporting", dialect: "postgresql" }); export default db' }],
     ["Vite", '{ host: "node" }', { "src/database.ts": 'export default defineDatabase({ dialect: "postgresql" })' }],
   ] as const)("rejects a Postgres %s Default Database before installing or writing", async (_kind, options, definitions) => {
-    const root = await viteProject(options, definitions)
-    const before = await snapshot(root)
-    const result = await add(["sync", "--yes"], root, async () => { throw new Error("must not install") })
-
-    expect(result.exitCode, result.stdout).toBe(3)
-    expect(result.stdout).toContain("requires a SQLite, libSQL, or D1 Default Database")
-    expect(await snapshot(root)).toEqual(before)
+    await expectRejectedUnchanged(await viteProject(options, definitions), ["sync", "--yes"], {
+      exitCode: 3, stdout: "requires a SQLite, libSQL, or D1 Default Database",
+    })
   })
 
   it("keeps an existing SQLite Default Database and explains how to register the Sync table", async () => {
@@ -665,7 +652,7 @@ describe("vitehub add", () => {
       "server/databases/default.ts": sqlite,
       "server/databases/reporting.ts": 'export default defineDatabase({ name: "reporting", dialect: "postgresql" })',
     })
-    const result = await add(["sync", "--no-install", "--yes"], root)
+    const result = await addNoInstall(["sync"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.nextSteps.join("\n")).toContain("add it to the `schema` object")
     expect(await readText(root, "server/databases/default.ts")).toBe(sqlite)
@@ -676,21 +663,16 @@ describe("vitehub add", () => {
       "server/databases/accounts.ts": 'export default defineDatabase({ name: "accounts" })',
       "server/databases/reporting.ts": 'export default defineDatabase({ name: "reporting" })',
     })
-    const before = await snapshot(root)
-    const result = await add(["sync", "--yes"], root, async () => { throw new Error("must not install") })
-
-    expect(result.exitCode, result.stdout).toBe(3)
-    expect(result.stdout).toContain("Create a SQLite-compatible Database named default")
-    expect(await snapshot(root)).toEqual(before)
+    await expectRejectedUnchanged(root, ["sync", "--yes"], {
+      exitCode: 3, stdout: "Create a SQLite-compatible Database named default",
+    })
   })
 
   it("adds Device by installing its package without editing vite.config.ts", async () => {
     const config = viteConfig('{ host: "node" }')
     const root = await viteProject()
     const pm = fakePackageManager(root)
-
-    const before = await statusJson(root)
-    expect(before.features.find(feature => feature.id === "device")?.enabled).toBe("off")
+    await expectFeatureEnabled(root, "device", "off")
 
     const first = await add(["device", "--yes"], root, pm.spawn)
     expect(first.exitCode, first.stdout).toBe(0)
@@ -698,9 +680,7 @@ describe("vitehub add", () => {
     expect(first.json.changes).toEqual([])
     expect(first.json.install.packages).toEqual(["@vite-hub/device"])
     expect(await readText(root, "vite.config.ts")).toBe(config)
-
-    const after = await statusJson(root)
-    expect(after.features.find(feature => feature.id === "device")?.enabled).toBe("on")
+    await expectFeatureEnabled(root, "device")
 
     const again = await add(["device", "--yes"], root, pm.spawn)
     expect(again.exitCode, again.stdout).toBe(0)
@@ -711,17 +691,15 @@ describe("vitehub add", () => {
     const config = viteConfig('{ host: "node" }')
     const root = await viteProject()
 
-    const first = await add(["source", "--no-install", "--yes"], root)
+    const first = await addNoInstall(["source"], root)
     expect(first.exitCode, first.stdout).toBe(0)
     expect(first.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/sources/docs.ts"]])
     expect(await readText(root, "server/sources/docs.ts")).toContain('export default glob({ include: "docs/**/*.md" })')
     expect(first.json.install.packages).toEqual([])
     expect(await readText(root, "vite.config.ts")).toBe(config)
+    await expectFeatureEnabled(root, "source")
 
-    const status = await statusJson(root)
-    expect(status.features.find(feature => feature.id === "source")?.enabled).toBe("on")
-
-    const named = await add(["source", "--name", "handbook", "--no-install", "--yes"], root)
+    const named = await addNoInstall(["source", "--name", "handbook"], root)
     expect(named.exitCode, named.stdout).toBe(0)
     expect(await readText(root, "server/sources/handbook.ts")).toContain('include: "handbook/**/*.md"')
   })
@@ -730,17 +708,15 @@ describe("vitehub add", () => {
     const config = viteConfig('{ host: "node" }')
     const root = await viteProject()
 
-    const first = await add(["cms", "--no-install", "--yes"], root)
+    const first = await addNoInstall(["cms"], root)
     expect(first.exitCode, first.stdout).toBe(0)
     expect(first.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/content.ts"]])
     expect(await readText(root, "server/content.ts")).toBe(contentStarter)
     expect(await readText(root, "vite.config.ts")).toBe(config)
     expect(first.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/cms", "@vite-hub/content", "zod", "@vite-hub/database", "@vite-hub/workspace", "@vite-hub/blob"]))
+    await expectFeatureEnabled(root, "cms")
 
-    const status = await statusJson(root)
-    expect(status.features.find(feature => feature.id === "cms")?.enabled).toBe("on")
-
-    const again = await add(["cms", "--no-install", "--yes"], root)
+    const again = await addNoInstall(["cms"], root)
     expect(again.exitCode, again.stdout).toBe(0)
     expect(again.json).toMatchObject({ changes: [], status: "unchanged" })
   })
@@ -763,9 +739,7 @@ describe("vitehub add", () => {
     expect(first.json.install.packages).toEqual([...packages])
     expect(first.json.nextSteps).toEqual(expect.arrayContaining([expect.stringContaining(docsUrl)]))
     expect(await readText(root, "vite.config.ts")).toBe(config)
-
-    const status = await statusJson(root)
-    expect(status.features.find(feature => feature.id === id)?.enabled).toBe("on")
+    await expectFeatureEnabled(root, id)
 
     const again = await add([id, "--yes"], root, pm.spawn)
     expect(again.exitCode, again.stdout).toBe(0)
@@ -995,35 +969,27 @@ describe("vitehub add", () => {
 
   it.each(["schedule.runtime.interval=30s", "schedule.runtime.driver=other", "schedule.runtime=false"])("requires a valid Node Schedule runtime driver for %s", async (option) => {
     const root = await viteProject()
-    const before = await snapshot(root)
-    const result = await add(["schedule", "--option", option, "--no-install", "--yes"], root)
-    expect(result.exitCode).toBe(2)
+    const result = await expectRejectedUnchanged(root, ["schedule", "--option", option, "--no-install", "--yes"], { exitCode: 2 })
     expect(result.json.missing).toEqual([{ choices: ["process"], field: "schedule.runtime.driver" }])
-    expect(await snapshot(root)).toEqual(before)
-    const rerun = await runSetup<AddResult>(result.json.rerun!.split(" ").slice(1), root)
+    const rerun = await runRerun(result.json.rerun, root)
     expect(rerun.exitCode, rerun.stdout).toBe(0)
-    const config = await locateConfig(root)
-    expect(config.ok && config.site.keys.schedule).toMatchObject({ value: { runtime: { driver: "process", ...(option.includes("interval") ? { interval: "30s" } : {}) } } })
+    await expectConfigKey(root, "schedule", { runtime: { driver: "process", ...(option.includes("interval") ? { interval: "30s" } : {}) } })
   })
 
   it.each(["node", "netlify"])("enables a disabled Database prerequisite on %s", async (host) => {
     for (const feature of ["comments", "connections"]) {
       const root = await viteProject(`{ host: "${host}", database: false }`)
       if (host === "netlify") {
-        const before = await snapshot(root)
-        const first = await add([feature, "--no-install", "--yes"], root)
-        expect(first.exitCode).toBe(2)
+        const first = await expectRejectedUnchanged(root, [feature, "--no-install", "--yes"], { exitCode: 2 })
         expect(first.json.missing).toEqual([{ field: "database.connection" }])
-        expect(await snapshot(root)).toEqual(before)
       }
       const options = host === "netlify" ? ["--option", "database.connection.url=libsql://example.com"] : []
-      const result = await add([feature, ...options, "--no-install", "--yes"], root)
+      const result = await addNoInstall([feature, ...options], root)
       expect(result.exitCode, result.stdout).toBe(0)
       expect(result.json.features).toContain("database")
       expect(result.json.install.packages).toContain("@vite-hub/database")
-      const config = await locateConfig(root)
-      expect(config.ok && config.site.keys.database).toMatchObject({ value: host === "node" ? true : { connection: { url: "libsql://example.com" } } })
-      expect((await add([feature, ...options, "--no-install", "--yes"], root)).json.status).toBe("unchanged")
+      await expectConfigKey(root, "database", host === "node" ? true : { connection: { url: "libsql://example.com" } })
+      await expectUnchanged([feature, ...options, "--no-install", "--yes"], root)
     }
   })
 
@@ -1041,39 +1007,32 @@ describe("vitehub add", () => {
   })
 
   it("exits 3 for a feature that the host does not support and writes nothing", async () => {
-    const root = await copyFixture("netlify")
-    const before = await snapshot(root)
-
-    const { exitCode, json } = await add(["rateLimit", "--yes"], root)
-
-    expect(exitCode).toBe(3)
+    const { json } = await expectRejectedUnchanged(await copyFixture("netlify"), ["rateLimit", "--yes"], { exitCode: 3 })
     expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "rateLimit is not supported on the netlify host." })
     expect(json.error?.fix).toContain("vitehub catalog")
-    expect(await snapshot(root)).toEqual(before)
   })
 
   it("exits 2 with missing and a rerun that works when the host needs an explicit option", async () => {
     const root = await copyFixture("vercel")
 
-    const first = await add(["email", "--no-install", "--yes"], root)
+    const first = await addNoInstall(["email"], root)
 
     expect(first.exitCode).toBe(2)
     expect(first.json.error?.code).toBe("SETUP_INPUT_NEEDED")
     expect(first.json.missing).toEqual([{ choices: ["resend", "log"], field: "email.driver" }])
     expect(first.json.rerun).toBe("vitehub add email --option email.driver=resend --no-install --yes --json")
 
-    const rerun = await runSetup<AddResult>(first.json.rerun!.split(" ").slice(1), root)
+    const rerun = await runRerun(first.json.rerun, root)
     expect(rerun.exitCode).toBe(0)
     expect(rerun.json.status).toBe("applied")
     expect(await readText(root, "vite.config.ts")).toContain("email: { driver: 'resend' },")
-
-    expect((await add(["email", "--no-install", "--yes"], root)).json.status).toBe("unchanged")
+    await expectUnchanged(["email", "--no-install", "--yes"], root)
   })
 
   it("names the --option value to pass when the host needs a value that has no choices", async () => {
     const root = await copyFixture("vercel")
 
-    const first = await add(["database", "--no-install", "--yes"], root)
+    const first = await addNoInstall(["database"], root)
 
     expect(first.exitCode).toBe(2)
     expect(first.json.error?.code).toBe("SETUP_INPUT_NEEDED")
@@ -1082,15 +1041,13 @@ describe("vitehub add", () => {
     expect(first.json.error?.fix).toContain("Pass `--option database.connection.url=libsql://<host>`, or set `database.connection` in the config.")
     expect(first.json.error?.fix).not.toContain("rerun")
 
-    const second = await add(["database", "--option", "database.connection.url=libsql://example.com", "--no-install", "--yes"], root)
+    const second = await addNoInstall(["database", "--option", "database.connection.url=libsql://example.com"], root)
     expect(second.exitCode, second.stdout).toBe(0)
     expect(second.json.status).toBe("applied")
   })
 
   it("does not name a rerun command when it prints none", async () => {
-    const root = await copyFixture("vercel")
-
-    const { exitCode, json } = await add(["--no-install", "--yes"], root)
+    const { exitCode, json } = await addNoInstall([], await copyFixture("vercel"))
 
     expect(exitCode).toBe(2)
     expect(json.rerun).toBeUndefined()
@@ -1104,24 +1061,20 @@ describe("vitehub add", () => {
 
     expect(json.missing).toEqual([{ choices: ["kv"], field: "cache.driver" }, { choices: ["upstash"], field: "kv.driver" }])
     expect(json.rerun).toBe("vitehub add cache kv --option cache.driver=kv --option kv.driver=upstash --no-install --yes --json")
-    const rerun = await runSetup<AddResult>(json.rerun!.split(" ").slice(1), root)
+    const rerun = await runRerun(json.rerun, root)
     expect(rerun.exitCode).toBe(0)
     expect(await readText(root, "vite.config.ts")).toContain("kv: { driver: 'upstash' }")
   })
 
   it("collects the KV prerequisite when the cache driver is supplied", async () => {
     const root = await copyFixture("netlify")
-    const before = await snapshot(root)
-
-    const first = await add(["cache", "--option", "cache.driver=kv", "--no-install", "--yes"], root)
-    expect(first.exitCode).toBe(2)
+    const first = await expectRejectedUnchanged(root, ["cache", "--option", "cache.driver=kv", "--no-install", "--yes"], { exitCode: 2 })
     expect(first.json.missing).toEqual([{ choices: ["upstash"], field: "kv.driver" }])
-    expect(await snapshot(root)).toEqual(before)
 
-    const rerun = await runSetup<AddResult>(first.json.rerun!.split(" ").slice(1), root)
+    const rerun = await runRerun(first.json.rerun, root)
     expect(rerun.exitCode).toBe(0)
     expect(await readText(root, "vite.config.ts")).toContain("kv: { driver: 'upstash' }")
-    expect((await add(["cache", "--option", "cache.driver=kv", "--no-install", "--yes"], root)).json.status).toBe("unchanged")
+    await expectUnchanged(["cache", "--option", "cache.driver=kv", "--no-install", "--yes"], root)
   })
 
   it.each([["netlify", "upstash"], ["node", "fs-lite"]])("enables supplied cache prerequisites on %s", async (host, driver) => {
@@ -1132,28 +1085,27 @@ describe("vitehub add", () => {
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.features).toEqual(["cache", "kv"])
     expect(await readText(root, "vite.config.ts")).toContain(`kv: { driver: "${driver}" }`)
-    expect((await add(args, root)).json.status).toBe("unchanged")
+    await expectUnchanged(args, root)
   })
 
   it("adds Node Schedules with no wake configuration", async () => {
     const root = await viteProject()
-    const first = await add(["schedule", "--no-install", "--yes"], root)
+    const first = await addNoInstall(["schedule"], root)
     expect(first.exitCode, first.stdout).toBe(0)
     expect(await readText(root, "vite.config.ts")).toContain("schedule: true")
-    expect((await add(["schedule", "--no-install", "--yes"], root)).json.status).toBe("unchanged")
+    await expectUnchanged(["schedule", "--no-install", "--yes"], root)
   })
 
   it("preserves manual Node Schedule wake ownership", async () => {
-    const root = await viteProject(`{ host: "node", schedule: { providerOutput: false } }`)
-    expect((await add(["schedule", "--no-install", "--yes"], root)).json.status).toBe("unchanged")
+    await expectUnchanged(["schedule", "--no-install", "--yes"], await viteProject(`{ host: "node", schedule: { providerOutput: false } }`))
   })
 
   it("repairs a Node Schedule wake configuration that selects provider output", async () => {
     const root = await viteProject(`{ host: "node", schedule: { runtime: { driver: "process" }, providerOutput: "standalone" } }`)
-    const first = await add(["schedule", "--no-install", "--yes"], root)
+    const first = await addNoInstall(["schedule"], root)
     expect(first.exitCode).toBe(2)
     expect(first.json.missing).toEqual([{ choices: ["auto"], field: "schedule.providerOutput" }])
-    const rerun = await runSetup<AddResult>(first.json.rerun!.split(" ").slice(1), root)
+    const rerun = await runRerun(first.json.rerun, root)
     expect(rerun.exitCode).toBe(0)
     expect(await readText(root, "vite.config.ts")).toContain('providerOutput: "auto"')
   })
@@ -1161,47 +1113,34 @@ describe("vitehub add", () => {
   it.each(["netlify", "deno"])("collects provider inputs for implied Database features on %s", async (host) => {
     for (const feature of ["comments", "connections"]) {
       const root = await viteProject(`{ host: "${host}" }`)
-      const before = await snapshot(root)
-
-      const first = await add([feature, "--no-install", "--yes"], root)
-      expect(first.exitCode, feature).toBe(2)
+      const first = await expectRejectedUnchanged(root, [feature, "--no-install", "--yes"], { exitCode: 2 })
       expect(first.json.missing).toEqual([{ field: "database.connection" }])
       expect(first.json.rerun).toBeUndefined()
-      expect(await snapshot(root)).toEqual(before)
 
-      const second = await add([feature, "--option", "database.connection.url=libsql://example.com", "--no-install", "--yes"], root)
+      const second = await addNoInstall([feature, "--option", "database.connection.url=libsql://example.com"], root)
       expect(second.exitCode, second.stdout).toBe(0)
       expect(second.json.implied).toContain("database")
       expect(second.json.nextSteps.some(step => step.includes("Set `database.connection`"))).toBe(false)
       expect(await readText(root, "vite.config.ts")).toContain('database: { connection: { url: "libsql://example.com" } }')
-      expect((await add([feature, "--no-install", "--yes"], root)).json.status).toBe("unchanged")
+      await expectUnchanged([feature, "--no-install", "--yes"], root)
     }
   })
 
   it("adds Email with the log driver, which needs no provider", async () => {
     const root = await copyFixture("vercel")
-    const result = await add(["email", "--option", "email.driver=log", "--no-install", "--yes"], root)
+    const result = await addNoInstall(["email", "--option", "email.driver=log"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.status).toBe("applied")
     expect(await readText(root, "vite.config.ts")).toContain("email: { driver: 'log' },")
   })
 
-  it("rejects the Cloudflare Email driver on other hosts before writing", async () => {
-    const root = await copyFixture("vercel")
-    const before = await snapshot(root)
-    const result = await add(["email", "--option", "email.driver=cloudflare", "--yes"], root)
-    expect(result.exitCode).toBe(3)
-    expect(result.json.error?.code).toBe("SETUP_FEATURE_UNSUPPORTED")
-    expect(await snapshot(root)).toEqual(before)
-  })
-
-  it("rejects the SMTP Email driver on Cloudflare before writing", async () => {
-    const root = await copyFixture("cloudflare")
-    const before = await snapshot(root)
-    const result = await add(["email", "--option", "email.driver=smtp", "--yes"], root)
-    expect(result.exitCode).toBe(3)
-    expect(result.json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", why: expect.stringContaining("\"smtp\" driver") })
-    expect(await snapshot(root)).toEqual(before)
+  it.each([
+    ["vercel", "cloudflare", undefined],
+    ["cloudflare", "smtp", '"smtp" driver'],
+  ] as const)("rejects the %s-incompatible Email driver %s before writing", async (fixture, driver, why) => {
+    await expectRejectedUnchanged(await copyFixture(fixture), ["email", "--option", `email.driver=${driver}`, "--yes"], {
+      exitCode: 3, code: "SETUP_FEATURE_UNSUPPORTED", why,
+    })
   })
 
   it.each([
@@ -1331,18 +1270,17 @@ describe("vitehub add", () => {
     const { exitCode, json } = await add(["database", "--yes"], root, spawn)
 
     expect(exitCode).toBe(0)
-    expect(json.install).toEqual({ command: 'pnpm add @vite-hub/database "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0" && pnpm add -D "drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"', devPackages: ["drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"], packages: ["@vite-hub/database", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"] })
+    expect(json.install).toEqual({ command: `pnpm add @vite-hub/database "${drizzleOrm}" && pnpm add -D "${drizzleKit}"`, devPackages: [drizzleKit], packages: ["@vite-hub/database", drizzleOrm] })
     expect(calls).toEqual([
-      { args: ["add", "@vite-hub/database", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"], command: "pnpm", cwd: root, stderr: "pipe", stdout: "pipe" },
-      { args: ["add", "-D", "drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"], command: "pnpm", cwd: root, stderr: "pipe", stdout: "pipe" },
+      { args: ["add", "@vite-hub/database", drizzleOrm], command: "pnpm", cwd: root, stderr: "pipe", stdout: "pipe" },
+      { args: ["add", "-D", drizzleKit], command: "pnpm", cwd: root, stderr: "pipe", stdout: "pipe" },
     ])
   })
 
   it("installs the Drizzle adapter and the Drizzle release that Auth requires as peers", async () => {
-    const root = await viteProject()
-    const { exitCode, json } = await add(["auth", "--dry-run"], root)
+    const { exitCode, json } = await add(["auth", "--dry-run"], await viteProject())
     expect(exitCode, JSON.stringify(json)).toBe(0)
-    expect(json.install).toMatchObject({ command: 'pnpm add @vite-hub/auth better-auth @better-auth/drizzle-adapter "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"', packages: ["@vite-hub/auth", "better-auth", "@better-auth/drizzle-adapter", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"] })
+    expect(json.install).toMatchObject({ command: `pnpm add @vite-hub/auth better-auth @better-auth/drizzle-adapter "${drizzleOrm}"`, packages: ["@vite-hub/auth", "better-auth", "@better-auth/drizzle-adapter", drizzleOrm] })
   })
 
   it("declares owner packages in the target manifest even when hoisted", async () => {
@@ -1356,8 +1294,8 @@ describe("vitehub add", () => {
     })
     const result = await add(["database", "--dry-run"], join(root, "app"))
     expect(result.exitCode).toBe(0)
-    expect(result.json.install.packages).toEqual(["@vite-hub/database", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"])
-    expect(result.json.install.devPackages).toEqual(["drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"])
+    expect(result.json.install.packages).toEqual(["@vite-hub/database", drizzleOrm])
+    expect(result.json.install.devPackages).toEqual([drizzleKit])
   })
 
   it("uses target manifest declarations even before dependencies are installed", async () => {
@@ -1521,18 +1459,15 @@ describe("vitehub add", () => {
     const root = await nuxtProject(`modules: ["vite-hub/nuxt"], ${options} vitehub: { host: "node" }`, {
       [`${serverDir}/${definition}`]: "export default {}\n",
     })
-    const before = await snapshot(root)
-    const { exitCode, json } = await add(["queue", "--name", "jobs", "--no-install", "--yes"], root)
-    expect(exitCode).toBe(3)
-    expect(json.error?.code).toBe("SETUP_FILE_EXISTS")
-    expect(await snapshot(root)).toEqual(before)
+    await expectRejectedUnchanged(root, ["queue", "--name", "jobs", "--no-install", "--yes"], { exitCode: 3, code: "SETUP_FILE_EXISTS" })
   })
 
   it.each(["cts", "cjs"])("rejects Vite suffix Definitions with .%s extensions", async (extension) => {
-    const root = await viteProject('{ host: "node" }', { [`src/jobs.queue.${extension}`]: "export default {}\n" })
-    const before = await snapshot(root)
-    expect((await add(["queue", "--name", "jobs", "--no-install", "--yes"], root)).exitCode).toBe(3)
-    expect(await snapshot(root)).toEqual(before)
+    await expectRejectedUnchanged(
+      await viteProject('{ host: "node" }', { [`src/jobs.queue.${extension}`]: "export default {}\n" }),
+      ["queue", "--name", "jobs", "--no-install", "--yes"],
+      { exitCode: 3 },
+    )
   })
 
   it.each([
