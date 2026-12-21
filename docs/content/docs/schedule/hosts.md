@@ -30,11 +30,13 @@ The build writes the cron output of the build's host. You add nothing to a Sched
 :::tabs-item{label="Cloudflare"}
 The build adds one Cron Trigger for each cron to the Wrangler config, and a `scheduled()` entry in the Nitro Worker. `scheduledAt` is the time that Cloudflare gives the event, so a retry of the same occurrence keeps its `id`.
 
-Runs are recorded in the `vitehub_schedule_kv` table when the app has a Default Database. Without one, the build prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory), and records stay in the isolate that wrote them.
+With Nitro and a Default Database, runs are recorded in the `vitehub_schedule_kv` table. Without that Database, or with `providerOutput: 'standalone'`, static cron wakes record no runs, the build prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory), and manual and started Schedule run records stay only in the isolate that wrote them. See [Run history](/docs/schedule/limits-and-errors#run-history).
 :::
 
 :::tabs-item{label="Vercel"}
 The build writes one cron entry for each Schedule in the Vercel output. With Nitro, the cron route runs in Nitro's server function, so `run` has the same plugins and Database as a request.
+
+With Nitro and a Default Database, cron wakes record runs in the `vitehub_schedule_kv` table. Without that Database, or with `providerOutput: 'standalone'`, cron wakes record no runs.
 
 Set `CRON_SECRET` in the Vercel project. Without it, the cron route returns `401` and no Schedule runs. See [Vercel Cron Jobs](/docs/schedule/vercel-cron-jobs#set-cron_secret). Vercel Hobby runs a cron at most once a day.
 
