@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { agentEnvAccess } from "../../env/test/agent-access.ts"
 
-import { connect, createTestRuntime, mailConnection } from "./helpers.ts"
+import { connect, mailConnection } from "./helpers.ts"
+import { connectMail } from "./support/runtime.ts"
 
-async function pending(test: ReturnType<typeof createTestRuntime>): Promise<string> {
+const writerMail = () => mailConnection({ "agent:writer": { read: true, write: ["mail.messages.modify"] } })
+
+async function pending(test: Awaited<ReturnType<typeof connectMail>>): Promise<string> {
   await expect(test.runtime.client("mail", { access: agentEnvAccess({ name: "writer" }) }).call("mail.messages.modify", { id: "m1", userId: "me" })).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
   const approvals = (await test.runtime.approvals({ status: "pending" })).approvals
   return approvals[0]!.id
@@ -11,8 +14,7 @@ async function pending(test: ReturnType<typeof createTestRuntime>): Promise<stri
 
 describe("approval grant binding", () => {
   it("rejects an old approval before refreshing a replacement grant", async () => {
-    const test = createTestRuntime(mailConnection({ "agent:writer": { read: true, write: ["mail.messages.modify"] } }))
-    await connect(test)
+    const test = await connectMail(writerMail())
     const id = await pending(test)
     await connect(test, { access_token: "reauthorized-token", expires_in: 1 })
     test.provider.valid.add("reauthorized-token")
@@ -24,8 +26,7 @@ describe("approval grant binding", () => {
   })
 
   it.each(["account-1", "account-2"])("rejects a previous approval after reconnect to %s", async (account) => {
-    const test = createTestRuntime(mailConnection({ "agent:writer": { read: true, write: ["mail.messages.modify"] } }))
-    await connect(test)
+    const test = await connectMail(writerMail())
     const id = await pending(test)
     await test.runtime.revoke({ actor: "user:owner", name: "mail" })
     await connect(test, { id_token: account, access_token: "reconnected-token" })
@@ -37,8 +38,7 @@ describe("approval grant binding", () => {
   })
 
   it("preserves an approval when the same grant refreshes", async () => {
-    const test = createTestRuntime(mailConnection({ "agent:writer": { read: true, write: ["mail.messages.modify"] } }))
-    await connect(test)
+    const test = await connectMail(writerMail())
     const id = await pending(test)
     test.now.value += 3_600_000
     test.provider.tokenResponses.push({ body: { access_token: "refreshed-token", expires_in: 3600 } })
