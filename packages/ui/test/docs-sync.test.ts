@@ -131,6 +131,7 @@ const pages: Record<string, string> = {
   PullRequestView: "pull-request-view",
   TicketView: "ticket-view",
   ActivityTimeline: "activity-timeline",
+  LineChart: "line-chart",
 };
 
 const workspacePages: Record<string, string> = {
