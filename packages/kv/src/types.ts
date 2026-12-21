@@ -339,7 +339,7 @@ export interface KVExpiry {
 export interface KVStorage {
   /** What the driver of this store can do. A method that needs a `false` flag returns `KV_OPERATION_UNSUPPORTED`. */
   readonly capabilities: KVCapabilities
-  clear(options?: KVClearOptions): Promise<Result<void, "KV_INVALID_CLEAR_OPTIONS" | "KV_OPERATION_FAILED">>
+  clear(options?: KVClearOptions): Promise<Result<void, "KV_INVALID_CLEAR_OPTIONS" | "KV_INVALID_KEY" | "KV_OPERATION_FAILED">>
   delete(key: string): Promise<Result<void, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>
   /**
    * Deletes the key only when its value equals `expected`, in one atomic step. Returns `true` when this call deleted it.
@@ -372,7 +372,7 @@ export interface KVStorage {
    */
   increment(key: string, options?: KVIncrementOptions): Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>
   /** Lists the keys of the store, with `limit` keys per page. Pass the `cursor` of a page to read the next one. */
-  list(options?: KVListOptions): Promise<Result<KVListPage, "KV_INVALID_CURSOR" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">>
+  list(options?: KVListOptions): Promise<Result<KVListPage, "KV_INVALID_CURSOR" | "KV_INVALID_KEY" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">>
   /**
    * When a key expires. Returns `null` when the key does not exist and `{ expiresAt: null }` when it does not expire.
    * Read `capabilities.readExpiry` first: a driver without it returns `KV_OPERATION_UNSUPPORTED`.
