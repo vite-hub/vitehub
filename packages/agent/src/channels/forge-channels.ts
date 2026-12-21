@@ -19,14 +19,15 @@ import { forgeIngest, forgeWebhookInput } from "../internal/forge-events.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type {
   AgentCallbackContext,
+  AgentChannelActivityDefinition,
   AgentChannelDefinition,
+  AgentChannelTriggerDefinition,
   AgentChannelDeliveryEffects,
   AgentChannelWebhookRegistrationDefinition,
   AgentRuntimeConfig,
   AgentTriggerRunInvokeResult,
 } from "../types.ts"
 import { channelAdapter } from "./channel-adapter.ts"
-import { githubActivitySessionLink, githubAgentActivity } from "./github-activity.ts"
 import {
   githubAppInstallationAccess,
   githubAppOptions,
@@ -42,6 +43,7 @@ import {
 import { forgeCommandForTrigger, githubCommandFromUnknown, githubPullRequestWorkspacePolicy } from "./github-input.ts"
 import {
   githubPullRequestRunContextFromUnknown,
+  githubPullRequestTriggerKey,
   githubPullRequestTriggerOptionsOf,
   type ForgeAgentChannelOptions,
   type ForgeChannelServices,
@@ -52,8 +54,43 @@ import {
   type PullRequestOptions,
   type PullRequestTrigger,
 } from "./github-options.ts"
-import { githubPullRequestTaskPrompt } from "./github-pull-request.ts"
-import { githubEventTriggers, githubPullRequestServerTrigger } from "./github-triggers.ts"
+
+type ForgeHandlers = typeof import("./github-triggers.ts")
+
+function lazyForgeHandlers<T>(create: (handlers: ForgeHandlers) => T) {
+  let instance: T | undefined
+  return async () => {
+    if (instance) return instance
+    const handlers = await import("./github-triggers.ts")
+    return instance ??= create(handlers)
+  }
+}
+
+function githubAgentActivity(...args: Parameters<ForgeHandlers["githubAgentActivity"]>): AgentChannelActivityDefinition {
+  const load = lazyForgeHandlers(handlers => handlers.githubAgentActivity(...args))
+  return { update: async context => (await load()).update(context) }
+}
+
+function githubEventTriggers(...args: Parameters<ForgeHandlers["githubEventTriggers"]>): ReturnType<ForgeHandlers["githubEventTriggers"]> | undefined {
+  const [pullRequest, , activity] = args
+  if (!pullRequest && !activity) return undefined
+  const load = lazyForgeHandlers(handlers => handlers.githubEventTriggers(...args))
+  return {
+    webhook: { invoke: async (context, input) => (await load()).webhook.invoke(context, input) },
+    dev: { webhooks: [], invoke: async (context, input) => (await load()).dev.invoke(context, input) },
+  }
+}
+
+function githubPullRequestServerTrigger(...args: Parameters<ForgeHandlers["githubPullRequestServerTrigger"]>): AgentChannelTriggerDefinition & { [githubPullRequestTriggerKey]: GitHubPullRequestTriggerOptions<AgentRuntimeConfig> } {
+  const load = lazyForgeHandlers(handlers => handlers.githubPullRequestServerTrigger(...args))
+  const [, trigger] = args
+  return {
+    webhooks: [],
+    [githubPullRequestTriggerKey]: trigger,
+    invoke: async (context, input) => (await load()).invoke(context, input),
+    prepare: async (context, accepted) => (await load()).prepare(context, accepted),
+  }
+}
 
 function agentGitHubChannel(options: GitHubAgentChannelOptions): AgentChannelDefinition {
   const { activity, app: appOptions, pullRequest, ...channelOptions } = options
@@ -193,6 +230,7 @@ function forgeChannel(kind: "gitlab" | "forgejo", options: ForgeAgentChannelOpti
           ...result.run, ...neutral.run,
           annotations: { [`${kind}.pullRequest`]: neutral.pullRequest.number, [`${kind}.repository`]: command.repository },
         }
+        const { githubActivitySessionLink, githubPullRequestTaskPrompt } = await import("./github-triggers.ts")
         if (activityDefinition) {
           const link = await githubActivitySessionLink(context, neutral.run.runId!, activity && activity !== true ? activity : undefined, services)
           run.activity = { links: link ? [link] : [], target: { repository: command.repository, issue: command.issueNumber } }
