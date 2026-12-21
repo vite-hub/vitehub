@@ -30,16 +30,34 @@ afterEach(() => {
 
 const createTempDir = () => tempDir("vitehub-cli-provision-")
 const emptyConfig = async () => ({ plugins: [], root: "/repo" })
+const failingLoadConfig = (message = "SWEEP_CONFIG_WAS_LOADED") => vi.fn(async () => { throw new Error(message) })
+const spyProcessExit = () => vi.spyOn(process, "exit").mockImplementation((() => undefined) as never)
 const pluginsConfig = (plugins: readonly unknown[], root = "/repo") => async () => ({ plugins, root })
 const namespacePlugin = (namespaces: readonly unknown[]) => ({ vitehub: { cli: { namespaces } } })
 const provisionStepPlugin = (provision: readonly unknown[]) => ({ vitehub: { cli: { namespaces: [], provision } } })
+const provisionProject = (files: Record<string, string>) => createProject(files, "vitehub-cli-provision-")
+const provisionStateProject = (state: unknown) => provisionProject({ ".vitehub/provision.json": typeof state === "string" ? state : JSON.stringify(state) })
+const stepOptions = (rootDir: string, steps: readonly unknown[], env: Record<string, string | undefined> = {}) => ({
+  cwd: rootDir,
+  env,
+  loadConfig: pluginsConfig([provisionStepPlugin(steps)], rootDir),
+})
+const provisionOptions = (
+  rootDir: string,
+  apply: () => Promise<{ ids?: unknown }>,
+  options: { cwd?: string, env?: Record<string, string | undefined>, extraPlugins?: readonly unknown[], overrides?: { exists?: boolean, pending?: boolean, update?: string } } = {},
+) => ({
+  cwd: options.cwd ?? rootDir,
+  env: options.env ?? cloudflareEnv,
+  loadConfig: pluginsConfig([provisionPlugin(apply, options.overrides), ...(options.extraPlugins ?? [])], rootDir),
+})
 
 function runProvision(args: string[], options: Omit<CliRunOptions, "args"> = {}) {
   return runCli({ runHostCli: noHostCli, ...options, args: ["provision", ...args] })
 }
 
 async function nuxtDiscoveryProject(files: Record<string, string>) {
-  const rootDir = await createProject({ "package.json": "{}\n", ...files }, "vitehub-cli-provision-")
+  const rootDir = await provisionProject({ "package.json": "{}\n", ...files })
   await mkdir(join(rootDir, "node_modules"))
   await symlink(resolve(import.meta.dirname, "../node_modules/nuxt"), join(rootDir, "node_modules/nuxt"), "dir")
   return rootDir
@@ -85,13 +103,8 @@ describe("ViteHub CLI", () => {
   ])("prints caught failures to stderr and exits with 1 ($error.name)", async ({ error, expected }) => {
     const stderr = createStream()
     const stdout = createStream()
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never)
-    runViteHubCliEntrypoint({
-      args: ["agent", "get"],
-      loadConfig: async () => { throw error },
-      stderr,
-      stdout,
-    })
+    const exit = spyProcessExit()
+    runViteHubCliEntrypoint({ args: ["agent", "get"], loadConfig: async () => { throw error }, stderr, stdout })
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1))
     for (const text of expected) expect(stderr.output()).toContain(text)
     expect(stderr.output()).not.toContain("Private")
@@ -216,7 +229,7 @@ export default {
     })
     const stdout = createFlushStream()
     const stderr = createFlushStream()
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never)
+    const exit = spyProcessExit()
 
     runViteHubCliEntrypoint({ args: ["--help"], loadConfig: emptyConfig, stderr, stdout })
     await vi.waitFor(() => expect(callbacks).toHaveLength(2))
@@ -230,11 +243,13 @@ export default {
   })
 
   it("exits unsuccessfully when a configured entrypoint stream fails to flush", async () => {
-    const stdout = { flush: () => Promise.reject(new Error("flush failed")), write: vi.fn() }
-    const stderr = { flush: () => undefined, write: vi.fn() }
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never)
-
-    runViteHubCliEntrypoint({ args: ["--help"], loadConfig: emptyConfig, stderr, stdout })
+    const exit = spyProcessExit()
+    runViteHubCliEntrypoint({
+      args: ["--help"],
+      loadConfig: emptyConfig,
+      stderr: { flush: () => undefined, write: vi.fn() },
+      stdout: { flush: () => Promise.reject(new Error("flush failed")), write: vi.fn() },
+    })
 
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1))
   })
@@ -247,7 +262,7 @@ export default {
       callback?.(new Error("write failed"))
       return false
     }) as typeof process.stdout.write)
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never)
+    const exit = spyProcessExit()
 
     runViteHubCliEntrypoint({ args: ["--help"], loadConfig: emptyConfig, stderr: createStream() })
 
@@ -257,10 +272,9 @@ export default {
 
   it("exits with callback-less configured entrypoint streams", async () => {
     const stdout = createStream()
-    const stderr = createStream()
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never)
+    const exit = spyProcessExit()
 
-    runViteHubCliEntrypoint({ args: ["--help"], loadConfig: emptyConfig, stderr, stdout })
+    runViteHubCliEntrypoint({ args: ["--help"], loadConfig: emptyConfig, stderr: createStream(), stdout })
 
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0))
     expect(stdout.output()).toContain("Usage: vitehub")
@@ -276,10 +290,9 @@ export default {
       },
     })
     const stdout = createAsyncStream()
-    const stderr = createAsyncStream()
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never)
+    const exit = spyProcessExit()
 
-    runViteHubCliEntrypoint({ args: ["--help"], loadConfig: emptyConfig, stderr, stdout })
+    runViteHubCliEntrypoint({ args: ["--help"], loadConfig: emptyConfig, stderr: createAsyncStream(), stdout })
     await vi.waitFor(() => expect(flushes).toHaveLength(1))
 
     expect(stdout.output).toContain("Usage: vitehub")
@@ -290,11 +303,14 @@ export default {
 
   it("exits unsuccessfully when an asynchronous callback-less write fails", async () => {
     const flush = vi.fn()
-    const stdout = { flush, write: () => Promise.reject(new Error("write failed")) }
-    const stderr = createStream()
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never)
+    const exit = spyProcessExit()
 
-    runViteHubCliEntrypoint({ args: ["--help"], loadConfig: emptyConfig, stderr, stdout })
+    runViteHubCliEntrypoint({
+      args: ["--help"],
+      loadConfig: emptyConfig,
+      stderr: createStream(),
+      stdout: { flush, write: () => Promise.reject(new Error("write failed")) },
+    })
 
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1))
     expect(flush).toHaveBeenCalledOnce()
@@ -303,17 +319,12 @@ export default {
   it("flushes and exits when reporting an error throws synchronously", async () => {
     const stdoutFlush = vi.fn()
     const stderrFlush = vi.fn()
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never)
+    const exit = spyProcessExit()
 
     runViteHubCliEntrypoint({
       args: ["missing"],
       loadConfig: emptyConfig,
-      stderr: {
-        flush: stderrFlush,
-        write: () => {
-          throw new Error("write failed")
-        },
-      },
+      stderr: { flush: stderrFlush, write: () => { throw new Error("write failed") } },
       stdout: { flush: stdoutFlush, write: vi.fn() },
     })
 
@@ -524,9 +535,7 @@ export default {
   })
 
   it.each([{ args: [] }, { args: ["--help"] }, { args: ["-h"] }])("prints the commands that need no project when root help cannot load the project ($args)", async ({ args }) => {
-    const loadConfig = vi.fn(async () => {
-      throw new Error("SWEEP_CONFIG_WAS_LOADED")
-    })
+    const loadConfig = failingLoadConfig()
     const runtimeNamespaces = [{ description: "Runtime commands.", features: [], name: "sandbox" }]
 
     const { exitCode, stderr, stdout } = await runCli({ args, cwd: "/app", loadConfig, runtimeNamespaces })
@@ -541,11 +550,7 @@ export default {
   })
 
   it.each([{ args: ["env", "--help"] }, { args: ["env", "-h"] }])("prints the env commands that need no config when env help cannot load the project ($args)", async ({ args }) => {
-    const loadConfig = vi.fn(async () => {
-      throw new Error("SWEEP_CONFIG_WAS_LOADED")
-    })
-
-    const { exitCode, stderr, stdout } = await runCli({ args, cwd: "/app", loadConfig })
+    const { exitCode, stderr, stdout } = await runCli({ args, cwd: "/app", loadConfig: failingLoadConfig() })
     expect(exitCode).toBe(1)
     expect(stderr).toContain("SWEEP_CONFIG_WAS_LOADED\n")
     expect(stdout).toContain("Usage: vitehub env <feature>")
@@ -595,11 +600,7 @@ export default {
   })
 
   it.each([{ args: ["blob", "--help"] }, { args: ["env"] }])("keeps a project load failure for other commands ($args)", async ({ args }) => {
-    const loadConfig = vi.fn(async () => {
-      throw new Error("SWEEP_CONFIG_WAS_LOADED")
-    })
-
-    await expect(runCli({ args, cwd: "/app", loadConfig })).rejects.toThrow("SWEEP_CONFIG_WAS_LOADED")
+    await expect(runCli({ args, cwd: "/app", loadConfig: failingLoadConfig() })).rejects.toThrow("SWEEP_CONFIG_WAS_LOADED")
   })
 
   it("lists a namespace once when a runtime namespace replaces a project one", async () => {
@@ -644,9 +645,7 @@ export default {
 
   it("dispatches setup commands before config loading", async () => {
     const run = vi.fn(async () => 3)
-    const loadConfig = vi.fn(async () => {
-      throw new Error("config must not load")
-    })
+    const loadConfig = failingLoadConfig("config must not load")
     const commands = [{ description: "Show status.", name: "status", run, usage: "vitehub status" }]
 
     expect((await runCli({ args: ["status", "--json"], commands, cwd: "/app", loadConfig })).exitCode).toBe(3)
@@ -693,7 +692,7 @@ export default {
   })
 
   it("resolves the provision host like deploy, and names --host when that host has no provision", async () => {
-    const rootDir = await createProject({ "package.json": `${JSON.stringify({ name: "app" })}\n` }, "vitehub-cli-provision-")
+    const rootDir = await provisionProject({ "package.json": `${JSON.stringify({ name: "app" })}\n` })
     const { exitCode, stderr, stdout } = await runProvision(["run"], {
       cwd: rootDir,
       loadConfig: pluginsConfig([], rootDir),
@@ -708,7 +707,7 @@ export default {
     { provider: "cloudflare" as const, args: ["run", "--dry-run"], env: { CLOUDFLARE_API_TOKEN: "token", CLOUDFLARE_ACCOUNT_ID: "shell-account" }, expected: { CLOUDFLARE_ACCOUNT_ID: "linked-account" } },
     { provider: "vercel" as const, args: ["status"], env: { VERCEL_TOKEN: "token", VERCEL_TEAM_ID: "team_shell", VERCEL_PROJECT_ID: "prj_shell" }, expected: { VERCEL_TEAM_ID: "team_linked", VERCEL_PROJECT_ID: "prj_linked" } },
   ])("uses the linked $provider scope for provision $args", async ({ provider, args, env, expected }) => {
-    const rootDir = await createProject({
+    const rootDir = await provisionProject({
       "package.json": '{"name":"app"}\n',
       ".vitehub/link.json": JSON.stringify({
         schemaVersion: 2,
@@ -721,13 +720,9 @@ export default {
           },
         },
       }),
-    }, "vitehub-cli-provision-")
-    const plan = vi.fn(async (_context: ProvisionContext) => [])
-    const result = await runProvision(args, {
-      cwd: rootDir,
-      env,
-      loadConfig: pluginsConfig([provisionStepPlugin([{ id: `test:${provider}`, provider, plan }])], rootDir),
     })
+    const plan = vi.fn(async (_context: ProvisionContext) => [])
+    const result = await runProvision(args, stepOptions(rootDir, [{ id: `test:${provider}`, provider, plan }], env))
     expect(result.exitCode).toBe(0)
     expect(plan).toHaveBeenCalledWith(expect.objectContaining({ env: expect.objectContaining(expected) }))
   })
@@ -829,11 +824,11 @@ export default {
   })
 
   it.each([false, true])("uses the Vercel target in run and status (ViteHub link: %s)", async (linked) => {
-    const rootDir = await createProject({
+    const rootDir = await provisionProject({
       "package.json": "{}\n",
       ".vercel/project.json": JSON.stringify({ orgId: "team_folder", projectId: "prj_folder" }),
       ...(linked ? { ".vitehub/link.json": JSON.stringify({ schemaVersion: 1, host: "vercel", account: { id: "team_link" }, project: { id: "prj_link", name: "shop" }, verified: true, linkedAt: "" }) } : {}),
-    }, "vitehub-cli-provision-")
+    })
     const seen: Array<[string | undefined, string | undefined]> = []
     const plugin = {
       vitehub: {
@@ -950,9 +945,7 @@ export default {
 
     const { exitCode } = await runCli({
       args: ["provision", "run", "--host", "cloudflare"],
-      cwd: rootDir,
-      env: {},
-      loadConfig: pluginsConfig([provisionStepPlugin([{ id: "test:cloudflare", provider: "cloudflare", plan }])], rootDir),
+      ...stepOptions(rootDir, [{ id: "test:cloudflare", provider: "cloudflare", plan }]),
       runHostCli: wranglerLogin([{ id: "login-account", name: "Mine" }], { token: "login-token" }).run,
     })
 
@@ -974,10 +967,10 @@ export default {
   })
 
   it("loads Nuxt plugins when a Nuxt app also has a Vite config", async () => {
-    const rootDir = await createProject({
+    const rootDir = await provisionProject({
       "vite.config.ts": "export default {}\n",
       "nuxt.config.ts": "export default {}\n",
-    }, "vitehub-cli-provision-")
+    })
     const loadNuxtViteConfig = vi.fn(pluginsConfig([namespacePlugin([{ features: [], name: "nuxt-only" }])], join(rootDir, "app")))
 
     const { stdout } = await runCli({
@@ -993,7 +986,7 @@ export default {
   })
 
   it("marks standalone Vite config loading as CLI discovery", async () => {
-    const rootDir = await createProject({
+    const rootDir = await provisionProject({
       "vite.config.ts": `
 export default {
   plugins: [{
@@ -1009,7 +1002,7 @@ export default {
   }],
 }
 `,
-    }, "vitehub-cli-provision-")
+    })
 
     const result = await runCli({ args: ["test", "run"], cwd: rootDir })
     expect(result.exitCode).toBe(0)
@@ -1098,11 +1091,7 @@ export default function (_options, nuxt) {
     const rootDir = await createTempDir()
     const apply = vi.fn(async () => ({}))
 
-    const { exitCode, stderr } = await runProvision(["run", "--host", "cloudflare"], {
-      cwd: rootDir,
-      env: {},
-      loadConfig: pluginsConfig([provisionPlugin(apply)], rootDir),
-    })
+    const { exitCode, stderr } = await runProvision(["run", "--host", "cloudflare"], provisionOptions(rootDir, apply, { env: {} }))
 
     expect(exitCode).toBe(1)
     expect(apply).not.toHaveBeenCalled()
@@ -1117,11 +1106,7 @@ export default function (_options, nuxt) {
     if (kind === "directory") await mkdir(statePath)
     else await writeFile(statePath, contents)
     const apply = vi.fn(async () => ({ ids: { cloudflare: { test: { demo: "id-1" } } } }))
-    const options = {
-      cwd: rootDir,
-      env: cloudflareEnv,
-      loadConfig: pluginsConfig([provisionPlugin(apply)], rootDir),
-    }
+    const options = provisionOptions(rootDir, apply)
 
     for (const flags of [[], ["--json"]]) {
       await expect(runProvision(["run", "--host", "cloudflare", ...flags], options)).rejects.toMatchObject({ code: "INTERNAL_R0014" })
@@ -1138,11 +1123,7 @@ export default function (_options, nuxt) {
     const rootDir = await createTempDir()
     const apply = vi.fn(async () => ({ ids: { cloudflare: { test: { demo: "id-1" } } } }))
 
-    const { exitCode } = await runProvision(["run", "--host", "cloudflare"], {
-      cwd: rootDir,
-      env: cloudflareEnv,
-      loadConfig: pluginsConfig([provisionPlugin(apply)], rootDir),
-    })
+    const { exitCode } = await runProvision(["run", "--host", "cloudflare"], provisionOptions(rootDir, apply))
 
     expect(exitCode).toBe(0)
     expect(apply).toHaveBeenCalledTimes(1)
@@ -1153,11 +1134,7 @@ export default function (_options, nuxt) {
     const rootDir = await createTempDir()
     const apply = vi.fn(async () => ({ ids: { cloudflare: { test: { demo: "id-1" } } } }))
 
-    const { exitCode, stdout } = await runProvision(["run", "--host", "cloudflare", "--json"], {
-      cwd: rootDir,
-      env: cfSecretEnv,
-      loadConfig: pluginsConfig([provisionPlugin(apply)], rootDir),
-    })
+    const { exitCode, stdout } = await runProvision(["run", "--host", "cloudflare", "--json"], provisionOptions(rootDir, apply, { env: cfSecretEnv }))
 
     expect(exitCode).toBe(0)
     expect(apply).toHaveBeenCalledOnce()
@@ -1183,11 +1160,7 @@ export default function (_options, nuxt) {
       return [{ kind: "test-resource", name: "demo", exists: true, apply }]
     })
 
-    const { exitCode, stderr, stdout } = await runProvision(["run", "--host", "cloudflare", "--dry-run", "--json"], {
-      cwd: rootDir,
-      env: {},
-      loadConfig: pluginsConfig([provisionStepPlugin([{ id: "test:cloudflare", provider: "cloudflare", plan }])], rootDir),
-    })
+    const { exitCode, stderr, stdout } = await runProvision(["run", "--host", "cloudflare", "--dry-run", "--json"], stepOptions(rootDir, [{ id: "test:cloudflare", provider: "cloudflare", plan }]))
 
     expect(exitCode).toBe(0)
     expect(apply).not.toHaveBeenCalled()
@@ -1205,15 +1178,11 @@ export default function (_options, nuxt) {
   })
 
   it("names the Provision State file under the config root, such as the Nuxt srcDir", async () => {
-    const projectDir = await createProject({
+    const projectDir = await provisionProject({
       "app/.vitehub/provision.json": JSON.stringify({ cloudflare: { d1: { default: "database-id" } } }),
-    }, "vitehub-cli-provision-")
+    })
     const rootDir = join(projectDir, "app")
-    const options = {
-      cwd: projectDir,
-      env: cfSecretEnv,
-      loadConfig: pluginsConfig([provisionPlugin(async () => ({ ids: { cloudflare: { test: { demo: "id" } } } }))], rootDir),
-    }
+    const options = provisionOptions(rootDir, async () => ({ ids: { cloudflare: { test: { demo: "id" } } } }), { cwd: projectDir, env: cfSecretEnv })
 
     const status = await runProvision(["status", "--host", "cloudflare"], options)
     expect(status.exitCode).toBe(0)
@@ -1231,14 +1200,12 @@ export default function (_options, nuxt) {
   })
 
   it("shows recorded ids and pending actions without applying", async () => {
-    const rootDir = await createProject({
-      ".vitehub/provision.json": JSON.stringify({
-        cloudflare: { d1: { default: "database-id" } },
-        vercel: { other: { key: "vercel-id" } },
-      }),
-    }, "vitehub-cli-provision-")
+    const rootDir = await provisionStateProject({
+      cloudflare: { d1: { default: "database-id" } },
+      vercel: { other: { key: "vercel-id" } },
+    })
     const apply = vi.fn(async () => ({}))
-    const options = { cwd: rootDir, env: cfSecretEnv, loadConfig: pluginsConfig([provisionPlugin(apply)], rootDir) }
+    const options = provisionOptions(rootDir, apply, { env: cfSecretEnv })
 
     const human = await runProvision(["status", "--host", "cloudflare"], options)
     expect(human.exitCode).toBe(0)
@@ -1271,25 +1238,19 @@ export default function (_options, nuxt) {
   })
 
   it("marks recorded ids that no Definition declares, also without credentials", async () => {
-    const rootDir = await createProject({
-      ".vitehub/provision.json": JSON.stringify({
-        cloudflare: {
-          d1: { main: "db-main", old: "db-old", primary: "db-main" },
-          kv: { cache: "ns-cache" },
-        },
-      }),
-    }, "vitehub-cli-provision-")
+    const rootDir = await provisionStateProject({
+      cloudflare: {
+        d1: { main: "db-main", old: "db-old", primary: "db-main" },
+        kv: { cache: "ns-cache" },
+      },
+    })
     const plan = vi.fn(async () => [])
-    const options = {
-      cwd: rootDir,
-      env: {},
-      loadConfig: pluginsConfig([provisionStepPlugin([{
-        id: "test:cloudflare",
-        plan,
-        provider: "cloudflare",
-        recordedState: () => [{ category: "d1", declared: ["main"], declaredResourceIdentity: () => "db-main", deleteHint: ({ id }: { id: string }) => `run \`delete-db ${id}\`` }],
-      }])], rootDir),
-    }
+    const options = stepOptions(rootDir, [{
+      id: "test:cloudflare",
+      plan,
+      provider: "cloudflare",
+      recordedState: () => [{ category: "d1", declared: ["main"], declaredResourceIdentity: () => "db-main", deleteHint: ({ id }: { id: string }) => `run \`delete-db ${id}\`` }],
+    }])
 
     const human = await runProvision(["status", "--host", "cloudflare"], options)
     expect(human.exitCode).toBe(0)
@@ -1321,22 +1282,18 @@ export default function (_options, nuxt) {
     ["d1", "d1"], ["kv", "kv"], ["d1Nuxt", "d1Nuxt"], ["d1", "d1Nuxt"], ["d1Nuxt", "d1"],
   ])("defers %s deletion guidance for renamed %s Definitions, including stale target keys", async (category, declaredCategory) => {
     const initialState = JSON.stringify({ cloudflare: { [category]: { old: "resource-id" } } })
-    const rootDir = await createProject({ ".vitehub/provision.json": initialState }, "vitehub-cli-provision-")
+    const rootDir = await provisionStateProject(initialState)
     const stateFile = join(rootDir, ".vitehub", "provision.json")
     const plan = vi.fn(async () => [])
     const deleteHint = vi.fn(() => "run `delete-resource resource-id`")
-    const options = {
-      cwd: rootDir,
-      env: {},
-      loadConfig: pluginsConfig([provisionStepPlugin([{
-        id: "test:cloudflare",
-        plan,
-        provider: "cloudflare",
-        recordedState: () => category === declaredCategory
-          ? [{ category, declared: ["renamed"], deleteHint }]
-          : [{ category, declared: [], deleteHint }, { category: declaredCategory, declared: ["renamed"], deleteHint }],
-      }])], rootDir),
-    }
+    const options = stepOptions(rootDir, [{
+      id: "test:cloudflare",
+      plan,
+      provider: "cloudflare",
+      recordedState: () => category === declaredCategory
+        ? [{ category, declared: ["renamed"], deleteHint }]
+        : [{ category, declared: [], deleteHint }, { category: declaredCategory, declared: ["renamed"], deleteHint }],
+    }])
     for (const json of [false, true]) {
       const result = await runProvision(["status", "--host", "cloudflare", ...(json ? ["--json"] : [])], options)
       expect(result.exitCode).toBe(0)
@@ -1369,25 +1326,19 @@ export default function (_options, nuxt) {
     { currentId: "assets", staleId: "assets", shared: false, deferred: true },
     { currentId: "default/other", staleId: "default/assets", shared: false, deferred: true },
   ])("uses provider resource identity when matching R2 $currentId with $staleId", async ({ currentId, staleId, shared, deferred }) => {
-    const rootDir = await createProject({
-      ".vitehub/provision.json": JSON.stringify({ cloudflare: { r2: { current: currentId, old: staleId } } }),
-    }, "vitehub-cli-provision-")
-    const { stdout } = await runProvision(["status", "--host", "cloudflare", "--json"], {
-      cwd: rootDir,
-      env: {},
-      loadConfig: pluginsConfig([provisionStepPlugin([{
-        id: "test:r2",
-        plan: async () => [],
-        provider: "cloudflare",
-        recordedState: () => [{
-          category: "r2",
-          declared: ["current"],
-          declaredResourceIdentity: () => "r2:default/assets",
-          resourceIdentity: ({ id }: { id: string }) => id.includes("/") ? `r2:${id}` : undefined,
-          deleteHint: () => "delete the bucket in its jurisdiction",
-        }],
-      }])], rootDir),
-    })
+    const rootDir = await provisionStateProject({ cloudflare: { r2: { current: currentId, old: staleId } } })
+    const { stdout } = await runProvision(["status", "--host", "cloudflare", "--json"], stepOptions(rootDir, [{
+      id: "test:r2",
+      plan: async () => [],
+      provider: "cloudflare",
+      recordedState: () => [{
+        category: "r2",
+        declared: ["current"],
+        declaredResourceIdentity: () => "r2:default/assets",
+        resourceIdentity: ({ id }: { id: string }) => id.includes("/") ? `r2:${id}` : undefined,
+        deleteHint: () => "delete the bucket in its jurisdiction",
+      }],
+    }]))
     const entry = JSON.parse(stdout).undeclared.find((entry: { key: string }) => entry.key === "old")
     expect(entry).toMatchObject({ category: "r2", key: "old", id: staleId })
     expect(entry.fix.includes("keep the resource")).toBe(shared)
@@ -1404,19 +1355,15 @@ export default function (_options, nuxt) {
     { category: "queue", recordedId: "old-jobs", expectedId: "new-jobs" },
   ])("reports $category resources when a declared key changes identity to $expectedId", async ({ category, recordedId, expectedId }) => {
     const initialState = JSON.stringify({ cloudflare: { [category]: { current: recordedId, old: recordedId } } })
-    const rootDir = await createProject({ ".vitehub/provision.json": initialState }, "vitehub-cli-provision-")
+    const rootDir = await provisionStateProject(initialState)
     const plan = vi.fn(async () => [])
     const deleteHint = vi.fn(() => "delete the resource")
-    const options = {
-      cwd: rootDir,
-      env: {},
-      loadConfig: pluginsConfig([provisionStepPlugin([{
-        id: "test:cloudflare",
-        plan,
-        provider: "cloudflare",
-        recordedState: () => [{ category, declared: ["current"], declaredResourceIdentity: () => expectedId, deleteHint }],
-      }])], rootDir),
-    }
+    const options = stepOptions(rootDir, [{
+      id: "test:cloudflare",
+      plan,
+      provider: "cloudflare",
+      recordedState: () => [{ category, declared: ["current"], declaredResourceIdentity: () => expectedId, deleteHint }],
+    }])
 
     const human = await runProvision(["status", "--host", "cloudflare"], options)
     expect(human.exitCode).toBe(0)
@@ -1439,11 +1386,7 @@ export default function (_options, nuxt) {
     const rootDir = await createTempDir()
     const apply = vi.fn(async () => ({}))
 
-    const { exitCode, stdout } = await runProvision(["status", "--host", "cloudflare", "--json"], {
-      cwd: rootDir,
-      env: cloudflareEnv,
-      loadConfig: pluginsConfig([provisionPlugin(apply, { exists: true, pending: true })], rootDir),
-    })
+    const { exitCode, stdout } = await runProvision(["status", "--host", "cloudflare", "--json"], provisionOptions(rootDir, apply, { overrides: { exists: true, pending: true } }))
 
     expect(exitCode).toBe(0)
     expect(JSON.parse(stdout)).toMatchObject({
@@ -1459,11 +1402,7 @@ export default function (_options, nuxt) {
   it("shows a planned update of an existing resource in status, dry run, and JSON", async () => {
     const rootDir = await createTempDir()
     const apply = vi.fn(async () => ({}))
-    const options = {
-      cwd: rootDir,
-      env: cloudflareEnv,
-      loadConfig: pluginsConfig([provisionPlugin(apply, { exists: true, pending: true, update: "read replication: disabled -> auto" })], rootDir),
-    }
+    const options = provisionOptions(rootDir, apply, { overrides: { exists: true, pending: true, update: "read replication: disabled -> auto" } })
 
     const status = await runProvision(["status", "--host", "cloudflare"], options)
     expect(status.exitCode).toBe(0)
@@ -1490,23 +1429,19 @@ export default function (_options, nuxt) {
     const rootDir = await createTempDir()
     const apply = vi.fn(async () => ({ ids: { vercel: { test: { demo: "id-1" } } } }))
     const warning = "blob: skipping Vercel Blob, missing VERCEL_TOKEN/VERCEL_PROJECT_ID."
-    const options = {
-      cwd: rootDir,
-      env: { VERCEL_TOKEN: "test-token" },
-      loadConfig: pluginsConfig([provisionStepPlugin([{
-        id: "test:vercel",
-        provider: "vercel",
-        plan: async () => [{ kind: "test-resource", name: "demo", exists: false, apply }],
-      }, {
-        id: "blob:vercel-blob",
-        provider: "vercel",
-        plan: async (context: ProvisionContext) => {
-          context.logger.warn(warning)
-          context.markPlanUnchecked?.()
-          return []
-        },
-      }])], rootDir),
-    }
+    const options = stepOptions(rootDir, [{
+      id: "test:vercel",
+      provider: "vercel",
+      plan: async () => [{ kind: "test-resource", name: "demo", exists: false, apply }],
+    }, {
+      id: "blob:vercel-blob",
+      provider: "vercel",
+      plan: async (context: ProvisionContext) => {
+        context.logger.warn(warning)
+        context.markPlanUnchecked?.()
+        return []
+      },
+    }], { VERCEL_TOKEN: "test-token" })
 
     const human = await runProvision(["run", "--host", "vercel"], options)
     expect(human.exitCode).toBe(1)
@@ -1533,10 +1468,9 @@ export default function (_options, nuxt) {
   it.each([false, true])("uses structured skipped-plan state rather than warnings with unchecked=%s", async (unchecked) => {
     const rootDir = await createTempDir()
     const apply = vi.fn(async () => ({}))
-    const options = {
-      cwd: rootDir,
+    const options = provisionOptions(rootDir, apply, {
       env: cfSecretEnv,
-      loadConfig: pluginsConfig([provisionPlugin(apply), provisionStepPlugin([{
+      extraPlugins: [provisionStepPlugin([{
         id: "test:optional",
         provider: "cloudflare",
         plan: async (context: ProvisionContext) => {
@@ -1544,8 +1478,8 @@ export default function (_options, nuxt) {
           context.logger.warn("test: lookup warning")
           return []
         },
-      }])], rootDir),
-    }
+      }])],
+    })
 
     const status = await runProvision(["status", "--host", "cloudflare", "--json"], options)
     expect(status.exitCode).toBe(0)
@@ -1569,11 +1503,7 @@ export default function (_options, nuxt) {
   it("reports an unchecked status plan when provider credentials are missing", async () => {
     const rootDir = await createTempDir()
     const plan = vi.fn(async () => [])
-    const options = {
-      cwd: rootDir,
-      env: {},
-      loadConfig: pluginsConfig([provisionStepPlugin([{ id: "test:cloudflare", provider: "cloudflare", plan }])], rootDir),
-    }
+    const options = stepOptions(rootDir, [{ id: "test:cloudflare", provider: "cloudflare", plan }])
 
     const human = await runProvision(["status", "--host", "cloudflare"], options)
     expect(human.exitCode).toBe(0)
