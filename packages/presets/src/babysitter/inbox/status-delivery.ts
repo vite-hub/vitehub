@@ -111,9 +111,14 @@ export function statusProjectionText(snapshot: Snapshot): string {
   return "New pull request evidence is queued.";
 }
 
-export function statusContentKey(snapshot: Snapshot, head = snapshot.wait?.headSha ?? snapshot.pr?.head?.sha): string {
+export function statusContentKey(snapshot: Snapshot, head: string | undefined = snapshot.wait?.headSha ?? snapshot.pr?.head?.sha): string {
+  return resultKey(snapshot, head);
+}
+
+function resultKey(snapshot: Snapshot, head: string | undefined, legacyGeneration?: number): string {
+  const identity = legacyGeneration === undefined ? [head] : [head, legacyGeneration];
   const { status, lastResult, wait, mergedHead } = snapshot;
-  return createHash("sha256").update(JSON.stringify([head, status, lastResult, wait?.reasonCode, wait?.reason, wait?.wake, mergedHead])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([...identity, status, lastResult, wait?.reasonCode, wait?.reason, wait?.wake, mergedHead])).digest("hex");
 }
 
 /** The publisher and acknowledgement transaction use the same snapshot fence. */
@@ -128,6 +133,8 @@ export function isStatusDeliveryCurrent(pending: StatusDelivery, snapshot: Snaps
     && snapshot.reasons.every(reason => reason === "bootstrap" || reason === "pull_request:synchronize");
   const terminalResult = snapshot.status === "terminal" && pending.activity.status === "completed";
   const acknowledgedWait = snapshot.status === "waiting" && snapshot.generation === snapshot.handled;
-  return snapshot.lastResult === pending.text && pending.contentKey === statusContentKey(snapshot, pending.head)
-    && (snapshot.generation === pending.generation || acknowledgedWait || Boolean(repairHeadObserved) || terminalResult);
+  const sameGeneration = snapshot.generation === pending.generation;
+  if (snapshot.lastResult !== pending.text || !(sameGeneration || acknowledgedWait || repairHeadObserved || terminalResult)) return false;
+  return pending.contentKey === statusContentKey(snapshot, pending.head)
+    || sameGeneration && pending.contentKey === resultKey(snapshot, pending.head, pending.generation);
 }

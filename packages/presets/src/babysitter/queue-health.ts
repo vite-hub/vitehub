@@ -1,7 +1,18 @@
 import type { GitHubInboxSummary } from "./inbox/store.ts";
 
+interface BabysitterQueueHealth {
+  working: number;
+  ready: number;
+  scheduled: number;
+  stackBlocked: number;
+  waiting: number;
+  suppressed: number;
+  oldestReadyAgeMs: number;
+  blockers: Record<"checks" | "dependency" | "manual" | "timed" | "installCapacity" | "noProgress", number>;
+}
+
 /** Derive bounded operational counters from the durable queue, including scheduled retries. */
-export function babysitterQueueHealth(items: readonly GitHubInboxSummary[], now = Date.now()) {
+export function babysitterQueueHealth(items: readonly GitHubInboxSummary[], now: number = Date.now()): BabysitterQueueHealth {
   const mergedTerminal = (result: string | undefined) => result?.startsWith("Merged ")
     || result === "Asynchronous merge confirmed by GitHub."
     || result === "Direct merge outcome reconciled: GitHub reports the pull request merged.";
