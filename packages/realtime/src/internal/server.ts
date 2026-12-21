@@ -2015,6 +2015,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       : request.resolved
         ? getDocumentRoom(request.definitionName, request.documentId, request.resolved, resolveRealtimeRoomSql(event))
         : getEventsRoom(realtimeRoomKey(request.definitionName, request.documentId, request.scope), false, resolveRealtimeRoomSql(event)))
+    if (room.peers.size === 0 && memoryRoomKeys.has(room.key)) inactiveMemoryRoomKeys.add(room.key)
     const fields = request.fields
 
     function publishClaim(client: number) {
@@ -2161,6 +2162,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
           if (request.user) room.peerUsers.set(peer, request.user)
         }
         room.peers.add(peer)
+        inactiveMemoryRoomKeys.delete(room.key)
         peerSeen.set(peer.id, Date.now())
         peer.subscribe(room.channel)
         if (awarenessClient !== undefined && room.awarenessOwners.claim(room.awareness, peer, awarenessClient, identity)) {
