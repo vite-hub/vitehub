@@ -13,6 +13,7 @@ import {
   docsPanelPages,
   docsPanelSidebarGroups,
   docsRailTarget,
+  docsRawSectionLinks,
   docsSectionPanels,
   docsSidebarGroups,
 } from "../src/navigation.ts"
@@ -101,6 +102,19 @@ describe("docs panels", () => {
     expect([inPanel.prev?.path, inPanel.next?.path]).toEqual(["/docs/queue/diagnostics", "/docs/queue/diagnostics/queue_missing_region"])
     const outside = docsPageResponse(manifest, { page: page("/docs/queue/configure"), section: queue }, document)
     expect([outside.prev?.path, outside.next?.path]).toEqual(["/docs/queue", undefined])
+  })
+
+  it("keeps raw Markdown links inside the same panel as the page", () => {
+    const site = "https://docs.example.com"
+    const panel = docsRawSectionLinks(manifest, "/docs/queue/diagnostics/queue_disabled", site)
+    expect(panel).toContain(`[QUEUE_DISABLED](${site}/raw/docs/queue/diagnostics/queue_disabled.md) (this page)`)
+    expect(panel).toContain(`Next: [QUEUE_MISSING_REGION](${site}/raw/docs/queue/diagnostics/queue_missing_region.md)`)
+    expect(panel).not.toContain("/raw/docs/queue/configure.md")
+    const last = docsRawSectionLinks(manifest, "/docs/queue/diagnostics/queue_provider_failed", site)
+    expect(last).toContain(`[Diagnostics](${site}/raw/docs/queue/diagnostics.md)`)
+    expect(last).not.toContain("Next:")
+    const outside = docsRawSectionLinks(manifest, "/docs/queue/configure", site)
+    expect(outside).not.toContain("Next:")
   })
 })
 
