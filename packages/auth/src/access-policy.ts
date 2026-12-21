@@ -39,7 +39,7 @@ function withoutSessionCookies(headers: Headers, names: string[]): Headers {
 
 /**
  * Applies `VITEHUB_MEMBERS` and `access.policy`. A session is created only when the member list lets the user in and
- * `allow` returns `true`. Each Better Auth request with a session cookie or bearer credential, including every
+ * `allow` returns `true`. Each Better Auth request with a session cookie, bearer credential or API key session, including every
  * `getSession()` call and so every ViteHub guard, asks again once `recheck` has passed for that session. A refusal
  * deletes the session and its cookies, and the request continues signed out. Only `getSession()` can skip the lookup
  * for a session allowed within `recheck`: without the cookie cache, it reads the session and refuses one that expired
@@ -148,6 +148,29 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
       } }
     },
   }
+}
+
+/**
+ * Makes the session that the API Key plugin builds from `x-api-key` ask the access policy plugin too. That session is not
+ * stored, so the hooks and the session create gate of the policy plugin never see it. A refusal leaves the request
+ * signed out and keeps the key.
+ */
+export function guardApiKeySessions(plugins: BetterAuthPlugin[], access: AccessPolicyPlugin | undefined): BetterAuthPlugin[] {
+  if (!access) return plugins
+  return plugins.map((plugin) => {
+    if (plugin.id !== "api-key" || !plugin.hooks?.before) return plugin
+    const before = plugin.hooks.before.map(hook => ({
+      matcher: hook.matcher,
+      handler: createAuthMiddleware(async (ctx) => {
+        const result = await hook.handler({ ...ctx, returnHeaders: false })
+        const session = ctx.context.session
+        if (!session || await access.allows(session.user, `api-key:${session.session.id}`)) return result
+        ctx.context.session = null
+        return null
+      }),
+    }))
+    return { ...plugin, hooks: { ...plugin.hooks, before } }
+  })
 }
 
 /** The access policy plugin of an Auth, if it has one. */
