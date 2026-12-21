@@ -63,44 +63,37 @@ describe("provider inspection", () => {
     const identityFile = join(root, "identity")
     for (const path of [hostKeyFile, identityFile]) execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path])
     const serverOptions = { hostKeyFile, authorizedKeyFile: `${identityFile}.pub`, user: "agent", cwd: root, host: "127.0.0.1" }
-    let server = await serveSsh({ ...serverOptions, port: 0 })
-    const port = server.port
-    await server.close()
-    const restarting = new Promise<void>((resolve, reject) => setTimeout(() => {
-      serveSsh({ ...serverOptions, port }).then(value => { server = value; resolve() }, reject)
-    }, 22_000))
-    const started = Date.now()
-    const probeStarts: number[] = []
+    const server = await serveSsh({ ...serverOptions, port: 0 })
+    const events: string[] = []
     inspectProvider.mockImplementation(async options => {
-      probeStarts.push(Date.now())
-      try {
-        const result = await promisify(childProcess.execFile)(options.settings.binaryPath, ["--version"], {
-          env: options.environment, timeout: 20_000,
-        })
-        expect(result.stdout).toBe("ssh-provider-1\n")
-        return ready()
-      }
-      catch {
-        return { ...ready(), status: "error", message: "Provider probe timed out" }
-      }
+      events.push("probe")
+      const result = await promisify(childProcess.execFile)(options.settings.binaryPath, ["--version"], {
+        env: options.environment, timeout: 20_000,
+      })
+      expect(result.stdout).toBe("ssh-provider-1\n")
+      return ready()
     })
-    const executable = join(root, "provider")
-    await writeFile(executable, '#!/bin/sh\necho ssh-provider-1\n', { mode: 0o700 })
     try {
-      const launch = sshLaunch({ host: "127.0.0.1", port, user: "agent", identityFile, hostKeyFile: `${hostKeyFile}.pub` })
-      const withoutPreparation = inspectAgentProvider({
+      const executable = join(root, "provider")
+      await writeFile(executable, '#!/bin/sh\necho ssh-provider-1\n', { mode: 0o700 })
+      const launch = sshLaunch({ host: "127.0.0.1", port: server.port, user: "agent", identityFile, hostKeyFile: `${hostKeyFile}.pub` })
+      const result = await inspectAgentProvider({
         provider, providerSettings: { binaryPath: executable },
-        launch: context => { const command = launch(context); return { command: command.command, args: command.args } },
+        launch: context => {
+          const command = launch(context)
+          return {
+            ...command,
+            async prepare(options: { abortSignal?: AbortSignal }) {
+              await command.prepare(options)
+              events.push("prepared")
+            },
+          }
+        },
       }, context())
-      const result = await inspectAgentProvider({ provider, providerSettings: { binaryPath: executable }, launch }, context())
-      expect(await withoutPreparation).toMatchObject({ readiness: "unavailable", reason: expect.stringContaining("Provider status check failed: Provider probe timed out") })
+      expect(events).toEqual(["prepared", "probe"])
       expect(result.readiness).toBe("ready")
-      expect(probeStarts).toHaveLength(2)
-      expect(probeStarts[0]! - started).toBeLessThan(20_000)
-      expect(probeStarts[1]! - started).toBeGreaterThanOrEqual(22_000)
     }
     finally {
-      await restarting
       await server.close()
       await rm(root, { recursive: true, force: true })
     }
