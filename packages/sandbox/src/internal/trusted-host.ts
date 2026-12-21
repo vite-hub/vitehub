@@ -1,4 +1,5 @@
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
+import { sandboxErrors } from "../errors.ts";
 import {
   execFile,
   spawn as spawnChildProcess,
@@ -570,6 +571,12 @@ async function createTrustedHostSession(options: {
           throw error;
         },
       );
+    },
+    async resolveRealPath({ path }: { path: string }) {
+      return await physicalSessionPath(options.root, path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") throw sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path });
+        throw error;
+      });
     },
     async run(runOptions: {
       abortSignal?: AbortSignal;
