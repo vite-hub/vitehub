@@ -115,6 +115,27 @@ describe("the vendored Agent Plugins fixtures", () => {
 })
 
 describe("filesystem containment", () => {
+  it("isolates link loops in components and Skill paths", async () => {
+    const root = await pluginDirectory({ "skills/one/SKILL.md": skillMarkdown("one") })
+    for (const path of ["mcp.json", "skills/broken", "skills/one/loop"]) {
+      await symlink(basename(path), join(root, path))
+    }
+    const plugin = await load(root)
+    expect(names(plugin)).toEqual(["one"])
+    expect(plugin.reports.map(report => report.path)).toEqual([["skills", "broken"], ["skills", "one"], ["mcp.json"]])
+    await rm(join(root, "plugin.json"))
+    await symlink("plugin.json", join(root, "plugin.json"))
+    await expect(load(root)).rejects.toMatchObject({ code: "AGENT_PLUGIN_MANIFEST_INVALID" })
+  })
+
+  it("keeps both Skill directory aliases and original paths while stopping ancestor cycles", async () => {
+    const root = await pluginDirectory({ "skills/one/SKILL.md": skillMarkdown("one"), "skills/one/references/guide.md": "Guide" })
+    await symlink("references", join(root, "skills/one/assets"))
+    await symlink("..", join(root, "skills/one/references/back"))
+    const plugin = await load(root)
+    expect(plugin.skills[0]!.files.map(file => file.path)).toEqual(["SKILL.md", "assets/guide.md", "references/guide.md"])
+  })
+
   it("rejects the plugin when plugin.json resolves outside the root", async () => {
     const outside = await pluginDirectory({})
     const root = await mkdtemp(join(scratch, "plugin-"))

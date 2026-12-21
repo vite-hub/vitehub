@@ -96,7 +96,18 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
   const reports: PluginReport[] = []
   const contained = async (location: string) => await resolveContainedPath({ base: root, path: join(root, location) }, files.realpath)
 
-  if (await files.kind(join(root, "plugin.json")) !== "file") {
+  async function entryKind(location: string, component: string, skill?: string): Promise<PluginEntryKind | undefined> {
+    try {
+      return await files.kind(join(root, location))
+    }
+    catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ELOOP")) throw error
+      reports.push({ code: `${component}.link-invalid`, message: `"${location}" has too many symbolic links. The path is skipped.`, path: skill ? ["skills", skill] : [location] })
+      return undefined
+    }
+  }
+
+  if (await entryKind("plugin.json", "manifest") !== "file") {
     throw agentDiagnostics.AGENT_PLUGIN_MANIFEST_INVALID({ plugin: key, problem: "The plugin root has no plugin.json file." })
   }
   if (!await contained("plugin.json")) throw agentDiagnostics.AGENT_PLUGIN_PATH_ESCAPES_ROOT({ path: "plugin.json", plugin: key })
@@ -116,7 +127,7 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
   /** The fixed location of a component type when it is present, switched on, inside the root, and of the right kind. */
   async function componentLocation(component: keyof PluginComponentSwitches, location: string, expected: PluginEntryKind): Promise<string | undefined> {
     if (components[component] === false) return
-    const actual = await files.kind(join(root, location))
+    const actual = await entryKind(location, component)
     if (actual === undefined) return
     if (!await contained(location)) {
       reports.push({ code: `${component}.path-escapes-root`, message: `"${location}" resolves outside the plugin root. The component type is not loaded.`, path: [location] })
@@ -141,11 +152,11 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
   /** The files of one Skill folder. A path that resolves outside the plugin root is reported and left out. */
   async function skillFiles(skill: string): Promise<McpSkill["files"]> {
     const result: McpSkill["files"] = []
-    const visited = new Set<string>()
+    const ancestors = new Set([await files.realpath(join(root, "skills", skill))])
     const walk = async (directory: string): Promise<void> => {
       for (const name of (await files.list(join(root, directory))).sort()) {
         const location = `${directory}/${name}`
-        const kind = await files.kind(join(root, location))
+        const kind = await entryKind(location, "skills", skill)
         if (kind !== "file" && kind !== "directory") continue
         const resolved = await contained(location)
         if (!resolved) {
@@ -153,9 +164,10 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
           continue
         }
         if (kind === "file") result.push({ content: await files.readFile(resolved), path: location.slice(`skills/${skill}/`.length) })
-        else if (!visited.has(resolved)) {
-          visited.add(resolved)
+        else if (!ancestors.has(resolved)) {
+          ancestors.add(resolved)
           await walk(location)
+          ancestors.delete(resolved)
         }
       }
     }
@@ -169,7 +181,7 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
     const skills: LoadedPluginSkill[] = []
     for (const name of (await files.list(join(root, location))).sort()) {
       const main = `${location}/${name}/${skillFilename}`
-      if (await files.kind(join(root, main)) !== "file") continue
+      if (await entryKind(main, "skills", name) !== "file") continue
       if (!await contained(main)) {
         reports.push({ code: "skills.path-escapes-root", message: `"${main}" resolves outside the plugin root. The Skill is skipped.`, path: ["skills", name] })
         continue
