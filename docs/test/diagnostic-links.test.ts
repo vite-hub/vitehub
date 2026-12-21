@@ -20,6 +20,7 @@ it("reads a string docs base from every catalog except the Agent catalogs, which
   expect([...new Set(codes.filter(code => !code.docsBase).map(code => code.file))].sort()).toEqual([
     "packages/agent/src/agent-diagnostics.ts",
     "packages/agent/src/invocation-diagnostics.ts",
+    "packages/agent/src/journal-diagnostics.ts",
     "packages/agent/src/message-diagnostics.ts",
     "packages/agent/src/pack-diagnostics.ts",
     "packages/agent/src/state-diagnostics.ts",
