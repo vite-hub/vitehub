@@ -44,7 +44,11 @@ export async function createSnapshotFromEntries(entries: WorkspaceEntry[], name?
   }
 }
 
-export function diffSnapshots(from: WorkspaceSnapshot | undefined, to: WorkspaceSnapshot): WorkspaceDiff {
+export function diffSnapshots(
+  from: WorkspaceSnapshot | undefined,
+  to: WorkspaceSnapshot,
+  options: { compareMissingDigests?: boolean } = {},
+): WorkspaceDiff {
   const entries: WorkspaceDiff["entries"] = []
   const keys = new Set([...Object.keys(from?.entries || {}), ...Object.keys(to.entries)])
   for (const path of [...keys].sort()) {
@@ -52,8 +56,16 @@ export function diffSnapshots(from: WorkspaceSnapshot | undefined, to: Workspace
     const after = Object.hasOwn(to.entries, path) ? to.entries[path] : undefined
     if (!before && after) entries.push({ path, type: "added", after })
     else if (before && !after) entries.push({ path, type: "removed", before })
-    else if (before && after && ((before.digest !== undefined && after.digest !== undefined && before.digest !== after.digest) || before.type !== after.type || before.size !== after.size || JSON.stringify(before.metadata) !== JSON.stringify(after.metadata))) {
-      entries.push({ path, type: "modified", before, after })
+    else if (before && after) {
+      const compareDigest = options.compareMissingDigests || (before.digest !== undefined && after.digest !== undefined)
+      if (
+        (compareDigest && before.digest !== after.digest)
+        || before.type !== after.type
+        || before.size !== after.size
+        || JSON.stringify(before.metadata) !== JSON.stringify(after.metadata)
+      ) {
+        entries.push({ path, type: "modified", before, after })
+      }
     }
   }
   return { from: from?.id, to: to.id, entries }

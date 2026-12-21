@@ -26,7 +26,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **Appends keep every write.** `appendFile` runs one append at a time for each Workspace and path, and retries a conflicting write up to 20 times (`src/fs-ops.ts:77-96`, `:105-122`, #5984). A write hook that calls `appendFile` on the same path fails instead of waiting for itself (`src/fs-ops.ts:78-81`).
 
-**A Store does not share mutable values with callers.** The Memory Store copies bytes and metadata on read and on write (`src/storage/memory.ts:56-66`, `:230-243`, #5332). The GitHub Store gives each materialization its own copy of the archive, because a host can transfer the buffer it receives (`src/providers/github/store.ts:305-309`, #5396).
+**A Store does not share mutable values with callers.** The Memory Store copies bytes and metadata on read and on write (`src/storage/memory.ts:58-67`, `:225-239`, #5332). The GitHub Store gives each materialization its own copy of the archive, because a host can transfer the buffer it receives (`src/providers/github/store.ts:305-309`, #5396).
 
 ## Easy to break
 
