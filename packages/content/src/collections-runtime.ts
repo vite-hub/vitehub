@@ -35,7 +35,7 @@ import { createContentTrash } from "./trash.ts"
 import { BoundedCache, memoize } from "./bounded-cache.ts"
 import { hideFile, overlayRevision, storedFiles, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
 import { isContentSeoField } from "./seo.ts"
-import { contentLive, contentLiveRoom, contentLiveSession } from "./live.ts"
+import { contentLive, contentLiveRoom, contentLiveSession, contentTenantRoom } from "./live.ts"
 import { mergeContentDocument, type ContentMergeConflict } from "./merge.ts"
 import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./sessions.ts"
 import { publishBranchPrefix } from "./source-access.ts"
@@ -1735,7 +1735,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (!live) return
       if (session !== undefined && session === await contentLiveSession(name, id)) return
       try {
-        await live.refresh(single ? name : contentLiveRoom(name, id))
+        await live.refresh(contentTenantRoom(options.tenant, single ? name : contentLiveRoom(name, id)))
       }
       catch {
         // The room finds the change at its next save.
