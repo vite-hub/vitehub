@@ -962,7 +962,7 @@ function stepSpanName(step: TraceStepView): string {
 }
 
 function isOpenTelemetryId(value: string, length: number): boolean {
-  return value.length === length && /^[0-9a-f]+$/.test(value)
+  return value.length === length && /^[0-9a-f]+$/.test(value) && !/^0+$/.test(value)
 }
 
 function openTelemetryId(value: string, length: 16 | 32): string {
