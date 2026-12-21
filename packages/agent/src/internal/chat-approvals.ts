@@ -96,6 +96,10 @@ function uiApprovalPart(
   return { approval: { ...approval, id: approval.id }, record: part }
 }
 
+function serverToolType(record: Record<string, unknown>, name: string): string {
+  return record.type === "dynamic-tool" ? "dynamic-tool" : `tool-${name}`
+}
+
 export function resolveAgentChatApprovalTtl(maximumTtlMs?: number): number {
   return maximumTtlMs !== undefined && Number.isFinite(maximumTtlMs) && maximumTtlMs > 0
     ? Math.min(defaultAgentChatApprovalTtlMs, maximumTtlMs)
@@ -255,6 +259,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
                     state: "output-denied",
                     toolCallId: request.toolCallId,
                     toolName: request.name,
+                    type: serverToolType(submittedPart.record, request.name),
                   }
                 }
               }
@@ -286,6 +291,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
                 input: request.input,
                 toolCallId: request.toolCallId,
                 toolName: request.name,
+                type: serverToolType(submittedPart.record, request.name),
               }
             }),
         }))
