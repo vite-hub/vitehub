@@ -1,4 +1,4 @@
-import type { AgentInvocationGetOptions } from "../invocations.ts"
+import type { AgentInvocationGetOptions, AgentInvocationRecord } from "../invocations.ts"
 
 /**
  * Selects the `record` column with only the observations that the read options ask for. Only matching payloads leave SQLite.
@@ -26,4 +26,27 @@ export function observationRecordProjection(options: AgentInvocationGetOptions =
   )
 )))`,
   }
+}
+
+export function peakInputTokens(observations: AgentInvocationRecord["observations"]): number {
+  let tokens = 0
+  for (const observation of observations) {
+    const value = observation.attributes?.["usage.inputTokens"]
+    if (typeof value === "number" && Number.isFinite(value)) tokens = Math.max(tokens, value)
+  }
+  return tokens
+}
+
+export function inputTokensProjection(table: string): string {
+  return `COALESCE(json_extract(summary, '$.inputTokens'), (
+    SELECT MAX(0, COALESCE(MAX(tokens), 0)) FROM (
+      SELECT json_extract(item.value, '$.attributes."usage.inputTokens"') AS tokens
+      FROM json_each(record, '$.observations') AS item
+      WHERE json_type(item.value, '$.attributes."usage.inputTokens"') IN ('real', 'integer')
+      UNION ALL
+      SELECT json_extract(observation, '$.attributes."usage.inputTokens"')
+      FROM ${table}_observations WHERE invocation_sequence = ${table}.sequence
+        AND json_type(observation, '$.attributes."usage.inputTokens"') IN ('real', 'integer')
+    )
+  )) AS input_tokens`
 }

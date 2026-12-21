@@ -3563,21 +3563,22 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       if (registration.durableState && (!isDurableAgentState(deliveryState.state) || !isDurableAgentState(channelState.state))) {
         return createJsonErrorResponse(503, "This Channel requires durable State. Configure persistent SQLite/libSQL storage or Cloudflare Durable Objects.")
       }
-      await deliveryState.state.connect()
-      const webhookPayload = parseWebhookPayload(rawBody)
-      const messageIdentity = agentChannelDeliveryMessageIdentity(registration.provider, webhookPayload)
-      const payloadFingerprints = await agentChannelDeliveryPayloadFingerprints(webhookPayload)
+      const untracked = isUntrackedChannelWebhook(registration)
+      if (!untracked) await deliveryState.state.connect()
       let channelDeliveryPromise: Promise<AgentChannelDeliveryTracker> | undefined
       const resolveChannelDelivery = async () => {
         channelDeliveryPromise ??= (async () => {
+          const webhookPayload = untracked ? undefined : parseWebhookPayload(rawBody)
           const input = {
             agentName: context.agentIdentity?.name || "agent",
             channelId: registration.channelId,
             provider: registration.provider,
             scope: deliveryState.keyPrefix || `channel:${context.agentIdentity?.name || "agent"}:${chatRegistrationOrigin(registration)}`,
-            sourceId: await webhookDeliverySourceId(request, registration.provider, webhookPayload),
+            sourceId: webhookDeliverySourceId(request, registration.provider, webhookPayload),
           }
-          if (isUntrackedChannelWebhook(registration)) return untrackedAgentChannelDelivery(input)
+          if (untracked) return untrackedAgentChannelDelivery(input)
+          const messageIdentity = agentChannelDeliveryMessageIdentity(registration.provider, webhookPayload)
+          const payloadFingerprints = await agentChannelDeliveryPayloadFingerprints(webhookPayload)
           const delivery = await openAgentChannelDelivery(deliveryState.state, input)
           if (messageIdentity) {
             await bindAgentChannelDeliveryMessage(

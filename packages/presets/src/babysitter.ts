@@ -3,6 +3,7 @@ import type {
   ConfiguredAgentDefinition,
   AgentDefinition,
   AgentRuntimeConfig,
+  AgentChannelWebhookRegistrationDefinition,
   AgentInvoker,
   AgentInvocationContextValues,
 } from "@vite-hub/agent";
@@ -18,7 +19,7 @@ import { validWarmWorkspaces, type BabysitterWarmWorkspaces } from "./babysitter
 import { validCodeReview, type BabysitterCodeReview, type BabysitterCodeReviewReport } from "./babysitter/code-review.ts";
 import type { BabysitterMainRepair } from "./babysitter/main-repair.ts";
 import { validCounterparts, type BabysitterCounterpartRequest, type BabysitterCounterparts } from "./babysitter/counterpart.ts";
-import { channelAdapter, defineChannelTrigger } from "@vite-hub/agent/channels";
+import { channelAdapter, defineChannelTrigger, untrackedChannelWebhook } from "@vite-hub/agent/channels";
 import { channelEnvValue } from "@vite-hub/channels/server";
 import { agentProcessHostIntake, agentWebhookRouteStartedAt, withAgentProcessHost, type AgentProcessHostContribution } from "@vite-hub/agent/process";
 import { hasRuntimeType, isRuntimeRecord } from "./internal/runtime-type.ts";
@@ -401,7 +402,8 @@ const babysitterIntake = channelAdapter("babysitter-github", {
   messages: false,
   triggers: {
     delivery: defineChannelTrigger({
-      webhooks: [{
+      webhooks: [untrackedChannelWebhook<AgentChannelWebhookRegistrationDefinition<AgentRuntimeConfig>>({
+        ackTimeoutMs: false,
         id: "github",
         provider: "github",
         signature: "github",
@@ -411,7 +413,7 @@ const babysitterIntake = channelAdapter("babysitter-github", {
           if (!secret) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_ENV_MISSING({ variables: ["VITEHUB_GITHUB_WEBHOOK_SECRET"] });
           return secret;
         },
-      }],
+      })],
       invoke: async (context, input: unknown) => {
         const github = isRuntimeRecord(input) && isRuntimeRecord(input.github) ? input.github : undefined;
         const deliveryId = github?.deliveryId, event = github?.event;

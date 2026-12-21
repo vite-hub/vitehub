@@ -176,6 +176,8 @@ export interface AgentInvocationListOptions {
   triggeredBy?: string
   /** ISO timestamp; keeps invocations whose `updatedAt` is at or after it. Stores without an index for it may ignore it. */
   updatedSince?: string
+  /** Ask supporting stores to project peak input token usage without loading observations into the caller. */
+  includeInputTokens?: boolean
 }
 
 /** Read options of `get()`. The record fields stay the same; only `observations` changes. */
@@ -189,7 +191,7 @@ export interface AgentInvocationGetOptions {
   observationNames?: readonly string[]
 }
 
-export type AgentInvocationSummary = Omit<AgentInvocationRecord, "observations">
+export type AgentInvocationSummary = Omit<AgentInvocationRecord, "observations"> & { inputTokens?: number }
 
 export interface AgentInvocationListResult {
   cursor?: string

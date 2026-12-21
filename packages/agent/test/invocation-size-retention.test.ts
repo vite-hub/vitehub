@@ -177,6 +177,22 @@ describe("SQLite Agent Invocation size retention", () => {
     expect((await stat(path)).size).toBeLessThan(fileBefore / 2)
   })
 
+  it("drains more than one batch after count pruning even when later writes are below budget", async () => {
+    const reader = client()
+    const seedStore = createLibsqlAgentInvocationStore({ client: reader, maxAge: false, maxRecords: false })
+    await seedStore.create(invocation("old", 0, "completed", 5_000_000))
+    await seedStore.create(invocation("recent", 1))
+    const count = createLibsqlAgentInvocationStore({ client: client(), maxAge: false, maxRecords: 1 })
+    expect((await count.prune!({})).ids).toEqual(["old"])
+    const free = async () => Number((await reader.execute("PRAGMA freelist_count")).rows[0]!.freelist_count)
+    const remaining = await free()
+    expect(remaining).toBeGreaterThan(0)
+    const size = createLibsqlAgentInvocationStore({ client: client(), maxAge: false, maxRecords: false, maxSize: "1TB" })
+    await size.create(invocation("small", 2, "running", 50))
+    await settled(size)
+    expect(await free()).toBeLessThan(remaining - 100)
+  })
+
   it("keeps the auto vacuum mode of an existing file", async () => {
     await client().execute("CREATE TABLE unrelated (value TEXT)")
     const store = createLibsqlAgentInvocationStore({ client: client(), maxAge: false, maxRecords: false })

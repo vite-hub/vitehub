@@ -151,7 +151,7 @@ export async function executeIngestBatch(batch: PendingIngest[], context: Ingest
       const result: GitHubInboxDeliveryResult = { accepted: true, queued, updated }
       if (reason) Object.assign(result, { ignored: true, reason })
       existingIds.add(id)
-      pendingDeliveries.push([scope, id, event, context.clock(), reason ? null : JSON.stringify(payload), JSON.stringify(result)])
+      pendingDeliveries.push([scope, id, event, context.clock(), null, JSON.stringify(result)])
       if (marks) pendingMarks.push(marks)
       return result
     }
