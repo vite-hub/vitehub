@@ -77,7 +77,7 @@ function describeFile(entry: WorkspaceEntry): WorkspaceHistoryFile {
 
 function encodeContent(bytes: Uint8Array): Pick<WorkspaceHistoryContent, "content" | "encoding"> {
   try {
-    return { content: new TextDecoder("utf-8", { fatal: true }).decode(bytes), encoding: "utf8" }
+    return { content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), encoding: "utf8" }
   }
   catch {
     let binary = ""
