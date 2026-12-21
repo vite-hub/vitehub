@@ -1,7 +1,7 @@
 import { build } from "esbuild"
 import { expect, it } from "vitest"
 
-async function bundleAgent(initialOnly = false) {
+async function bundleAgent({ initialOnly, dev }: { initialOnly?: boolean, dev?: boolean } = {}) {
   const bundle = await build({
     stdin: {
       contents: `
@@ -12,8 +12,10 @@ async function bundleAgent(initialOnly = false) {
       resolveDir: import.meta.dirname,
     },
     bundle: true,
+    define: dev === undefined ? undefined : { "import.meta.dev": String(dev) },
     external: ["#vitehub/*"],
     format: "esm",
+    minifySyntax: true,
     packages: "external",
     platform: "node",
     plugins: initialOnly ? [{
@@ -36,12 +38,21 @@ it("keeps optional diagnostics out of a bundled inline Agent", async () => {
 })
 
 it("loads pull request handlers only when a Channel uses them", async () => {
-  const initial = await bundleAgent(true)
+  const initial = await bundleAgent({ initialOnly: true })
   expect(initial.includes("<!-- vitehub-agent-activity:")).toBe(false)
   expect(initial.includes("GitHub pull request activity initialization failed")).toBe(false)
 })
 
 it("loads Gmail mailbox sync only on demand", async () => {
   expect((await bundleAgent()).includes("history.expired")).toBe(true)
-  expect((await bundleAgent(true)).includes("history.expired")).toBe(false)
+  expect((await bundleAgent({ initialOnly: true })).includes("history.expired")).toBe(false)
+})
+
+it("keeps the model and Channel simulators in dev builds only", async () => {
+  const dev = await bundleAgent({ dev: true })
+  const production = await bundleAgent({ dev: false })
+  for (const dependency of ["@vite-hub/gateways/ai-sdk", "@chat-adapter/web"]) {
+    expect(dev).toContain(dependency)
+    expect(production).not.toContain(dependency)
+  }
 })

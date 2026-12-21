@@ -138,6 +138,7 @@ export function withNamedToolChoice(options: LanguageModelV4CallOptions): Langua
  * the emulator calls that tool, unless a rule matches first.
  */
 export async function emulatedLanguageModel(modelId: string, api: ModelApi, context: BuiltInEnvContext, url = emulatorUrl(context)): Promise<LanguageModelV4> {
+  if (import.meta.dev === false) throw agentDiagnostics.AGENT_MODELS_EMULATE_IN_PRODUCTION()
   const { languageModel } = await import("@vite-hub/gateways/ai-sdk")
   const model = languageModel(emulate(url ? { url } : {}), modelId, { api })
   const emulated: LanguageModelV4 = {
