@@ -757,14 +757,14 @@ async function applyTemplate(plan: SetupInitTemplatePlan, version: string, insta
   if (result.exitCode !== 0) throw setupFailure(cliErrorDiagnostics.SETUP_INSTALL_FAILED({ command: plan.install.command, exitCode: result.exitCode ?? result.signal, filesWritten: true }), setupExitCodes.error)
 }
 
-async function confirmInitWrite(args: SetupInitArgs, prompts: InitPrompts | undefined, context: ViteHubCliContext, data: object, rerun: string, preview: (target: ViteHubCliContext) => void, initialValue = true, message = "Create the app?", promptOnStdout = false): Promise<void> {
+async function confirmInitWrite(args: SetupInitArgs, prompts: InitPrompts | undefined, context: ViteHubCliContext, options: { data: object, initialValue?: boolean, message?: string, preview: (target: ViteHubCliContext) => void, promptStream?: "stderr" | "stdout", rerun: string }): Promise<void> {
   if (args.yes) return
   if (!prompts) {
-    if (!args.json) preview(context)
-    throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub init` writes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, { data, rerun })
+    if (!args.json) options.preview(context)
+    throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub init` writes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, { data: options.data, rerun: options.rerun })
   }
-  preview(promptOnStdout ? context : { ...context, stdout: context.stderr })
-  if (!await prompts.confirm({ initialValue, message })) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The change was not confirmed. Nothing was written." }), setupExitCodes.error)
+  options.preview(options.promptStream === "stdout" ? context : { ...context, stdout: context.stderr })
+  if (!await prompts.confirm({ initialValue: options.initialValue ?? true, message: options.message ?? "Create the app?" })) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The change was not confirmed. Nothing was written." }), setupExitCodes.error)
 }
 
 function writeTemplatePlan(plan: SetupInitTemplatePlan, install: boolean, context: ViteHubCliContext): void {
@@ -781,7 +781,12 @@ async function runTemplate(args: TemplateInputs, prompts: InitPrompts | undefine
     else writeTemplatePlan(plan, args.install, context)
     return setupExitCodes.done
   }
-  await confirmInitWrite(args, prompts, context, plan, rerunInit(args, { dir: args.dir, pm: plan.packageManager }), target => writeTemplatePlan(plan, args.install, target), true, "Create the app?", true)
+  await confirmInitWrite(args, prompts, context, {
+    data: plan,
+    preview: target => writeTemplatePlan(plan, args.install, target),
+    promptStream: "stdout",
+    rerun: rerunInit(args, { dir: args.dir, pm: plan.packageManager }),
+  })
   await applyTemplate(plan, version, args.install, context)
   const applied: SetupInitTemplatePlan = { ...plan, status: "applied" }
   if (args.json) writeSetupJson(context, applied)
@@ -858,7 +863,11 @@ async function runFrom(args: FromInputs, prompts: InitPrompts | undefined, conte
     else writeFromPlan(plan, args.install, context)
     return setupExitCodes.done
   }
-  await confirmInitWrite(args, prompts, context, plan, rerunInit(args, { dir: args.dir, pm: plan.packageManager }), target => writeFromPlan(plan, args.install, target))
+  await confirmInitWrite(args, prompts, context, {
+    data: plan,
+    preview: target => writeFromPlan(plan, args.install, target),
+    rerun: rerunInit(args, { dir: args.dir, pm: plan.packageManager }),
+  })
   await writeFromProject(project, root, packageNameOf(root))
   if (args.install && plan.installSkippedReason === undefined) {
     const result = await context.spawn(plan.packageManager, ["install"], { cwd: root, env: context.env, stdout: "stderr" })
@@ -900,7 +909,13 @@ export async function runInit(rawArgs: string[], context: ViteHubCliContext, wiz
       else writePlan(plan, context)
       return setupExitCodes.done
     }
-    await confirmInitWrite(args, prompts, context, plan, planned.rerun, target => writePlan(plan, target), plan.mode === "create", plan.mode === "create" ? "Create the app?" : "Apply these changes?")
+    await confirmInitWrite(args, prompts, context, {
+      data: plan,
+      initialValue: plan.mode === "create",
+      message: plan.mode === "create" ? "Create the app?" : "Apply these changes?",
+      preview: target => writePlan(plan, target),
+      rerun: planned.rerun,
+    })
     if (planned.scaffold) {
       await scaffoldNuxt(planned, context)
       planned = await planInit({ ...args, pm: plan.packageManager }, root, await readDir(root, context.env), context)
