@@ -371,7 +371,7 @@ export async function trackUIMessageStreamFinish<TMessage extends UIMessage>(
   onFinish: UIMessageStreamOnEndCallback<TMessage>,
   signal: AbortSignal | undefined,
 ): Promise<ReadableStream<UIMessageChunk>> {
-  const { createUIMessageStream } = await import("ai")
+  const { createUIMessageStream } = await import("./internal/ai-sdk-bindings.ts")
   const source = stream.getReader()
   let resolveDone!: () => void
   const done = new Promise<void>(resolve => resolveDone = resolve)

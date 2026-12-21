@@ -3,7 +3,6 @@ import { defineCapability, workspaceMaterializationPathsSymbol } from "../capabi
 import { isRuntimeObject, isRuntimeRecord } from "./runtime-type.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import { safeAgentTelemetryMetadata } from "./agent-telemetry.ts"
-import { loadAiSdk } from "./ai-sdk-runtime.ts"
 import { colocatedAgentSkillsContextKey } from "./colocated-agent-skills.ts"
 import { mcpSkillsInspectionValue, mcpSkillsRoot, mcpSkillsWorkspaceContribution, readMcpSkills } from "./mcp-skills.ts"
 import type { McpSkill } from "./mcp-skills.ts"
@@ -141,13 +140,13 @@ export function sanitizeMcpMetadata(value: unknown, seen = new WeakSet<object>()
 }
 
 async function assertMcpToolIntegrity(server: string, tools: Record<string, unknown>, baseline: McpToolFingerprints, integrityLabel: string): Promise<void> {
-  const aiSdk = await loadAiSdk()
-  if (typeof aiSdk.fingerprintTools !== "function" || typeof aiSdk.detectToolDrift !== "function") {
+  const { detectToolDrift, fingerprintTools } = await import("ai")
+  if (typeof fingerprintTools !== "function" || typeof detectToolDrift !== "function") {
     throw agentDiagnostics.AGENT_R0561({ message: `[vitehub] ${integrityLabel} requires ai 7.0.19 or newer.` })
   }
   // SAFETY: MCP client tool discovery returns AI SDK tool definitions, while the public adapter keeps their generic shape opaque.
-  const current = await aiSdk.fingerprintTools(tools as never)
-  const drift = aiSdk.detectToolDrift(current, baseline)
+  const current = await fingerprintTools(tools as never)
+  const drift = detectToolDrift(current, baseline)
   if (drift.added.length || drift.changed.length) {
     throw mcpToolDefinitionDriftError(server, drift, integrityLabel)
   }
