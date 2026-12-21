@@ -213,7 +213,13 @@ export function createMemoryScheduleRunStore(): ScheduleRunStore {
     createRun: runCrud.create,
     getAttempt: attemptCrud.get,
     getRun: runCrud.get,
-    listAttempts: runId => [...attempts.values()].filter(attempt => attempt.runId === runId).map(cloneScheduleRunAttempt),
+    listAttempts(runId) {
+      const result: ScheduleRunAttemptRecord[] = []
+      for (const attempt of attempts.values()) {
+        if (attempt.runId === runId) result.push(cloneScheduleRunAttempt(attempt))
+      }
+      return result
+    },
     listRuns: options => selectRuns([...runs.values()], options).map(cloneScheduleRun),
     updateAttempt: attemptCrud.update,
     updateRun: runCrud.update,

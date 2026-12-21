@@ -5,6 +5,7 @@ import { builtinModules } from "node:module"
 import { dirname, isAbsolute, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual } from "node:util"
+import * as v from "valibot"
 import { cloudflareRuntimeExternal, defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
 import { createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot, createDefaultVercelOutputRoot, recoverNetlifyDeploymentOutput, withProviderDeploymentOutputLock } from "@vite-hub/internal/build/deployment-output"
 import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
@@ -38,7 +39,7 @@ const generatedRegistryFileName = "registry.mjs"
 type ImportResolver = (specifier: string) => string
 
 function isEnoent(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT"
+  return isRecord(error) && error.code === "ENOENT"
 }
 
 function readStringArray(value: unknown): string[] {
@@ -968,8 +969,8 @@ async function cleanCloudflareScheduleOutput(rootDir: string, stateFile: string,
   const ownsWorker = workerSource?.includes(cloudflareScheduleWorkerMarker) ?? false
 
   if (configSource !== undefined) {
-    const rawConfig: unknown = JSON.parse(configSource)
-    if (!isRecord(rawConfig)) throw new TypeError(`Expected a JSON object in ${configFile}`)
+    const configSchema = v.custom<Record<string, unknown>>(isRecord, `Expected a JSON object in ${configFile}`)
+    const rawConfig = v.parse(configSchema, JSON.parse(configSource))
     const triggers = isRecord(rawConfig.triggers) ? rawConfig.triggers : undefined
     if (triggers) {
       const crons = readStringArray(triggers.crons).filter(cron => !state.crons.includes(cron))
