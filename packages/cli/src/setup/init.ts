@@ -13,7 +13,7 @@ import { interactiveTerminal } from "../interactive.ts"
 import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, readFeatureId, setupDiff, shellQuote } from "./add.ts"
 import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { defaultFromDir, type FromProject, readFromProject, writeFromProject } from "./init-from.ts"
-import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, templateManifest, templatePnpmWorkspace, templateSource, templateVersion } from "./init-template.ts"
+import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, isRepositoryTemplate, templateManifest, templatePnpmWorkspace, templateSource, templateVersion } from "./init-template.ts"
 import { askOption, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { gitignoreWith, ignoredFolders } from "./link.ts"
@@ -717,7 +717,7 @@ function planTemplate(args: TemplateInputs, root: string, context: Pick<ViteHubC
     nextSteps: [
       ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
       ...(args.install ? [] : [`Install the packages: ${install}`]),
-      ...(info.adminPath ? [] : [info.framework === "vite"
+      ...(info.adminPath ? [] : [info.framework === "vite" || isRepositoryTemplate(args.template)
         ? "Read README.md for the rest of the setup."
         : "Read README.md for the rest of the setup, such as database migrations and the owner claim."]),
       `Start the dev server: ${runScript(packageManager, "dev")}`,
@@ -738,12 +738,16 @@ async function applyTemplate(plan: SetupInitTemplatePlan, version: string, insta
     const [command, commandArgs] = dlx(plan.packageManager, gigetPackage, [plan.source, target])
     const result = await context.spawn(command, commandArgs, { cwd: work, env: context.env, stdout: "stderr" })
     if (result.exitCode !== 0) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_DOWNLOAD_FAILED({ command: plan.download.command, exitCode: result.exitCode ?? result.signal }), setupExitCodes.error)
-    if (!isCompleteTemplate(target)) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_MISSING({ source: plan.source, template: plan.template, version }), setupExitCodes.error)
     const manifestFile = join(target, "package.json")
-    const source = await readFile(manifestFile, "utf8")
-    await writeFile(manifestFile, templateManifest(source, packageNameOf(plan.root), version))
-    if (plan.packageManager === "pnpm" && !pnpmWorkspaceFile(target)) {
-      await writeFile(join(target, "pnpm-workspace.yaml"), templatePnpmWorkspace[plan.template])
+    if (isRepositoryTemplate(plan.template)) {
+      await writeFile(manifestFile, templateManifest(await readFile(manifestFile, "utf8"), packageNameOf(plan.root)))
+    }
+    else {
+      if (!isCompleteTemplate(target)) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_MISSING({ source: plan.source, template: plan.template, version }), setupExitCodes.error)
+      await writeFile(manifestFile, templateManifest(await readFile(manifestFile, "utf8"), packageNameOf(plan.root), version))
+      if (plan.packageManager === "pnpm" && !pnpmWorkspaceFile(target)) {
+        await writeFile(join(target, "pnpm-workspace.yaml"), templatePnpmWorkspace[plan.template])
+      }
     }
     await mkdir(plan.root, { recursive: true })
     for (const entry of await readdir(target)) await cp(join(target, entry), join(plan.root, entry), { errorOnExist: true, force: false, recursive: true })
@@ -784,7 +788,7 @@ async function runTemplate(args: TemplateInputs, prompts: InitPrompts | undefine
   await applyTemplate(plan, version, args.install, context)
   const applied: SetupInitTemplatePlan = { ...plan, status: "applied" }
   if (args.json) writeSetupJson(context, applied)
-  else context.stdout.write(`Created ${root} from the ${initTemplateInfo[args.template].title} template of ViteHub v${version}.\n\nNext steps:\n${applied.nextSteps.map(step => `- ${step}`).join("\n")}\n`)
+  else context.stdout.write(`Created ${root} from the ${initTemplateInfo[args.template].title} template of ${isRepositoryTemplate(args.template) ? `vite-hub/${args.template}` : `ViteHub v${version}`}.\n\nNext steps:\n${applied.nextSteps.map(step => `- ${step}`).join("\n")}\n`)
   return setupExitCodes.done
 }
 

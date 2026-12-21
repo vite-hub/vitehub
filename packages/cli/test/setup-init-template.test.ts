@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
-import { initTemplateInfo, initTemplates, templateVersion } from "../src/setup/init-template.ts"
+import { bundledTemplates, initTemplateInfo, initTemplates, repositoryTemplates, templateVersion } from "../src/setup/init-template.ts"
 import { runInit } from "../src/setup/init.ts"
 import { createProject } from "./setup-helpers.ts"
 import { createCliContext, fakePrompts } from "./support/cli.ts"
@@ -61,9 +61,10 @@ describe("vitehub init --template", () => {
         if (entry.isDirectory()) folders.push({ framework, name: entry.name })
       }
     }
-    expect([...initTemplates].sort()).toEqual(folders.map(entry => entry.name).sort())
+    expect([...bundledTemplates].sort()).toEqual(folders.map(entry => entry.name).sort())
+    expect(initTemplates).toEqual([...bundledTemplates, ...repositoryTemplates])
     for (const { framework, name } of folders) {
-      const templateName = name as typeof initTemplates[number]
+      const templateName = name as typeof bundledTemplates[number]
       expect(existsSync(new URL(`${framework}/${name}/README.md`, templatesRootDir)), `templates/${framework}/${name} has no README.md, so a release from this commit would offer an incomplete template`).toBe(true)
       const { adminPath, description, title } = JSON.parse(await readFile(new URL(`${framework}/${name}/template.json`, templatesRootDir), "utf8")) as { title: string, description: string, adminPath?: string }
       expect(initTemplateInfo[templateName]).toEqual({ adminPath, description, framework, title })
@@ -104,6 +105,24 @@ describe("vitehub init --template", () => {
       status: "applied",
       template: "cms",
     })
+  })
+
+  it.each(repositoryTemplates)("downloads %s from its own repository and keeps the versions and pnpm settings that it pins", async (template) => {
+    const parent = await createProject()
+    const files = {
+      "README.md": "# App\n",
+      "package.json": JSON.stringify({ dependencies: { "@vite-hub/kv": "^0.3.1", "vite-hub": "^0.3.1" }, private: true }),
+      "pnpm-workspace.yaml": "allowBuilds:\n  esbuild: true\n",
+    }
+    const result = await run(["app", "--template", template, "--yes"], parent, { files })
+    expect(result.exitCode, result.stderr).toBe(0)
+    const [download, install] = result.calls
+    expect(download!.args.slice(0, 3)).toEqual(["dlx", "giget@3.3.1", `gh:vite-hub/${template}`])
+    expect(install).toEqual({ args: ["install"], command: "pnpm", cwd: join(parent, "app") })
+    expect(await readJson(parent, "app/package.json")).toEqual({ dependencies: { "@vite-hub/kv": "^0.3.1", "vite-hub": "^0.3.1" }, name: "app", private: true })
+    expect(await readText(parent, "app/pnpm-workspace.yaml")).toBe(files["pnpm-workspace.yaml"])
+    expect(result.stdout).toContain(`from the ${initTemplateInfo[template].title} template of vite-hub/${template}`)
+    expect(result.stdout).toContain("- cd app\n- Read README.md for the rest of the setup.\n- Start the dev server: pnpm dev")
   })
 
   it("downloads the Vite starter template of this CLI's release with framework vite", async () => {
@@ -216,7 +235,7 @@ describe("vitehub init wizard with templates", () => {
     const result = await run(["--no-install"], parent, { prompts: fake.prompts })
     expect(result.exitCode, result.stderr).toBe(0)
     expect(fake.asked).toEqual(["Folder of the app", "Start from", "Create the app?"])
-    expect(fake.offered["Start from"]).toEqual(["vite", "nuxt", "starter", "cms", "dashboard", "agent", "jobs"])
+    expect(fake.offered["Start from"]).toEqual(["vite", "nuxt", ...initTemplates])
     expect(await readJson(parent, "nightly/package.json")).toMatchObject({ name: "nightly" })
   })
 
