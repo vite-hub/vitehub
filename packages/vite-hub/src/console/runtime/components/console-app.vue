@@ -17,7 +17,6 @@ import {
   resolveConsoleNewChatAgent,
 } from "./console-new-chat";
 import {
-  capabilityLabel,
   readConsoleAgentListOpen,
   rememberConsoleAgentListOpen,
   resolveConsoleAgentCatalog,
@@ -60,6 +59,7 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
 import ConsoleCommandList from "./console-command-list.vue";
+import { sessionFilterGroups as buildSessionFilterGroups } from "./console-session-filters";
 import { formatConsoleUsageCost } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
 import { hasActiveConsoleInvocations, resolveConsoleInvocationListPollInterval } from "./console-polling";
@@ -348,35 +348,8 @@ const searchActions = computed<ConsoleCommand[]>(() =>
 );
 const activeFilterCount = computed(() => Number(Boolean(selectedCapabilityId.value)) + Number(Boolean(selectedTriggeredBy.value)) + Number(Boolean(selectedOrigin.value)));
 const hasIngestedInvocations = computed(() => list.invocations.value.some((invocation) => invocation.origin === "otlp"));
-interface SessionFilterItem {
-  id: string;
-  kind: "capability" | "origin" | "triggeredBy";
-  label: string;
-  value: string;
-}
 const sessionFilterGroups = computed(() =>
-  [
-    {
-      id: "capability",
-      label: "Used capability",
-      items: capabilityIds.value.map((id): SessionFilterItem => ({ id: `capability:${id}`, kind: "capability", label: capabilityLabel(id), value: id })),
-    },
-    {
-      id: "triggeredBy",
-      label: "Triggered by",
-      items: triggeredByValues.value.map((name): SessionFilterItem => ({ id: `triggeredBy:${name}`, kind: "triggeredBy", label: name, value: name })),
-    },
-    {
-      id: "origin",
-      label: "Origin",
-      items: selectedOrigin.value || hasIngestedInvocations.value
-        ? [
-            { id: "origin:native", kind: "origin", label: "Native", value: "native" },
-            { id: "origin:otlp", kind: "origin", label: "Ingested", value: "otlp" },
-          ] satisfies SessionFilterItem[]
-        : [],
-    },
-  ].filter((group) => group.items.length),
+  buildSessionFilterGroups(capabilityIds.value, triggeredByValues.value, Boolean(selectedOrigin.value) || hasIngestedInvocations.value),
 );
 const selectedFilterValues = computed(() => ({
   capability: selectedCapabilityId.value,
