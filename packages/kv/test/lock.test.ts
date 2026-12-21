@@ -160,13 +160,12 @@ describe.each(targets)("lock on $name", (target) => {
 
   it("lets the next runner in after the ttl, and the expired holder cannot free the new lock", async () => {
     const [first, second, third] = target.stores(3)
-    const [firstError, held] = await lock(first!, "job", { ttl: "300ms" }).acquire()
+    const [firstError, held] = await lock(first!, "job", { ttl: "5s" }).acquire()
     expect(firstError).toBeUndefined()
     expect(held?.acquired).toBe(true)
     expect((await lock(second!, "job", { ttl: "30s" }).acquire())[1]).toEqual({ acquired: false })
 
-    await sleep(500)
-    const [secondError, next] = await lock(second!, "job", { ttl: "30s" }).acquire()
+    const [secondError, next] = await lock(second!, "job", { ttl: "30s", wait: "10s" }).acquire()
     expect(secondError).toBeUndefined()
     expect(next?.acquired).toBe(true)
 
