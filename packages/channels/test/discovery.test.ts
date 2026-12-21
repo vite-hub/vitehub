@@ -1,32 +1,19 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { discoverChannelDefinitions, readKnownChannelAdapter } from "../src/discovery.ts"
+import { tempDir, writeChannel } from "./support/fs.ts"
 
-const tempDirs: string[] = []
+const CHANNEL_SOURCE = "import { defineChannel } from 'vite-hub/channels'\nexport default defineChannel({ adapter: { kind: 'log', send() { return {} } } })\n"
 
-async function createTempProject(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-channels-discovery-"))
-  tempDirs.push(root)
-  return root
+async function touch(root: string, path: string, source = CHANNEL_SOURCE): Promise<void> {
+  await writeChannel(root, path, source)
 }
-
-async function touch(root: string, path: string, source = "import { defineChannel } from 'vite-hub/channels'\nexport default defineChannel({ adapter: { kind: 'log', send() { return {} } } })\n"): Promise<void> {
-  const file = join(root, path)
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, source)
-}
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
 
 describe("discoverChannelDefinitions", () => {
   it("discovers server channels by path and Vite channels by suffix", async () => {
-    const root = await createTempProject()
+    const root = await tempDir()
     await touch(root, "server/channels/alerts.ts")
     await touch(root, "src/incidents.channel.ts")
 
@@ -37,7 +24,7 @@ describe("discoverChannelDefinitions", () => {
   })
 
   it("rejects duplicate names across conventions", async () => {
-    const root = await createTempProject()
+    const root = await tempDir()
     await touch(root, "server/channels/alerts.ts")
     await touch(root, "src/alerts.channel.ts")
 
@@ -45,7 +32,7 @@ describe("discoverChannelDefinitions", () => {
   })
 
   it("normalizes suffixed files inside server channels to the same channel name", async () => {
-    const root = await createTempProject()
+    const root = await tempDir()
     await touch(root, "server/channels/alerts.channel.ts")
 
     expect(discoverChannelDefinitions({ rootDir: root })).toEqual([
@@ -54,7 +41,7 @@ describe("discoverChannelDefinitions", () => {
   })
 
   it("treats a folder with an index module as one channel and its other files as helpers", async () => {
-    const root = await createTempProject()
+    const root = await tempDir()
     await touch(root, "server/channels/alerts.ts")
     await touch(root, "server/channels/teams/index.ts")
     await touch(root, "server/channels/teams/client.ts")
@@ -71,7 +58,7 @@ describe("discoverChannelDefinitions", () => {
   })
 
   it("keeps a root index module as a channel named index", async () => {
-    const root = await createTempProject()
+    const root = await tempDir()
     await touch(root, "server/channels/index.ts")
     await touch(root, "server/channels/alerts.ts")
 
@@ -79,7 +66,7 @@ describe("discoverChannelDefinitions", () => {
   })
 
   it("lists every defineChannel() module in server/channels", async () => {
-    const root = await createTempProject()
+    const root = await tempDir()
     await touch(root, "server/channels/teams/index.ts", [
       "import { defineChannel } from 'vite-hub/channels'",
       "import { teams } from 'vite-hub/channels/adapters'",
@@ -97,7 +84,7 @@ describe("discoverChannelDefinitions", () => {
   })
 
   it("skips factories, classes, primitives, and modules without a default export", async () => {
-    const root = await createTempProject()
+    const root = await tempDir()
     await touch(root, "server/channels/arrow.ts", "export default (kind: string) => ({ adapter: { kind } })\n")
     await touch(root, "server/channels/declared.ts", "export default function createChannel() { return {} }\n")
     await touch(root, "server/channels/named.ts", "function createChannel() { return {} }\nexport { createChannel as default }\n")
@@ -118,7 +105,7 @@ describe("discoverChannelDefinitions", () => {
   })
 
   it("skips helper object modules in a mixed flat channel directory", async () => {
-    const root = await createTempProject()
+    const root = await tempDir()
     await touch(root, "server/channels/alerts.ts", "export default { adapter: { kind: 'log', send() { return {} } } }\n")
     await touch(root, "server/channels/shared.ts", "export default { format(text: string) { return text.trim() } }\n")
 
@@ -128,7 +115,7 @@ describe("discoverChannelDefinitions", () => {
   })
 
   it("keeps modules that it cannot read statically", async () => {
-    const root = await createTempProject()
+    const root = await tempDir()
     await touch(root, "server/channels/alerts.ts", "const adapter = createAdapter()\nexport default { ...adapter }\n")
     await touch(root, "server/channels/pager.ts", "import { definition } from './shared/pager-definition'\nexport default definition\n")
     await touch(root, "server/channels/relay.ts", "export * from './shared/relay-definition'\n")
@@ -140,7 +127,7 @@ describe("discoverChannelDefinitions", () => {
 
 describe("readKnownChannelAdapter", () => {
   async function read(source: string): Promise<string | undefined> {
-    const root = await createTempProject()
+    const root = await tempDir()
     await touch(root, "server/channels/hook.ts", source)
     return readKnownChannelAdapter(join(root, "server/channels/hook.ts"))
   }
