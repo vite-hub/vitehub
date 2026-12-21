@@ -1,37 +1,84 @@
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 import { build as bundle } from "esbuild"
+import { nitro } from "nitro/vite"
 import ts from "typescript"
 import { installStandardContext } from "@vite-hub/runtime/internal/h3"
 import { H3, setResponseHeader } from "h3"
-import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { resolveConfig as resolveViteConfig } from "vite"
 import { createProviderDeploymentOutputGenerationState, getProviderRuntimeModule, getVercelRuntimePackages, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import type { UserConfig } from "vite"
 import { VITEHUB_DEPLOYMENT_HOST, VITEHUB_FEATURES, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PREPARE, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 
 import { BLOB_VIRTUAL_CONFIG_ID, hubBlob } from "../src/vite.ts"
-
-const temporaryDirectories: string[] = []
-
-afterAll(async () => {
-  await Promise.all(temporaryDirectories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
-})
-
-async function temporaryDirectory(prefix: string, parent = tmpdir()) {
-  const directory = await mkdtemp(join(parent, prefix))
-  temporaryDirectories.push(directory)
-  return directory
-}
+import { stubEnv } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 const execFileAsync = promisify(execFile)
 const workspaceRoot = resolve(import.meta.dirname, "../../..")
+
+function runConfig(plugin: ReturnType<typeof hubBlob>, userConfig: Record<string, unknown>, command: "build" | "serve" = "build") {
+  const hook = typeof plugin.config === "function" ? plugin.config : plugin.config!.handler
+  return Reflect.apply(hook, undefined, [userConfig, { command }])
+}
+
+async function runConfigResolved(plugin: ReturnType<typeof hubBlob>, config: Record<string, unknown>) {
+  const hook = typeof plugin.configResolved === "function" ? plugin.configResolved : plugin.configResolved!.handler
+  await Reflect.apply(hook, undefined, [config])
+}
+
+function runBuildStart(plugin: ReturnType<typeof hubBlob>, context: unknown) {
+  const hook = typeof plugin.buildStart === "function" ? plugin.buildStart : plugin.buildStart!.handler
+  Reflect.apply(hook, context, [])
+}
+
+function readGenerated(root: string, ...segments: string[]) {
+  return readFile(join(root, ".vitehub", ...segments), "utf8")
+}
+
+function bundleNode(options: Parameters<typeof bundle>[0]) {
+  return bundle({
+    bundle: true,
+    format: "esm",
+    logLevel: "silent",
+    platform: "node",
+    target: "node24",
+    ...options,
+    metafile: true,
+  })
+}
+
+function expectOnlyNodeExternals(result: Awaited<ReturnType<typeof bundleNode>>) {
+  const externalImports = Object.values(result.metafile.outputs)
+    .flatMap(output => output.imports)
+    .filter(imported => imported.external)
+    .map(imported => imported.path)
+  expect(externalImports.every(path => path.startsWith("node:"))).toBe(true)
+}
+
+function blobRouteStubPlugin(name: string, contents: string[]) {
+  return {
+    name,
+    setup(build: Parameters<NonNullable<Parameters<typeof bundle>[0]["plugins"]>[number]["setup"]>[0]) {
+      build.onResolve({ filter: /^virtual:blob-test\/media$/ }, () => ({ path: join(workspaceRoot, "packages/blob/src/media/variant.ts") }))
+      build.onResolve({ filter: /^virtual:blob-test$/ }, () => ({ namespace: name, path: "blob" }))
+      build.onLoad({ filter: /.*/, namespace: name }, () => ({
+        contents: [
+          `import { createBlobStorage } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/storage.ts"))}`,
+          ...contents,
+        ].join("\n"),
+        resolveDir: workspaceRoot,
+        loader: "js" as const,
+      }))
+    },
+  }
+}
 async function serveRouteRequest(artifactFile: string, routeBase = "", priorCacheControl?: string, baseURL = "", requestBase = routeBase) {
   routeBase = routeBase.replace(/\/+$/, "").replace(/\[([^\]]+)\]/g, ":$1")
   requestBase = requestBase.replace(/\/+$/, "")
@@ -51,56 +98,6 @@ async function serveRouteRequest(artifactFile: string, routeBase = "", priorCach
 
 function driverImports(source: string) {
   return source.match(/from\s+["'][^"']+\/drivers\/[^"']+["']/g) || []
-}
-
-function runConfig(plugin: ReturnType<typeof hubBlob>, userConfig: Record<string, unknown>, command: "build" | "serve" = "build") {
-  const hook = typeof plugin.config === "function" ? plugin.config : plugin.config?.handler
-  return Reflect.apply(hook as (...args: unknown[]) => unknown, undefined, [userConfig, { command }])
-}
-
-async function runConfigResolved(plugin: ReturnType<typeof hubBlob>, config: Record<string, unknown>) {
-  await Reflect.apply(plugin.configResolved as (...args: unknown[]) => unknown, undefined, [config])
-}
-
-function stubEnvs(values: Record<string, string | undefined>) {
-  for (const [key, value] of Object.entries(values)) vi.stubEnv(key, value)
-  onTestFinished(() => {
-    vi.unstubAllEnvs()
-  })
-}
-
-function readGenerated(root: string, ...segments: string[]) {
-  return readFile(join(root, ".vitehub", ...segments), "utf8")
-}
-
-function bundleNode(options: Parameters<typeof bundle>[0]) {
-  return bundle({
-    bundle: true,
-    format: "esm",
-    logLevel: "silent",
-    platform: "node",
-    target: "node24",
-    ...options,
-  })
-}
-
-function expectOnlyNodeExternals(result: Awaited<ReturnType<typeof bundle>>) {
-  const externalImports = Object.values(result.metafile!.outputs)
-    .flatMap(output => output.imports)
-    .filter(imported => imported.external)
-    .map(imported => imported.path)
-  expect(externalImports.every(path => path.startsWith("node:"))).toBe(true)
-}
-
-function blobRouteStubPlugin(name: string, contents: string) {
-  return {
-    name,
-    setup(build: Parameters<NonNullable<Parameters<typeof bundle>[0]["plugins"]>[number]["setup"]>[0]) {
-      build.onResolve({ filter: /^virtual:blob-test\/media$/ }, () => ({ path: join(workspaceRoot, "packages/blob/src/media/variant.ts") }))
-      build.onResolve({ filter: /^virtual:blob-test$/ }, () => ({ namespace: name, path: "blob" }))
-      build.onLoad({ filter: /.*/, namespace: name }, () => ({ contents, loader: "js" as const, resolveDir: workspaceRoot }))
-    },
-  }
 }
 
 describe("hubBlob", () => {
@@ -123,7 +120,7 @@ describe("hubBlob", () => {
   })
 
   it.each([undefined, { access: "public" } as const, { authorize: true } as const])("only restarts authorized Blob serving for Auth discovery changes (%j)", async (serve) => {
-    const root = await temporaryDirectory("vitehub-blob-auth-watcher-")
+    const root = await tempRoot("vitehub-blob-auth-watcher-")
     const plugin = hubBlob({ driver: "fs", serve })
     await runConfigResolved(plugin, {
       build: { outDir: "dist" },
@@ -150,9 +147,14 @@ describe("hubBlob", () => {
   })
 
   it("uses the bundled driver in the Nitro Vercel shared runtime", async () => {
-    const root = await temporaryDirectory("vitehub-blob-nitro-vercel-runtime-")
+    const root = await tempRoot("vitehub-blob-nitro-vercel-runtime-")
     const plugin = hubBlob({ access: "private", driver: "vercel" })
-    await runConfigResolved(plugin, { build: { outDir: "dist" }, nitro: { preset: "vercel" }, plugins: [{ name: "nitro:main" }], root })
+    await runConfigResolved(plugin, {
+      build: { outDir: "dist" },
+      nitro: { preset: "vercel" },
+      plugins: [{ name: "nitro:main" }],
+      root,
+    })
 
     const runtime = await readGenerated(root, "nitro", "blob", "runtime.mjs")
     expect(runtime).toContain("/drivers/vercel-bundled")
@@ -163,7 +165,7 @@ describe("hubBlob", () => {
     ["cloudflare_module", "cloudflare", { binding: "BLOB", bucketName: "assets", driver: "cloudflare" }],
     ["vercel", "vercel", { access: "private", driver: "vercel" }],
   ] as const)("gives sibling %s host functions the Nitro Blob runtime module", async (preset, provider, store) => {
-    const root = await temporaryDirectory("vitehub-blob-sibling-runtime-")
+    const root = await tempRoot("vitehub-blob-sibling-runtime-")
     const plugin = hubBlob(store)
     const resolvedConfig = { build: { outDir: "dist" }, command: "build", nitro: { preset }, plugins: [{ name: "nitro:main" }], root }
     await runConfigResolved(plugin, resolvedConfig)
@@ -171,7 +173,7 @@ describe("hubBlob", () => {
     const sibling = createProviderDeploymentOutputGenerationState()
     const catalog = useProviderOutputCatalog(resolvedConfig)
     sibling.capture(context, catalog)
-    Reflect.apply(plugin.buildStart as () => void, context, [])
+    runBuildStart(plugin, context)
 
     const generation = sibling.get(context)
     expect(getProviderRuntimeModule(catalog, "blob", provider, generation)).toBe(join(root, ".vitehub", "nitro", "blob", "runtime.mjs"))
@@ -180,22 +182,27 @@ describe("hubBlob", () => {
   })
 
   it("gives sibling host functions no Blob runtime for local fs stores", async () => {
-    const root = await temporaryDirectory("vitehub-blob-sibling-fs-")
+    const root = await tempRoot("vitehub-blob-sibling-fs-")
     const plugin = hubBlob({ driver: "fs" })
     const resolvedConfig = { build: { outDir: "dist" }, command: "build", nitro: { preset: "vercel" }, plugins: [{ name: "nitro:main" }], root }
     await runConfigResolved(plugin, resolvedConfig)
-    Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
+    runBuildStart(plugin, { environment: {} })
 
     expect(getProviderRuntimeModule(useProviderOutputCatalog(resolvedConfig), "blob", "vercel")).toBeUndefined()
   })
 
   it("uses the bundled driver when Vercel is detected from the environment", async () => {
-    const root = await temporaryDirectory("vitehub-blob-nitro-vercel-env-runtime-")
-    stubEnvs({ VERCEL: "1" })
+    const root = await tempRoot("vitehub-blob-nitro-vercel-env-runtime-")
+    stubEnv({ VERCEL: "1" })
     const plugin = hubBlob({ access: "private", driver: "vercel" })
-    await runConfigResolved(plugin, { build: { outDir: "dist" }, plugins: [{ name: "nitro:main" }], root })
+    await runConfigResolved(plugin, {
+      build: { outDir: "dist" },
+      plugins: [{ name: "nitro:main" }],
+      root,
+    })
 
-    expect(await readGenerated(root, "nitro", "blob", "runtime.mjs")).toContain("/drivers/vercel-bundled")
+    const runtime = await readGenerated(root, "nitro", "blob", "runtime.mjs")
+    expect(runtime).toContain("/drivers/vercel-bundled")
   })
 
   it("resolves Blob config from the Vite layer", () => {
@@ -215,13 +222,21 @@ describe("hubBlob", () => {
     const plugin = hubBlob({ driver: "fs", base: ".inline/blob" })
 
     await runConfigResolved(plugin, {
-      [VITEHUB_FEATURES]: { blob: { base: ".top-level/blob", driver: "fs" } },
+      [VITEHUB_FEATURES]: { blob: {
+        base: ".top-level/blob",
+        driver: "fs",
+      } },
       build: { outDir: "dist" },
       root: process.cwd(),
     })
 
     expect(plugin.api.getConfig()).toEqual({
-      blob: { store: { base: ".top-level/blob", driver: "fs" } },
+      blob: {
+        store: {
+          base: ".top-level/blob",
+          driver: "fs",
+        },
+      },
     })
   })
 
@@ -240,15 +255,31 @@ describe("hubBlob", () => {
   })
 
   it("registers Nitro runtime setup without Blob serving", async () => {
-    const root = await temporaryDirectory("vitehub-blob-nitro-runtime-")
+    const root = await tempRoot("vitehub-blob-nitro-runtime-")
     const plugin = hubBlob({ driver: "fs", base: ".runtime/blob" })
-    const userConfig = { nitro: { plugins: ["server/plugin.ts"] } }
+    const userConfig = {
+      nitro: {
+        plugins: ["server/plugin.ts"],
+      },
+    }
 
     expect(await runConfig(plugin, userConfig)).toBeUndefined()
-    expect(userConfig).toMatchObject({ nitro: { plugins: ["server/plugin.ts", ".vitehub/nitro/blob/plugin.ts"] } })
-    const existingPluginConfig = { nitro: { plugins: [".vitehub/nitro/blob/plugin.ts"] } }
+    expect(userConfig).toMatchObject({
+      nitro: {
+        plugins: ["server/plugin.ts", ".vitehub/nitro/blob/plugin.ts"],
+      },
+    })
+    const existingPluginConfig = {
+      nitro: {
+        plugins: [".vitehub/nitro/blob/plugin.ts"],
+      },
+    }
     expect(await runConfig(plugin, existingPluginConfig)).toBeUndefined()
-    expect(existingPluginConfig).toMatchObject({ nitro: { plugins: [".vitehub/nitro/blob/plugin.ts"] } })
+    expect(existingPluginConfig).toMatchObject({
+      nitro: {
+        plugins: [".vitehub/nitro/blob/plugin.ts"],
+      },
+    })
     await runConfigResolved(plugin, { build: { outDir: "dist" }, root })
 
     const nitroPlugin = await readGenerated(root, "nitro", "blob", "plugin.ts")
@@ -263,7 +294,11 @@ describe("hubBlob", () => {
   it("resolves generated paths while a framework replays Blob config", () => {
     const root = process.cwd()
     const plugin = hubBlob({ driver: "fs" })
-    const userConfig = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, nitro: {}, root }
+    const userConfig = {
+      [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
+      nitro: {},
+      root,
+    }
 
     runConfig(plugin, userConfig)
 
@@ -273,8 +308,8 @@ describe("hubBlob", () => {
   })
 
   it("resolves generated Nitro registrations from the final Vite root", async () => {
-    const root = await temporaryDirectory("vitehub-blob-nitro-root-")
-    const staleRoot = await temporaryDirectory("vitehub-blob-nitro-stale-root-")
+    const root = await tempRoot("vitehub-blob-nitro-root-")
+    const staleRoot = await tempRoot("vitehub-blob-nitro-stale-root-")
     await writeFile(join(root, "package.json"), "{}\n")
     const plugin = hubBlob({
       bucketName: "assets",
@@ -288,7 +323,11 @@ describe("hubBlob", () => {
     const resolvedMiddleware = resolve(root, generatedMiddleware)
     const resolvedServeHandler = resolve(root, generatedServeHandler)
     const userConfig: {
-      nitro: { handlers?: unknown[], plugins?: string[], preset: string }
+      nitro: {
+        handlers?: unknown[]
+        plugins?: string[]
+        preset: string
+      }
     } = { nitro: { preset: "cloudflare_module" } }
 
     runConfig(plugin, userConfig)
@@ -330,13 +369,17 @@ describe("hubBlob", () => {
   })
 
   it("generates Nitro Blob files from the Nuxt project root", async () => {
-    const root = await temporaryDirectory("vitehub-blob-nuxt-root-")
+    const root = await tempRoot("vitehub-blob-nuxt-root-")
     const appRoot = join(root, "app")
     const generatedPlugin = join(root, ".vitehub", "nitro", "blob", "plugin.ts")
     await mkdir(appRoot)
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "blob-nuxt-app" }))
     const plugin = hubBlob({ driver: "fs" })
-    const resolvedConfig = { build: { outDir: "dist" }, nitro: {}, root: appRoot }
+    const resolvedConfig = {
+      build: { outDir: "dist" },
+      nitro: {},
+      root: appRoot,
+    }
 
     await runConfigResolved(plugin, resolvedConfig)
 
@@ -346,8 +389,8 @@ describe("hubBlob", () => {
   })
 
   it("runs selected default and named Blob stores from a standalone Node artifact", async () => {
-    const root = await temporaryDirectory("vitehub-blob-nitro-node-")
-    const artifactRoot = await temporaryDirectory("vitehub-blob-nitro-artifact-")
+    const root = await tempRoot("vitehub-blob-nitro-node-")
+    const artifactRoot = await tempRoot("vitehub-blob-nitro-artifact-")
     const plugin = hubBlob({
       stores: {
         archive: { base: ".data/archive", driver: "fs" },
@@ -381,7 +424,7 @@ describe("hubBlob", () => {
       "console.log(JSON.stringify({ archiveValue, defaultValue }))",
       "",
     ].join("\n"), "utf8")
-    const buildResult = await bundleNode({ entryPoints: [entryFile], metafile: true, outfile: artifactFile })
+    const buildResult = await bundleNode({ entryPoints: [entryFile], outfile: artifactFile })
 
     expectOnlyNodeExternals(buildResult)
     const { stdout } = await execFileAsync(process.execPath, [artifactFile], { cwd: artifactRoot })
@@ -389,14 +432,17 @@ describe("hubBlob", () => {
   })
 
   it("does not initialize an unused env-backed default store during startup", async () => {
-    const root = await temporaryDirectory("vitehub-blob-nitro-lazy-default-")
-    const artifactRoot = await temporaryDirectory("vitehub-blob-nitro-lazy-artifact-")
-    const plugin = hubBlob({ driver: "vercel" })
-    await runConfigResolved(plugin, { build: { outDir: "dist" }, root })
+    const root = await tempRoot("vitehub-blob-nitro-lazy-default-")
+    const artifactRoot = await tempRoot("vitehub-blob-nitro-lazy-artifact-")
+    await runConfigResolved(hubBlob({ driver: "vercel" }), { build: { outDir: "dist" }, root })
 
     const entryFile = join(root, "entry.mjs")
     const artifactFile = join(artifactRoot, "server.mjs")
-    await writeFile(entryFile, "import './.vitehub/nitro/blob/runtime.mjs'\nconsole.log('started')\n", "utf8")
+    await writeFile(entryFile, [
+      "import './.vitehub/nitro/blob/runtime.mjs'",
+      "console.log('started')",
+      "",
+    ].join("\n"), "utf8")
     await bundleNode({ entryPoints: [entryFile], outfile: artifactFile })
 
     const { stdout } = await execFileAsync(process.execPath, [artifactFile], {
@@ -407,11 +453,10 @@ describe("hubBlob", () => {
   })
 
   it.each(["vercel", "netlify-blobs"] as const)("preserves generated default and named %s stores when Nitro installs its plugin", async (driver) => {
-    const root = await temporaryDirectory("vitehub-blob-nitro-replay-")
-    stubEnvs({ ASSETS_BLOB_TOKEN: "assets-token" })
+    const root = await tempRoot("vitehub-blob-nitro-replay-")
+    stubEnv({ ASSETS_BLOB_TOKEN: "assets-token" })
     const store = (name: string) => driver === "netlify-blobs" ? { driver, name } : { driver, ...(name === "assets" ? { token: "assets-token" } : {}) }
-    const plugin = hubBlob({ stores: { default: store("default"), assets: store("assets") } })
-    await runConfigResolved(plugin, {
+    await runConfigResolved(hubBlob({ stores: { default: store("default"), assets: store("assets") } }), {
       build: { outDir: "dist" },
       nitro: { preset: driver === "vercel" ? "vercel" : "netlify" },
       plugins: [{ name: "nitro:main" }],
@@ -440,11 +485,10 @@ describe("hubBlob", () => {
   })
 
   it("generates only the selected Netlify Blob driver for Nitro", async () => {
-    const root = await temporaryDirectory("vitehub-blob-nitro-netlify-")
-    const artifactRoot = await temporaryDirectory("vitehub-blob-netlify-artifact-")
-    stubEnvs({ VITEHUB_HOST: "netlify" })
-    const plugin = hubBlob()
-    await runConfigResolved(plugin, { build: { outDir: "dist" }, root })
+    const root = await tempRoot("vitehub-blob-nitro-netlify-")
+    const artifactRoot = await tempRoot("vitehub-blob-netlify-artifact-")
+    stubEnv({ VITEHUB_HOST: "netlify" })
+    await runConfigResolved(hubBlob(), { build: { outDir: "dist" }, root })
 
     const runtimeSource = await readGenerated(root, "nitro", "blob", "runtime.mjs")
     expect(driverImports(runtimeSource)).toHaveLength(1)
@@ -483,7 +527,6 @@ describe("hubBlob", () => {
     const buildResult = await bundleNode({
       alias: { "@vite-hub/blob/runtime/state": join(import.meta.dirname, "../dist/runtime/state.js") },
       entryPoints: [entryFile],
-      metafile: true,
       outfile: artifactFile,
     })
     const artifactSource = await readFile(artifactFile, "utf8")
@@ -501,7 +544,7 @@ describe("hubBlob", () => {
   })
 
   it("contributes deduplicated R2 bindings when Nitro owns Cloudflare output", async () => {
-    const root = await temporaryDirectory("vitehub-blob-nitro-r2-")
+    const root = await tempRoot("vitehub-blob-nitro-r2-")
     const plugin = hubBlob({
       stores: {
         default: { binding: "ASSETS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
@@ -530,7 +573,7 @@ describe("hubBlob", () => {
       } },
       build: { outDir: "dist" },
       nitro: {
-        ...(userConfig as { nitro?: object }).nitro,
+        ...userConfig.nitro,
         cloudflare: {
           wrangler: {
             compatibility_flags: ["custom"],
@@ -556,10 +599,9 @@ describe("hubBlob", () => {
   })
 
   it("contributes R2 bindings from the Cloudflare Nitro preset", () => {
-    const plugin = hubBlob({ bucketName: "vitehub-blob", driver: "cloudflare" })
     const userConfig = { nitro: { preset: "cloudflare-module" } }
 
-    runConfig(plugin, userConfig)
+    runConfig(hubBlob({ bucketName: "vitehub-blob", driver: "cloudflare" }), userConfig)
 
     expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.r2_buckets", [
       { binding: "BLOB", bucket_name: "vitehub-blob" },
@@ -599,7 +641,7 @@ describe("hubBlob", () => {
   it("bundles Cloudflare middleware and reads Standard Context bindings on H3 requests", async () => {
     const tempDir = join(workspaceRoot, ".cache/blob-middleware")
     await mkdir(tempDir, { recursive: true })
-    const root = await temporaryDirectory("nitro-", tempDir)
+    const root = await tempRoot("nitro-", tempDir)
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "blob-nitro-middleware", private: true }))
     const plugin = hubBlob({ driver: "cloudflare", bucketName: "assets" })
     const config: { build: { outDir: string }, nitro: { preset: string, handlers?: Array<{ handler: string, route?: string }> }, root: string } = {
@@ -660,7 +702,7 @@ describe("hubBlob", () => {
   })
 
   it("writes Cloudflare plugin and middleware files that typecheck with the cloudflare:workers declaration of vite-hub/nuxt", { timeout: 30_000 }, async () => {
-    const root = await temporaryDirectory("vitehub-blob-cloudflare-types-")
+    const root = await tempRoot("vitehub-blob-cloudflare-types-")
     await writeFile(join(root, "package.json"), "{}\n")
     const plugin = hubBlob({ driver: "cloudflare", bucketName: "assets", images: { sizes: [320, 640] } })
     await runConfigResolved(plugin, { build: { outDir: "dist" }, nitro: { preset: "cloudflare_module" }, root })
@@ -679,8 +721,8 @@ describe("hubBlob", () => {
   })
 
   it("uses Cloudflare defaults for the Nitro runtime when hosting is inferred", { timeout: 30_000 }, async () => {
-    const root = await temporaryDirectory("vitehub-blob-inferred-cloudflare-")
-    stubEnvs({ BLOB_BUCKET_NAME: "assets", VITEHUB_HOST: "cloudflare" })
+    const root = await tempRoot("vitehub-blob-inferred-cloudflare-")
+    stubEnv({ BLOB_BUCKET_NAME: "assets", VITEHUB_HOST: "cloudflare" })
     const plugin = hubBlob()
     const value = { nitro: {}, build: { outDir: "dist" }, plugins: [{ name: "nitro:main" }], root }
 
@@ -698,19 +740,20 @@ describe("hubBlob", () => {
     expect(middleware).toContain("setActiveCloudflareEnv(env)")
 
     await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
-    const writeTsconfig = (files: string[]) => writeFile(join(root, "tsconfig.json"), `${JSON.stringify({
-      compilerOptions: { module: "Preserve", moduleResolution: "Bundler", noEmit: true, skipLibCheck: true, strict: true, types: [] },
-      files,
-    }, null, 2)}\n`)
-    await writeTsconfig([".vitehub/nitro/blob/middleware.ts"])
-    await execFileAsync(process.execPath, [join(workspaceRoot, "node_modules/typescript/bin/tsc"), "-p", root], { cwd: root })
+    const checkTypecheck = async (files: string[]) => {
+      await writeFile(join(root, "tsconfig.json"), `${JSON.stringify({
+        compilerOptions: { module: "Preserve", moduleResolution: "Bundler", noEmit: true, skipLibCheck: true, strict: true, types: [] },
+        files,
+      }, null, 2)}\n`)
+      await execFileAsync(process.execPath, [join(workspaceRoot, "node_modules/typescript/bin/tsc"), "-p", root], { cwd: root })
+    }
+    await checkTypecheck([".vitehub/nitro/blob/middleware.ts"])
     await writeFile(join(root, "runtime-types.d.ts"), "declare module 'cloudflare:workers' {\n  export const env: unknown\n}\n")
-    await writeTsconfig(["runtime-types.d.ts", ".vitehub/nitro/blob/middleware.ts"])
-    await execFileAsync(process.execPath, [join(workspaceRoot, "node_modules/typescript/bin/tsc"), "-p", root], { cwd: root })
+    await checkTypecheck(["runtime-types.d.ts", ".vitehub/nitro/blob/middleware.ts"])
   })
 
   it("does not import cloudflare:workers in vite dev, where the Nitro dev runner can be Node", async () => {
-    const root = await temporaryDirectory("vitehub-blob-cloudflare-dev-")
+    const root = await tempRoot("vitehub-blob-cloudflare-dev-")
     const plugin = hubBlob({ bucketName: "assets", driver: "cloudflare" })
     const value = { nitro: { preset: "cloudflare-module" }, build: { outDir: "dist" }, plugins: [{ name: "nitro:main" }], root }
 
@@ -730,7 +773,7 @@ describe("hubBlob", () => {
   })
 
   it("uses final Nitro ownership when the resolved preset changes", { timeout: 30_000 }, async () => {
-    const root = await temporaryDirectory("vitehub-blob-final-nitro-host-")
+    const root = await tempRoot("vitehub-blob-final-nitro-host-")
     const plugin = hubBlob({ binding: "ASSETS", bucketName: "assets", driver: "cloudflare" })
     const value = { nitro: { preset: "cloudflare_module" }, plugins: [{ name: "nitro:main" }] }
 
@@ -743,7 +786,8 @@ describe("hubBlob", () => {
     }
     await runConfigResolved(plugin, resolved)
 
-    expect(await readGenerated(root, "nitro", "blob", "plugin.ts")).not.toContain("cloudflare:workers")
+    const nitroPlugin = await readGenerated(root, "nitro", "blob", "plugin.ts")
+    expect(nitroPlugin).not.toContain("cloudflare:workers")
     const resolvedHandlers = ((resolved as { nitro: { handlers?: { handler: string }[] } }).nitro.handlers) ?? []
     expect(resolvedHandlers).not.toContainEqual(expect.objectContaining({ handler: ".vitehub/nitro/blob/middleware.ts" }))
   })
@@ -761,7 +805,7 @@ describe("hubBlob", () => {
   })
 
   it("removes an early R2 contribution when the final Nitro host changes", async () => {
-    const root = await temporaryDirectory("vitehub-blob-final-nitro-cleanup-")
+    const root = await tempRoot("vitehub-blob-final-nitro-cleanup-")
     const plugin = hubBlob({ binding: "ASSETS", bucketName: "assets", driver: "cloudflare" })
     const value = { nitro: { preset: "cloudflare_module" }, plugins: [{ name: "nitro:main" }], root }
 
@@ -781,11 +825,12 @@ describe("hubBlob", () => {
   })
 
   it("masks credentials embedded in Nitro runtime setup", async () => {
-    const root = await temporaryDirectory("vitehub-blob-nitro-masked-")
-    stubEnvs({ BLOB_READ_WRITE_TOKEN: "private-token" })
+    const root = await tempRoot("vitehub-blob-nitro-masked-")
+    stubEnv({ BLOB_READ_WRITE_TOKEN: "private-token" })
     await runConfigResolved(hubBlob(), { build: { outDir: "dist" }, root })
 
-    expect(await readGenerated(root, "nitro", "blob", "plugin.ts")).not.toContain("private-token")
+    const nitroPlugin = await readGenerated(root, "nitro", "blob", "plugin.ts")
+    expect(nitroPlugin).not.toContain("private-token")
     const runtime = await readGenerated(root, "nitro", "blob", "runtime.mjs")
     expect(runtime).toContain('"token": "********"')
     expect(runtime).not.toContain("private-token")
@@ -793,6 +838,7 @@ describe("hubBlob", () => {
 
   it("registers an opt-in Nitro serving route", async () => {
     const plugin = hubBlob({ serve: { access: "public" } })
+
     const userConfig = {}
     expect(await runConfig(plugin, userConfig, "serve")).toBeUndefined()
     expect(userConfig).toMatchObject({
@@ -830,7 +876,7 @@ describe("hubBlob", () => {
       command,
       nitro: { preset: "cloudflare_module" },
       plugins: [{ name: "nitro:main" }],
-      root: await temporaryDirectory("vitehub-blob-signed-route-"),
+      root: await tempRoot("vitehub-blob-signed-route-"),
     }
     await runConfig(plugin, config, command)
     await runConfigResolved(plugin, config)
@@ -844,15 +890,13 @@ describe("hubBlob", () => {
     ["the local fallback of R2", "serve", {}, { preset: "cloudflare_module" }, 1],
     ["a hosted Vercel Blob store", "build", { BLOB_READ_WRITE_TOKEN: "secret-token" }, {}, 0],
   ] as const)("registers the signed route in the Nitro instance for %s in %s", async (_name, command, env, nitroConfig, count) => {
-    const { nitro }: { nitro: () => unknown } = await import("nitro/vite" as string)
-    const root = await temporaryDirectory("vitehub-blob-signed-nitro-")
+    const root = await tempRoot("vitehub-blob-signed-nitro-")
     await writeFile(join(root, "package.json"), "{}")
-    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
+    stubEnv(env)
     let handlers: Array<{ route?: string }> | undefined
     let close: (() => Promise<void>) | undefined
     onTestFinished(async () => {
       await close?.()
-      vi.unstubAllEnvs()
     })
     await resolveViteConfig({
       configFile: false,
@@ -860,7 +904,7 @@ describe("hubBlob", () => {
       nitro: nitroConfig,
       plugins: [
         hubBlob({ images: false }),
-        nitro() as never,
+        nitro(),
         { name: "capture-nitro", nitro: { setup(instance: { close: () => Promise<void>, options: { handlers: Array<{ route?: string }> } }) {
           handlers = instance.options.handlers
           close = () => instance.close()
@@ -873,7 +917,7 @@ describe("hubBlob", () => {
   })
 
   it("writes the generated Nitro serving route handler", async () => {
-    const root = await temporaryDirectory("vitehub-blob-serve-route-")
+    const root = await tempRoot("vitehub-blob-serve-route-")
     const plugin = hubBlob({
       serve: {
         headers: {
@@ -893,6 +937,7 @@ describe("hubBlob", () => {
         },
       },
     })
+
     await runConfigResolved(plugin, { build: { outDir: "dist" }, root })
 
     const handler = await readGenerated(root, "blob", "serve-route.ts")
@@ -904,8 +949,7 @@ describe("hubBlob", () => {
   })
 
   it.each([undefined, "https://cdn.example.com/mount/"])("links to the mounted Blob route with public base %s", async (publicBaseUrl) => {
-    const { nitro } = await import("nitro/vite")
-    const root = await temporaryDirectory("vitehub-blob-mounted-url-")
+    const root = await tempRoot("vitehub-blob-mounted-url-")
     await writeFile(join(root, "package.json"), "{}")
     let close: (() => Promise<void>) | undefined
     onTestFinished(async () => {
@@ -923,8 +967,7 @@ describe("hubBlob", () => {
     }, "serve")
 
     const artifactFile = join(root, "mounted.mjs")
-    await bundle({
-      bundle: true,
+    await bundleNode({
       stdin: {
         contents: [
           "export { blob } from './.vitehub/nitro/blob/runtime.mjs'",
@@ -933,10 +976,8 @@ describe("hubBlob", () => {
         resolveDir: root,
       },
       alias: { "@vite-hub/blob": join(root, ".vitehub/nitro/blob/runtime.mjs"), "@vite-hub/blob/media": join(workspaceRoot, "packages/blob/src/media/variant.ts") },
-      format: "esm",
       nodePaths: [join(workspaceRoot, "node_modules")],
       outfile: artifactFile,
-      platform: "node",
     })
 
     const { blob, handler } = await import(pathToFileURL(artifactFile).href) as {
@@ -1000,7 +1041,7 @@ describe("hubBlob", () => {
     ].map(test => ({ ...test, expectedCacheControl: "public, max-age=0, s-maxage=0" })),
   ]
   it.each(serveCacheCases)("preserves the Blob path and response with $name", async ({ expectedCacheControl, headers, route: serveRoute = "/_vitehub/blob", baseURL = "", requestRoute = serveRoute }) => {
-    const root = await temporaryDirectory("vitehub-blob-cached-route-")
+    const root = await tempRoot("vitehub-blob-cached-route-")
     const plugin = hubBlob({
       driver: "fs",
       serve: { headers, access: "public", route: serveRoute },
@@ -1013,7 +1054,6 @@ describe("hubBlob", () => {
       nodePaths: [join(workspaceRoot, "node_modules")],
       outfile: artifactFile,
       plugins: [blobRouteStubPlugin("blob-route-stub", [
-        `import { createBlobStorage } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/storage.ts"))}`,
         "const storage = createBlobStorage({",
         "  name: 'blob-route-test',",
         "  async head(pathname) {",
@@ -1027,7 +1067,7 @@ describe("hubBlob", () => {
         "  if (name !== 'default') throw new Error(`Unexpected store: ${name}`)",
         "  return storage",
         "} }",
-      ].join("\n"))],
+      ])],
     })
 
     const request = await serveRouteRequest(artifactFile, serveRoute, undefined, baseURL, requestRoute)
@@ -1110,16 +1150,14 @@ describe("hubBlob", () => {
   })
 
   it("keeps the Blob sandbox and a middleware CSP on the generated route", async () => {
-    const root = await temporaryDirectory("vitehub-blob-route-csp-")
-    const plugin = hubBlob({ driver: "fs", serve: { access: "public" } }, { importBase: "virtual:blob-test" })
-    await runConfigResolved(plugin, { build: { outDir: "dist" }, root })
+    const root = await tempRoot("vitehub-blob-route-csp-")
+    await runConfigResolved(hubBlob({ driver: "fs", serve: { access: "public" } }, { importBase: "virtual:blob-test" }), { build: { outDir: "dist" }, root })
     const artifactFile = join(root, "serve-route.mjs")
     await bundleNode({
       entryPoints: [join(root, ".vitehub", "blob", "serve-route.ts")],
       nodePaths: [join(workspaceRoot, "node_modules")],
       outfile: artifactFile,
       plugins: [blobRouteStubPlugin("blob-route-csp-stub", [
-        `import { createBlobStorage } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/storage.ts"))}`,
         "const types = { 'page.html': 'text/html', 'photo.png': 'image/png' }",
         "const storage = createBlobStorage({",
         "  name: 'blob-route-csp-test',",
@@ -1127,7 +1165,7 @@ describe("hubBlob", () => {
         "  async get(pathname) { return new Blob(['content'], { type: types[pathname] }) },",
         "})",
         "export const blob = { store() { return storage } }",
-      ].join("\n"))],
+      ])],
     })
     const artifact = await import(pathToFileURL(artifactFile).href) as { default: { fetch: (request: Request) => Promise<Response> } }
     for (const appPolicy of ["default-src 'self'", ""]) {
@@ -1167,6 +1205,11 @@ describe("hubBlob", () => {
       return calls
     }
 
+    async function writeServerBlob(root: string, content: string, extension = ".ts") {
+      await mkdir(join(root, "server"), { recursive: true })
+      await writeFile(join(root, "server", `blob${extension}`), content)
+    }
+
     async function bundleServeRoute(root: string, priorCacheControl?: string, route = "/photos") {
       const artifactFile = join(root, "serve-route.mjs")
       await bundleNode({
@@ -1175,7 +1218,6 @@ describe("hubBlob", () => {
         outfile: artifactFile,
         plugins: [
           blobRouteStubPlugin("blob-authorize-route-stub", [
-            `import { createBlobStorage } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/storage.ts"))}`,
             "const storage = createBlobStorage({",
             "  name: 'blob-auth-test',",
             "  async head(pathname) { return { pathname, contentType: 'image/jpeg', size: 3, etag: '\"photo-v1\"', uploadedAt: new Date(0), metadata: {} } },",
@@ -1187,9 +1229,9 @@ describe("hubBlob", () => {
             "    return storage.serve(event, pathname, options)",
             "  },",
             "} } }",
-          ].join("\n")),
+          ]),
           {
-            name: "auth-provider-test",
+            name: "auth-provider-stub",
             setup(build) {
               build.onResolve({ filter: /^#vitehub\/auth\/server$/ }, () => ({
                 path: join(workspaceRoot, "packages/auth/src/internal/server.ts"),
@@ -1233,11 +1275,12 @@ describe("hubBlob", () => {
     }
 
     it("requires a session before the store read and before conditional handling", async () => {
-      const root = await temporaryDirectory("vitehub-blob-authorize-session-")
+      const root = await tempRoot("vitehub-blob-authorize-session-")
       const calls = trackServeCalls()
       const plugin = hubBlob({ driver: "fs", serve: { authorize: true, route: "/photos" } }, { importBase: "virtual:blob-test" })
       await runConfigResolved(plugin, { build: { outDir: "dist" }, plugins: [authPlugin], root })
-      expect(await readGenerated(root, "blob", "serve-route.ts")).toContain("import { withAuthorization } from \"#vitehub/auth/server\"")
+      const handler = await readGenerated(root, "blob", "serve-route.ts")
+      expect(handler).toContain("import { withAuthorization } from \"#vitehub/auth/server\"")
 
       const request = await bundleServeRoute(root, "public, max-age=3600")
       const anonymous = await request("u1/meal.jpg")
@@ -1272,16 +1315,16 @@ describe("hubBlob", () => {
         ]
       }),
     ])("runs the authorize export from server/blob$extension: $policy", async ({ extension, policy }) => {
-      const root = await temporaryDirectory("vitehub-blob-authorize-module-")
+      const root = await tempRoot("vitehub-blob-authorize-module-")
       const calls = trackServeCalls()
-      await mkdir(join(root, "server"), { recursive: true })
-      await writeFile(join(root, "server", `blob${extension}`), `${policy}\n`)
+      await writeServerBlob(root, `${policy}\n`, extension)
       const plugin = hubBlob({
         driver: "fs",
         serve: { authorize: true, headers: { "Cache-Control": "private, max-age=60" }, route: "/photos" },
       }, { importBase: "virtual:blob-test" })
       await runConfigResolved(plugin, { build: { outDir: "dist" }, plugins: [[authPlugin]], root })
-      expect(await readGenerated(root, "blob", "serve-route.ts")).toContain(`import { authorize } from ${JSON.stringify(join(root, "server", `blob${extension}`))}`)
+      const handler = await readGenerated(root, "blob", "serve-route.ts")
+      expect(handler).toContain(`import { authorize } from ${JSON.stringify(join(root, "server", `blob${extension}`))}`)
 
       const request = await bundleServeRoute(root)
       const own = await request("u1/meal.jpg", { cookie: "session=u1" })
@@ -1293,10 +1336,9 @@ describe("hubBlob", () => {
     })
 
     it.each([false, true])("gives the authorize export the H3 event of the route (anonymous: %s)", async (anonymous) => {
-      const root = await temporaryDirectory("vitehub-blob-authorize-event-")
+      const root = await tempRoot("vitehub-blob-authorize-event-")
       trackServeCalls()
-      await mkdir(join(root, "server"), { recursive: true })
-      await writeFile(join(root, "server", "blob.ts"), [
+      await writeServerBlob(root, [
         "export const authorize = ({ event, user }) => {",
         "  event.res.headers.set('x-reader', user?.id ?? 'anonymous')",
         "  return event.context.params._ === `${user?.id ?? 'public'}/meal.jpg`",
@@ -1319,10 +1361,9 @@ describe("hubBlob", () => {
     })
 
     it("runs the anonymous authorize export for signed-out callers", async () => {
-      const root = await temporaryDirectory("vitehub-blob-authorize-anonymous-")
+      const root = await tempRoot("vitehub-blob-authorize-anonymous-")
       const calls = trackServeCalls()
-      await mkdir(join(root, "server"), { recursive: true })
-      await writeFile(join(root, "server", "blob.ts"), [
+      await writeServerBlob(root, [
         "export const authorize = ({ request, session, user }) => {",
         "  const pathname = new URL(request.url).pathname",
         "  if (pathname.startsWith('/f/public/')) return session === null || typeof session.id === 'string'",
@@ -1333,7 +1374,8 @@ describe("hubBlob", () => {
       ].join("\n"))
       const plugin = hubBlob({ driver: "fs", serve: { anonymous: true, authorize: true, route: "/f" } }, { importBase: "virtual:blob-test" })
       await runConfigResolved(plugin, { build: { outDir: "dist" }, plugins: [authPlugin], root })
-      expect(await readGenerated(root, "blob", "serve-route.ts")).toContain("import { withAnonymousAuthorization } from \"#vitehub/auth/server\"")
+      const handler = await readGenerated(root, "blob", "serve-route.ts")
+      expect(handler).toContain("import { withAnonymousAuthorization } from \"#vitehub/auth/server\"")
 
       const request = await bundleServeRoute(root, "public, max-age=3600", "/f")
       const shared = await request("public/meal.jpg")
@@ -1352,34 +1394,29 @@ describe("hubBlob", () => {
     })
 
     it("fails the build when anonymous serving has no authorize export", async () => {
-      const root = await temporaryDirectory("vitehub-blob-authorize-anonymous-missing-")
+      const root = await tempRoot("vitehub-blob-authorize-anonymous-missing-")
       const plugin = hubBlob({ driver: "fs", serve: { anonymous: true, authorize: true } })
-      await expect(runConfigResolved(plugin, { build: { outDir: "dist" }, plugins: [authPlugin], root }))
-        .rejects.toThrow("`blob.serve.anonymous` requires an `authorize` export")
+      await expect(runConfigResolved(plugin, { build: { outDir: "dist" }, plugins: [authPlugin], root })).rejects.toThrow("`blob.serve.anonymous` requires an `authorize` export")
     })
 
     it("fails the build when serve authorization has no Auth Definition", async () => {
-      const root = await temporaryDirectory("vitehub-blob-authorize-no-auth-")
+      const root = await tempRoot("vitehub-blob-authorize-no-auth-")
       for (const plugins of [[], [{ name: "@vite-hub/auth/vite", api: { getConfig: () => undefined } }]]) {
         const plugin = hubBlob({ driver: "fs", serve: { authorize: true } })
-        await expect(runConfigResolved(plugin, { build: { outDir: "dist" }, plugins, root }))
-          .rejects.toThrow("`blob.serve.authorize` requires an Auth Definition.")
+        await expect(runConfigResolved(plugin, { build: { outDir: "dist" }, plugins, root })).rejects.toThrow("`blob.serve.authorize` requires an Auth Definition.")
       }
     })
 
     it("fails the build when server/blob.ts exports authorize without serve authorization", async () => {
-      const root = await temporaryDirectory("vitehub-blob-authorize-disabled-")
-      await mkdir(join(root, "server"), { recursive: true })
-      await writeFile(join(root, "server", "blob.ts"), "export const authorize = () => true\n")
+      const root = await tempRoot("vitehub-blob-authorize-disabled-")
+      await writeServerBlob(root, "export const authorize = () => true\n")
       const plugin = hubBlob({ driver: "fs", serve: { access: "public", route: "/photos" } })
-      await expect(runConfigResolved(plugin, { build: { outDir: "dist" }, plugins: [authPlugin], root }))
-        .rejects.toThrow("but `blob.serve.authorize` is not true")
+      await expect(runConfigResolved(plugin, { build: { outDir: "dist" }, plugins: [authPlugin], root })).rejects.toThrow("but `blob.serve.authorize` is not true")
     })
 
     it("does not scan the default server directory when the host selects none", async () => {
-      const root = await temporaryDirectory("vitehub-blob-authorize-empty-server-dirs-")
-      await mkdir(join(root, "server"), { recursive: true })
-      await writeFile(join(root, "server", "blob.ts"), "export const authorize = () => true\n")
+      const root = await tempRoot("vitehub-blob-authorize-empty-server-dirs-")
+      await writeServerBlob(root, "export const authorize = () => true\n")
       const plugin = hubBlob({ driver: "fs", serve: { authorize: true } })
       await runConfigResolved(plugin, { build: { outDir: "dist" }, plugins: [authPlugin], root, [VITEHUB_SERVER_DIRS]: [] })
       const handler = await readGenerated(root, "blob", "serve-route.ts")
@@ -1389,8 +1426,9 @@ describe("hubBlob", () => {
   })
 
   it("imports the public root through the package base and its runtime state by file path", async () => {
-    const root = await temporaryDirectory("vitehub-blob-import-base-")
+    const root = await tempRoot("vitehub-blob-import-base-")
     const plugin = hubBlob({ driver: "fs", serve: { access: "public" } }, { importBase: "vite-hub/blob" })
+
     await runConfigResolved(plugin, { build: { outDir: "dist" }, root })
 
     const nitroPlugin = await readGenerated(root, "nitro", "blob", "plugin.ts")
@@ -1405,9 +1443,9 @@ describe("hubBlob", () => {
 })
 
 describe("hubBlob in vite dev", () => {
-  async function resolveConfig(plugin: ReturnType<typeof hubBlob>, command: "build" | "serve", nitro: Record<string, unknown> = {}) {
-    const root = await temporaryDirectory("vitehub-blob-dev-remote-")
-    await runConfigResolved(plugin, { build: { outDir: "dist" }, command, nitro, plugins: [{ name: "nitro:main" }], root })
+  async function resolveConfig(plugin: ReturnType<typeof hubBlob>, command: "build" | "serve", nitroConfig: Record<string, unknown> = {}) {
+    const root = await tempRoot("vitehub-blob-dev-remote-")
+    await runConfigResolved(plugin, { build: { outDir: "dist" }, command, nitro: nitroConfig, plugins: [{ name: "nitro:main" }], root })
     return root
   }
 
@@ -1434,10 +1472,10 @@ describe("hubBlob in vite dev", () => {
     ["cloudflare", { driver: "cloudflare" }, false],
     ["cloudflare", { driver: "cloudflare" }, true],
   ] as const)("keeps the %s host (%o, remote=%s) when ViteHub replaces Blob options", async (preset, options, remote) => {
-    stubEnvs({ BLOB_READ_WRITE_TOKEN: "", BLOB_STORE_ID: "" })
+    stubEnv({ BLOB_READ_WRITE_TOKEN: "", BLOB_STORE_ID: "" })
     const plugin = hubBlob(options, { presetDriver: effective => effective === options })
     if (plugin.config && typeof plugin.config !== "function") plugin.config.order = "post"
-    const root = await temporaryDirectory("vitehub-blob-app-remote-")
+    const root = await tempRoot("vitehub-blob-app-remote-")
     await resolveViteConfig({
       configFile: false,
       logLevel: "silent",
@@ -1462,7 +1500,7 @@ describe("hubBlob in vite dev", () => {
   })
 
   it("keeps a Vercel Blob token in env out of the dev runtime", async () => {
-    stubEnvs({ BLOB_READ_WRITE_TOKEN: "secret-token" })
+    stubEnv({ BLOB_READ_WRITE_TOKEN: "secret-token" })
     const plugin = hubBlob()
     const root = await resolveConfig(plugin, "serve")
 
@@ -1473,7 +1511,7 @@ describe("hubBlob in vite dev", () => {
   })
 
   it("keeps the build on Vercel Blob with or without remote", async () => {
-    stubEnvs({ BLOB_READ_WRITE_TOKEN: "secret-token" })
+    stubEnv({ BLOB_READ_WRITE_TOKEN: "secret-token" })
     const runtimes = await Promise.all([hubBlob(), hubBlob({ remote: true })].map(async (plugin) => {
       const root = await resolveConfig(plugin, "build")
       return readGenerated(root, "nitro", "blob", "runtime.mjs")
@@ -1493,19 +1531,19 @@ describe("hubBlob in vite dev", () => {
 
   it("keeps the Nitro files that the dev server loads when nuxt prepare replays the build", async () => {
     const plugin = hubBlob({ bucketName: "app-blob", driver: "cloudflare" }, { presetDriver: true })
-    const nitro = { preset: "cloudflare_module" }
-    const root = await resolveConfig(plugin, "serve", nitro)
+    const nitroConfig = { preset: "cloudflare_module" }
+    const root = await resolveConfig(plugin, "serve", nitroConfig)
     const read = () => Promise.all(["plugin.ts", "middleware.ts", "runtime.mjs"].map(file => readGenerated(root, "nitro", "blob", file)))
     const development = await read()
 
-    await runConfigResolved(plugin, { build: { outDir: "dist" }, command: "build", nitro, plugins: [{ name: "nitro:main" }], root, [VITEHUB_PREPARE]: true })
+    await runConfigResolved(plugin, { build: { outDir: "dist" }, command: "build", nitro: nitroConfig, plugins: [{ name: "nitro:main" }], root, [VITEHUB_PREPARE]: true })
 
     expect(await read()).toEqual(development)
   })
 
   it("gives the generated dev runtime of a vitehub() R2 store a local fs fallback", async () => {
-    const base = await temporaryDirectory("vitehub-blob-dev-fallback-")
-    stubEnvs({ BLOB_FS_BASE: base })
+    const base = await tempRoot("vitehub-blob-dev-fallback-")
+    stubEnv({ BLOB_FS_BASE: base })
     const root = await resolveConfig(hubBlob({ bucketName: "app-blob", driver: "cloudflare" }, { presetDriver: true }), "serve")
     const runtime = await import(pathToFileURL(join(root, ".vitehub", "nitro", "blob", "runtime.mjs")).href) as { blob: import("../src/types.ts").BlobStorage }
 
@@ -1519,7 +1557,7 @@ describe("hubBlob in vite dev", () => {
     [{ remote: true }, "Remote. `vite dev` uses the real store, so writes change real data."],
     [undefined, "Local. `vite dev` uses the `fs` driver in .vitehub/data/blob."],
   ] as const)("shows the development store of %o in inspect", async (options, development) => {
-    stubEnvs({ BLOB_READ_WRITE_TOKEN: "secret-token" })
+    stubEnv({ BLOB_READ_WRITE_TOKEN: "secret-token" })
     const plugin = hubBlob(options)
     await resolveConfig(plugin, "serve")
     const [inspector] = plugin.vitehub.inspect!().definitions!
