@@ -579,9 +579,11 @@ function trackNewTables(statement: string, tables: NewTables) {
       const body = statement.slice(match[0].length)
       const dropsAtCommit = tables.dialect === "postgresql" && keywordIndexes(body, "ON")
         .some(index => /^ON\s+COMMIT\s+DROP\b/i.test(body.slice(index)))
-      const copiesRows = keywordIndexes(body, "AS", "top-level").length > 0
+      const as = keywordIndexes(body, "AS", "top-level")[0]
+      const query = as === undefined ? undefined : body.slice(as + "AS".length)
       forgetUnqualifiedAlias(table)
-      if (!dropsAtCommit && (!copiesRows || readsOnlyNewRows(body))) add(table)
+      const copiesOnlyNewRows = query === undefined || (!/^\s*EXECUTE\b/i.test(query) && readsOnlyNewRows(query))
+      if (!dropsAtCommit && copiesOnlyNewRows) add(table)
       else forget(table)
     }
     return
