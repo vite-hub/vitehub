@@ -55,14 +55,14 @@ it("reads anything that is not a layout as the defaults", () => {
   expect(readViteHubPageActionsLayout('{"order":[1,"a"],"bar":{"a":"yes","b":true}}')).toEqual({ order: ["a"], bar: { b: true }, named: {} })
 })
 
-function mount(actions: () => readonly ViteHubPageAction[]) {
+function mount(actions: () => readonly ViteHubPageAction[], shortcuts?: Record<string, string>) {
   const pill = document.createElement("div")
   const bar = document.createElement("span")
   const menu = document.createElement("span")
   pill.append(bar, menu)
   document.body.append(pill)
   const controller = new AbortController()
-  const mounted = mountViteHubPageActions({ bar, menu, storage: "test-layout", actions, signal: controller.signal })
+  const mounted = mountViteHubPageActions({ bar, menu, storage: "test-layout", actions, ...shortcuts ? { shortcuts, reservedKeys: ["J"] } : {}, signal: controller.signal })
   const panel = menu.shadowRoot!.querySelector<HTMLElement>(".customize")!
   return {
     ...mounted,
@@ -98,6 +98,30 @@ it("draws the bar and the menu from the layout, and Customize moves an action an
   expect(pill.button("measure").hasAttribute("aria-label")).toBe(false)
   expect(pill.button("measure").textContent).toBe("Measure")
   expect(JSON.parse(localStorage.getItem("test-layout")!)).toMatchObject({ bar: { measure: true, comments: false, prompt: false }, named: { measure: true } })
+})
+
+it("changes a shortcut, rejects conflicts, clears it and restores it with the layout", () => {
+  const open = () => mount(() => [...comments, measure], { comments: "C", measure: "S" })
+  const pill = open()
+  pill.open()
+  const key = (key: string, shiftKey = false) => new KeyboardEvent("keydown", { key, shiftKey, bubbles: true })
+  const bind = (event: KeyboardEvent) => pill.panel.querySelector('[data-shortcut="comments"]')!.dispatchEvent(event)
+  bind(key("s"))
+  bind(key("j"))
+  expect(pill.button("comments").getAttribute("aria-keyshortcuts")).toBe("C")
+  bind(key("s", true))
+  expect(pill.shortcut(key("c"))).toBeUndefined()
+  expect(pill.shortcut(key("s"))?.id).toBe("measure")
+  expect(pill.shortcut(key("S", true))?.id).toBe("comments")
+  pill.check('[data-check="comments"]', false)
+  expect(open().item("comments").getAttribute("aria-keyshortcuts")).toBe("Shift+S")
+  bind(key("Backspace"))
+  expect(open().shortcut(key("S", true))).toBeUndefined()
+  expect(pill.item("comments").hasAttribute("aria-keyshortcuts")).toBe(false)
+  pill.panel.querySelector<HTMLButtonElement>("[data-reset]")!.click()
+  expect(pill.shortcut(key("c"))?.id).toBe("comments")
+  pill.panel.querySelector<HTMLButtonElement>("[data-undo]")!.click()
+  expect(pill.shortcut(key("c"))).toBeUndefined()
 })
 
 it("moves a row with the arrow keys on its grip and says where it went", () => {

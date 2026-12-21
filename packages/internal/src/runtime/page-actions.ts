@@ -62,6 +62,8 @@ export interface ViteHubPageActionsLayout {
   bar: Record<string, boolean>
   /** For each action whose look the person chose: `true` with its name, `false` with its icon only. */
   named: Record<string, boolean>
+  /** Changed shortcuts. An empty string turns a shortcut off. */
+  shortcuts?: Record<string, string>
 }
 
 /** One row of the list: one action, or the actions of a group. */
@@ -82,6 +84,10 @@ export interface ViteHubPageActionsOptions {
   pill?: HTMLElement | null
   /** The localStorage key of the person's layout, one for each pill, such as `vitehub-pill-layout`. */
   storage: string
+  /** Editable defaults by action ID, such as { comments: "C" }. Use shortcut(event) to find the action to run. */
+  shortcuts?: Readonly<Record<string, string>>
+  /** Keys used outside the action list. */
+  reservedKeys?: readonly string[]
   /** The actions of the tools, in their default order. The pill asks again on `update()`. */
   actions: () => readonly ViteHubPageAction[]
   /** Items of the menu that are not actions, such as an account's links. They come after the actions. */
@@ -103,7 +109,10 @@ export function readViteHubPageActionsLayout(text: string | null): ViteHubPageAc
   catch { return emptyLayout() }
   if (value === null || typeof value !== "object") return emptyLayout()
   const order: unknown = Reflect.get(value, "order")
+  const shortcuts = Object.entries(Object(Reflect.get(value, "shortcuts"))).filter((entry): entry is [string, string] =>
+    typeof entry[1] === "string" && (entry[1] === "" || /^(Shift\+)?[A-Z]$/.test(entry[1])))
   return {
+    ...shortcuts.length ? { shortcuts: Object.fromEntries(shortcuts) } : {},
     order: Array.isArray(order) ? order.filter(key => typeof key === "string") : [],
     bar: flags(Reflect.get(value, "bar")),
     named: flags(Reflect.get(value, "named")),
@@ -212,14 +221,19 @@ function store(key: string, layout: ViteHubPageActionsLayout | undefined): void 
  * Draws the actions of the pill in `bar` in the person's order, the menu in `menu` with the actions that are not in the
  * bar, and the Customize panel that the menu opens. Call `update()` when the actions change.
  */
-export function mountViteHubPageActions(options: ViteHubPageActionsOptions): ViteHubPageMenu {
-  const { bar, signal, storage } = options
+export function mountViteHubPageActions(options: ViteHubPageActionsOptions): ViteHubPageMenu & { shortcut: (event: KeyboardEvent) => ViteHubPageAction | undefined } {
+  const { bar, signal, storage, shortcuts = {} } = options
   const pill = options.pill === undefined ? bar.parentElement : options.pill
   let layout = readStored(storage)
   let saved: ViteHubPageActionsLayout | undefined
   const narrow = matchMedia("(max-width: 480px)")
   let rows: ViteHubPageActionRow[] = []
-  const arrange = () => { rows = arrangeViteHubPageActions(options.actions(), layout, narrow.matches) }
+  const arrange = () => {
+    const actions = options.actions().map(action => Object.hasOwn(shortcuts, action.id)
+      ? { ...action, keys: layout.shortcuts?.[action.id] ?? shortcuts[action.id]! }
+      : action)
+    rows = arrangeViteHubPageActions(actions, layout, narrow.matches)
+  }
 
   const barRoot = bar.attachShadow({ mode: "open" })
   signal.addEventListener("abort", installMotion(barRoot, viteHubPillMotion), { once: true })
@@ -244,7 +258,10 @@ export function mountViteHubPageActions(options: ViteHubPageActionsOptions): Vit
     const count = action.count && !action.pressed ? action.count : 0
     button.replaceChildren(...action.icon ? [pageActionIcon(action.icon)] : [], ...withName ? [action.label] : [], ...count ? [element("span", { className: "count", textContent: String(count) })] : [])
     button.classList.toggle("icon", !withName)
-    button.title = action.title ?? (action.keys ? `${action.label} (${action.keys})` : action.label)
+    const title = action.title ?? action.label
+    button.title = action.keys && (!action.title || Object.hasOwn(shortcuts, action.id)) ? `${title} (${action.keys})` : title
+    if (action.keys) button.setAttribute("aria-keyshortcuts", action.keys)
+    else button.removeAttribute("aria-keyshortcuts")
     if (withName && !count) button.removeAttribute("aria-label")
     else button.setAttribute("aria-label", count ? `${action.label}, ${count}` : action.label)
     if (action.pressed === undefined) button.removeAttribute("aria-pressed")
@@ -313,13 +330,15 @@ export function mountViteHubPageActions(options: ViteHubPageActionsOptions): Vit
     shadow: menu.shadow,
     button: menu.button,
     pill,
+    shortcuts: options.shortcuts,
+    reservedKeys: options.reservedKeys ?? [],
     rows: () => rows,
     layout: () => layout,
     saved: () => saved !== undefined,
     change: (next) => {
       saved = next.reset ? layout : undefined
       layout = next.layout
-      store(storage, next.layout.order.length || Object.keys(next.layout.bar).length || Object.keys(next.layout.named).length ? next.layout : undefined)
+      store(storage, isEmpty(next.layout) ? undefined : next.layout)
       arrange()
       drawBar()
       menu.update()
@@ -353,10 +372,24 @@ export function mountViteHubPageActions(options: ViteHubPageActionsOptions): Vit
     customize.draw()
   }, { signal })
   narrow.addEventListener("change", refresh, { signal })
-  return { update: refresh }
+  const shortcut = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
+    const key = shortcutKey(event)
+    if (!key || customize.panel.matches(":popover-open")) return
+    return rows.flatMap(row => row.actions).find(({ action }) =>
+      action.keys === key && !action.disabled && Object.hasOwn(shortcuts, action.id))?.action
+  }
+  return { update: refresh, shortcut }
+}
+
+function shortcutKey(event: KeyboardEvent) {
+  if (!/^[a-z]$/i.test(event.key)) return
+  return (event.shiftKey ? "Shift+" : "") + event.key.toUpperCase()
 }
 
 interface CustomizeOptions {
+  shortcuts: ViteHubPageActionsOptions["shortcuts"]
+  reservedKeys: readonly string[]
   shadow: ShadowRoot
   button: HTMLButtonElement
   pill: HTMLElement | null
@@ -375,9 +408,9 @@ function mountCustomize(options: CustomizeOptions): { panel: HTMLElement, draw: 
   shadow.append(element("style", { textContent: panelStyles }), panel)
   wireViteHubPageMenu({ menu: panel, button: options.button, pill: options.pill, beforeOpen: () => draw(), keys: false, signal })
 
-  const update = (change: (layout: ViteHubPageActionsLayout) => void) => {
+  const update = (change: (layout: Required<ViteHubPageActionsLayout>) => void) => {
     const current = options.layout()
-    const next = { order: current.order, bar: { ...current.bar }, named: { ...current.named } }
+    const next = { ...current, shortcuts: { ...current.shortcuts }, bar: { ...current.bar }, named: { ...current.named } }
     change(next)
     options.change({ layout: next })
   }
@@ -404,13 +437,20 @@ function mountCustomize(options: CustomizeOptions): { panel: HTMLElement, draw: 
     toggle.title = item.named ? "The bar shows the name and the icon. Press to show the icon only" : "The bar shows the icon only. Press to show the name"
     return toggle
   }
+  const keyControl = (action: ViteHubPageAction) => {
+    if (!Object.hasOwn(options.shortcuts ?? {}, action.id)) return action.keys ? [element("kbd", { textContent: action.keys })] : []
+    return [element("button", { type: "button", title: "Press a letter, with or without Shift. Backspace clears it." }, {
+      "data-shortcut": action.id,
+      "aria-label": `Shortcut for ${action.label}: ${action.keys || "None"}`,
+    }, element("kbd", { textContent: action.keys || "–" }))]
+  }
   const line = (item: ViteHubPageActionRow["actions"][number], grip?: HTMLElement) => element("div", { className: "line" }, {},
     ...grip ? [grip] : [],
     element("label", {}, {},
       element("input", { type: "checkbox", checked: item.bar }, { "data-check": item.action.id }),
       ...item.action.icon ? [pageActionIcon(item.action.icon)] : [],
       element("span", { textContent: item.action.label })),
-    ...item.action.keys ? [element("kbd", { textContent: item.action.keys })] : [],
+    ...keyControl(item.action),
     nameToggle(item))
 
   const list = element("ul", { className: "rows" })
@@ -420,11 +460,13 @@ function mountCustomize(options: CustomizeOptions): { panel: HTMLElement, draw: 
   panel.append(
     element("div", { className: "head" }, {}, element("b", { textContent: "Customize pill" }), close),
     element("p", { className: "hint", textContent: "Checked actions show in the bar, the rest in the menu, in this order. Aa shows the name next to the icon." }),
+    ...options.shortcuts ? [element("p", { className: "hint", textContent: "Select a shortcut and press a letter, with or without Shift. Backspace clears it." })] : [],
     list, foot, said)
 
   let dragging = false
   const draw = (focus?: string) => {
     if (dragging) return
+    said.className = "said"
     const rows = options.rows()
     const scroll = list.scrollTop
     list.replaceChildren(...rows.map((row, index) => {
@@ -473,7 +515,8 @@ function mountCustomize(options: CustomizeOptions): { panel: HTMLElement, draw: 
   panel.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target.closest("button") : null
     if (!target) return
-    if (target.hasAttribute("data-close")) panel.hidePopover()
+    if (target.dataset.shortcut) target.focus()
+    else if (target.hasAttribute("data-close")) panel.hidePopover()
     else if (target.dataset.named) {
       const id = target.dataset.named
       const named = target.getAttribute("aria-pressed") === "true"
@@ -494,6 +537,27 @@ function mountCustomize(options: CustomizeOptions): { panel: HTMLElement, draw: 
   panel.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.stopPropagation()
+      return
+    }
+    const id = event.target instanceof HTMLElement ? event.target.dataset.shortcut : undefined
+    if (id && options.shortcuts) {
+      event.stopPropagation()
+      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
+      const key = event.key === "Backspace" || event.key === "Delete" ? "" : shortcutKey(event)
+      if (key === undefined) return
+      event.preventDefault()
+      const bindings = { ...options.shortcuts, ...options.layout().shortcuts }
+      if (key && (options.reservedKeys.includes(key) || Object.entries(bindings).some(([other, value]) => other !== id && key === value))) {
+        said.className = "hint"
+        said.textContent = `${key} is taken. Try another letter or add Shift.`
+        return
+      }
+      update((layout) => {
+        if (key === options.shortcuts?.[id]) delete layout.shortcuts[id]
+        else layout.shortcuts[id] = key
+      })
+      said.textContent = key ? `Shortcut set to ${key}` : "Shortcut cleared"
+      draw(`[data-shortcut="${CSS.escape(id)}"]`)
       return
     }
     const grip = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-grip]") : null
@@ -519,7 +583,7 @@ function mountCustomize(options: CustomizeOptions): { panel: HTMLElement, draw: 
   return { panel, draw: () => draw() }
 }
 
-const isEmpty = (layout: ViteHubPageActionsLayout) => layout.order.length === 0 && Object.keys(layout.bar).length === 0 && Object.keys(layout.named).length === 0
+const isEmpty = (layout: ViteHubPageActionsLayout) => layout.order.length === 0 && Object.keys(layout.bar).length === 0 && Object.keys(layout.named).length === 0 && Object.keys(layout.shortcuts ?? {}).length === 0
 
 function sortByPointer(list: HTMLElement, handlers: { start: () => void, end: (key?: string, to?: number) => void, signal: AbortSignal }): void {
   const { signal } = handlers
