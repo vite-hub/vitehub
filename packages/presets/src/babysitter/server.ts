@@ -38,7 +38,7 @@ import { resolveBabysitterLifecycleFilter } from "../babysitter.ts";
 import type { BabysitterAgent, BabysitterPassResult, BabysitterPlacementLease } from "../babysitter.ts";
 import { isBabysitterPlacementCapacityError, localPassAdmission } from "./placement.ts";
 import { importSandboxCommit } from "./box-commit.ts";
-import { createProviderHeadReader } from "./checkout-watch.ts";
+import { createProviderHeadReader, readProviderHead } from "./checkout-watch.ts";
 import { importSandboxRepairFiles, importSandboxRepairWorkspace, publishSandboxDependencies } from "./box-repair.ts";
 import { readBabysitterFeedback } from "./feedback.ts";
 import { createBabysitterPassResultSchema } from "./result.ts";
@@ -2943,9 +2943,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 },
                 reviewCommit: hostReview(review, pullRequest.baseRefOid, abortSignal, async () => {
                   await assertLease();
-                  const head = await createProviderHeadReader(() => providerDirectory, () => undefined)();
-                  invariant(providerDirectory && head, "the pass prepares the checkout before review");
-                  return { cwd: providerDirectory, head };
+                  const cwd = providerDirectory ?? checkout;
+                  return { cwd, head: await readProviderHead(cwd) };
                 }),
                 readFeedback: async input => readBabysitterFeedback(await readSnapshotWithLease(), input),
                 readState: async () => {
