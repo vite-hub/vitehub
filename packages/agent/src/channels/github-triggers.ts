@@ -10,7 +10,7 @@ import { ignored } from "@vite-hub/channels"
 import { invariant } from "@vite-hub/internal/invariant"
 import type { WorkspaceName } from "@vite-hub/workspace"
 import { randomUUID } from "node:crypto"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { channelDeliveryFinishEffectsContextKey } from "../capability-runtime.ts"
 import { agentChannelDeliveryTracker } from "../internal/channel-delivery.ts"
 import {
