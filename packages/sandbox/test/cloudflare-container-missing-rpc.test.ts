@@ -1,17 +1,16 @@
-import { build } from "esbuild";
-import { Miniflare } from "miniflare";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
+import { startMiniflareWorker } from "./support/providers.ts";
 
 it("returns the Sandbox Task code when the Durable Object has no Container, across Durable Object RPC", async () => {
-  const bundle = await build({
-    bundle: true,
+  const worker = await startMiniflareWorker({
     conditions: ["workerd", "worker", "browser"],
     external: ["cloudflare:*", "node:*"],
-    format: "esm",
-    platform: "neutral",
-    stdin: {
-      resolveDir: import.meta.dirname,
-      contents: `
+    miniflare: {
+      compatibilityFlags: ["nodejs_compat"],
+      durableObjects: { SANDBOX: "Sandbox" },
+    },
+    resolveDir: import.meta.dirname,
+    contents: `
         import { DurableObject } from "cloudflare:workers";
         import { createCloudflareSandboxDurableObject } from "../src/internal/cloudflare-durable-object.ts";
         import { checkCloudflareSandbox } from "../src/cloudflare.ts";
@@ -35,17 +34,7 @@ it("returns the Sandbox Task code when the Durable Object has no Container, acro
           },
         };
       `,
-    },
-    write: false,
   });
-  const worker = new Miniflare({
-    compatibilityDate: "2026-07-30",
-    compatibilityFlags: ["nodejs_compat"],
-    durableObjects: { SANDBOX: "Sandbox" },
-    modules: true,
-    script: bundle.outputFiles![0]!.text,
-  });
-  onTestFinished(() => worker.dispose());
   for (const path of ["/", "/check"]) {
     const response = await worker.dispatchFetch(`https://example.com${path}`);
     const body = await response.json() as { code: string, ms: number, taskCode: string };
