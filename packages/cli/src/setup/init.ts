@@ -739,11 +739,11 @@ async function applyTemplate(plan: SetupInitTemplatePlan, version: string, insta
     const result = await context.spawn(command, commandArgs, { cwd: work, env: context.env, stdout: "stderr" })
     if (result.exitCode !== 0) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_DOWNLOAD_FAILED({ command: plan.download.command, exitCode: result.exitCode ?? result.signal }), setupExitCodes.error)
     const manifestFile = join(target, "package.json")
+    if (!isCompleteTemplate(target)) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_MISSING({ source: plan.source, template: plan.template, version: isRepositoryTemplate(plan.template) ? undefined : version }), setupExitCodes.error)
     if (isRepositoryTemplate(plan.template)) {
       await writeFile(manifestFile, templateManifest(await readFile(manifestFile, "utf8"), packageNameOf(plan.root)))
     }
     else {
-      if (!isCompleteTemplate(target)) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_MISSING({ source: plan.source, template: plan.template, version }), setupExitCodes.error)
       await writeFile(manifestFile, templateManifest(await readFile(manifestFile, "utf8"), packageNameOf(plan.root), version))
       if (plan.packageManager === "pnpm" && !pnpmWorkspaceFile(target)) {
         await writeFile(join(target, "pnpm-workspace.yaml"), templatePnpmWorkspace[plan.template])

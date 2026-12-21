@@ -188,6 +188,15 @@ describe("vitehub init --template", () => {
     expect(existsSync(join(parent, "app"))).toBe(false)
   })
 
+  it("fails and writes nothing when a template repository has no README.md", async () => {
+    const parent = await createProject()
+    const result = await run(["app", "--template", "calories", "--yes", "--no-install"], parent, { files: { "package.json": "{}\n" } })
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("SETUP_INIT_TEMPLATE_MISSING")
+    expect(result.stderr).toContain("The calories template downloaded from gh:vite-hub/calories has no package.json or README.md.")
+    expect(existsSync(join(parent, "app"))).toBe(false)
+  })
+
   it("plans with --dry-run and --json, and writes nothing", async () => {
     const parent = await createProject()
     const result = await run(["app", "--template", "dashboard", "--pm", "npm", "--dry-run", "--json"], parent)

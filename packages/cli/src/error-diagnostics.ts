@@ -161,7 +161,9 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SETUP_INIT_TEMPLATE_MISSING: {
       fix: ({ source }: { source?: unknown, template?: unknown, version?: unknown }) => `Update the CLI with \`pnpm create vitehub@latest\` and run the command again. To download the newest template without the CLI, run \`pnpm dlx giget@latest ${String(source).replace(/#.*$/u, "")}\`. Nothing was written.`,
-      why: ({ template, version }: { source?: unknown, template?: unknown, version?: unknown }) => `The ${String(template)} template is not in ViteHub v${String(version)}. Release v${String(version)} has no complete template with that name.`,
+      why: ({ source, template, version }: { source?: unknown, template?: unknown, version?: unknown }) => version === undefined
+        ? `The ${String(template)} template downloaded from ${String(source)} has no package.json or README.md.`
+        : `The ${String(template)} template is not in ViteHub v${String(version)}. Release v${String(version)} has no complete template with that name.`,
     },
     SETUP_UNINSTALL_FAILED: {
       fix: ({ configWritten }: { configWritten?: unknown }) => `Run the uninstall command by hand to see the error. ${configWritten === false ? "ViteHub kept the config unchanged; starter files may already be deleted. Plan the removal again after fixing the uninstall." : "ViteHub already changed the config and deleted the starter files."}`,
