@@ -432,6 +432,7 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     await expect(turn.record()).resolves.toMatchObject({ status: "running" })
     read.mockRestore()
     await turn.retry()
+    expect(turn.model.prompts).toHaveLength(2)
     await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
   })
 
@@ -549,4 +550,11 @@ it.each(["safe", "never", undefined] as const)("accepts the replay value %j on a
 
   expect(lookup).toHaveBeenCalledOnce()
   await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
+})
+
+it("checkpoints a Cloudflare Agent turn with its native Workflow step", async () => {
+  const { agent, attempt } = workflowTurn({ steps: ["Done."], store: createMemoryAgentInvocationStore(), tools: {} })
+  const checkpoint = vi.fn(async (_name: string, _options: unknown, run: () => Promise<unknown>) => await run())
+  await runAgentWorkflowDefinition(agent, { ...attempt, driver: "cloudflare", step: { do: checkpoint as never, sleep: vi.fn() } }, runAgentInline)
+  expect(checkpoint).toHaveBeenCalledWith("run agent turn", { timeout: "29 minutes" }, expect.any(Function))
 })
