@@ -356,6 +356,7 @@ describe("framework package contract", () => {
       "./nuxt",
       "./seo",
       "./skills",
+      "./supabase",
       "./test",
       "./test/register",
     ]);

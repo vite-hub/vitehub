@@ -142,6 +142,7 @@ it("checks the owner package of each vite-hub facade that the app imports", () =
     ["vite-hub/queue", "queue"],
     ["vite-hub/rate-limit", "rateLimit"],
     ["vite-hub/sandbox/task", "sandbox"],
+    ["vite-hub/supabase", "supabase"],
     ["vite-hub/sync", "sync"],
     ["vite-hub/sync/vue", "sync"],
     ["vite-hub/workflow", "workflow"],

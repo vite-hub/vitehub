@@ -76,6 +76,8 @@ catalogs:
     "@better-auth/passkey": ^1.7.30
     "@better-auth/stripe": ^1.7.30
     "@noble/hashes": ^2.5.0
+    "@supabase/ssr": ^0.12.7
+    "@supabase/supabase-js": ^2.120.1
     better-auth: ^1.7.30
     jose: ^6.3.1
   browser:

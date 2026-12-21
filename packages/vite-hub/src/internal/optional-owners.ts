@@ -56,6 +56,7 @@ export const optionalFeaturePackages = {
   "sandbox": features.sandbox.packages,
   "schedule": features.schedule.packages,
   "shell": features.shell.packages,
+  "supabase": ["@supabase/ssr", "@supabase/supabase-js"],
   "sync": features.sync.packages,
   "ui": ["@vite-hub/ui"],
   "webContainer": ["@vite-hub/web-container"],

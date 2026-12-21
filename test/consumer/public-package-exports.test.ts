@@ -23,7 +23,7 @@ const maxBuffer = 64 * 1024 * 1024
 const declarationDiagnosticsScript = join(import.meta.dirname, "declaration-diagnostics.ts")
 const markdownEditorTiptapPeers = ["@tiptap/core", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/pm", "@tiptap/starter-kit", "@tiptap/vue-3"]
 const markdownEditorDragHandlePeers = ["@floating-ui/dom", "@tiptap/extension-drag-handle", "@tiptap/extension-drag-handle-vue-3"]
-const optionalPeers = ["@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "vite", "vite-doctor", "vitest", "vue"]
+const optionalPeers = ["@emulators/ai", "@emulators/core", "@formisch/vue", "@json-render/core", "@json-render/vue", "@nuxt/kit", "@nuxt/schema", "@nuxt/ui", "@supabase/ssr", "@supabase/supabase-js", ...markdownEditorTiptapPeers, ...markdownEditorDragHandlePeers, "@upstash/redis", "@vueuse/core", "evalite", "evlog", "nuxt", "openworkflow", "playwright-core", "posthog-node", "postgres", "vite", "vite-doctor", "vitest", "vue"]
 const optionalPeerProbes = optionalPeers.map(peer => peer === "@tiptap/pm" ? "@tiptap/pm/state" : peer)
 const parallelism = availableParallelism()
 const processSlots = createLimit(parallelism)
@@ -632,6 +632,7 @@ async function addOptionalPeers(appDir: string) {
     "@nuxt/kit": await installedVersion(join(repoRoot, "packages/kit/node_modules/@nuxt/kit/package.json")),
     "@nuxt/schema": await installedVersion(join(repoRoot, "packages/kit/node_modules/@nuxt/schema/package.json")),
     "@nuxt/ui": await installedVersion(join(repoRoot, "test/fixtures/nuxt-ui-host/node_modules/@nuxt/ui/package.json")),
+    ...await catalogDependencySpecs("auth", ["@supabase/ssr", "@supabase/supabase-js"]),
     ...Object.fromEntries(markdownEditorTiptapPeers.map(name => [name, tiptapVersion])),
     ...Object.fromEntries(await Promise.all(markdownEditorDragHandlePeers.map(async name => [name, await installedVersion(join(repoRoot, `packages/ui/node_modules/${name}/package.json`))]))),
     "@upstash/redis": await installedVersion(join(repoRoot, "packages/kv/node_modules/@upstash/redis/package.json")),

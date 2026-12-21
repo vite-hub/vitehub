@@ -26,6 +26,7 @@ Use these after [Installation](/docs/getting-started/installation). End-to-end a
 
 - [Use Turso with ViteHub and Drizzle](/docs/database/turso).
 - [Use Neon Postgres](/docs/database/neon-postgres).
+- [Use Supabase Auth, Postgres and Storage](/docs/guides/supabase).
 - [Use Cloudflare D1](/docs/database/cloudflare-d1).
 
 ## Store values and files

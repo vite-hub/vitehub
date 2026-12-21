@@ -60,6 +60,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ count, limit }: { count: number, limit: number }) => `The sitemap has ${count} URLs, but one sitemap file holds at most ${limit}.`,
       fix: "Leave pages out with `seo.sitemap.exclude`, or return fewer entries from `server/sitemap.ts`.",
     },
+    SUPABASE_CONFIG_INVALID: {
+      why: "The Supabase request client needs a project URL and a publishable key.",
+      fix: "Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY from the project dashboard. Use an sb_publishable_ key so user policies apply.",
+    },
     TASK_FAILED: {
       why: ({ detail, name }: { detail: string, name: string }) => `Task "${name}" failed: ${detail}`,
       fix: "Read the server log for the stack of the error, and fix the `run()` method of the file in `server/tasks/` that the message names.",

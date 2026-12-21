@@ -74,6 +74,8 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 If you use Database, including for Connections, Comments, Forms, Sync, or Webhooks, run `pnpm add -D drizzle-kit@1.0.0-rc.6` to generate migrations. With npm, pass `--save-exact` for pinned Drizzle RC packages so `package.json` keeps the exact version instead of a `^` range. For example, run `npm install --save-exact drizzle-orm@1.0.0-rc.6` and `npm install -D --save-exact drizzle-kit@1.0.0-rc.6`.
 <!-- install-table:end -->
 
+For [Supabase](https://vitehub.dev/docs/guides/supabase), install `@supabase/ssr` and `@supabase/supabase-js`. Import `useSupabase` and `requireSupabaseUser` from `vite-hub/supabase` in server routes. The helpers share a typed client for the request and can require MFA.
+
 For a standalone navigation rail, install `@vite-hub/ui` and import `PrimitiveRail` from `vite-hub/ui/primitive-rail`. Import `vite-hub/ui/styles/primitive-rail.css` if you don't already load `vite-hub/ui/styles/core.css`.
 
 A build with an enabled feature whose package is missing fails with the `pnpm add` command to run. Incompatible ViteHub packages fail the build; most other out-of-range peers only warn. An unsupported `drizzle-orm` version also fails the build with `VITE_HUB_PEER_VERSION_UNSUPPORTED` when Database is enabled or the build loads the Drizzle query adapter for Agent Invocations. Agent builds that do not load the adapter can keep an unrelated Drizzle version.

@@ -927,6 +927,11 @@
       "import": "./dist/source/vite.js",
       "default": "./dist/source/vite.js"
     },
+    "./supabase": {
+      "types": "./dist/supabase.d.ts",
+      "import": "./dist/supabase.js",
+      "default": "./dist/supabase.js"
+    },
     "./sync": {
       "types": "./dist/sync.d.ts",
       "import": "./dist/sync.js",
@@ -1235,6 +1240,8 @@
     "@json-render/vue": "0.23.2",
     "@libsql/client": "catalog:database",
     "@modelcontextprotocol/sdk": "catalog:ai",
+    "@supabase/ssr": "catalog:auth",
+    "@supabase/supabase-js": "catalog:auth",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/vue-table": "^8.21.3",
     "@tiptap/core": "catalog:realtime",
@@ -1343,6 +1350,8 @@
     "@json-render/vue": "^0.23.2",
     "@libsql/client": "catalog:database",
     "@modelcontextprotocol/sdk": "catalog:ai",
+    "@supabase/ssr": "catalog:auth",
+    "@supabase/supabase-js": "catalog:auth",
     "@vercel/functions": "^3.11.3 || ^4.0.0",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/auth": "workspace:*",
@@ -1444,6 +1453,12 @@
       "optional": true
     },
     "@modelcontextprotocol/sdk": {
+      "optional": true
+    },
+    "@supabase/ssr": {
+      "optional": true
+    },
+    "@supabase/supabase-js": {
       "optional": true
     },
     "@vercel/functions": {

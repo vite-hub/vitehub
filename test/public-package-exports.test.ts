@@ -152,6 +152,7 @@ describe("public package export contracts", () => {
       ["vite-hub/sandbox/task", "@vite-hub/sandbox"],
       ["vite-hub/source/client", "vue"],
       ["vite-hub/source/mcp", "@modelcontextprotocol/sdk"],
+      ["vite-hub/supabase", "@supabase/ssr"],
       ["vite-hub/ui", "vue"],
       ["vite-hub/ui/headless", "vue"],
       ["vite-hub/ui/vite", "vite"],

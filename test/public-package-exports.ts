@@ -123,6 +123,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["vite-hub/source/client", { "vue": "both" }],
   ["vite-hub/source/drizzle", { "drizzle-orm": "both" }],
   ["vite-hub/source/mcp", { "@modelcontextprotocol/sdk": "runtime" }],
+  ["vite-hub/supabase", { "@supabase/ssr": "runtime", "@supabase/supabase-js": "both" }],
   ["vite-hub/ui", { "vue": "both" }],
   ["vite-hub/ui/headless", { "vue": "both" }],
   ["vite-hub/console/ui", {
