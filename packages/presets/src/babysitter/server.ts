@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -2069,7 +2069,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         };
         let placementLease: BabysitterPlacementLease | undefined;
         let workspaceEntry: PullRequestWorkspaceEntry | undefined;
-        const workspaceRun: { prepared: boolean; ok: boolean; model?: string; head?: string; base?: string; reason?: string; durationMs?: number; session?: { resume: boolean; reason: string }; thread?: string; snapshot?: Record<string, string>; baseBranch?: string } = { prepared: false, ok: false };
+        const workspaceRun: { preparedAt?: number; ok: boolean; model?: string; head?: string; base?: string; reason?: string; durationMs?: number; session?: { resume: boolean; reason: string }; thread?: string; snapshot?: Record<string, string>; baseBranch?: string } = { ok: false };
         let dependencyRefreshes = 0;
         const hostInstall = () => presetOptions.install !== false && !placementLease?.sandbox;
         let modelWorkParked = false;
@@ -2642,13 +2642,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   throw changed;
                 }
               };
-              const keptWorkspace = (directory: string) => workspaceRun.prepared && workspaceEntry !== undefined && resolve(directory) === resolve(workspaceEntry.work);
+              const keptWorkspace = (directory: string) => workspaceRun.preparedAt !== undefined && workspaceEntry !== undefined && resolve(directory) === resolve(workspaceEntry.work);
               const prepareKeptWorkspace = async (entry: PullRequestWorkspaceEntry, plan: { reuse: boolean; reason: string }) => {
-                workspaceRun.prepared = true;
-                const preparedAt = Date.now();
+                await mkdir(entry.work, { recursive: true });
+                workspaceRun.preparedAt = Date.now();
                 const result = await prepared.prepareWorkspace(entry.work, { reuse: plan.reuse, reason: plan.reason });
                 workspaceRun.reason = result?.reason ?? plan.reason;
-                workspaceRun.durationMs = Date.now() - preparedAt;
+                workspaceRun.durationMs = Date.now() - workspaceRun.preparedAt;
                 schedulerEvent("babysitter.workspace.prepared", { ...owner, head_sha: pullRequest.headRefOid, workspace: result?.reused ? "warm" : "reset", reason: workspaceRun.reason, durationMs: workspaceRun.durationMs });
               };
               const prepareRepairWorkspace = async (directory: string, nodeOptions?: string) => {
@@ -3315,7 +3315,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (conflictWork) await rm(conflictWork, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
           if (workspaceEntry) {
             try {
-              if (workspaceRun.prepared && workspaceRun.head) {
+              if (workspaceRun.preparedAt !== undefined && workspaceRun.head) {
                 await workspaceEntry.record({ head: pushedHead ?? workspaceRun.head, base: workspaceRun.base, baseBranch: workspaceRun.baseBranch, snapshot: workspaceRun.snapshot, ok: workspaceRun.ok, resumable: workspaceRun.ok && outcome === "waiting", release, model: workspaceRun.model, session: workspaceRun.thread, outcome });
               }
               else if (workspaceEntry.previous) await workspaceEntry.record(workspaceEntry.previous);

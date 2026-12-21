@@ -258,7 +258,7 @@ export interface BabysitterOptions {
    * finished, on a clean tree, keeps node_modules and build caches and skips a current install. Any
    * other pass empties the workspace and checks the head out again. Entries go when the PR closes,
    * after `idleDays` without a pass, and least recently used first above `budgetGb` or below
-   * `minFreePercent` free disk. `resumeThreads` also continues the previous pass's provider thread.
+   * `minFreePercent` or `minFreeGb` free disk. `resumeThreads` also continues the previous pass's provider thread.
    * Passes placed in a Sandbox keep using their own workspace. Defaults to `false`.
    */
   warmWorkspaces: boolean | BabysitterWarmWorkspaces;
@@ -615,7 +615,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "ciRecovery", expected: "a boolean" });
     }
     if (!validWarmWorkspaces(warmWorkspaces)) {
-      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "warmWorkspaces", expected: "a boolean or { resumeThreads, budgetGb, idleDays, minFreePercent, sweepMinutes } with non-negative numbers" });
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "warmWorkspaces", expected: "a boolean or { resumeThreads, budgetGb, idleDays, minFreePercent, minFreeGb, sweepMinutes } with non-negative numbers" });
     }
     if (!isRuntimeRecord(status) || [status.comment, status.checkRun].some(value => value !== undefined && !hasRuntimeType(value, "boolean"))) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_STATUS_INVALID();

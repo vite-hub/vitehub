@@ -14,6 +14,7 @@ afterEach(() => {
 
 async function recordEntry(workspaces: ReturnType<typeof createPullRequestWorkspaces>, number: number, record: Partial<PullRequestWorkspaceRecord> = {}, file?: string) {
   const entry = await workspaces.acquire("acme/app", number);
+  await mkdir(entry.work, { recursive: true });
   if (file !== undefined) await writeFile(join(entry.work, "file"), file);
   await entry.record({ head: "a".repeat(40), ok: true, ...record });
   await entry.release();
@@ -51,6 +52,7 @@ async function fixture() {
     try {
       const plan = workspaceDecision(entry.previous, head, entry.existed);
       const { result, left } = await github.withPullRequestCheckout({ repository: "acme/app", number: 12, headSha: head, headRepository: "contributor/app", headRef: "fix" }, async (prepared) => {
+        await mkdir(entry.work, { recursive: true });
         const result = await prepared.prepareWorkspace(entry.work, { reuse: plan.reuse, reason: plan.reason });
         expect(await git(entry.work, "rev-parse", "HEAD")).toBe(head);
         return { result, left: await work(entry, target => prepared.push(target)) };
@@ -207,7 +209,7 @@ describe("Babysitter PR workspaces", () => {
 
   it("validates warmWorkspaces", () => {
     expect(() => defineAgent({ extends: babysitter, options: { warmWorkspaces: { resumeThreads: true, budgetGb: 10 } } })).not.toThrow();
-    for (const warmWorkspaces of [{ budgetGb: -1 }, { resumeThreads: "yes" }, { minFreePercent: 101 }, { unknown: 1 }]) {
+    for (const warmWorkspaces of [{ budgetGb: -1 }, { resumeThreads: "yes" }, { minFreePercent: 101 }, { minFreeGb: -1 }, { unknown: 1 }]) {
       expect(() => defineAgent({ extends: babysitter, options: { warmWorkspaces: warmWorkspaces as never } })).toThrow(/warmWorkspaces must be/);
     }
   });
@@ -263,6 +265,25 @@ describe("Babysitter PR workspaces", () => {
     });
     expect(deleted).toEqual(["acme/app#1:run-1", "acme/app#2:run-2", "acme/app#3:run-3"]);
     expect(await readFile(duLog, "utf8")).toBe("");
+  });
+
+  it("leaves an unused checkout cold when a pass runs elsewhere", async () => {
+    const pool = createPullRequestWorkspaces({ root: await tempDir("vitehub-unused-checkout-") });
+    const first = await pool.acquire("acme/app", 1);
+    expect(existsSync(first.work)).toBe(false);
+    await first.release();
+    const next = await pool.acquire("acme/app", 1);
+    expect(workspaceDecision(next.previous, "head", next.existed).reason).toBe("cold");
+    await next.release();
+  });
+
+  it("honors the larger explicit free space reserve", async () => {
+    const root = await tempDir("vitehub-absolute-reserve-");
+    for (const options of [{ minFreeGb: Number.MAX_SAFE_INTEGER, minFreePercent: 0 }, { minFreeGb: 0, minFreePercent: 100 }]) {
+      const pool = createPullRequestWorkspaces({ root, ...options });
+      await recordEntry(pool, 1);
+      expect((await pool.sweep(async () => "open")).removed).toEqual([{ name: "acme+app+1", reason: "low-disk" }]);
+    }
   });
 
   it("cleans up a terminal session even if another status lookup fails", async () => {

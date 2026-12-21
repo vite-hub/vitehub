@@ -22,6 +22,8 @@ export interface BabysitterWarmWorkspaces {
   idleDays?: number;
   /** Free space, in percent of the filesystem, below which least recently used entries go. Defaults to 15. */
   minFreePercent?: number;
+  /** Free space in GiB. Replaces the default 15% reserve. When both are set, keep the larger reserve. */
+  minFreeGb?: number;
   /** Minutes between sweeps of terminal, idle and over-budget entries. `0` sweeps only at startup. Defaults to 60. */
   sweepMinutes?: number;
 }
@@ -88,9 +90,9 @@ export function validWarmWorkspaces(value: unknown): value is boolean | Babysitt
   if (hasRuntimeType(value, "boolean")) return true;
   if (!isRuntimeRecord(value)) return false;
   const nonNegative = (key: string) => value[key] === undefined || (hasRuntimeType(value[key], "number") && Number.isFinite(value[key]) && value[key] >= 0);
-  return Object.keys(value).every(key => ["resumeThreads", "budgetGb", "idleDays", "minFreePercent", "sweepMinutes"].includes(key))
+  return Object.keys(value).every(key => ["resumeThreads", "budgetGb", "idleDays", "minFreeGb", "minFreePercent", "sweepMinutes"].includes(key))
     && (value.resumeThreads === undefined || hasRuntimeType(value.resumeThreads, "boolean"))
-    && ["budgetGb", "idleDays", "minFreePercent", "sweepMinutes"].every(nonNegative)
+    && ["budgetGb", "idleDays", "minFreeGb", "minFreePercent", "sweepMinutes"].every(nonNegative)
     && (value.minFreePercent === undefined || (value.minFreePercent as number) <= 100);
 }
 
@@ -202,7 +204,8 @@ export function createPullRequestWorkspaces(options: {
   const now = options.now ?? Date.now;
   const budgetBytes = (options.budgetGb ?? 60) * GiB;
   const idleMs = (options.idleDays ?? 7) * DAY;
-  const minFreeRatio = (options.minFreePercent ?? 15) / 100;
+  const minFreeRatio = (options.minFreePercent ?? (options.minFreeGb === undefined ? 15 : 0)) / 100;
+  const minFreeBytes = (options.minFreeGb ?? 0) * GiB;
   const mutexes = new Map<string, Promise<void>>();
   const held = new Set<string>();
   let sweeping: ReturnType<PullRequestWorkspaces["sweep"]> | undefined;
@@ -312,7 +315,6 @@ export function createPullRequestWorkspaces(options: {
         const previous = stored && stored.repository.toLowerCase() === repository.toLowerCase() && stored.number === number ? stored : undefined;
         if (previous) await writeRecord(directory, { ...previous, ok: false, resumable: false });
         await mkdir(checkout, { recursive: true });
-        await mkdir(work, { recursive: true });
         let released = false;
         return {
           checkout,
@@ -355,7 +357,8 @@ export function createPullRequestWorkspaces(options: {
           if (record?.session) await options.deleteSession?.(record.repository, record.number, record.session);
         };
         const isLowDisk = async () =>
-          minFreeRatio > 0 && await statfs(root).then(info => info.blocks > 0 && info.bavail / info.blocks < minFreeRatio, () => false);
+          (minFreeRatio > 0 || minFreeBytes > 0) && await statfs(root).then(info =>
+            info.bavail * info.bsize < minFreeBytes || info.bavail < info.blocks * minFreeRatio, () => false);
         const trashEntry = async ({ name, usedAt }: SweepCandidate) => {
           const release = await tryLock(name);
           if (!release) return { locked: true as const };
