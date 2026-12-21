@@ -639,7 +639,7 @@ describe("posted messages", () => {
       global,
       props: {
         message: message("m1", { body: "**Look** @Ben Soto and @Ana Ruiz, not `@Ben Soto` or @Ana", mentions: ["ben", "ana"] }),
-        people: [ana, ben],
+        people: [ana, { ...ben, username: "ben-soto" }],
         user: ana,
       },
     }));
@@ -658,6 +658,22 @@ describe("posted messages", () => {
     }));
     await vi.waitFor(() => expect(wrapper.text()).toContain("Hi @Ben Soto"));
     expect(wrapper.find("[data-slot=comment-mention]").exists()).toBe(false);
+  });
+
+  it("marks a queued reply's username when the directory loads after the message", async () => {
+    const wrapper = keep(mount(CommentReply, {
+      global,
+      props: {
+        message: message("m1", {
+          body: "Hi @ana-review and @Ana Ruiz",
+          delivery: { files: [], requestId: "draft", status: "pending" },
+          mentions: ["ana"],
+        }),
+      },
+    }));
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Hi @ana-review"));
+    await wrapper.setProps({ people: [{ ...ana, username: "ana-review" }] });
+    await vi.waitFor(() => expect(wrapper.findAll("[data-slot=comment-mention]").map(chip => chip.text())).toEqual(["@ana-review"]));
   });
 
   it("keeps the original recipient through a rename and ignores longer handles with the same prefix", async () => {

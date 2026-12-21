@@ -206,7 +206,8 @@ export const CommentReply = defineComponent({
       for (const person of [...(comments?.people.value ?? []), ...props.people, ...(props.user ? [props.user] : [])]) known.set(person.id, person);
       return props.message.mentions.flatMap((id) => {
         const person = known.get(id);
-        const name = props.message.mentionNames?.[id] ?? (person ? displayName(person) : undefined);
+        const pendingName = props.message.delivery ? person?.username : undefined;
+        const name = props.message.mentionNames?.[id] ?? pendingName ?? (person ? displayName(person) : undefined);
         return name ? [{ id, name }] : [];
       });
     });
@@ -309,6 +310,7 @@ export const CommentReply = defineComponent({
                 })
               : (slots.body?.({ message }) ?? h(Markdown, {
                   components: bodyComponents,
+                  key: JSON.stringify(mentionedNames.value),
                   "data-slot": "comment-reply-body",
                   plugins: bodyPlugins.value,
                   value: message.body,
