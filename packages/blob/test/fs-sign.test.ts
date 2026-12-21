@@ -1,7 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { installStandardContext } from "@vite-hub/runtime/internal/h3"
 import { H3, setResponseHeader } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -12,6 +8,8 @@ import signedRoute, { handleSignedBlobRequest } from "../src/runtime/signed.ts"
 import { blob } from "../src/runtime/storage.ts"
 import { setBlobRuntimeConfig } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
+import { r2Config } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 import type { BlobSignedRequest, BlobSize, ResolvedFsBlobStoreConfig } from "../src/types.ts"
 
@@ -25,16 +23,15 @@ function configure(store: Partial<ResolvedFsBlobStoreConfig> = {}) {
 }
 
 beforeEach(async () => {
-  base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-sign-"))
+  base = await tempRoot("vitehub-blob-fs-sign-")
   vi.stubEnv("VITEHUB_SECRET", secret)
   configure()
 })
 
-afterEach(async () => {
+afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllEnvs()
   setBlobRuntimeConfig(undefined)
-  await rm(base, { force: true, recursive: true })
 })
 
 async function sign(pathname: string, options: Parameters<typeof blob.sign>[1], store = "default"): Promise<BlobSignedRequest> {
@@ -277,14 +274,7 @@ describe("signed requests of the fs driver", () => {
   })
 
   it("does not let a hosted driver ignore maxSize", async () => {
-    const storage = createBlobStorage(createCloudflareDriver({
-      accountId: "account",
-      accessKeyId: "access-key",
-      binding: "BLOB",
-      bucketName: "private-audio",
-      driver: "cloudflare",
-      secretAccessKey: "secret-key",
-    }))
+    const storage = createBlobStorage(createCloudflareDriver(r2Config))
     const [error] = await storage.sign("audio.mp3", { expiresIn: 60, maxSize: "8MB", method: "PUT" })
     expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "cloudflare", operation: "signMaxSize" } })
   })
