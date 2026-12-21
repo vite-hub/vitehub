@@ -1,11 +1,8 @@
-import { createChannel, defineChannel } from "@vite-hub/channels"
 import { teamsCapabilities } from "@vite-hub/channels/capabilities"
 
-import { defineChannelConformanceSuite, defineChannelInboundConformanceSuite, trackedHandler } from "./spec.ts"
-import { teamsConnector, withChatSend } from "../../src/server/internal.ts"
-import { fakeChat, installFakeKV } from "./fake-chat.ts"
+import { teamsConnector } from "../../src/server/internal.ts"
+import { defineChatConformance } from "./fake-chat.ts"
 
-installFakeKV()
 const serviceUrl = "https://smba.example"
 const threads = {
   decode: (threadId: string) => {
@@ -15,25 +12,10 @@ const threads = {
   encode: ({ conversationId, serviceUrl: url }: { conversationId: string, serviceUrl: string }) => `teams:${Buffer.from(conversationId).toString("base64url")}:${Buffer.from(url).toString("base64url")}`,
 }
 
-const fake = fakeChat(threads)
-const tracked = trackedHandler()
-const channel = createChannel("teams", defineChannel({ adapter: withChatSend({ kind: "teams" }, teamsCapabilities, () => teamsConnector({ adapter: fake.adapter as never })), on: { mention: tracked.handler } }))
-
-defineChannelConformanceSuite({
-  calls: fake.calls,
+defineChatConformance({
   capabilities: teamsCapabilities,
-  channel,
-  failure: fake.failure,
-  missing: fake.missing,
+  connector: adapter => teamsConnector({ adapter: adapter as never }),
   name: "teams",
   recipient: threads.encode({ conversationId: "19:general@thread.tacv2", serviceUrl }),
-})
-
-defineChannelInboundConformanceSuite({
-  channel,
-  event: id => ({ data: { id }, id, name: "mention" }),
-  failure: tracked.failure,
-  handled: tracked.handled,
-  invalid: { data: {}, id: "", name: "mention" },
-  name: "teams",
+  threads,
 })
