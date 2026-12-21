@@ -40,3 +40,8 @@ it("loads pull request handlers only when a Channel uses them", async () => {
   expect(initial.includes("<!-- vitehub-agent-activity:")).toBe(false)
   expect(initial.includes("GitHub pull request activity initialization failed")).toBe(false)
 })
+
+it("loads Gmail mailbox sync only on demand", async () => {
+  expect((await bundleAgent()).includes("history.expired")).toBe(true)
+  expect((await bundleAgent(true)).includes("history.expired")).toBe(false)
+})

@@ -1,21 +1,17 @@
 import { acquireLockWith, releaseLockWith, requireAtomicAgentStateLock, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "./state-lock.ts"
-import * as v from "valibot"
 
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { acquireChannelStateLock } from "./channel-state.ts"
 import { redactCredentialText } from "./credential-redaction.ts"
-import type { agentEnvIdentity } from "./env-identity.ts"
-import { getGmailInboxMessage, getGmailMessage, getGmailMessages, gmailErrorStatus, gmailMailboxProfile, listGmailHistory, listGmailMessageIds, startGmailWatch } from "@vite-hub/channels/server/internal"
+import { getGmailInboxMessage, getGmailMessage, gmailErrorStatus, gmailMailboxProfile, listGmailHistory, listGmailMessageIds, startGmailWatch } from "@vite-hub/channels/server/internal"
 
 import type { ReplayChannelResult } from "../channel-replay.ts"
-import type { AgentCallbackContext, AgentChannelHistoryCollection, AgentChannelHistoryQuery, AgentChannelStateBinding, AgentHostIdentity } from "../types.ts"
+import type { AgentChannelStateBinding } from "../types.ts"
 import type { AgentChannelSkippedMessage, AgentChannelStatus } from "./channel-status.ts"
 import type { GmailClient, GmailMessage } from "@vite-hub/channels/adapters"
 
-type GmailConnectionHistoryFactory = (context: AgentCallbackContext & { [agentEnvIdentity]: AgentHostIdentity }) => AgentChannelHistoryCollection<GmailMessage>
-export const gmailConnectionHistory: WeakMap<AgentChannelHistoryCollection, GmailConnectionHistoryFactory> = new WeakMap()
 const syncLockTtlMs = 60_000
 const syncDeadlineMs = 4 * 60_000
 const stuckSyncMs = syncDeadlineMs + 60_000
@@ -25,21 +21,6 @@ export const gmailDefaultMaxAttempts = 5
 const maxSkippedMessages = 100
 const failingAfterSyncs = 2
 const maxErrorLength = 500
-
-export function gmailMessagePrompt(message: GmailMessage): string {
-  const lines = [
-    `From: ${message.from}`,
-    `To: ${message.to.join(", ")}`,
-    ...(message.cc.length ? [`Cc: ${message.cc.join(", ")}`] : []),
-    `Subject: ${message.subject}`,
-    ...(message.date ? [`Date: ${message.date}`] : []),
-    ...(message.labelIds.length ? [`Labels: ${message.labelIds.join(", ")}`] : []),
-    ...(message.attachments.length
-      ? [`Attachments: ${message.attachments.map(attachment => `${attachment.filename} (${attachment.mimeType}, ${attachment.size} bytes)`).join(", ")}`]
-      : []),
-  ]
-  return `${lines.join("\n")}\n\n${message.body || message.snippet}`
-}
 
 function log(event: string, details: Record<string, unknown>): void {
   console.info(JSON.stringify({ event, scope: "vitehub.channel.gmail", ...details }))
@@ -528,64 +509,3 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
   if (watchFailure !== undefined) throw watchFailure
   return { finished: !unfinished }
 }
-
-const historyQuerySchema = v.object({
-  ids: v.optional(v.array(v.pipe(v.string(), v.minLength(1)))),
-  labelIds: v.optional(v.array(v.string())),
-  query: v.optional(v.string(), "in:inbox"),
-})
-
-type GmailHistoryQuery = v.InferOutput<typeof historyQuerySchema>
-
-/** Past Gmail messages from `messages.list`. The cursor is Gmail's `nextPageToken`. */
-export function gmailHistoryCollection(
-  resolveClient: () => Promise<GmailClient>,
-  bodyLimit: number,
-): AgentChannelHistoryCollection<GmailMessage> {
-  return {
-    async page(options) {
-      const query = v.parse(historyQuerySchema, options.query)
-      const client = await resolveClient()
-      if (query.ids) {
-        const ids = [...new Set(query.ids)]
-        let start = options.cursor === undefined ? 0 : Number(options.cursor)
-        if (options.cursor !== undefined && !(Number.isSafeInteger(start) && start > 0 && start < ids.length)) throw agentDiagnostics.AGENT_R0936({ message: "[vitehub] Invalid Gmail history cursor." })
-        while (true) {
-          const end = Math.min(ids.length, start + Math.min(Math.max(options.limit ?? 50, 1), 100))
-          const items = await getGmailMessages(client, ids.slice(start, end), bodyLimit)
-          if (items.length || end === ids.length) return { items, nextCursor: end < ids.length ? String(end) : null }
-          start = end
-        }
-      }
-      let cursor = options.cursor
-      while (true) {
-        let page: { ids: string[], nextPageToken?: string }
-        try {
-          page = await listGmailMessageIds(client, {
-            labelIds: query.labelIds,
-            limit: Math.min(Math.max(options.limit ?? 50, 1), 100),
-            ...(cursor ? { pageToken: cursor } : {}),
-            query: query.query,
-          })
-        }
-        catch (error) {
-          if (cursor && gmailErrorStatus(error) === 400) throw agentDiagnostics.AGENT_R0936({ message: "[vitehub] Invalid Gmail history cursor." })
-          throw error
-        }
-        const items = await getGmailMessages(client, page.ids, bodyLimit)
-        if (items.length || !page.nextPageToken) return { items, nextCursor: page.nextPageToken ?? null }
-        cursor = page.nextPageToken
-      }
-    },
-    async parseQuery(input: AgentChannelHistoryQuery): Promise<GmailHistoryQuery> {
-      const { ids, labelIds } = input
-      return v.parse(historyQuerySchema, {
-        ...input,
-        ...(typeof ids === "string" ? { ids: [ids] } : {}),
-        ...(typeof labelIds === "string" ? { labelIds: [labelIds] } : {}),
-      })
-    },
-    querySchema: historyQuerySchema,
-  }
-}
-
