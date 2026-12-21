@@ -539,19 +539,10 @@ export const CommentThread = defineComponent({
     }
     expose({ close });
 
-    const replySlots = () => ({
-      ...(slots.body ? { body: slots.body } : {}),
-      ...(slots.attachments ? { attachments: slots.attachments } : {}),
-      ...(slots.footer ? { footer: slots.footer } : {}),
-      ...(slots.status ? { status: slots.status } : {}),
-      ...(slots["mention-item"] ? { "mention-item": slots["mention-item"] } : {}),
-      ...(slots["mention-empty"] ? { "mention-empty": slots["mention-empty"] } : {}),
-    });
-    const composerSlots = () => ({
-      ...(slots.extra ? { extra: slots.extra } : {}),
-      ...(slots["mention-item"] ? { "mention-item": slots["mention-item"] } : {}),
-      ...(slots["mention-empty"] ? { "mention-empty": slots["mention-empty"] } : {}),
-    });
+    const pickSlots = (names: readonly (keyof typeof slots)[]) =>
+      Object.fromEntries(names.flatMap(name => slots[name] ? [[name, slots[name]]] : []));
+    const replySlots = () => pickSlots(["body", "attachments", "footer", "status", "mention-item", "mention-empty"]);
+    const composerSlots = () => pickSlots(["extra", "mention-item", "mention-empty"]);
 
     return () => {
       const { thread } = props;

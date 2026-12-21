@@ -181,11 +181,14 @@ export const CommentPanel = defineComponent({
 
     const subjectKey = () => `${state.subject.value.kind}\u0000${state.subject.value.id}`;
     let sending = 0;
-    watch(subjectKey, () => {
-      sending++;
+    const clearDraft = () => {
       body.value = "";
       mentions.value = [];
       files.value = [];
+    };
+    watch(subjectKey, () => {
+      sending++;
+      clearDraft();
       failure.value = undefined;
       busy.value = false;
     });
@@ -197,9 +200,7 @@ export const CommentPanel = defineComponent({
       const submitted = { body: body.value, files: files.value, mentions: mentions.value };
       const queuedFiles = queued(submit.files);
       if (queuedFiles) {
-        body.value = "";
-        mentions.value = [];
-        files.value = [];
+        clearDraft();
         try {
           await state.create({ files: queuedFiles, body: submit.body, mentions: submit.mentions });
         } catch (cause) {
@@ -218,11 +219,7 @@ export const CommentPanel = defineComponent({
         const attached = await prepare(submit.files);
         if (run !== sending) return;
         await state.create({ ...attached, body: submit.body, mentions: submit.mentions });
-        if (run === sending && body.value === submitted.body && files.value === submitted.files && mentions.value === submitted.mentions) {
-          body.value = "";
-          mentions.value = [];
-          files.value = [];
-        }
+        if (run === sending && body.value === submitted.body && files.value === submitted.files && mentions.value === submitted.mentions) clearDraft();
       } catch (cause) {
         if (run === sending) failure.value = reason(cause);
       } finally {

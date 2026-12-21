@@ -151,10 +151,12 @@ export function createDropField(field: HTMLElement, options: DropFieldOptions = 
     setOver(false);
     options.onFiles?.([...event.dataTransfer?.files ?? []], event);
   };
-  field.addEventListener("dragenter", onEnter);
-  field.addEventListener("dragover", onOver);
-  field.addEventListener("dragleave", onLeave);
-  field.addEventListener("drop", onDrop);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  field.addEventListener("dragenter", onEnter, { signal });
+  field.addEventListener("dragover", onOver, { signal });
+  field.addEventListener("dragleave", onLeave, { signal });
+  field.addEventListener("drop", onDrop, { signal });
   const resize = typeof ResizeObserver === "function"
     ? new ResizeObserver(() => {
         build();
@@ -172,10 +174,7 @@ export function createDropField(field: HTMLElement, options: DropFieldOptions = 
     destroy() {
       stop?.();
       resize?.disconnect();
-      field.removeEventListener("dragenter", onEnter);
-      field.removeEventListener("dragover", onOver);
-      field.removeEventListener("dragleave", onLeave);
-      field.removeEventListener("drop", onDrop);
+      listeners.abort();
       delete field.dataset.over;
       canvas.remove();
     },
