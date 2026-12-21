@@ -1,26 +1,17 @@
 import { describe, expect, it } from "vitest"
 import { agentEnvAccess } from "../../env/test/agent-access.ts"
 
-import { connect, createTestRuntime, mailConnection } from "./helpers.ts"
+import { mailConnection } from "./helpers.ts"
+import { rejection } from "./support/fs.ts"
+import { connectMail } from "./support/runtime.ts"
 
 import type { UseConnectionOptions } from "../src/types.ts"
 
 const modify = ["mail.messages.modify", { id: "m1", userId: "me" }] as const
 
-async function rejection(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise
-  }
-  catch (error) {
-    return error
-  }
-  throw new Error("Expected the call to fail.")
-}
-
 describe("Connection access through Agent extends", () => {
   it("lets a registered child Agent use the rule of the Agent it extends", async () => {
-    const test = createTestRuntime(mailConnection({ "agent:bot": { read: true, write: ["mail.messages.modify"], approve: false } }))
-    await connect(test)
+    const test = await connectMail(mailConnection({ "agent:bot": { read: true, write: ["mail.messages.modify"], approve: false } }))
     const child = test.runtime.client("mail", { access: agentEnvAccess({ name: "bot-dev" }, {}, ["bot"]) })
     await expect(child.call(...modify)).resolves.toEqual({ id: "message-1" })
     const grandchild = test.runtime.client("mail", { access: agentEnvAccess({ name: "bot-canary" }, {}, ["bot-dev", "bot"]) })
@@ -30,19 +21,17 @@ describe("Connection access through Agent extends", () => {
   })
 
   it("keeps an explicit child rule that grants less", async () => {
-    const test = createTestRuntime(mailConnection({
+    const test = await connectMail(mailConnection({
       "agent:bot": { read: true, write: ["mail.messages.modify"], approve: false },
       "agent:bot-dev": { read: true },
     }))
-    await connect(test)
     const child = test.runtime.client("mail", { access: agentEnvAccess({ name: "bot-dev" }, {}, ["bot"]) })
     expect(await rejection(child.call(...modify))).toMatchObject({ code: "CONNECTIONS_DENIED" })
     await expect(child.call("mail.labels.list", { userId: "me" })).resolves.toBeDefined()
   })
 
   it("ignores parents that do not come from the Agent runtime", async () => {
-    const test = createTestRuntime(mailConnection({ "agent:bot": { read: true } }))
-    await connect(test)
+    const test = await connectMail(mailConnection({ "agent:bot": { read: true } }))
     const calls = test.provider.calls.length
     const minted = agentEnvAccess({ name: "bot-dev" })
     const forged = [
@@ -58,8 +47,7 @@ describe("Connection access through Agent extends", () => {
   })
 
   it("replays an approval with the inherited rule that requested it", async () => {
-    const test = createTestRuntime(mailConnection({ "agent:bot": { read: true, write: ["mail.messages.modify"] } }))
-    await connect(test)
+    const test = await connectMail(mailConnection({ "agent:bot": { read: true, write: ["mail.messages.modify"] } }))
     const child = test.runtime.client("mail", { access: agentEnvAccess({ name: "bot-dev" }, {}, ["bot"]) })
     expect(await rejection(child.call(...modify))).toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
     const [approval] = (await test.runtime.approvals({ status: "pending" })).approvals
@@ -68,8 +56,7 @@ describe("Connection access through Agent extends", () => {
   })
 
   it("rejects a stored approval whose inherited set is not a list of Agent actors", async () => {
-    const test = createTestRuntime(mailConnection({ "agent:bot": { read: true, write: ["mail.messages.modify"] } }))
-    await connect(test)
+    const test = await connectMail(mailConnection({ "agent:bot": { read: true, write: ["mail.messages.modify"] } }))
     const child = test.runtime.client("mail", { access: agentEnvAccess({ name: "bot-dev" }, {}, ["bot"]) })
     await rejection(child.call(...modify))
     const [approval] = (await test.runtime.approvals({ status: "pending" })).approvals
