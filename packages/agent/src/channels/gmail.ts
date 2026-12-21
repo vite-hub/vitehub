@@ -38,15 +38,7 @@ import {
   type GmailChannelConfig,
 } from "@vite-hub/channels/server/internal"
 import type { GmailChannelAdapter, GmailClient, GmailLabelSettings, GmailMessage, GmailModifyInput, GmailSettings } from "@vite-hub/channels/adapters"
-import {
-  clearGmailSkippedMessages,
-  gmailConnectionHistory,
-  gmailHistoryCollection,
-  gmailMessagePrompt,
-  isGmailNotificationCovered,
-  readGmailChannelStatus,
-  syncGmailMailbox,
-} from "../internal/gmail-channel.ts"
+import { gmailConnectionHistory, gmailHistoryCollection, gmailMessagePrompt } from "../internal/gmail-history.ts"
 import { agentHostCapabilities } from "../internal/host-capabilities.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type {
@@ -200,6 +192,7 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
           if (verified && notifiedMailbox !== verified.trim().toLowerCase()) {
             return Response.json({ accepted: false, reason: "Gmail notification belongs to another mailbox." }, { status: 400 })
           }
+          const { isGmailNotificationCovered, syncGmailMailbox } = await import("../internal/gmail-channel.ts")
           if (!connection && isGmailNotificationCovered(cursors, state, notifiedMailbox, push.historyId)) return new Response(null, { status: 204 })
           try {
             const mailbox = (verified ?? (await mailboxProfile(settings, client)).address).trim().toLowerCase()
@@ -240,6 +233,7 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
           const settings = await gmailChannelSettings(context)
           const client = await settingsClient(settings, context)
           const profile = await mailboxProfile(settings, client)
+          const { syncGmailMailbox } = await import("../internal/gmail-channel.ts")
           await syncGmailMailbox({
             bodyLimit,
             client,
@@ -289,8 +283,8 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
   })
   Object.defineProperty(channel, gmailClientKey, { enumerable: true, value: resolveClient })
   const described = withAgentChannelStatusDefinition<AgentRuntimeConfig, typeof channel>(defineMessageChannelInstructions(channel, gmailInstructions(labels)), {
-    clear: clearGmailSkippedMessages,
-    read: readGmailChannelStatus,
+    clear: async (binding, ids) => (await import("../internal/gmail-channel.ts")).clearGmailSkippedMessages(binding, ids),
+    read: async binding => (await import("../internal/gmail-channel.ts")).readGmailChannelStatus(binding),
   })
   return withChannelSyncDefinition<typeof channel, AgentCallbackContext<AgentRuntimeConfig>>(described, {
     provider: "gmail",
