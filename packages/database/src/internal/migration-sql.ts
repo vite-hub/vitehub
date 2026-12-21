@@ -359,7 +359,8 @@ function hasKeywordOutsideQuotes(sql: string, keyword: string): boolean {
   return keywordIndexes(sql, keyword).length > 0
 }
 
-function keywordIndexes(sql: string, keyword: string): number[] {
+function keywordIndexes(sql: string, keyword: string, scope: "all" | "top-level" = "all"): number[] {
+  let depth = 0
   const found: number[] = []
   let quote: "'" | '"' | "`" | "]" | undefined
   for (let index = 0; index < sql.length; index++) {
@@ -379,6 +380,11 @@ function keywordIndexes(sql: string, keyword: string): number[] {
     if (char === "[") {
       quote = "]"
       continue
+    }
+    if (scope === "top-level") {
+      if (char === "(") depth++
+      if (char === ")") depth--
+      if (depth) continue
     }
     if (sql.slice(index, index + keyword.length).toUpperCase() === keyword
       && (index === 0 || !/[\w$]/.test(sql[index - 1]!))
@@ -411,7 +417,7 @@ export function publicPostgresTablesCreatedBySql(sql: string): string[] {
 const renameTo = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${qualifiedName})\s+RENAME\s+TO\s+(${qualifiedName})`, "i")
 const setSchema = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${qualifiedName}\s+SET\s+SCHEMA\b`, "i")
 const writeInto = new RegExp(String.raw`^(?:(?:INSERT|REPLACE)(?:\s+OR\s+\w+)?\s+INTO|UPDATE(?:\s+OR\s+\w+)?(?:\s+ONLY)?)\s+(${qualifiedName})`, "i")
-const keepsRows = /^(?:ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+(?:INDEX|VIEW|TRIGGER|TYPE|SEQUENCE|SCHEMA)|CREATE\s+(?:TYPE|SCHEMA|SEQUENCE|EXTENSION)|DELETE|TRUNCATE|PRAGMA|COMMENT\s+ON|SELECT)\b/i
+const keepsRows = /^(?:ALTER\s+(?:TABLE|INDEX)|CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+(?:INDEX|VIEW|TRIGGER|TYPE|SEQUENCE|SCHEMA)|CREATE\s+(?:TYPE|SCHEMA|SEQUENCE|EXTENSION)|DELETE|TRUNCATE|PRAGMA|COMMENT\s+ON|SELECT)\b/i
 const changesSearchPath = /^(?:SET|RESET|SELECT|DO|CALL|(?:CREATE|DROP|ALTER)\s+SCHEMA|CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?TEMP(?:ORARY)?)\b/i
 const sourceTable = new RegExp(String.raw`^\s+(?:ONLY\s+)?(${qualifiedName})(?:\s+(?:AS\s+)?${identifier})?(\s*,)?`, "i")
 
@@ -573,8 +579,11 @@ function trackNewTables(statement: string, tables: NewTables) {
       const body = statement.slice(match[0].length)
       const dropsAtCommit = tables.dialect === "postgresql" && keywordIndexes(body, "ON")
         .some(index => /^ON\s+COMMIT\s+DROP\b/i.test(body.slice(index)))
+      const as = keywordIndexes(body, "AS", "top-level")[0]
+      const query = as === undefined ? undefined : body.slice(as + "AS".length)
       forgetUnqualifiedAlias(table)
-      if (!dropsAtCommit && readsOnlyNewRows(body)) add(table)
+      const copiesOnlyNewRows = query === undefined || (!/^\s*EXECUTE\b/i.test(query) && readsOnlyNewRows(query))
+      if (!dropsAtCommit && copiesOnlyNewRows) add(table)
       else forget(table)
     }
     return
