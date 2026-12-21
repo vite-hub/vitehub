@@ -638,7 +638,7 @@ async function readAuthUser(request: Request, event: H3Event, allowMissingAuth: 
     auth = await (await import("@vite-hub/auth/internal/server")).assertAuthOrigin(request, event)
   }
   catch (error) {
-    if (allowMissingAuth && isMissingAuth(error)) return null
+    if (allowMissingAuth && errorCode(error) === "AUTH_R0005") return null
     throw refusal("origin", new HTTPError({ status: 403 }), error)
   }
   const session = await refusing("session", () => auth.api.getSession({ headers: request.headers }))
@@ -665,10 +665,6 @@ async function identify(request: Request, event: H3Event, definitionName: string
     : definition.document === false && definition.scope === "user"
   if (!readsSession) return requestIdentity(definition, null)
   return requestIdentity(definition, await readAuthUser(request, event, !foreign))
-}
-
-function isMissingAuth(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "AUTH_R0005"
 }
 
 function errorMessage(error: unknown): string {
@@ -1934,13 +1930,15 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const fields: RealtimeLogFields = {}
     const metadata = { fields, privateRoom: true }
     requestFields.set(event, metadata)
-    const { definitionName, documentId, searchParams, workspaceEvents } = await refusing("path", () => parseRoomPath(event.req.url))
+    const { definitionName, searchParams, workspaceEvents, ...path } = await refusing("path", () => parseRoomPath(event.req.url))
     fields.definition = definitionName
     const definition = await refusing("definition", () => getDefinition(definitionName))
     metadata.privateRoom = definition.document === false
     if (metadata.privateRoom) redactRealtimePath(event)
-    fields.room = realtimeRoomLabel(documentId, metadata.privateRoom)
     const resolved = definition.document === false ? undefined : await refusing("definition", () => resolveRealtimeDefinition(definition, definitionName))
+    const room = workspaceEvents ? undefined : resolved?.definition.room
+    const documentId = room ? await refusing("room", () => room({ definition: definitionName, documentId: path.documentId, event, request: event.req })) : path.documentId
+    fields.room = realtimeRoomLabel(documentId, metadata.privateRoom)
     const { user, allows } = await identify(event.req, event, definitionName, definition)
     const access = (mode: "read" | "write", id: string | null = workspaceEvents ? null : documentId) =>
       allows({ definition: definitionName, documentId: id, event, mode, request: event.req })
