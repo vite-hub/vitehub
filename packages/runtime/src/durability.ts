@@ -1,3 +1,4 @@
+import { sqliteFileUrlParts } from "@vite-hub/internal/runtime/sqlite-url"
 import { defineDiagnostics } from "nostics"
 
 /**
@@ -77,12 +78,24 @@ export function collectDurability(entries: readonly DurabilityEntry[], env: Reco
   return entries.flatMap(entry => [...run(entry)])
 }
 
+function isMemorySqliteUrl(url: string): boolean {
+  if (!/^file:/i.test(url)) return url === ":memory:"
+  const { file, memory } = sqliteFileUrlParts(url)
+  if (memory) return true
+  try {
+    return decodeURIComponent(file.slice(5)) === ":memory:"
+  }
+  catch {
+    return false
+  }
+}
+
 /**
- * Where a SQLite or libSQL URL keeps its data: `:memory:` in this process, `libsql:`, `http(s):`, or `ws(s):` on a
- * remote server, and anything else, such as `file:`, on this host.
+ * SQLite keeps `:memory:` in this process. SQLite WASM also keeps named databases with `mode=memory` in memory.
+ * A `libsql:`, `http(s):`, or `ws(s):` URL points to a remote server. Other files stay on this host.
  */
 export function classifySqliteUrl(url: string): Pick<Durability, "reason" | "scope" | "store"> {
-  if (url === ":memory:" || url === "file::memory:") return { store: "sqlite", scope: "process", reason: "SQLite in the memory of this process." }
+  if (isMemorySqliteUrl(url)) return { store: "sqlite", scope: "process", reason: "SQLite in the memory of this process." }
   if (url === "remote" || /^(?:libsql|https?|wss?):/i.test(url)) return { store: "libsql", scope: "shared", reason: "A remote libSQL server." }
   return { store: "sqlite", scope: "host", reason: `The SQLite file ${url.replace(/^file:(?:\/\/)?/i, "")} on this host.` }
 }
