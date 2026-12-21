@@ -11,7 +11,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { fsLiteCapabilities } from "../capabilities.ts"
 import { normalizeKVOptions } from "../store-options.ts"
 import { kvDriverCapabilities } from "../driver-capabilities.ts"
-import { kvClearOptionsError, kvExpiryOf, kvIncrementOptions, kvKeyError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvResult, kvSetCodes, kvWriteOptions, type KVDriverWrite } from "../errors.ts"
+import { kvClearOptionsError, kvExpiryOf, kvIncrementOptions, kvKeyError, kvInvalidPrefixError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvResult, kvSetCodes, kvWriteOptions, type KVDriverWrite } from "../errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import type { KVCapabilities } from "../capabilities.ts"
@@ -198,7 +198,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       return source.capabilities(name)
     },
     async clear(options) {
-      const error = kvClearOptionsError(options)
+      const error = kvClearOptionsError(options) ?? kvInvalidPrefixError(options)
       if (error) return [error, undefined]
       return run("clear", async storage => storage.clear(options?.prefix))
     },
@@ -221,6 +221,8 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     },
     lock(key, options) { return createKVLock(name, () => source.capabilities(name), () => source.storage(name), key, options) },
     async list(options = {}) {
+      const keyError = kvInvalidPrefixError(options)
+      if (keyError) return [keyError, undefined]
       if (kvListLimitInvalid(options)) return [kvErrorDiagnostics.KV_INVALID_LIMIT(), undefined]
       return run("list", storage => kvListPage(storage, options), ["KV_INVALID_CURSOR"])
     },
