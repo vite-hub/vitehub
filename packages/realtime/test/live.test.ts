@@ -819,10 +819,12 @@ describe("history checkpoints", () => {
     client.close()
   })
 
-  it("re-seeds when an adapter checkpoint returns a serialized conflict", async () => {
+  it.each(["sync", "JSON"])("re-seeds when an adapter checkpoint conflicts (%s)", async (representation) => {
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     const conflict: unknown = JSON.parse(JSON.stringify(new RealtimeDocumentConflict()))
-    const checkpoint = vi.fn().mockRejectedValueOnce(conflict)
+    const checkpoint = vi.fn()
+    if (representation === "sync") checkpoint.mockImplementationOnce(() => { throw new RealtimeDocumentConflict() })
+    else checkpoint.mockRejectedValueOnce(conflict)
     const server = createTestServer(liveDefinition({ ...memory.adapter, checkpoint }, { history: { checkpoint: true } }))
     const client = await server.connect("page")
     await settle()
@@ -985,11 +987,12 @@ describe("room authorities", () => {
     expect(idFromName.mock.calls).toEqual([["server"], ["server"]])
   })
 
-  it.each(["instance", "JSON"])("re-seeds when an explicit save conflicts (%s)", async (representation) => {
+  it.each(["sync", "instance", "JSON"])("re-seeds when an explicit save conflicts (%s)", async (representation) => {
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     const conflict = new RealtimeDocumentConflict()
     const error: unknown = representation === "JSON" ? JSON.parse(JSON.stringify(conflict)) : conflict
-    memory.adapter.save.mockRejectedValueOnce(error)
+    if (representation === "sync") memory.adapter.save.mockImplementationOnce(() => { throw conflict })
+    else memory.adapter.save.mockRejectedValueOnce(error)
     const server = createTestServer(liveDefinition(memory.adapter))
     const client = await server.connect("page")
     await settle()

@@ -1334,10 +1334,15 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     scheduleSave(room, room.retryDelay)
   }
 
-  async function reseedOnConflict(room: DocumentRoom, error: unknown, message: string): Promise<never> {
-    if (!isRealtimeDocumentConflict(error) && !isWorkspaceConflict(error)) throw error
-    await reseedRoom(room, "source-changed")
-    throw new HTTPError({ status: 409, message, data: { code: realtimeSourceChangedCode } })
+  async function reseedOnConflict<T>(room: DocumentRoom, message: string, write: () => Promise<T>): Promise<T> {
+    try {
+      return await write()
+    }
+    catch (error) {
+      if (!isRealtimeDocumentConflict(error) && !isWorkspaceConflict(error)) throw error
+      await reseedRoom(room, "source-changed")
+      throw new HTTPError({ status: 409, message, data: { code: realtimeSourceChangedCode } })
+    }
   }
 
   function destroyRoom(room: Room): void {
@@ -1631,8 +1636,8 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         }
         const readsBack = await checked.readsBack(written.body)
         if (onSubmitting) await onSubmitting(Y.encodeStateAsUpdate(submitted))
-        const result = await adapter.save(room.context, document, { editors, ifDigest: room.digest, reason, user })
-          .catch((error: unknown) => reseedOnConflict(room, error, "The stored document changed outside this realtime room. The room was re-seeded."))
+        const result = await reseedOnConflict(room, "The stored document changed outside this realtime room. The room was re-seeded.", () =>
+          adapter.save(room.context, document, { editors, ifDigest: room.digest, reason, user }))
         room.digest = result.digest
         const storedBody = result.stored?.body ?? document.body
         room.guard = {
@@ -1912,13 +1917,15 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const { adapter, definition } = room.resolved
     const configured = definition.history?.checkpoint
     const saved = (await saveRoom(room, "request", true))!
-    if (!saved.digest) throw realtimeErrorDiagnostics.REALTIME_MISSING_DIGEST({ operation: "checkpoint" })
-    const snapshot = await adapter.checkpoint!(room.context, {
-      digest: saved.digest,
-      message: configured === true ? undefined : configured?.message,
-      user: user ?? undefined,
-    }).catch((error: unknown) => reseedOnConflict(room, error, "The stored document changed while checkpointing. The room was re-seeded."))
-    return { ...saved, digest: saved.digest, snapshot }
+    const { digest } = saved
+    if (!digest) throw realtimeErrorDiagnostics.REALTIME_MISSING_DIGEST({ operation: "checkpoint" })
+    const snapshot = await reseedOnConflict(room, "The stored document changed while checkpointing. The room was re-seeded.", () =>
+      adapter.checkpoint!(room.context, {
+        digest,
+        message: configured === true ? undefined : configured?.message,
+        user: user ?? undefined,
+      }))
+    return { ...saved, digest, snapshot }
   }
 
   const requestFields = new WeakMap<H3Event, { fields: RealtimeLogFields, privateRoom: boolean }>()
