@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { createDriver as createCloudflareDriver } from "../src/drivers/cloudflare.ts"
 import { createDriver as createNativeCloudflareDriver } from "../src/drivers/cloudflare-native.ts"
 import { createBlobStorage } from "../src/storage.ts"
+import { r2Config, stubDriver } from "./support/storage.ts"
 
 const awsMock = vi.hoisted(() => ({
   getSignedUrl: vi.fn(async (_client: unknown, command: unknown, options: { expiresIn: number }) => {
@@ -27,38 +28,18 @@ vi.mock("@aws-sdk/s3-request-presigner", () => ({
   getSignedUrl: awsMock.getSignedUrl,
 }))
 
-function createUnsignedDriver() {
-  return {
-    name: "fs",
-    options: { driver: "fs" as const },
-    async delete() {},
-    async get() {
-      return null
-    },
-    async getArrayBuffer() {
-      return null
-    },
-    async head() {
-      return null
-    },
-    async list() {
-      return { cursor: null, folders: [], items: [] }
-    },
-    async put() {
-      throw new Error("unused")
-    },
-  }
+function createR2Storage(overrides: Partial<typeof r2Config> & { jurisdiction?: "eu" } = {}, native = false) {
+  const create = native ? createNativeCloudflareDriver : createCloudflareDriver
+  return createBlobStorage(create({ ...r2Config, ...overrides }))
 }
 
-function createR2Storage() {
-  return createBlobStorage(createCloudflareDriver({
-    accountId: "account",
-    accessKeyId: "access-key",
-    binding: "BLOB",
-    bucketName: "private-audio",
-    driver: "cloudflare",
-    secretAccessKey: "secret-key",
-  }))
+function lastSignedCall() {
+  const call = awsMock.getSignedUrl.mock.calls.at(-1)
+  return {
+    client: call?.[0] as { config: Record<string, unknown> },
+    command: call?.[1] as { input: Record<string, unknown> },
+    options: call?.[2],
+  }
 }
 
 describe("signed Blob requests", () => {
@@ -88,10 +69,7 @@ describe("signed Blob requests", () => {
       method: "GET",
       url: "https://signed.example/GetObjectCommand?expires=21600",
     })
-    const command = awsMock.getSignedUrl.mock.calls.at(-1)?.[1] as {
-      input: Record<string, unknown>
-    }
-    expect(command.input).toEqual({
+    expect(lastSignedCall().command.input).toEqual({
       Bucket: "private-audio",
       Key: "users/user/jobs/job/source.mp3",
     })
@@ -116,22 +94,17 @@ describe("signed Blob requests", () => {
       method: "PUT",
       url: "https://signed.example/PutObjectCommand?expires=900",
     })
-    const command = awsMock.getSignedUrl.mock.calls.at(-1)?.[1] as {
-      input: Record<string, unknown>
-    }
+    const { client, command, options } = lastSignedCall()
     expect(command.input).toEqual({
       Bucket: "private-audio",
       ContentType: "audio/mpeg",
       IfNoneMatch: "*",
       Key: "users/user/jobs/job/source.mp3",
     })
-    expect(awsMock.getSignedUrl.mock.calls.at(-1)?.[2]).toEqual({
+    expect(options).toEqual({
       expiresIn: 900,
       signableHeaders: new Set(["content-type"]),
     })
-    const client = awsMock.getSignedUrl.mock.calls.at(-1)?.[0] as {
-      config: Record<string, unknown>
-    }
     expect(client.config.requestChecksumCalculation).toBe("WHEN_REQUIRED")
   })
 
@@ -147,12 +120,12 @@ describe("signed Blob requests", () => {
     })
     expect(uploadError).toBeUndefined()
     expect(upload?.headers).toEqual({ "Content-Type": "audio/mpeg", "If-None-Match": "*" })
-    expect((awsMock.getSignedUrl.mock.calls.at(-1)?.[1] as { input: Record<string, unknown> }).input).toMatchObject({ ContentLength: 1_048_576 })
-    expect(awsMock.getSignedUrl.mock.calls.at(-1)?.[2]).toEqual({ expiresIn: 900, signableHeaders: new Set(["content-type", "content-length"]) })
+    expect(lastSignedCall().command.input).toMatchObject({ ContentLength: 1_048_576 })
+    expect(lastSignedCall().options).toEqual({ expiresIn: 900, signableHeaders: new Set(["content-type", "content-length"]) })
 
     const [downloadError] = await storage.sign("users/user/jobs/job/source.mp3", { download: "Interview.mp3", expiresIn: 600, method: "GET" })
     expect(downloadError).toBeUndefined()
-    expect((awsMock.getSignedUrl.mock.calls.at(-1)?.[1] as { input: Record<string, unknown> }).input).toEqual({
+    expect(lastSignedCall().command.input).toEqual({
       Bucket: "private-audio",
       Key: "users/user/jobs/job/source.mp3",
       ResponseContentDisposition: "attachment; filename=\"Interview.mp3\"; filename*=UTF-8''Interview.mp3",
@@ -160,14 +133,7 @@ describe("signed Blob requests", () => {
   })
 
   it("signs the exact upload size and the download name on R2 with the Worker driver", async () => {
-    const storage = createBlobStorage(createNativeCloudflareDriver({
-      accountId: "account",
-      accessKeyId: "access-key",
-      binding: "BLOB",
-      bucketName: "private-audio",
-      driver: "cloudflare",
-      secretAccessKey: "secret-key",
-    }))
+    const storage = createR2Storage({}, true)
 
     const [uploadError, upload] = await storage.sign("source.mp3", { contentLength: 4, contentType: "audio/mpeg", expiresIn: 60, method: "PUT" })
     expect(uploadError).toBeUndefined()
@@ -185,40 +151,18 @@ describe("signed Blob requests", () => {
     const [error] = await createR2Storage().sign("source.mp3", { expiresIn: 60, method: "GET" })
 
     expect(error).toBeUndefined()
-    const client = awsMock.getSignedUrl.mock.calls.at(-1)?.[0] as { config: Record<string, unknown> }
-    expect(client.config.endpoint).toBe("https://account.r2.cloudflarestorage.com")
+    expect(lastSignedCall().client.config.endpoint).toBe("https://account.r2.cloudflarestorage.com")
   })
 
   it("signs on the jurisdiction R2 host", async () => {
-    const storage = createBlobStorage(createCloudflareDriver({
-      accountId: "account",
-      accessKeyId: "access-key",
-      binding: "BLOB",
-      bucketName: "private-audio",
-      driver: "cloudflare",
-      jurisdiction: "eu",
-      secretAccessKey: "secret-key",
-    }))
-
-    const [error] = await storage.sign("source.mp3", { expiresIn: 60, method: "GET" })
+    const [error] = await createR2Storage({ jurisdiction: "eu" }).sign("source.mp3", { expiresIn: 60, method: "GET" })
 
     expect(error).toBeUndefined()
-    const client = awsMock.getSignedUrl.mock.calls.at(-1)?.[0] as { config: Record<string, unknown> }
-    expect(client.config.endpoint).toBe("https://account.eu.r2.cloudflarestorage.com")
+    expect(lastSignedCall().client.config.endpoint).toBe("https://account.eu.r2.cloudflarestorage.com")
   })
 
   it("signs on the jurisdiction R2 host with the Worker driver", async () => {
-    const storage = createBlobStorage(createNativeCloudflareDriver({
-      accountId: "account",
-      accessKeyId: "access-key",
-      binding: "BLOB",
-      bucketName: "private-audio",
-      driver: "cloudflare",
-      jurisdiction: "eu",
-      secretAccessKey: "secret-key",
-    }))
-
-    const [error, signed] = await storage.sign("source.mp3", { expiresIn: 60, method: "GET" })
+    const [error, signed] = await createR2Storage({ jurisdiction: "eu" }, true).sign("source.mp3", { expiresIn: 60, method: "GET" })
 
     expect(error).toBeUndefined()
     const url = new URL(signed!.url)
@@ -246,13 +190,13 @@ describe("signed Blob requests", () => {
   })
 
   it("fails explicitly when a driver cannot sign requests", async () => {
-    const storage = createBlobStorage(createUnsignedDriver())
+    const storage = createBlobStorage(stubDriver({ name: "fs", options: { driver: "fs" } }))
 
     expect((await storage.sign("source.mp3", { expiresIn: 60, method: "GET" }))[0]).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { operation: "signGet", reason: "The driver has no `sign` method." } })
   })
 
   it("rejects invalid expiry before reaching the driver", async () => {
-    const driver = { ...createUnsignedDriver(), sign: vi.fn() }
+    const driver = { ...stubDriver({ name: "fs", options: { driver: "fs" } }), sign: vi.fn() }
     const storage = createBlobStorage(driver)
 
     expect((await storage.sign("source.mp3", { expiresIn: 0, method: "GET" }))[0]).toMatchObject({ code: "BLOB_SIGN_EXPIRES_IN_INVALID", status: 400 })
@@ -262,7 +206,7 @@ describe("signed Blob requests", () => {
   })
 
   it("gives the driver a duration as whole seconds", async () => {
-    const driver = { ...createUnsignedDriver(), sign: vi.fn(async () => ({ headers: {}, method: "GET" as const, url: "https://example.com/source.mp3" })) }
+    const driver = { ...stubDriver({ name: "fs", options: { driver: "fs" } }), sign: vi.fn(async () => ({ headers: {}, method: "GET" as const, url: "https://example.com/source.mp3" })) }
     const storage = createBlobStorage(driver)
 
     await storage.sign("source.mp3", { expiresIn: "4.15m", method: "GET" })
