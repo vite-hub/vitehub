@@ -1,4 +1,5 @@
 import { invariant } from "@vite-hub/internal/invariant"
+import { isRecord } from "@vite-hub/internal/object"
 import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
 import { normalizeKey } from "unstorage"
 import createDriver from "unstorage/drivers/cloudflare-kv-binding"
@@ -9,7 +10,7 @@ import { createCursorHistory, recordCursor } from "./cursor-history.ts"
 import { assertCloudflareKVKey, assertCloudflareKVWrite, installCloudflareKVLimits, validateCloudflareKVBatch } from "./cloudflare-kv-limits.ts"
 import { chunks, setItemsOneByOne } from "./batch.ts"
 
-import type { KVDriverPage, KVItemDetails, KVMetadata, KVPageOptions } from "../types.ts"
+import type { KVDriverPage, KVItemDetails, KVPageOptions } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 
 interface CloudflareKVNamespace {
@@ -29,36 +30,25 @@ interface CloudflareKVListPage {
   list_complete: boolean
 }
 
-function isCloudflareKVString(value: unknown): value is string {
-  return typeof value === "string"
-}
-
 function isCloudflareKVListPage(value: unknown): value is CloudflareKVListPage {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false
-  // SAFETY: The guard reads only unknown properties and validates every field before returning true.
-  const page = value as { cursor?: unknown; keys?: unknown; list_complete?: unknown }
-  if (typeof page.list_complete !== "boolean" || !Array.isArray(page.keys)) return false
-  if (!page.keys.every(key => {
-    if (!key || typeof key !== "object" || Array.isArray(key)) return false
-    const expiration: unknown = Reflect.get(key, "expiration")
-    return isCloudflareKVString(Reflect.get(key, "name")) && (expiration === undefined || typeof expiration === "number")
+  if (!isRecord(value)) return false
+  if (typeof value.list_complete !== "boolean" || !Array.isArray(value.keys)) return false
+  if (!value.keys.every((key) => {
+    if (!isRecord(key)) return false
+    return typeof key.name === "string" && (key.expiration === undefined || typeof key.expiration === "number")
   })) return false
-  return page.list_complete || (isCloudflareKVString(page.cursor) && page.cursor.length > 0)
+  return value.list_complete || (typeof value.cursor === "string" && value.cursor.length > 0)
 }
 
 const cloudflareKVBulkGetKeys = 100
 const cloudflareKVMaximumListLimit = 1000
-
-function isMetadata(value: unknown): value is KVMetadata {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function cloudflareKVDetails(keys: readonly CloudflareKVListKey[]): Map<string, KVItemDetails> {
   const details = new Map<string, KVItemDetails>()
   for (const key of keys) {
     const detail: KVItemDetails = {}
     if (key.expiration !== undefined) detail.expiresAt = key.expiration * 1000
-    if (isMetadata(key.metadata)) detail.metadata = key.metadata
+    if (isRecord(key.metadata)) detail.metadata = key.metadata
     if (detail.expiresAt !== undefined || detail.metadata !== undefined) details.set(key.name, detail)
   }
   return details

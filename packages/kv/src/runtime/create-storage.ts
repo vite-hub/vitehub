@@ -25,38 +25,20 @@ const clearConcurrency = 100
 export function createKVStorage(driver: Driver & { validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void> }) {
   const { getItem, getItemRaw, getItems, getMeta, hasItem, removeItem, setItem, setItemRaw, setItems } = driver
   const listedStorage = createStorage({ driver: { ...driver } })
-  driver.getItem = (key, options) => {
+  const guardKey = <TArgs extends unknown[], TResult>(fn: (key: string, ...rest: TArgs) => TResult) => (key: string, ...rest: TArgs) => {
     assertKVKeyLength(key)
-    return getItem.call(driver, key, options)
+    return fn.call(driver, key, ...rest)
   }
-  if (getItemRaw) {
-    driver.getItemRaw = (key, options) => {
-      assertKVKeyLength(key)
-      return getItemRaw.call(driver, key, options)
-    }
+  const guardItems = <TItem extends { key: string }, TArgs extends unknown[], TResult>(fn: (items: TItem[], ...rest: TArgs) => TResult) => (items: TItem[], ...rest: TArgs) => {
+    for (const item of items) assertKVKeyLength(item.key)
+    return fn.call(driver, items, ...rest)
   }
-  if (getItems) {
-    driver.getItems = (items, options) => {
-      for (const item of items) assertKVKeyLength(item.key)
-      return getItems.call(driver, items, options)
-    }
-  }
-  if (getMeta) {
-    driver.getMeta = (key, options) => {
-      assertKVKeyLength(key)
-      return getMeta.call(driver, key, options)
-    }
-  }
-  driver.hasItem = (key, options) => {
-    assertKVKeyLength(key)
-    return hasItem.call(driver, key, options)
-  }
-  if (removeItem) {
-    driver.removeItem = (key, options) => {
-      assertKVKeyLength(key)
-      return removeItem.call(driver, key, options)
-    }
-  }
+  driver.getItem = guardKey(getItem)
+  if (getItemRaw) driver.getItemRaw = guardKey(getItemRaw)
+  if (getItems) driver.getItems = guardItems(getItems)
+  if (getMeta) driver.getMeta = guardKey(getMeta)
+  driver.hasItem = guardKey(hasItem)
+  if (removeItem) driver.removeItem = guardKey(removeItem)
   if (setItem) {
     driver.setItem = (key, text, options) => {
       assertKVKeyLength(key)
@@ -64,18 +46,8 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
       return setItem.call(driver, key, text, options)
     }
   }
-  if (setItemRaw) {
-    driver.setItemRaw = (key, value, options) => {
-      assertKVKeyLength(key)
-      return setItemRaw.call(driver, key, value, options)
-    }
-  }
-  if (setItems) {
-    driver.setItems = (items, options) => {
-      for (const item of items) assertKVKeyLength(item.key)
-      return setItems.call(driver, items, options)
-    }
-  }
+  if (setItemRaw) driver.setItemRaw = guardKey(setItemRaw)
+  if (setItems) driver.setItems = guardItems(setItems)
   const storage = createStorage({ driver })
   const writeBatch = driver.setItems ?? setItemsOneByOne(driver)
   storage.clear = async (base, options = {}) => {
