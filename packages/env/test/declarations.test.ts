@@ -3,20 +3,15 @@ import { z } from "zod"
 
 import { env } from "../src/index.ts"
 import { defaultStringSchema } from "../src/core/declarations.ts"
-import { createRuntimeRegistry, createSourceContext, resolveBuildConfig, resolveEnvEntries, resolveEnvSource, validateEnvConfigShape } from "../src/core/resolve.ts"
+import { createRuntimeRegistry, createSourceContext, resolveEnvSource, validateEnvConfigShape } from "../src/core/resolve.ts"
 import { parseSchema } from "../src/schema.ts"
+import { resolveDefineEnv, resolvePublicEnv } from "./support/env.ts"
 
 describe("env declarations", () => {
   describe.each(["public", "define"] as const)("%s build declarations", (section) => {
-    const resolveDeclarations = (declarations: Record<string, ReturnType<typeof env>>) => {
-      const input = {
-        context: createSourceContext({ env: { FALLBACK: "42" }, mode: "build", rootDir: process.cwd() }),
-        timing: "test",
-      }
-      return section === "public"
-        ? resolveEnvEntries(declarations, { ...input, exposure: "build public", section: "env.public" })
-        : resolveBuildConfig(declarations, { ...input, exposure: "compile-time replacement", section: "env.define" })
-    }
+    const resolveDeclarations = (declarations: Record<string, ReturnType<typeof env>>) => section === "public"
+      ? resolvePublicEnv(declarations, { FALLBACK: "42" })
+      : resolveDefineEnv(declarations, { FALLBACK: "42" })
 
     it.each([
       { status: "valid", names: ["INPUT", "FALLBACK"], fallback: undefined, value: 42, source: "env:FALLBACK", type: "number" },
@@ -102,80 +97,57 @@ describe("env declarations", () => {
   })
 
   it("rejects public and nested define canonical collisions before resolving sources", async () => {
-    const input = {
-      context: createSourceContext({ env: {}, mode: "build", rootDir: process.cwd() }),
-      timing: "test",
-    }
     const calls: string[] = []
     const declarations = {
       first: env({ source: () => { calls.push("first"); return "value" } }),
       apiKey: env(),
       api_key: env(),
     }
-    await expect(resolveEnvEntries(declarations, { ...input, exposure: "build public", section: "env.public" }))
+    await expect(resolvePublicEnv(declarations, {}))
       .rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
-    await expect(resolveBuildConfig({ nested: declarations }, { ...input, exposure: "compile-time replacement", section: "env.define" }))
+    await expect(resolveDefineEnv({ nested: declarations }, {}))
       .rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
-    await expect(resolveBuildConfig({ nestedApiKey: env(), nested: { apiKey: env() } }, {
-      ...input, exposure: "compile-time replacement", section: "env.define", prefix: "APP_",
-    })).rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
+    await expect(resolveDefineEnv({ nestedApiKey: env(), nested: { apiKey: env() } }, {}, { prefix: "APP_" }))
+      .rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
     expect(calls).toEqual([])
   })
 
   it("suppresses build canonical names for unsafe keys and their descendants", async () => {
-    const input = {
-      context: createSourceContext({ env: {
-        VITEHUB_PUBLIC_API_KEY: "canonical", PUBLIC_API_KEY: "conventional",
-        VITEHUB_DEFINE_NESTED_TOKEN: "canonical", DEFINE_NESTED_TOKEN: "conventional",
-        VITEHUB_DEFINE_API_KEY_TOKEN: "canonical", DEFINE_API_KEY_TOKEN: "conventional",
-      }, mode: "build", rootDir: process.cwd() }),
-      timing: "test",
+    const envVars = {
+      VITEHUB_PUBLIC_API_KEY: "canonical", PUBLIC_API_KEY: "conventional",
+      VITEHUB_DEFINE_NESTED_TOKEN: "canonical", DEFINE_NESTED_TOKEN: "conventional",
+      VITEHUB_DEFINE_API_KEY_TOKEN: "canonical", DEFINE_API_KEY_TOKEN: "conventional",
     }
-    const result = await resolveEnvEntries({ "api-key": env() }, {
-      ...input, exposure: "build public", section: "env.public",
-    })
+    const result = await resolvePublicEnv({ "api-key": env() }, envVars)
     expect(result.entries[0]?.value).toBe("conventional")
-    const defined = await resolveBuildConfig({
+    const defined = await resolveDefineEnv({
       "nested.token": env(),
       "api-key": { token: env() },
-    }, { ...input, exposure: "compile-time replacement", section: "env.define" })
+    }, envVars)
     expect(defined.values).toEqual({ "nested.token": "conventional", "api-key": { token: "conventional" } })
   })
 
   it("reads an empty build variable as missing, so the conventional name wins", async () => {
-    const input = {
-      context: createSourceContext({ env: { VITEHUB_PUBLIC_NAME: "", PUBLIC_NAME: "Acme" }, mode: "build", rootDir: process.cwd() }),
-      timing: "test",
-    }
-    const result = await resolveEnvEntries({ name: env() }, { ...input, exposure: "build public", section: "env.public" })
+    const result = await resolvePublicEnv({ name: env() }, { VITEHUB_PUBLIC_NAME: "", PUBLIC_NAME: "Acme" })
     expect(result.entries[0]?.value).toBe("Acme")
   })
 
   it("ignores inherited values when resolving environment sources", async () => {
     const inheritedEnv = Object.create({ INHERITED_TOKEN: "ambient-secret" }) as Record<string, string | undefined>
-    const result = await resolveEnvEntries({
+    const result = await resolvePublicEnv({
       token: env({ optional: true, source: env.source("INHERITED_TOKEN") }),
-    }, {
-      context: createSourceContext({ env: inheritedEnv, mode: "build", rootDir: process.cwd() }),
-      exposure: "build public",
-      section: "env.public",
-      timing: "test",
-    })
+    }, inheritedEnv)
 
     expect(result.entries).toEqual([{ key: "token", masked: false, source: "env:VITEHUB_PUBLIC_TOKEN|INHERITED_TOKEN", type: "undefined", value: undefined }])
     expect(result.diagnostics).toMatchObject([{ key: "env.public.token", status: "missing" }])
   })
 
   it("allows build collisions when canonical names are disabled", async () => {
-    const input = {
-      context: createSourceContext({ env: { PUBLIC_API_KEY: "public", DEFINE_API_KEY: "define" }, mode: "build", rootDir: process.cwd() }),
-      prefix: false as const,
-      timing: "test",
-    }
+    const envVars = { PUBLIC_API_KEY: "public", DEFINE_API_KEY: "define" }
     const declarations = { apiKey: env(), api_key: env() }
-    const result = await resolveEnvEntries(declarations, { ...input, exposure: "build public", section: "env.public" })
+    const result = await resolvePublicEnv(declarations, envVars, { prefix: false })
     expect(result.entries.map(entry => entry.value)).toEqual(["public", "public"])
-    const defined = await resolveBuildConfig(declarations, { ...input, exposure: "compile-time replacement", section: "env.define" })
+    const defined = await resolveDefineEnv(declarations, envVars, { prefix: false })
     expect(defined.values).toEqual({ apiKey: "define", api_key: "define" })
   })
 
@@ -187,16 +159,13 @@ describe("env declarations", () => {
         ["__proto__", env({ source: env.source("NESTED_PROTO_VALUE") })],
       ]),
     }
-    const result = await resolveBuildConfig(declarations, {
+    const result = await resolveDefineEnv(declarations, {}, {
       context: createSourceContext({
         env: { PROTO_VALUE: "proto-value", CONSTRUCTOR_VALUE: "constructor-value", NESTED_PROTO_VALUE: "nested-proto-value" },
         mode: "runtime",
         rootDir: process.cwd(),
       }),
-      exposure: "compile-time replacement",
       prefix: false,
-      section: "env.define",
-      timing: "test",
     })
 
     expect(result.values).toEqual({
@@ -215,11 +184,8 @@ describe("env declarations", () => {
     sparse.length = 1
     Object.setPrototypeOf(sparse, { 0: "inherited" })
 
-    await expect(resolveBuildConfig({ values: sparse }, {
+    await expect(resolveDefineEnv({ values: sparse }, {}, {
       context: createSourceContext({ env: {}, mode: "runtime", rootDir: process.cwd() }),
-      exposure: "compile-time replacement",
-      section: "env.define",
-      timing: "test",
     })).rejects.toThrow("[vitehub] Env declaration is invalid.")
   })
 
@@ -696,12 +662,7 @@ describe("env declarations", () => {
     const appName = env({ default: "Acme" })
     expect(appName).not.toHaveProperty("mode")
     expect(createRuntimeRegistry({ appName })).toMatchObject({ appName: { default: "Acme", required: true } })
-    const result = await resolveEnvEntries({ appName }, {
-      context: createSourceContext({ env: {}, mode: "build", rootDir: process.cwd() }),
-      exposure: "build public",
-      section: "env.public",
-      timing: "test",
-    })
+    const result = await resolvePublicEnv({ appName }, {})
     expect(result.entries).toMatchObject([{ key: "appName", value: "Acme" }])
     expect(result.diagnostics).toMatchObject([{ mode: "build" }])
   })
