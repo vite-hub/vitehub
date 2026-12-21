@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { basename, join, relative, resolve } from "node:path"
 
@@ -74,7 +74,9 @@ async function readOptional(path: string): Promise<string | undefined> {
 export async function runMigration(options: RunMigrationOptions = {}): Promise<Migration> {
   const cwd = resolve(options.cwd ?? process.cwd())
   const dryRun = options.dryRun ?? false
-  if (!existsSync(cwd)) throw codemodError(`Cannot find the directory ${cwd}.`)
+  const target = statSync(cwd, { throwIfNoEntry: false })
+  if (!target) throw codemodError(`Cannot find the directory ${cwd}.`)
+  if (!target.isDirectory()) throw codemodError(`${cwd} is not a directory. Pass the app directory.`)
   const candidates = options.codemods ?? codemods
   const supported = candidates.map(codemod => codemod.name)
   const found = await detectCodemods(cwd, candidates)

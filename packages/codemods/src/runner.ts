@@ -1,3 +1,4 @@
+import { statSync } from "node:fs"
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
@@ -78,6 +79,9 @@ export async function runCodemod(name: string, options: RunCodemodOptions = {}):
   }
   const cwd = resolve(options.cwd ?? process.cwd())
   const dryRun = options.dryRun ?? false
+  const target = statSync(cwd, { throwIfNoEntry: false })
+  if (!target) throw codemodError(`Cannot find the directory ${cwd}.`)
+  if (!target.isDirectory()) throw codemodError(`${cwd} is not a directory. Pass the app directory.`)
   const planned = await codemod.run({ cwd })
   const nitro3 = planned.requiresNitro3 ? await planNitro3(cwd, [codemod.name], options.nuxtNightly ?? false) : undefined
   const upgraded = nitro3 ? await withNitro3(cwd, planned, nitro3) : planned
