@@ -80,6 +80,17 @@ describe("sign-up mode", () => {
     expect(await exists(auth, "guest@example.com")).toBe(false)
   })
 
+  it("keeps sign-ups open in code on a seeded database", async () => {
+    const auth = createAuthForRequest(defineAuth({
+      signUpMode: "open",
+      emailAndPassword: { enabled: true, requireEmailVerification: true },
+      plugins: [admin(), organization()],
+    }), new Request(origin))
+    await seed(auth)
+    expect((await signUp(auth, "guest@example.com")).status).toBe(200)
+    expect(await exists(auth, "guest@example.com")).toBe(true)
+  })
+
   it("keeps existing users signing in", async () => {
     const auth = makeAuth()
     await seed(auth)
