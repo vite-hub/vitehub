@@ -362,25 +362,38 @@ function isCallable(value: unknown): value is CallableFunction {
   return typeof value === "function" || (typeof value === "undefined" && value !== undefined)
 }
 
-function cloudflareEventContexts(event: CloudflareScheduledEventLike): Record<string, unknown>[] {
+function cloudflareEventContexts(event: CloudflareScheduledEventLike) {
   const context = isRecord(event.context) ? event.context : undefined
   const cf = isRecord(context?.cloudflare) ? context.cloudflare : undefined
   const platformCf = isRecord(context?._platform) && isRecord(context._platform.cloudflare) ? context._platform.cloudflare : undefined
   const runtimeCf = isRecord(event.req) && isRecord(event.req.runtime) && isRecord(event.req.runtime.cloudflare) ? event.req.runtime.cloudflare : undefined
-  return [event, context, cf, isRecord(cf?.context) ? cf.context : undefined, platformCf, isRecord(platformCf?.context) ? platformCf.context : undefined, isRecord(event.req) ? event.req : undefined, runtimeCf, isRecord(runtimeCf?.context) ? runtimeCf.context : undefined]
-    .filter((owner): owner is Record<string, unknown> => owner !== undefined)
+  return { context, cf, platformCf, runtimeCf }
 }
 
 function readCloudflareWaitUntil(event: CloudflareScheduledEventLike): ((promise: Promise<unknown>) => void) | undefined {
-  for (const owner of cloudflareEventContexts(event)) {
-    const waitUntil = owner.waitUntil
+  const { context, cf, platformCf, runtimeCf } = cloudflareEventContexts(event)
+  const owners = [
+    event,
+    context,
+    cf,
+    isRecord(cf?.context) ? cf.context : undefined,
+    platformCf,
+    isRecord(platformCf?.context) ? platformCf.context : undefined,
+    isRecord(event.req) ? event.req : undefined,
+    runtimeCf,
+    isRecord(runtimeCf?.context) ? runtimeCf.context : undefined,
+  ]
+  for (const owner of owners) {
+    const waitUntil = owner?.waitUntil
     if (isCallable(waitUntil)) return promise => Reflect.apply(waitUntil, owner, [promise])
   }
 }
 
 function readCloudflareEventEnv(event: CloudflareScheduledEventLike): Record<string, unknown> | undefined {
-  for (const owner of cloudflareEventContexts(event)) {
-    if (isRecord(owner.env)) return owner.env
+  if (isRecord(event.env)) return event.env
+  const { cf, platformCf, runtimeCf } = cloudflareEventContexts(event)
+  for (const owner of [cf, platformCf, runtimeCf]) {
+    if (isRecord(owner?.env)) return owner.env
   }
 }
 

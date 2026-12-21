@@ -14,7 +14,6 @@ import { createOccurrenceClaims } from "./claims.ts"
 import { isScheduleDue } from "./due.ts"
 import { executeStaticSchedule, toRunId } from "./execute.ts"
 import { markLoggedScheduleError } from "./static.ts"
-import { unwrapStaticDefinition } from "./unwrap.ts"
 import { getScheduleOccurrenceClaims, getScheduleRunStore, getScheduleRuntimeRegistry, registerProcessScheduleDefinitions, setProcessScheduleRuntimeInstallation, setScheduleOccurrenceClaims, setScheduleRunStore, setScheduleRuntimeRegistry } from "./state.ts"
 
 import type { Duration, LeaseStore } from "@vite-hub/runtime"
@@ -78,6 +77,18 @@ interface StaticScheduleEntry extends ProcessScheduleTiming {
   name: string
 }
 
+function isStaticScheduleDefinition(value: unknown): value is CronScheduleDefinition {
+  return isObject(value)
+    && Object.hasOwn(value, "cron")
+    && Object.hasOwn(value, "run")
+    && typeof value.run === "function"
+}
+
+function unwrapDefinition(loaded: unknown): CronScheduleDefinition | undefined {
+  if (isObject(loaded) && Object.hasOwn(loaded, "default") && isStaticScheduleDefinition(loaded.default)) return loaded.default
+  return isStaticScheduleDefinition(loaded) ? loaded : undefined
+}
+
 function isTiming(value: unknown): value is ProcessScheduleTiming {
   return isObject(value) && String(value.cron) === value.cron && (value.timeZone === undefined || String(value.timeZone) === value.timeZone)
 }
@@ -85,7 +96,7 @@ function isTiming(value: unknown): value is ProcessScheduleTiming {
 function lazyDefinition(name: string, load: ScheduleDefinitionRegistry[string]): () => Promise<CronScheduleDefinition> {
   let loading: Promise<CronScheduleDefinition> | undefined
   return () => loading ??= load().then((loaded) => {
-    const definition = unwrapStaticDefinition(loaded)
+    const definition = unwrapDefinition(loaded)
     if (!definition) throw scheduleErrorDiagnostics.SCHEDULE_DEFINITION_EXPORT_INVALID({ name })
     return definition
   }).catch((error: unknown) => {
@@ -100,7 +111,7 @@ async function loadStaticDefinitions(registry: ScheduleDefinitionRegistry, timin
     if (isTiming(timing)) {
       return { cron: timing.cron, definition: lazyDefinition(name, load), name, ...(timing.timeZone ? { timeZone: timing.timeZone } : {}) }
     }
-    const definition = unwrapStaticDefinition(await load())
+    const definition = unwrapDefinition(await load())
     if (!definition) return undefined
     parseScheduleCronExpression(definition.cron, `Schedule "${name}"`)
     return { cron: definition.cron, definition: async () => definition, name, ...(definition.timeZone ? { timeZone: definition.timeZone } : {}) }

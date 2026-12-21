@@ -969,14 +969,13 @@ async function cleanCloudflareScheduleOutput(rootDir: string, stateFile: string,
 
   if (configSource !== undefined) {
     const rawConfig: unknown = JSON.parse(configSource)
-    if (isRecord(rawConfig)) {
-      const triggers = isRecord(rawConfig.triggers) ? rawConfig.triggers : undefined
-      if (triggers) {
-        const crons = readStringArray(triggers.crons).filter(cron => !state.crons.includes(cron))
-        rawConfig.triggers = { ...triggers, crons }
-      }
-      await writeFile(configFile, `${JSON.stringify(rawConfig, null, 2)}\n`, "utf8")
+    if (!isRecord(rawConfig)) throw new TypeError(`Expected a JSON object in ${configFile}`)
+    const triggers = isRecord(rawConfig.triggers) ? rawConfig.triggers : undefined
+    if (triggers) {
+      const crons = readStringArray(triggers.crons).filter(cron => !state.crons.includes(cron))
+      rawConfig.triggers = { ...triggers, crons }
     }
+    await writeFile(configFile, `${JSON.stringify(rawConfig, null, 2)}\n`, "utf8")
   }
   await Promise.all([
     ...(ownsWorker ? [rm(workerFile, { force: true })] : []),

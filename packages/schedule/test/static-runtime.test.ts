@@ -266,6 +266,25 @@ describe("Static Schedule runtime", () => {
     expect((globalThis as { __env__?: Record<string, unknown> }).__env__).toBeUndefined()
   })
 
+  it("uses Cloudflare bindings even when the host context has its own env", async () => {
+    const bindings = { TOKEN: "worker" }
+    let seen: unknown
+    await executeCloudflareStaticSchedules({
+      controller: { cron: "0 4 * * *", scheduledTime: "2026-06-12T04:00:00.000Z" },
+      context: { env: {}, cloudflare: { env: bindings } },
+    }, {
+      registry: {
+        report: async () => ({
+          cron: "0 4 * * *",
+          run: async () => {
+            seen = Reflect.get(globalThis, "__env__")
+          },
+        }),
+      },
+    })
+    expect(seen).toBe(bindings)
+  })
+
   it("accepts Cloudflare waitUntil separately from the scheduled event", async () => {
     const deferred: Promise<unknown>[] = []
     await executeCloudflareStaticSchedules({
