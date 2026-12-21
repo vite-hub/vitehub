@@ -250,6 +250,13 @@ describe("operations", () => {
     })
   })
 
+  it("keeps the HTTP failure when diagnostic fields cannot convert to text", () => {
+    const error = Object.assign(new Error("The store is full."), {
+      code: { toString: false }, docs: Object.create(null), fix: "Delete a row.", status: 409,
+    })
+    expect(toOperationFailure(error)).toEqual({ code: "OPERATION_REJECTED", fix: "Delete a row.", status: 409, why: "The store is full." })
+  })
+
   it("drops the details of a server error", () => {
     expect(toOperationFailure(Object.assign(new Error("Down."), { details: { host: "db" }, status: 503 }))).not.toHaveProperty("details")
   })
