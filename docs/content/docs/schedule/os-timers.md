@@ -144,5 +144,5 @@ The Process Runtime and the host crons run a skipped time once, at the next vali
 Each code has a page in [Schedule diagnostics](/docs/schedule/diagnostics).
 
 ::warning
-An OS timer is not the [Process Runtime](/docs/schedule/configure). It runs your command, not a server, and it records no Schedule Runs in KV. Use it for a CLI or a desktop tool. Use host cron or the Process Runtime for an app.
+An OS timer is not the [Process Runtime](/docs/schedule/configure). It runs your command, not a server, and it records no persistent Schedule Runs. Use it for a CLI or a desktop tool. Use host cron or the Process Runtime for an app.
 ::
