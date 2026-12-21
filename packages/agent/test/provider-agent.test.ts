@@ -1712,12 +1712,13 @@ describe("Provider Agent Driver", () => {
     const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     provider.close.mockRejectedValueOnce(new Error("close failed"))
 
-    await expect(createProviderAgentAdapter({
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    onTestFinished(() => { warn.mockRestore() })
+    await createProviderAgentAdapter({
       launch: { command: process.execPath },
       provider: "codex",
-    }).generate(
-      context(threadId) as never,
-    )).rejects.toThrow("cleanup failed")
+    }).generate(context(threadId) as never)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("cleanup failed"), [new Error("close failed")])
 
     const launcherPath = connectHarness.mock.lastCall?.[0].settings?.binaryPath
     expect(launcherPath).toEqual(expect.any(String))
@@ -3472,27 +3473,37 @@ cli_auth_credentials_store = "keyring"
     if (ending === "cleanup") session.close.mockRejectedValueOnce(new Error("close failed"))
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     const agent = defineAgent({ driver: codexDriver({ model: "test-model" }), invocations, runtime: false })
-    await expect(runAgentWithContext(agent, {
+    const result = runAgentWithContext(agent, {
       memo: <T>(_key: string, create: () => T) => create(),
       run: { runId, threadId: runId },
       runtime: "vite",
       waitUntil: vi.fn(),
-    }, { abortSignal: controller.signal, prompt: "Check changes." })).rejects.toThrow()
+    }, { abortSignal: controller.signal, prompt: "Check changes." })
+    if (ending === "cleanup") await result
+    else await expect(result).rejects.toThrow()
     const record = await invocations.getByRunId(runId)
     if (!record) throw new Error("Missing Invocation")
-    expect(record.status).toBe(ending === "cleanup" ? "failed" : "cancelled")
-    expect(record.observations.find(event => event.name === "agent.invocation.finish")).toBeUndefined()
+    expect(record.status).toBe(ending === "cleanup" ? "completed" : "cancelled")
+    expect(record.observations.some(event => event.name === "agent.invocation.finish")).toBe(ending === "cleanup")
     const row = agentUsageRow(record)
     if (ending === "unknown") {
       expect(row.usage).toBeUndefined()
       return
     }
-    expect(row.incomplete).toBe(true)
-    expect(row.usage).toEqual({ model: "test-model", inputTokens: 9, cachedInputTokens: 3, outputTokens: 3, totalTokens: 12 })
+    if (ending === "cleanup") {
+      expect(row.usage).toEqual({ model: "test-model", calls: [
+        { model: "test-model", inputTokens: 4, cachedInputTokens: 1, outputTokens: 1, totalTokens: 5 },
+        { model: "test-model", inputTokens: 5, cachedInputTokens: 2, outputTokens: 2, totalTokens: 7 },
+        { model: "test-model" },
+      ] })
+    } else {
+      expect(row.incomplete).toBe(true)
+      expect(row.usage).toEqual({ model: "test-model", inputTokens: 9, cachedInputTokens: 3, outputTokens: 3, totalTokens: 12 })
+    }
     expect(JSON.stringify(record.observations)).not.toContain("never save this")
     if (ending === "cleanup") {
       expect(record.observations.find(event => event.name === "agent.provider.cleanup.error")?.attributes)
-        .toMatchObject({ "provider.turn.completed": true, "error.recoverable": false })
+        .toMatchObject({ "provider.turn.completed": true, "error.recoverable": true })
     }
   })
 
@@ -6893,7 +6904,7 @@ cli_auth_credentials_store = "keyring"
     const sessionStore = await lastDurableProviderSessionStore()
     const storedKey = sessionStore.set.mock.calls[0]![0]
     expect(await sessionStore.get(storedKey)).toMatchObject({ value: "successful-cursor" })
-    await expect(adapter.generate(runContext() as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
+    await adapter.generate(runContext() as never)
     expect(await sessionStore.get(storedKey)).toBeUndefined()
     await adapter.generate(context(threadId) as never)
 
@@ -7326,7 +7337,7 @@ cli_auth_credentials_store = "keyring"
     provider.close.mockRejectedValueOnce(new Error("close failed"))
     const options = privateCodexOptions("cleanup-rejection")
 
-    await expect(createProviderAgentAdapter(options).generate(context(threadId) as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
+    await createProviderAgentAdapter(options).generate(context(threadId) as never)
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
 
@@ -7336,7 +7347,7 @@ cli_auth_credentials_store = "keyring"
     provider.close.mockRejectedValueOnce(undefined)
     const options = privateCodexOptions("valueless-cleanup-rejection")
 
-    await expect(createProviderAgentAdapter(options).generate(context(threadId) as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
+    await createProviderAgentAdapter(options).generate(context(threadId) as never)
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
 
@@ -7400,16 +7411,9 @@ cli_auth_credentials_store = "keyring"
     const result = createProviderAgentAdapter(options).generate(context(threadId, {
       tools: { stalled: { execute, name: "stalled" } },
     }) as never)
-    const rejection = Promise.resolve(result).then(
-      () => undefined,
-      (error: unknown) => error,
-    )
-
     await vi.waitFor(() => expect(provider.close).toHaveBeenCalledOnce())
     await vi.advanceTimersByTimeAsync(10_000)
-    const cleanupError = await rejection
-    expect(cleanupError).toBeInstanceOf(AggregateError)
-    expect(cleanupError).toHaveProperty("message", "[vitehub] Provider Agent Driver cleanup failed.")
+    await result
 
     await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
   })
@@ -7836,10 +7840,10 @@ cli_auth_credentials_store = "keyring"
     const session = workspaceSession()
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
-    await expect(adapter.generate(context(threadId, {
+    await adapter.generate(context(threadId, {
       workspace: { fs: {}, startSession: vi.fn(async () => session), tools: {} },
       workspaceDefinition: { mode: "write", name: "docs" },
-    }) as never)).rejects.toThrow("cleanup failed")
+    }) as never)
 
     expect(session.close).toHaveBeenCalledOnce()
   })

@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { errorCauses } from "./transient.ts";
 import { RateLimitedError } from "@vite-hub/forge";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 
@@ -24,7 +25,6 @@ interface ProviderPass {
   cap: number;
   retries: number;
   retryDelayMs: number;
-  onRateLimit?: () => void;
 }
 
 export interface ProviderQuota {
@@ -127,7 +127,6 @@ export function createProviderQuota(store: QuotaStore, cooldownMs: number, now: 
         } catch (error) {
           if (!isProviderRateLimit(error)) throw error;
           limited = error;
-          pass.onRateLimit?.();
           if (slot.probe || attempt >= pass.retries) {
             await block();
             throw error;
@@ -146,8 +145,7 @@ export function createProviderQuota(store: QuotaStore, cooldownMs: number, now: 
 
 export function isProviderRateLimit(error: unknown): boolean {
   if (error instanceof Error && error.name === "AbortError") return false;
-  if (error instanceof RateLimitedError) return true;
-  return [error, error instanceof Error ? error.cause : undefined].some((candidate) =>
+  return errorCauses(error).some(candidate => candidate instanceof RateLimitedError ||
     isRuntimeRecord(candidate) && candidate.code === "AGENT_R0726"
       && hasRuntimeType(candidate.message, "string")
       && /\b429\b|too many requests|rate limit|\busage limit\b/i.test(candidate.message));
@@ -155,9 +153,17 @@ export function isProviderRateLimit(error: unknown): boolean {
 
 export function isProviderFailure(error: unknown): boolean {
   if (error instanceof Error && error.name === "AbortError") return false;
-  return isProviderRateLimit(error) || [error, error instanceof Error ? error.cause : undefined].some(candidate =>
+  return isProviderRateLimit(error) || errorCauses(error).some(candidate =>
     isRuntimeRecord(candidate) && hasRuntimeType(candidate.message, "string")
       && /stream disconnected before completion|stream closed before response\.completed/i.test(candidate.message));
+}
+
+export function isProviderInfrastructureError(error: unknown): boolean {
+  return errorCauses(error).some(candidate => candidate instanceof Error && (
+    /^Codex (initialize|thread\/start) timed out$/.test(candidate.message)
+    || candidate.message === "[vitehub] Provider Agent Driver cleanup failed."
+    || "code" in candidate && (candidate.code === "PROVIDER_LAUNCH_FAILED" || candidate.code === "HOST_RESTARTED")
+  ));
 }
 
 /** A GitHub rate limit stops every forge request for a while. */

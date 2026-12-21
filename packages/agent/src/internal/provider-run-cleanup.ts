@@ -12,8 +12,8 @@
  *   soon as the resource exists, so a failure at any point still releases it.
  * - finishProviderRun runs once, from the run's finally block. It releases the
  *   locks only after every deferred cleanup that can still touch the provider
- *   root settles. It returns a recoverable error event when only a cleanup
- *   timeout failed after a completed turn, and throws for other failures.
+ *   root settles. After a successful turn, teardown errors are recoverable
+ *   unless the exit callback failed or is still pending.
  * - cleanupRoot runs at most once for a run. Later calls share its promise.
  * - Cleanup that continues after the run returns goes to context.runtime.waitUntil.
  *
@@ -602,15 +602,15 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
   else releaseLocks()
   if (cleanupErrors.length) {
     const cleanupError = new AggregateError(state.caught === undefined ? cleanupErrors : [state.caught, ...cleanupErrors], "[vitehub] Provider Agent Driver cleanup failed.")
-    if (state.completed && state.caught === undefined && !exitCallbackPending && !exitCallbackFailed && cleanupErrors.every(providerCleanupTimedOut)) {
-      return { error: cleanupError.message, recoverable: true, type: "error" }
-    }
+    const recoverable = state.completed && state.caught === undefined && !exitCallbackPending && !exitCallbackFailed
+    console.warn(cleanupError.message, cleanupError.errors)
     await traceAgentEvent({ ...state.context, run: state.context.runtime.run }, {
       activity: { owner: "vitehub", phase: "teardown" },
-      attributes: { "provider.turn.completed": state.completed, "error.recoverable": false },
+      attributes: { "provider.turn.completed": state.completed, "error.recoverable": recoverable },
       name: "agent.provider.cleanup.error",
       type: "error",
     })
+    if (recoverable) return { error: cleanupError.message, recoverable, type: "error" }
     throw cleanupError
   }
 }

@@ -12,6 +12,14 @@ describe("transient network errors", () => {
     expect(isTransientNetworkError(new ForgeApiError("Forge responded with 503", 503, "", { forge: "github" } as never))).toBe(true);
   });
 
+  it("finds a network failure inside cyclic cleanup errors", () => {
+    const cleanup = new AggregateError([new Error("close failed")]);
+    cleanup.errors.push(cleanup);
+    expect(isTransientNetworkError(cleanup)).toBe(false);
+    cleanup.errors.push(new Error("read ECONNRESET"));
+    expect(isTransientNetworkError(new Error("turn", { cause: cleanup }))).toBe(true);
+  });
+
   it("leaves other failures to the pass", () => {
     expect(isTransientNetworkError(new ForgeApiError("Forge responded with 500", 500, "", { forge: "github" } as never))).toBe(false);
     expect(isTransientNetworkError(new DOMException("The operation timed out.", "TimeoutError"))).toBe(false);
