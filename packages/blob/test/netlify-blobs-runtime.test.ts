@@ -10,34 +10,48 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
+async function setupDriver(
+  context: Record<string, unknown>,
+  fetchImpl: typeof fetch,
+  options: Record<string, unknown> = {},
+) {
+  vi.stubGlobal("netlifyBlobsContext", btoa(JSON.stringify(context)))
+  const fetchMock = vi.fn<typeof fetch>(fetchImpl)
+  vi.stubGlobal("fetch", fetchMock)
+  const { createDriver } = await import("../src/drivers/netlify-blobs.ts")
+  const driver = createDriver({ driver: "netlify-blobs", name: "vitehub-blob", ...options })
+  return { driver, fetchMock }
+}
+
+const emptyListFetch: typeof fetch = async (_input, init) => init?.method === "HEAD"
+  ? new Response(null, { status: 404 })
+  : new Response(JSON.stringify({ items: [], directories: [] }), { status: 200 })
+
 describe("Netlify Blobs runtime", () => {
   it.each([true, false])("requests fresh reads when the uncached edge is available: %s", async (uncached) => {
-    vi.stubGlobal("netlifyBlobsContext", btoa(JSON.stringify({
-      edgeURL: "https://cached.example.test",
-      siteID: "site-id",
-      token: "secret",
-      uncachedEdgeURL: uncached ? "https://uncached.example.test" : undefined,
-    })))
-    const fetchMock = vi.fn<typeof fetch>(async input => new Response(new URL(input.toString()).hostname, {
-      headers: { "content-type": "text/plain" },
-    }))
-    vi.stubGlobal("fetch", fetchMock)
-
-    const { createDriver } = await import("../src/drivers/netlify-blobs.ts")
-    const driver = createDriver({ consistency: "eventual", driver: "netlify-blobs", name: "vitehub-blob" })
+    const { driver } = await setupDriver(
+      {
+        edgeURL: "https://cached.example.test",
+        siteID: "site-id",
+        token: "secret",
+        uncachedEdgeURL: uncached ? "https://uncached.example.test" : undefined,
+      },
+      async input => new Response(new URL(input.toString()).hostname, {
+        headers: { "content-type": "text/plain" },
+      }),
+      { consistency: "eventual" },
+    )
     expect(await (await driver.get("index.json"))?.text()).toBe("cached.example.test")
     expect(await (await driver.get("index.json", { fresh: true }))?.text()).toBe(uncached ? "uncached.example.test" : "cached.example.test")
   })
 
   it("preserves each external object's response type in concurrent bounded reads", async () => {
-    vi.stubGlobal("netlifyBlobsContext", btoa(JSON.stringify({ edgeURL: "https://blobs.example.test", siteID: "site-id", token: "secret" })))
-    const fetchMock = vi.fn<typeof fetch>(async input => new Response("data", {
-      headers: { "content-type": input.toString().endsWith("/cover") ? "image/png" : "text/plain" },
-    }))
-    vi.stubGlobal("fetch", fetchMock)
-
-    const { createDriver } = await import("../src/drivers/netlify-blobs.ts")
-    const driver = createDriver({ driver: "netlify-blobs", name: "vitehub-blob" })
+    const { driver, fetchMock } = await setupDriver(
+      { edgeURL: "https://blobs.example.test", siteID: "site-id", token: "secret" },
+      async input => new Response("data", {
+        headers: { "content-type": input.toString().endsWith("/cover") ? "image/png" : "text/plain" },
+      }),
+    )
     const [cover, note] = await Promise.all([
       driver.getBounded!("cover", 4),
       driver.getBounded!("note", 4),
@@ -74,19 +88,11 @@ describe("Netlify Blobs runtime", () => {
       options: { token: "explicit-token" },
     },
   ])("uses one resolved credential pair for real SDK and list requests", async ({ expectedSiteID, expectedToken, options }) => {
-    const context = btoa(JSON.stringify({
-      apiURL: "https://blobs.example.test",
-      siteID: "context-site",
-      token: "context-token",
-    }))
-    vi.stubGlobal("netlifyBlobsContext", context)
-    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => init?.method === "HEAD"
-      ? new Response(null, { status: 404 })
-      : new Response(JSON.stringify({ items: [], directories: [] }), { status: 200 }))
-    vi.stubGlobal("fetch", fetchMock)
-
-    const { createDriver } = await import("../src/drivers/netlify-blobs.ts")
-    const driver = createDriver({ driver: "netlify-blobs", name: "vitehub-blob", ...options })
+    const { driver, fetchMock } = await setupDriver(
+      { apiURL: "https://blobs.example.test", siteID: "context-site", token: "context-token" },
+      emptyListFetch,
+      options,
+    )
     await driver.head("proof.txt")
     await driver.list()
 
@@ -98,22 +104,11 @@ describe("Netlify Blobs runtime", () => {
   })
 
   it("uses one resolved credential pair for real deploy-scoped SDK and list requests", async () => {
-    vi.stubGlobal("netlifyBlobsContext", btoa(JSON.stringify({
-      apiURL: "https://blobs.example.test",
-      deployID: "deployid",
-      siteID: "context-site",
-      token: "context-token",
-    })))
-    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ items: [], directories: [] }), { status: 200 }))
-    vi.stubGlobal("fetch", fetchMock)
-
-    const { createDriver } = await import("../src/drivers/netlify-blobs.ts")
-    const driver = createDriver({
-      deployScoped: true,
-      driver: "netlify-blobs",
-      name: "vitehub-blob",
-      token: "explicit-token",
-    })
+    const { driver, fetchMock } = await setupDriver(
+      { apiURL: "https://blobs.example.test", deployID: "deployid", siteID: "context-site", token: "context-token" },
+      async () => new Response(JSON.stringify({ items: [], directories: [] }), { status: 200 }),
+      { deployScoped: true, token: "explicit-token" },
+    )
     await driver.head("proof.txt")
     await driver.list()
 
@@ -125,19 +120,16 @@ describe("Netlify Blobs runtime", () => {
   })
 
   it("keeps strong listing on the API endpoint when edge mode is inactive", async () => {
-    vi.stubGlobal("netlifyBlobsContext", btoa(JSON.stringify({
-      apiURL: "https://api.example.test",
-      siteID: "context-site",
-      token: "context-token",
-      uncachedEdgeURL: "https://uncached.example.test",
-    })))
-    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => init?.method === "HEAD"
-      ? new Response(null, { status: 404 })
-      : new Response(JSON.stringify({ items: [], directories: [] }), { status: 200 }))
-    vi.stubGlobal("fetch", fetchMock)
-
-    const { createDriver } = await import("../src/drivers/netlify-blobs.ts")
-    const driver = createDriver({ consistency: "strong", driver: "netlify-blobs", name: "vitehub-blob" })
+    const { driver, fetchMock } = await setupDriver(
+      {
+        apiURL: "https://api.example.test",
+        siteID: "context-site",
+        token: "context-token",
+        uncachedEdgeURL: "https://uncached.example.test",
+      },
+      emptyListFetch,
+      { consistency: "strong" },
+    )
     await driver.head("proof.txt")
     await driver.list()
 
