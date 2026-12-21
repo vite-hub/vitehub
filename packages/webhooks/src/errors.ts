@@ -208,8 +208,23 @@ export type WebhookDeliveryErrorCode =
   | "WEBHOOKS_STORE_FAILED"
   | "WEBHOOKS_WAKE_FAILED"
 
-/** Returns the error when a store call failed in a way that a result can carry. Anything else is a bug, so it throws. */
-export function storeError(error: unknown): ResultError<"WEBHOOKS_DATABASE_MISSING" | "WEBHOOKS_STORE_FAILED"> {
-  if (webhooksErrors.WEBHOOKS_STORE_FAILED.is(error) || webhooksErrors.WEBHOOKS_DATABASE_MISSING.is(error)) return error
-  throw error
+export async function tryStore<TResult extends readonly [unknown, unknown]>(
+  run: () => Promise<TResult>,
+): Promise<TResult | [ResultError<"WEBHOOKS_DATABASE_MISSING" | "WEBHOOKS_STORE_FAILED">, undefined]> {
+  try {
+    return await run()
+  }
+  catch (error) {
+    if (webhooksErrors.WEBHOOKS_STORE_FAILED.is(error) || webhooksErrors.WEBHOOKS_DATABASE_MISSING.is(error)) return [error, undefined]
+    throw error
+  }
+}
+
+export function jsonStringify(value: unknown): string | undefined {
+  try {
+    return JSON.stringify(value)
+  }
+  catch {
+    return undefined
+  }
 }

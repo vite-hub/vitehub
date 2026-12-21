@@ -414,7 +414,7 @@ export function array<TItem, const TFilter extends string = never>(
   const maxValues = options.maxLimit ?? defaultMaxLimit
   const signatureFields = JSON.stringify({ search: [...searchFields].sort(), sort: options.sort ? { direction: options.sort.direction ?? "asc", field: options.sort.field, order: "numeric-first-latin-fold-v1" } : null })
 
-  async function snapshot(signal: AbortSignal | undefined, includeDigest: boolean): Promise<{ digest: string, items: readonly TItem[] }> {
+  async function snapshot(signal: AbortSignal | undefined, page?: { cursor?: string, limit: number }): Promise<{ digest: string, items: readonly TItem[] }> {
     const result = typeof load === "function" ? await load({ signal }) : load
     signal?.throwIfAborted()
     const items: unknown = Array.isArray(result) ? result : Reflect.get(Object(result), "items")
@@ -425,7 +425,8 @@ export function array<TItem, const TFilter extends string = never>(
     if (digest !== undefined && (String(digest) !== digest || !digest)) {
       throw sourceErrorDiagnostics.SOURCE_R0009({ message: "[vitehub] array() digest must be a non-empty string." })
     }
-    const contentDigest = includeDigest ? String(digest ?? await sha256(JSON.stringify(items))) : ""
+    const needsCursor = page && (page.cursor !== undefined || items.length > page.limit)
+    const contentDigest = needsCursor ? String(digest ?? await sha256(JSON.stringify(items))) : ""
     const schema = options.schema
     if (schema) {
       const parsed = await Promise.all(items.map(async (item, index) => {
@@ -484,11 +485,11 @@ export function array<TItem, const TFilter extends string = never>(
     pagination: "provider",
     querySchema,
     async load({ cursor, limit, query, signal }) {
-      const { digest, items } = await snapshot(signal, true)
+      const { digest, items } = await snapshot(signal, { cursor, limit })
       const normalized = normalizeQuery(query)
       const compiledQuery = compileQuery(normalized, compiledFilterPaths)
       const matching = sortItems(items.filter(item => matches(item, compiledQuery, compiledSearchFields)), compiledSort)
-      const signature = await sha256(`${signatureFields}\n${JSON.stringify(normalized)}`)
+      const signature = digest ? await sha256(`${signatureFields}\n${JSON.stringify(normalized)}`) : ""
       const decoded = await cursorCodec.decode(cursor)
       if (decoded && (decoded.digest !== digest || decoded.query !== signature)) throw new CollectionCursorError(undefined, { reason: "stale" })
       const offset = decoded?.offset ?? 0
@@ -509,7 +510,7 @@ export function array<TItem, const TFilter extends string = never>(
     if (String(key) !== key || !key) throw sourceErrorDiagnostics.SOURCE_R0028({ message: "[vitehub] array() key must be a field path." })
     const compiledKey = compileFieldPath(key)
     source.get = async (value, { signal }) => {
-      const { items } = await snapshot(signal, false)
+      const { items } = await snapshot(signal)
       return items.find(item => scalarValues(collectionValueAt(item, compiledKey)).includes(value)) ?? null
     }
   }
