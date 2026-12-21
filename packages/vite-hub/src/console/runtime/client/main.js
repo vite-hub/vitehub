@@ -114,14 +114,29 @@ else {
   });
 }
 const sectionsBase = consoleSectionsPath;
-const capabilitiesBase = "/_vitehub/api/invocation-capabilities";
+const agentsBase = "/_vitehub/api/agents";
+const definitionsBase = "/_vitehub/api/definitions";
+const kvBase = "/_vitehub/api/kv";
+const searchBase = "/_vitehub/api/search";
+const projectProps = { agentsBase, definitionsBase, kvBase, searchBase, sectionsBase };
+const agentProps = {
+  agentsBase,
+  apiBase: "/_vitehub/api/invocations",
+  capabilitiesBase: "/_vitehub/api/invocation-capabilities",
+  definitionsBase,
+  kvBase,
+  searchBase,
+  sectionsBase,
+  usageBase: "/_vitehub/api/usage",
+};
+const databaseProps = { agentsBase, databaseBase: "/_vitehub/api/database", definitionsBase, kvBase, searchBase };
 
 const router = createRouter({
   history: createWebHistory(consoleBase),
   routes: [
     consolePendingSectionRoute,
     { component: ConsoleLogs, name: "vitehub-console-logs", path: "/logs", meta: { consoleSection: "logs", title: "Logs · ViteHub Console" }, props: { logsBase: "/_vitehub/api/logs", sectionsBase } },
-    { component: ConsoleEnv, name: "vitehub-console-env", path: "/env", meta: { consoleSection: "env", title: "Env · ViteHub Console" }, props: { agentsBase: "/_vitehub/api/agents", definitionsBase: "/_vitehub/api/definitions", kvBase: "/_vitehub/api/kv", envBase: "/_vitehub/api/env", searchBase: "/_vitehub/api/search", sectionsBase } },
+    { component: ConsoleEnv, name: "vitehub-console-env", path: "/env", meta: { consoleSection: "env", title: "Env · ViteHub Console" }, props: { agentsBase, definitionsBase, kvBase, envBase: "/_vitehub/api/env", searchBase, sectionsBase } },
     {
       component: ConsoleMcpClient,
       name: "vitehub-console-mcp",
@@ -133,13 +148,7 @@ const router = createRouter({
       component: ConsoleHome,
       name: "vitehub-console",
       path: "/",
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
+      props: { ...projectProps },
       meta: { title: "ViteHub Console" },
     },
     {
@@ -147,201 +156,98 @@ const router = createRouter({
       name: "vitehub-console-app-settings",
       path: "/app-settings/:section(primitives|connection|danger)?",
       meta: { title: "Settings · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
+      props: { ...projectProps },
     },
     {
       component: ConsoleApp,
       name: "vitehub-console-agents",
       path: "/agents",
       meta: { consoleSection: "agents", title: "Agents · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        apiBase: "/_vitehub/api/invocations",
-        capabilitiesBase,
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-        usageBase: "/_vitehub/api/usage",
-      },
+      props: { ...agentProps },
     },
     {
       component: ConsoleApp,
       name: "vitehub-console-agent",
       path: "/agents/:agent",
       meta: { consoleSection: "agents", title: "Agents · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        apiBase: "/_vitehub/api/invocations",
-        capabilitiesBase,
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-        usageBase: "/_vitehub/api/usage",
-      },
+      props: { ...agentProps },
     },
     {
       component: ConsoleApp,
       name: "vitehub-console-invocation",
       path: "/agents/:agent/invocations/:invocation",
       meta: { consoleSection: "agents", title: "Agents · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        apiBase: "/_vitehub/api/invocations",
-        capabilitiesBase,
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-        usageBase: "/_vitehub/api/usage",
-      },
+      props: { ...agentProps },
     },
     {
       component: ConsoleBlob,
       name: "vitehub-console-blob",
       path: "/blob",
       meta: { consoleSection: "blob", title: "Blob · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        blobBase: "/_vitehub/api/blob",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
+      props: { agentsBase, blobBase: "/_vitehub/api/blob", definitionsBase, kvBase, searchBase, sectionsBase },
     },
     {
       component: ConsoleSkills,
       name: "vitehub-console-skills",
       path: "/skills",
       meta: { consoleSection: "skills", title: "Skills · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        skillsBase: "/_vitehub/api/skills",
-        sectionsBase,
-      },
+      props: { agentsBase, definitionsBase, kvBase, searchBase, skillsBase: "/_vitehub/api/skills", sectionsBase },
     },
     {
       component: ConsoleChannels,
       name: "vitehub-console-channels",
       path: "/channels",
       meta: { consoleSection: "channels", title: "Channels · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        channelsBase: "/_vitehub/api/channels",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
+      props: { agentsBase, channelsBase: "/_vitehub/api/channels", definitionsBase, kvBase, searchBase, sectionsBase },
     },
     {
       component: ConsoleSite,
       name: "vitehub-console-site",
       path: "/site",
       meta: { consoleSection: "site", title: "Site access · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
+      props: { ...projectProps },
     },
     {
       component: ConsoleKv,
       name: "vitehub-console-kv",
       path: "/kv",
       meta: { consoleSection: "kv", title: "KV · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
+      props: { ...projectProps },
     },
     {
       component: ConsoleCache,
       name: "vitehub-console-cache",
       path: "/cache",
       meta: { consoleSection: "cache", title: "Cache · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
+      props: { ...projectProps },
     },
     {
       component: ConsoleApp,
       name: "vitehub-console-usage",
       path: "/usage",
       meta: { consoleSection: "usage", title: "Usage · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        apiBase: "/_vitehub/api/invocations",
-        capabilitiesBase,
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-        usageBase: "/_vitehub/api/usage",
-      },
+      props: { ...agentProps },
     },
     {
       component: ConsoleSetup,
       name: "vitehub-console-setup",
       path: "/setup",
       meta: { consoleSection: "setup", title: "Setup · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
+      props: { ...projectProps },
     },
     {
       component: ConsoleDatabase,
       name: "vitehub-console-databases-schema",
       path: consoleDatabasesSchemaPath,
       meta: { consoleSection: "databases", title: "Schema · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        databaseBase: "/_vitehub/api/database",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-        view: "schema",
-      },
+      props: { ...databaseProps, sectionsBase, view: "schema" },
     },
     {
       component: ConsoleDatabase,
       name: "vitehub-console-databases",
       path: consoleDatabasesTablePath,
       meta: { consoleSection: "databases", title: "Databases · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        databaseBase: "/_vitehub/api/database",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        view: "data",
-        sectionsBase,
-      },
+      props: { ...databaseProps, view: "data", sectionsBase },
     },
   ],
 });
@@ -381,12 +287,12 @@ function addContributedRoutes(navigation) {
     const app = details.view.kind === "console-app";
     if (app || details.view.kind === "document-editor") {
       const props = {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
+        agentsBase,
+        definitionsBase,
         details,
         documentsBase: "/_vitehub/api/documents",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
+        kvBase,
+        searchBase,
         sectionsBase,
       };
       for (const route of describeConsoleSectionRoutes(details)) {
@@ -411,7 +317,7 @@ function addContributedRoutes(navigation) {
         name,
         path: `/${section}`,
         meta: { consoleSection: section, title: `${details.label} · ViteHub Console` },
-        props: { definitionsBase: "/_vitehub/api/definitions", details, sectionsBase },
+        props: { definitionsBase, details, sectionsBase },
       });
       continue;
     }
@@ -421,7 +327,7 @@ function addContributedRoutes(navigation) {
         name,
         path: `/${section}`,
         meta: { consoleSection: section, title: `${details.label} · ViteHub Console` },
-        props: { definitionsBase: "/_vitehub/api/definitions", details, sectionsBase },
+        props: { definitionsBase, details, sectionsBase },
       });
       continue;
     }
@@ -431,15 +337,15 @@ function addContributedRoutes(navigation) {
       path: `/${section}`,
       meta: { consoleSection: section, title: `${details.label} · ViteHub Console` },
       props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
+        agentsBase,
+        definitionsBase,
         details,
         ...(section === "rate-limits" ? { rateLimitBase: "/_vitehub/api/rate-limit" } : {}),
         ...(section === "schedules" ? { scheduleRunBase: "/_vitehub/api/schedule-run" } : {}),
         ...(section === "workflows" ? { workflowBase: "/_vitehub/api/workflow" } : {}),
         ...(details.view.kind === "workspace-browser" ? { workspaceFilesBase: "/_vitehub/api/workspace-files" } : {}),
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
+        kvBase,
+        searchBase,
         sectionsBase,
       },
     });

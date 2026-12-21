@@ -13,12 +13,13 @@ it("replaces stored descriptors and document pages in the active route", async (
     routes: [{ name: "vitehub-console", path: "/", component }],
   })
   const source = readFileSync(new URL("../src/console/runtime/client/main.js", import.meta.url), "utf8")
+  const paths = source.slice(source.indexOf("const sectionsBase ="), source.indexOf("const router = createRouter("))
   const start = source.indexOf("const contributedRoutes")
   const end = source.indexOf("subscribeConsoleNavigation(sectionsBase, addContributedRoutes);")
-  const addRoutes = runInNewContext(`${source.slice(start, end)}\naddContributedRoutes`, {
+  const addRoutes = runInNewContext(`${paths}\n${source.slice(start, end)}\naddContributedRoutes`, {
     router, consoleSectionRouteName, describeConsoleSectionRoutes,
     ConsoleAuth: component, ConsoleDocuments: component,
-    ConsoleOperationView: component, ConsoleDefinitions: component, sectionsBase: "/sections",
+    ConsoleOperationView: component, ConsoleDefinitions: component, consoleSectionsPath: "/sections",
   })
   const apply = (details: object) => addRoutes({ sections: ["inventory"], contributions: { inventory: details } })
   apply({ id: "inventory", label: "Inventory", view: { kind: "operation-view", operation: "inventory.old" } })
