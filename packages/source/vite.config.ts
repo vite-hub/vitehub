@@ -52,6 +52,7 @@ try {
       "src/drizzle.ts",
       "src/index.ts",
       "src/internal/files.ts",
+      "src/internal/ignores.ts",
       "src/internal/registry.ts",
       "src/mcp.ts",
       "src/server.ts",

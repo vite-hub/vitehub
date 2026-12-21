@@ -10,6 +10,7 @@ describe("@vite-hub/source package contract", () => {
     await verifyBuiltPackageExports(new URL("../", import.meta.url), "@vite-hub/source", [
       ".",
       "./drizzle",
+      "./internal/ignores",
       "./mcp",
       "./vite",
     ])
