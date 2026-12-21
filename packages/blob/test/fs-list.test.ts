@@ -1,23 +1,22 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, expect, it, vi } from "vitest"
 
 import { clearFolderWitnessCache } from "../src/internal/fs-folder-index.ts"
-import { fsDriver, sha256 } from "./support/storage.ts"
+import { fsDriver, fsStorage, sha256 } from "./support/storage.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
   return { ...fs, open: vi.fn(fs.open), readdir: vi.fn(fs.readdir), readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) }
 })
 
-const { open } = await vi.importMock<typeof import("node:fs/promises")>("node:fs/promises")
 const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
 
 afterEach(() => {
   vi.mocked(readdir).mockClear()
-  open.mockClear()
   vi.mocked(readFile).mockClear()
+  vi.mocked(open).mockClear()
   vi.mocked(stat).mockReset().mockImplementation(fs.stat)
 })
 
@@ -30,7 +29,7 @@ it("hashes only the files in each requested page", async () => {
   let cursor: string | null | undefined
 
   for (let offset = 0; offset < names.length; offset += 2) {
-    open.mockClear()
+    vi.mocked(open).mockClear()
     vi.mocked(readFile).mockClear()
     const page = await driver.list({ cursor, limit: 2 })
     expect(page.items.map(blob => blob.pathname)).toEqual(names.slice(offset, offset + 2))
@@ -39,7 +38,7 @@ it("hashes only the files in each requested page", async () => {
       pathname,
       size: bytes.length,
     })))
-    const payloadReads = open.mock.calls.filter(([path]) => paths.has(String(path)))
+    const payloadReads = vi.mocked(open).mock.calls.filter(([path]) => paths.has(String(path)))
     expect(vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))).toHaveLength(0)
     expect(payloadReads).toHaveLength(2)
     expect(page.cursor !== null).toBe(offset + 2 < names.length)
@@ -54,8 +53,8 @@ it.each([false, true])("does not read file contents for a zero limit (folded: %s
   const page = await driver.list({ folded, limit: 0 })
 
   expect(page).toMatchObject({ items: [], cursor: expect.any(String) })
-  expect(open).not.toHaveBeenCalled()
   expect(readFile).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
 })
 
 it.each([false, true])("does not skip the next key when a selected file disappears (folded: %s)", async (folded) => {
@@ -86,7 +85,7 @@ it("reads only the direct blobs selected for each folded page", async () => {
   let cursor: string | null | undefined
 
   for (let index = 0; index < direct.length; index++) {
-    open.mockClear()
+    vi.mocked(open).mockClear()
     vi.mocked(readFile).mockClear()
     const page = await driver.list({ cursor, folded: true, limit: 1 })
     expect(page.items).toEqual([expect.objectContaining({
@@ -96,7 +95,7 @@ it("reads only the direct blobs selected for each folded page", async () => {
     })])
     expect(page.folders).toEqual(index === 0 ? ["a-folder/"] : [])
     expect(page.cursor !== null).toBe(index === 0)
-    const payloadReads = open.mock.calls.filter(([path]) => paths.has(String(path)))
+    const payloadReads = vi.mocked(open).mock.calls.filter(([path]) => paths.has(String(path)))
     expect(vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))).toHaveLength(0)
     expect(payloadReads).toHaveLength(1)
     cursor = page.cursor
@@ -185,4 +184,49 @@ it("checks folded folders without reading child directories once indexed", async
   vi.mocked(readdir).mockClear()
   await expect(driver.list({ folded: true })).resolves.toMatchObject({ folders: expected, items: [] })
   expect(blobDirectoryReads(base)).toEqual([base])
+})
+
+const payload = Buffer.from("0123456789abcdefghij")
+
+it("serves a range without reading the whole file", async () => {
+  const { storage } = await fsStorage()
+  await storage.put("video.bin", payload, { contentType: "application/octet-stream" })
+  const response = await storage.serve(new Request("https://example.test/video", { headers: { range: "bytes=2-5" } }), "video.bin")
+  expect(response.status).toBe(206)
+  expect(response.headers.get("content-range")).toBe("bytes 2-5/20")
+  expect(response.headers.get("content-length")).toBe("4")
+  expect(Buffer.from(await response.arrayBuffer()).toString()).toBe("2345")
+  expect(vi.mocked(readFile).mock.calls.some(([path]) => String(path).endsWith("video.bin"))).toBe(false)
+})
+
+it("serves a range of a file that has no hash sidecar without reading the whole file", async () => {
+  const { base, storage } = await fsStorage()
+  await writeFile(join(base, "video.bin"), payload)
+  const response = await storage.serve(new Request("https://example.test/video", { headers: { range: "bytes=-4" } }), "video.bin")
+  expect(response.status).toBe(206)
+  expect(response.headers.get("content-range")).toBe("bytes 16-19/20")
+  expect(Buffer.from(await response.arrayBuffer()).toString()).toBe("ghij")
+  expect(vi.mocked(readFile).mock.calls.some(([path]) => String(path).endsWith("video.bin"))).toBe(false)
+})
+
+it("serves the whole file and an unsatisfiable range", async () => {
+  const { storage } = await fsStorage()
+  await storage.put("video.bin", payload)
+  const whole = await storage.serve(new Request("https://example.test/video"), "video.bin")
+  expect(whole.status).toBe(200)
+  expect(whole.headers.get("content-length")).toBe("20")
+  expect(Buffer.from(await whole.arrayBuffer())).toEqual(payload)
+  const past = await storage.serve(new Request("https://example.test/video", { headers: { range: "bytes=40-50" } }), "video.bin")
+  expect(past.status).toBe(416)
+  expect(past.headers.get("content-range")).toBe("bytes */20")
+})
+
+it("streams a range through blob.stream", async () => {
+  const { storage } = await fsStorage()
+  await storage.put("video.bin", payload)
+  const [error, result] = await storage.stream("video.bin", { range: { offset: 18, length: 10 } })
+  expect(error).toBeUndefined()
+  expect(result?.object.size).toBe(20)
+  expect(Buffer.from(await new Response(result?.body).arrayBuffer()).toString()).toBe("ij")
+  expect(vi.mocked(readFile).mock.calls.some(([path]) => String(path).endsWith("video.bin"))).toBe(false)
 })
