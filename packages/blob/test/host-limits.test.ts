@@ -1,6 +1,5 @@
 import { VITEHUB_DEPLOYMENT_HOST } from "@vite-hub/internal/build/vite"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { H3Event } from "h3"
@@ -9,28 +8,28 @@ import { afterEach, describe, expect, it } from "vitest"
 import { setBlobRequestBodyLimit } from "../src/internal/host-limits.ts"
 import { createBlobStorage } from "../src/storage.ts"
 import { hubBlob } from "../src/vite.ts"
+import { stubDriver } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
-import type { BlobDriverAdapter, BlobObject } from "../src/types.ts"
+import type { BlobObject } from "../src/types.ts"
 
 function memoryDriver(name: string) {
   const objects = new Map<string, Blob>()
   const puts: string[] = []
   const object = (pathname: string, body: Blob): BlobObject => ({ contentType: body.type, metadata: {}, etag: "\"1\"", pathname, size: body.size, uploadedAt: new Date(0) })
-  const driver: BlobDriverAdapter<object> = {
+  const driver = stubDriver({
     name,
-    options: {},
     async delete(pathnames) { for (const pathname of [pathnames].flat()) objects.delete(pathname) },
     async get(pathname) { return objects.get(pathname) ?? null },
     async getArrayBuffer(pathname) { return await objects.get(pathname)?.arrayBuffer() ?? null },
     async head(pathname) { const body = objects.get(pathname); return body ? object(pathname, body) : null },
-    async list() { return { cursor: null, folders: [], items: [] } },
     async put(pathname, body) {
       puts.push(pathname)
       const blob = body instanceof Blob ? body : new Blob([typeof body === "string" ? body : new Uint8Array(0)])
       objects.set(pathname, blob)
       return object(pathname, blob)
     },
-  }
+  })
   return { driver, puts }
 }
 
@@ -161,14 +160,8 @@ describe.each(["H3", "Standard Context"] as const)("request body limit of a dev 
 })
 
 describe("generated Nitro plugin", () => {
-  const roots: string[] = []
-  afterEach(async () => {
-    await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-  })
-
   async function nitroPlugin(config: Record<string, unknown>): Promise<string> {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-blob-host-limits-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-blob-host-limits-")
     const plugin = hubBlob({ driver: "fs" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ build: { outDir: "dist" }, plugins: [{ name: "nitro:main" }], root, ...config })
     return readFile(join(root, ".vitehub", "nitro", "blob", "plugin.ts"), "utf8")
