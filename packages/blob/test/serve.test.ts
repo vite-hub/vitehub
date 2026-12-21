@@ -165,7 +165,7 @@ describe("Blob response transforms", () => {
   })
 
   it.each(["missing", "read failure", "invalid pathname"])("does not add the headers option after a failed serve: %s", async (failure) => {
-    if (failure === "read failure") vi.spyOn(driver, "get").mockRejectedValue(new Error("storage unavailable"))
+    if (failure === "read failure") vi.spyOn(driver, "getStream").mockRejectedValue(new Error("storage unavailable"))
     const result = storage.serve(request(), failure === "missing" ? "missing.txt" : failure === "invalid pathname" ? "../private/original" : "private/original", {
       headers: { "X-Frame-Options": "SAMEORIGIN", "Set-Cookie": "session=temporary; Path=/" },
     })
@@ -203,22 +203,24 @@ describe("Blob response transforms", () => {
     expect(run).toHaveBeenCalledOnce()
   })
 
-  it("revalidates normal reads when another writer replaces the body and content type", async () => {
-    const get = driver.get.bind(driver)
+  it("serves one version of the object when another writer replaces it during the read", async () => {
+    const getStream = driver.getStream!.bind(driver)
     let replace = true
-    vi.spyOn(driver, "get").mockImplementation(async (path) => {
+    vi.spyOn(driver, "getStream").mockImplementation(async (path, streamOptions) => {
+      const read = await getStream(path, streamOptions)
       if (replace) {
         replace = false
         await storage.put(path, "updated", { contentType: "text/html" })
       }
-      return get(path)
+      return read
     })
     const response = await storage.serve(request(), "private/original")
-    expect(await response.text()).toBe("updated")
-    expect(response.headers.get("content-type")).toBe("text/html")
+    expect(await response.text()).toBe("public:private-camera-data")
+    expect(response.headers.get("content-type")).toBe("text/plain")
     const fresh = await storage.serve(request(), "private/original")
-    await fresh.body?.cancel()
-    expect(response.headers.get("etag")).toBe(fresh.headers.get("etag"))
+    expect(await fresh.text()).toBe("updated")
+    expect(fresh.headers.get("content-type")).toBe("text/html")
+    expect(response.headers.get("etag")).not.toBe(fresh.headers.get("etag"))
   })
 
   it("invalidates normal HTTP validators when identical bytes get a different content type", async () => {
@@ -377,7 +379,7 @@ describe("Blob response transforms", () => {
     const open = vi.fn()
     vi.stubGlobal("caches", { open })
     try {
-      const get = vi.spyOn(driver, "get")
+      const get = vi.spyOn(driver, "getStream")
       for (let index = 0; index < 2; index++) {
         const response = await storage.serve(request(), "private/original", { edgeCache: { maxAge: 60 } })
         expect(await response.text()).toBe("public:private-camera-data")
@@ -636,10 +638,10 @@ describe("Blob response transforms", () => {
   })
 
   it("validates content headers before committing the public cache policy", async () => {
-    const head = driver.head.bind(driver)
-    vi.spyOn(driver, "head").mockImplementation(async path => {
-      const meta = await head(path)
-      return meta ? { ...meta, contentType: "text/plain\ninvalid" } : null
+    const getStream = driver.getStream!.bind(driver)
+    vi.spyOn(driver, "getStream").mockImplementation(async (path, streamOptions) => {
+      const read = await getStream(path, streamOptions)
+      return read ? { ...read, object: { ...read.object, contentType: "text/plain\ninvalid" } } : read
     })
     await expect(storage.serve(request(), "private/original", { cacheControl: "public, max-age=300" })).rejects.toMatchObject({ code: "BLOB_OPERATION_FAILED" })
   })
