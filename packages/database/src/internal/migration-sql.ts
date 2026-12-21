@@ -359,7 +359,8 @@ function hasKeywordOutsideQuotes(sql: string, keyword: string): boolean {
   return keywordIndexes(sql, keyword).length > 0
 }
 
-function keywordIndexes(sql: string, keyword: string): number[] {
+function keywordIndexes(sql: string, keyword: string, scope: "all" | "top-level" = "all"): number[] {
+  let depth = 0
   const found: number[] = []
   let quote: "'" | '"' | "`" | "]" | undefined
   for (let index = 0; index < sql.length; index++) {
@@ -379,6 +380,11 @@ function keywordIndexes(sql: string, keyword: string): number[] {
     if (char === "[") {
       quote = "]"
       continue
+    }
+    if (scope === "top-level") {
+      if (char === "(") depth++
+      if (char === ")") depth--
+      if (depth) continue
     }
     if (sql.slice(index, index + keyword.length).toUpperCase() === keyword
       && (index === 0 || !/[\w$]/.test(sql[index - 1]!))
@@ -573,8 +579,9 @@ function trackNewTables(statement: string, tables: NewTables) {
       const body = statement.slice(match[0].length)
       const dropsAtCommit = tables.dialect === "postgresql" && keywordIndexes(body, "ON")
         .some(index => /^ON\s+COMMIT\s+DROP\b/i.test(body.slice(index)))
+      const copiesRows = keywordIndexes(body, "AS", "top-level").length > 0
       forgetUnqualifiedAlias(table)
-      if (!dropsAtCommit && (!hasKeywordOutsideQuotes(body, "AS") || readsOnlyNewRows(body))) add(table)
+      if (!dropsAtCommit && (!copiesRows || readsOnlyNewRows(body))) add(table)
       else forget(table)
     }
     return
