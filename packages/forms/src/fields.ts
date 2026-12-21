@@ -296,13 +296,17 @@ export function coerceFormFields(schema: StandardSchemaV1, values: Record<string
   }
 }
 
-export function isJsonValue(value: unknown, ancestors = new Set<object>()): boolean {
+export function isJsonValue(
+  value: unknown,
+  isAllowedObject: (object: object) => boolean = isPlainRecord,
+  ancestors = new Set<object>(),
+): boolean {
   if (value === null || typeof value === "string" || typeof value === "boolean") return true
   if (typeof value === "number") return Number.isFinite(value)
   if (typeof value !== "object" || ancestors.has(value)) return false
-  if (!Array.isArray(value) && !isPlainRecord(value)) return false
+  if (!Array.isArray(value) && !isAllowedObject(value)) return false
   ancestors.add(value)
-  const accepted = (Array.isArray(value) ? Array.from(value) : Object.values(value)).every(entry => isJsonValue(entry, ancestors))
+  const accepted = (Array.isArray(value) ? Array.from(value) : Object.values(value)).every(entry => isJsonValue(entry, isAllowedObject, ancestors))
   ancestors.delete(value)
   return accepted
 }

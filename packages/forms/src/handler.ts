@@ -49,6 +49,11 @@ function canonicalizeJson(value: unknown): unknown {
   return sorted
 }
 
+function isAnswerObject(value: object): boolean {
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === null || Object.getPrototypeOf(prototype) === null
+}
+
 function canonicalJson(value: unknown): string {
   const serialized = JSON.stringify(value)
   if (serialized === undefined) return ""
@@ -140,7 +145,7 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
       prepared.answer = result
       return false
     }
-    if (result !== undefined && (!isRecord(result) || !isJsonValue(result))) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
+    if (result !== undefined && (!isRecord(result) || !isJsonValue(result, isAnswerObject))) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
     prepared.success = html ? back(request, page, "sent", name) : json(201, { ...result, id: key ?? submission.id })
     const message = emailMessage(name, definition, submission)
     if (message) prepared.message = message
