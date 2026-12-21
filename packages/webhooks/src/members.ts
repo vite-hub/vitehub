@@ -1,4 +1,4 @@
-import { storeError, webhooksErrors } from "./errors.ts"
+import { jsonStringify, tryStore, webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, sealEndpoint, sealWebhooksText, unsealEndpoint } from "./sealing.ts"
 import { checkWebhookUrl, outsideHosts } from "./url-guard.ts"
 import { authorizeMemberCreate } from "./subscriptions.ts"
@@ -156,13 +156,10 @@ export async function createMemberEndpoint(options: CreateMemberEndpointOptions)
   }
   const denied = await authorizeMemberCreate(toMemberEndpoint(endpoint))
   if (denied) return [denied, undefined]
-  try {
+  return tryStore(async () => {
     await endpoints.put(endpoint)
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
-  return [undefined, toMemberEndpoint(endpoint)]
+    return [undefined, toMemberEndpoint(endpoint)]
+  })
 }
 
 /**
@@ -171,25 +168,19 @@ export async function createMemberEndpoint(options: CreateMemberEndpointOptions)
  */
 export async function getMemberEndpoint(owner: string, options: { address?: string, endpointId?: string } = {}): Promise<Result<MemberEndpoint | null, MemberEndpointErrorCode>> {
   const { endpoints } = requireMemberEndpoints()
-  try {
+  return tryStore(async () => {
     const endpoint = await selectEndpoint(endpoints, owner, options)
     return [undefined, endpoint ? toMemberEndpoint(endpoint) : null]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  })
 }
 
 /** Removes the endpoint `id` of a member. Another member's endpoint gives `WEBHOOKS_ENDPOINT_NOT_FOUND`. */
 export async function removeMemberEndpoint(owner: string, id: string): Promise<Result<MemberEndpoint, MemberEndpointErrorCode>> {
   const { endpoints } = requireMemberEndpoints()
-  try {
+  return tryStore(async () => {
     const endpoint = await endpoints.remove(owner, id)
     return endpoint ? [undefined, toMemberEndpoint(endpoint)] : [webhooksErrors.WEBHOOKS_ENDPOINT_NOT_FOUND({ match: `the id ${JSON.stringify(id)} and the owner ${JSON.stringify(owner)}` }), undefined]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  })
 }
 
 /**
@@ -198,12 +189,7 @@ export async function removeMemberEndpoint(owner: string, id: string): Promise<R
  */
 export async function removeMemberEndpoints(owner: string): Promise<Result<MemberEndpoint[], MemberEndpointErrorCode>> {
   const { endpoints } = requireMemberEndpoints()
-  try {
-    return [undefined, (await endpoints.removeAll(owner)).map(toMemberEndpoint)]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  return tryStore(async () => [undefined, (await endpoints.removeAll(owner)).map(toMemberEndpoint)])
 }
 
 /** A member endpoint with the newest delivery to it, as the Console lists them. */
@@ -218,14 +204,11 @@ export interface MemberEndpointWithLastDelivery extends MemberEndpoint {
  */
 export async function listMemberEndpoints(options: ListMemberEndpointsOptions = {}): Promise<Result<MemberEndpointWithLastDelivery[], MemberEndpointErrorCode>> {
   const { endpoints, store } = requireMemberEndpoints()
-  try {
+  return tryStore(async () => {
     const rows = await endpoints.list(options)
     const results = await store.memberResults(rows.map(row => `${memberWebhookPrefix}${row.id}`))
     return [undefined, rows.map(row => ({ ...toMemberEndpoint(row), last: results.get(`${memberWebhookPrefix}${row.id}`) ?? null }))]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  })
 }
 
 /**
@@ -235,25 +218,19 @@ export async function listMemberEndpoints(options: ListMemberEndpointsOptions = 
  */
 export async function disableMemberEndpoint(id: string, options: { by?: string } = {}): Promise<Result<MemberEndpoint, MemberEndpointErrorCode>> {
   const { endpoints } = requireMemberEndpoints()
-  try {
+  return tryStore(async () => {
     const endpoint = await endpoints.disable(id, Date.now(), options.by?.trim() || null)
     return endpoint ? [undefined, toMemberEndpoint(endpoint)] : [webhooksErrors.WEBHOOKS_ENDPOINT_NOT_FOUND({ match: `the id ${JSON.stringify(id)}` }), undefined]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  })
 }
 
 /** Enables a member endpoint that an admin disabled, so it gets sends again. Check that the caller may do this first. */
 export async function enableMemberEndpoint(id: string): Promise<Result<MemberEndpoint, MemberEndpointErrorCode>> {
   const { endpoints } = requireMemberEndpoints()
-  try {
+  return tryStore(async () => {
     const endpoint = await endpoints.enable(id, Date.now())
     return endpoint ? [undefined, toMemberEndpoint(endpoint)] : [webhooksErrors.WEBHOOKS_ENDPOINT_NOT_FOUND({ match: `the id ${JSON.stringify(id)}` }), undefined]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  })
 }
 
 /**
@@ -275,15 +252,9 @@ export async function enableMemberEndpoint(id: string): Promise<Result<MemberEnd
 export async function sendToMemberEndpoint(owner: string, body: unknown, options: SendToMemberEndpointOptions): Promise<Result<SendToMemberEndpointResult, SendToMemberEndpointErrorCode>> {
   const installed = requireMemberEndpoints()
   const { store } = installed
-  let json: string | undefined
-  try {
-    json = JSON.stringify(body)
-  }
-  catch {
-    json = undefined
-  }
+  let json = jsonStringify(body)
   if (json === undefined) return [webhooksErrors.WEBHOOKS_BODY_INVALID({ webhook: `of the member ${JSON.stringify(owner)}` }), undefined]
-  try {
+  return tryStore(async () => {
     const endpoint = await selectEndpoint(installed.endpoints, owner, options)
     if (!endpoint) return [webhooksErrors.WEBHOOKS_ENDPOINT_NOT_FOUND({ match: options.endpointId === undefined ? `the owner ${JSON.stringify(owner)}` : JSON.stringify(options.endpointId) }), undefined]
     if (endpoint.disabledAt !== null) return [webhooksErrors.WEBHOOKS_ENDPOINT_DISABLED({ id: endpoint.id }), undefined]
@@ -297,23 +268,20 @@ export async function sendToMemberEndpoint(owner: string, body: unknown, options
     }
     const webhook = `${memberWebhookPrefix}${endpoint.id}`
     if (options.sealBody) {
-      const [error, sealed] = await sealWebhooksText(memberBodyLabel(webhook, options.event), json, installed.developmentKey)
+      const [error, sealed] = await sealWebhooksText(memberBodyLabel(webhook, options.event), json!, installed.developmentKey)
       if (error) return [error, undefined]
       json = JSON.stringify(`${sealedMemberBodyPrefix}${sealed}`)
     }
     const now = Date.now()
     await pruneWebhookDeliveries(installed, now)
-    const recorded = await store.recordOnce({ id: options.deliveryId ?? createDeliveryId(), webhook, owner: endpoint.owner, key: options.key, event: options.event, body: json, dueAt: now, now, keepTerminal: options.keepTerminal })
+    const recorded = await store.recordOnce({ id: options.deliveryId ?? createDeliveryId(), webhook, owner: endpoint.owner, key: options.key, event: options.event, body: json!, dueAt: now, now, keepTerminal: options.keepTerminal })
     const done = target ? "sent" : "inbox"
     if (recorded.state === "sent") return [undefined, { id: recorded.id, status: done }]
     if (recorded.state === "dead") return [undefined, { id: recorded.id, status: "failed" }]
     if (recorded.state === "cancelled") return [undefined, { id: recorded.id, status: "cancelled" }]
     if (!recorded.created && recorded.state !== "sending") return [undefined, { id: recorded.id, status: "pending" }]
     return await deliverMemberDelivery(installed, { ...recorded, webhook }, target, { takeOver: !recorded.created })
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  })
 }
 
 /** What `listMemberDeliveries()` returns: the endpoint it read, and its deliveries, the newest first. */
@@ -343,15 +311,12 @@ async function selectEndpoint(endpoints: ReturnType<typeof requireMemberEndpoint
  */
 export async function listMemberDeliveries(owner: string, options: { address?: string, endpointId?: string } & Pick<ListWebhookDeliveriesOptions, "limit" | "before"> = {}): Promise<Result<MemberDeliveries | null, MemberEndpointErrorCode>> {
   const { endpoints, store } = requireMemberEndpoints()
-  try {
+  return tryStore(async () => {
     const endpoint = await selectEndpoint(endpoints, owner, options)
     if (!endpoint) return [undefined, null]
     const deliveries = await store.list({ webhook: `${memberWebhookPrefix}${endpoint.id}`, limit: options.limit, before: options.before })
     return [undefined, { endpoint: toMemberEndpoint(endpoint), deliveries: deliveries.map(inspectDelivery) }]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  })
 }
 
 /** Reads only the state of a known member delivery, never its body. */
