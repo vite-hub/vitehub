@@ -203,12 +203,12 @@ describe("vitehub database drop", () => {
     expect(await project.run("drop", [])).toMatchObject({ exitCode: 0, stdout: "[vitehub] Database \"default\" (local SQLite app.db): it has no tables to drop.\n" })
   })
 
-  it("drops populated children before parents with immediate foreign-key actions", async () => {
+  it.each(["users", "Users"])("drops populated children before %s with immediate foreign-key actions", async (parent) => {
     const project = await createProject({ default: { connection: { url: "file:app.db" } } })
     const file = join(project.rootDir, "app.db")
     await seedSqlite(file, `
       PRAGMA foreign_keys = ON;
-      CREATE TABLE users(id INTEGER PRIMARY KEY);
+      CREATE TABLE ${parent}(id INTEGER PRIMARY KEY);
       CREATE TABLE posts(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE SET NULL);
       INSERT INTO users VALUES (1);
       INSERT INTO posts VALUES (1, 1);
