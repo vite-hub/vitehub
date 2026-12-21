@@ -75,6 +75,22 @@ vi.mock("ai", async importOriginal => ({ createGateway: (await importOriginal<ty
   },
 }))
 
+const helloScenarios = [{ input: { prompt: "hello" }, name: "hello" }]
+
+function okAdapter() {
+  return adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" })
+}
+
+function runEval(variant?: unknown) {
+  return evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, variant)
+}
+
+async function runScoredEval() {
+  const output = await runEval()
+  const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
+  return { output, score }
+}
+
 describe("agent eval", () => {
   beforeEach(() => {
     evaliteCalls.length = 0
@@ -92,14 +108,14 @@ describe("agent eval", () => {
 
   it("requires scenarios", async () => {
     expect(() => defineEval({
-      agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
+      agent: okAdapter(),
       scenarios: [],
     })).toThrow("[vitehub] defineEval({ scenarios }) requires at least one scenario.")
   })
 
   it("uses an implicit baseline when variants are omitted", async () => {
     defineEval({
-      agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
+      agent: okAdapter(),
       name: "support",
       scenarios: [{
         input: { prompt: "hello" },
@@ -113,55 +129,23 @@ describe("agent eval", () => {
     expect(evaliteCalls[0]?.variants).toBeUndefined()
   })
 
-  it("infers agent.ts and the folder name from folder-level eval.ts files", async () => {
-    await import("./fixtures/folder-eval/eval.ts")
-
-    expect(evaliteCalls[0]?.name).toBe("folder-eval")
-
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
-
-    expect(output.text).toBe("folder agent")
-    expect(score.score).toBe(1)
-  })
-
   it("normalizes the source-mapped eval file path on Windows", async () => {
     expect(sourceMappedEvalFile("C:\\repo\\packages\\agent\\dist\\eval.js")).toBe("C:\\repo\\packages\\agent\\src\\eval.ts")
   })
 
-  it("infers sibling agents when defineEval is called through a helper", async () => {
-    await import("./fixtures/wrapped.eval.ts")
+  it.each([
+    ["infers agent.ts and the folder name from folder-level eval.ts files", () => import("./fixtures/folder-eval/eval.ts"), "folder-eval", "folder agent"],
+    ["infers sibling agents when defineEval is called through a helper", () => import("./fixtures/wrapped.eval.ts"), "wrapped", "wrapped config"],
+    ["infers sibling agents from helper stack paths containing parentheses", () => import("./fixtures/Project (copy)/paren.eval.ts"), "paren", "paren config"],
+    ["infers sibling agents after top-level await in eval files", () => import("./fixtures/async-eval.eval.ts"), "async-eval", "async eval config"],
+  ])("%s", async (_title, load, name, text) => {
+    await load()
 
-    expect(evaliteCalls[0]?.name).toBe("wrapped")
+    expect(evaliteCalls[0]?.name).toBe(name)
 
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
+    const { output, score } = await runScoredEval()
 
-    expect(output.text).toBe("wrapped config")
-    expect(score.score).toBe(1)
-  })
-
-  it("infers sibling agents from helper stack paths containing parentheses", async () => {
-    await import("./fixtures/Project (copy)/paren.eval.ts")
-
-    expect(evaliteCalls[0]?.name).toBe("paren")
-
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
-
-    expect(output.text).toBe("paren config")
-    expect(score.score).toBe(1)
-  })
-
-  it("infers sibling agents after top-level await in eval files", async () => {
-    await import("./fixtures/async-eval.eval.ts")
-
-    expect(evaliteCalls[0]?.name).toBe("async-eval")
-
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
-
-    expect(output.text).toBe("async eval config")
+    expect(output.text).toBe(text)
     expect(score.score).toBe(1)
   })
 
@@ -170,8 +154,7 @@ describe("agent eval", () => {
 
     expect(evaliteCalls[0]?.name).toBe("quiver-sku-runtime")
 
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
+    const { output, score } = await runScoredEval()
 
     expect(output.text).toContain("Selected SKU RAIN-042-BLK")
     expect(output.text).toContain("shortfall of 130")
@@ -185,8 +168,7 @@ describe("agent eval", () => {
 
     expect(evaliteCalls[0]?.name).toBe("config")
 
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
+    const { output, score } = await runScoredEval()
     const registeredAgent = registerWorkspace.mock.calls[0]?.[1] as any
 
     expect(registeredAgent.__vitehubWorkspaceAgentOptions.workspace.sourceRootDir)
@@ -198,8 +180,8 @@ describe("agent eval", () => {
 
   it.each([false, true])("infers the caller Source root for explicit Eval Agents (factory: %s)", async (factory) => {
     const agent = defineAgent({ driver: { model: {} as never }, workspace: {} })
-    defineEval({ agent: factory ? async () => agent : agent, name: "explicit", workspace: "explicit", scenarios: [{ input: { prompt: "hello" }, name: "hello" }] })
-    await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
+    defineEval({ agent: factory ? async () => agent : agent, name: "explicit", workspace: "explicit", scenarios: helloScenarios })
+    await runEval()
     expect(registerWorkspace.mock.calls[0]?.[1]).toMatchObject({
       __vitehubWorkspaceAgentOptions: { workspace: { sourceRootDir: expect.stringMatching(/packages[/\\]agent[/\\]test$/) } },
     })
@@ -209,8 +191,8 @@ describe("agent eval", () => {
     const workspace = { mode: "read" as const }
     Object.setPrototypeOf(workspace, { name: "inherited" })
     const agent = defineAgent({ driver: { model: {} as never }, workspace })
-    defineEval({ agent, name: "owned", workspace: "owned", scenarios: [{ input: { prompt: "hello" }, name: "hello" }] })
-    await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
+    defineEval({ agent, name: "owned", workspace: "owned", scenarios: helloScenarios })
+    await runEval()
 
     expect(registerWorkspace.mock.calls[0]?.[1]).toMatchObject({
       __vitehubWorkspaceAgentOptions: { workspace: { sourceRootDir: expect.stringMatching(/packages[/\\]agent[/\\]test$/) } },
@@ -219,8 +201,8 @@ describe("agent eval", () => {
 
   it("keeps explicit Eval workspace Source roots", async () => {
     const agent = defineAgent({ driver: { model: {} as never }, workspace: { sourceRootDir: "/explicit/source/root" } })
-    defineEval({ agent, name: "explicit-root", workspace: "explicit-root", scenarios: [{ input: { prompt: "hello" }, name: "hello" }] })
-    await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
+    defineEval({ agent, name: "explicit-root", workspace: "explicit-root", scenarios: helloScenarios })
+    await runEval()
     expect(registerWorkspace.mock.calls[0]?.[1]).toMatchObject({
       __vitehubWorkspaceAgentOptions: { workspace: { sourceRootDir: "/explicit/source/root" } },
     })
@@ -230,7 +212,7 @@ describe("agent eval", () => {
     defineEval({
       agent: adapterDefinition({ generate: vi.fn(), stream: vi.fn(), tools: {}, version: "agent-v1" }),
       name: "support",
-      scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+      scenarios: helloScenarios,
       variants: [{ name: "strict", instructions: "Be strict." }],
     })
 
@@ -241,7 +223,7 @@ describe("agent eval", () => {
 
   it("supports eve-style test callbacks", async () => {
     defineEval({
-      agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
+      agent: okAdapter(),
       name: "support",
       async test(t) {
         await t.send("hello")
@@ -251,8 +233,7 @@ describe("agent eval", () => {
       },
     })
 
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
+    const { output, score } = await runScoredEval()
 
     expect(output).toMatchObject({
       scenario: "support",
@@ -282,8 +263,7 @@ describe("agent eval", () => {
       },
     })
 
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
+    const { output, score } = await runScoredEval()
 
     expect(output.extensions?.get("completion")).toMatchObject({
       status: "completed",
@@ -313,8 +293,7 @@ describe("agent eval", () => {
       }],
     })
 
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
+    const { output, score } = await runScoredEval()
 
     expect(output.usage).toEqual({
       inputTokens: 4,
@@ -333,14 +312,14 @@ describe("agent eval", () => {
 
   it("requires test callbacks to send one message", async () => {
     defineEval({
-      agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
+      agent: okAdapter(),
       name: "support",
       test(t) {
         t.completed()
       },
     })
 
-    await expect(evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input))
+    await expect(runEval())
       .rejects
       .toThrow("Agent Eval test() must call t.send(...)")
   })
@@ -359,7 +338,7 @@ describe("agent eval", () => {
       },
     })
 
-    await expect(evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input))
+    await expect(runEval())
       .resolves
       .toMatchObject({ text: "second reply" })
     expect(generate).toHaveBeenCalledTimes(2)
@@ -383,7 +362,7 @@ describe("agent eval", () => {
       scenarios: [{ input: { messages, prompt: "What is the capital of Germany?" }, name: "capital" }],
     })
 
-    const observation = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
+    const observation = await runEval()
 
     expect(agentGenerate.mock.calls[0]?.[0]).toMatchObject({ messages: toAiSdkModelMessages(messages) })
     expect(agentGenerate.mock.calls[0]?.[0]).not.toHaveProperty("prompt")
@@ -406,7 +385,7 @@ describe("agent eval", () => {
       },
     })
 
-    await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
+    await runEval()
   })
 
   it("adds scenario scorers to global scorers and captures observations", async () => {
@@ -436,8 +415,7 @@ describe("agent eval", () => {
       }],
     })
 
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
+    const { output, score } = await runScoredEval()
 
     expect(output).toMatchObject({
       metadata: { area: "support" },
@@ -453,7 +431,7 @@ describe("agent eval", () => {
 
   it("coerces non-finite scorer output before aggregation", async () => {
     defineEval({
-      agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
+      agent: okAdapter(),
       name: "support",
       scenarios: [{
         input: { prompt: "hello" },
@@ -465,8 +443,7 @@ describe("agent eval", () => {
       }],
     })
 
-    const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
-    const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
+    const { output, score } = await runScoredEval()
 
     expect(output.scores[0]?.score).toBe(0)
     expect(score.score).toBe(0)
@@ -485,12 +462,12 @@ describe("agent eval", () => {
         workspace: {},
       }),
       name: "support",
-      scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+      scenarios: helloScenarios,
       variants: [{ instructions: "Variant instructions.", model: variantModel, name: "variant" }],
       workspace: "support",
     })
 
-    await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, evaliteCalls[0]!.variants![0]!.input)
+    await runEval(evaliteCalls[0]!.variants![0]!.input)
 
     expect(agentSettings.at(-1)).toMatchObject({
       instructions: "Variant instructions.",
@@ -509,11 +486,11 @@ describe("agent eval", () => {
         },
       }),
       name: "support",
-      scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+      scenarios: helloScenarios,
       variants: [{ instructions: "Variant instructions.", name: "variant" }],
     })
 
-    await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, evaliteCalls[0]!.variants![0]!.input)
+    await runEval(evaliteCalls[0]!.variants![0]!.input)
 
     expect(agentSettings.at(-1)).toMatchObject({
       instructions: "Variant instructions.",
@@ -533,11 +510,11 @@ describe("agent eval", () => {
         },
       }),
       name: "support",
-      scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+      scenarios: helloScenarios,
       variants: [{ model: variantModel, name: "variant" }],
     })
 
-    await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, evaliteCalls[0]!.variants![0]!.input)
+    await runEval(evaliteCalls[0]!.variants![0]!.input)
 
     expect(agentSettings.at(-1)).toMatchObject({
       instructions: "Base instructions.",
@@ -557,7 +534,7 @@ describe("agent eval", () => {
       defineEval({
         agent: agent as never,
         name: "support",
-        scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+        scenarios: helloScenarios,
         variants: variants as never,
       })
       const call = evaliteCalls.at(-1)!
@@ -621,7 +598,7 @@ describe("agent eval", () => {
           workspace: { sourceRootDir, sources: { declared } },
         }),
         name: "support",
-        scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+        scenarios: helloScenarios,
         variants: [{ capabilities: base => keepSkill ? base : [], name: "variant" }],
         workspace: "support",
       })
@@ -685,11 +662,11 @@ describe("agent eval", () => {
       defineEval({
         agent: defineAgent({ driver: claudeCodeDriver() }),
         name: "support",
-        scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+        scenarios: helloScenarios,
         variants: [{ name: "high", reasoningEffort: "high" }],
       })
 
-      await expect(evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, evaliteCalls[0]!.variants![0]!.input))
+      await expect(runEval(evaliteCalls[0]!.variants![0]!.input))
         .rejects.toThrow("the claude-code Driver has no reasoning effort setting")
     })
   })
@@ -698,11 +675,11 @@ describe("agent eval", () => {
     defineEval({
       agent: defineAgent({ driver: codexDriver() }),
       name: "support",
-      scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+      scenarios: helloScenarios,
       variants: [{ instructions: "Variant instructions.", model: "o4-mini", name: "variant" }],
     })
 
-    await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, evaliteCalls[0]!.variants![0]!.input)
+    await runEval(evaliteCalls[0]!.variants![0]!.input)
 
     expect(providerStarts.at(-1)).toMatchObject({ model: "o4-mini" })
   })
@@ -714,11 +691,11 @@ describe("agent eval", () => {
     defineEval({
       agent: defineAgent({ driver: codexDriver() }),
       name: "support",
-      scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+      scenarios: helloScenarios,
       variants: [{ model: model as never, name: "variant" }],
     })
 
-    await expect(evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, evaliteCalls[0]!.variants![0]!.input))
+    await expect(runEval(evaliteCalls[0]!.variants![0]!.input))
       .rejects.toThrow("require a string model id")
   })
 
@@ -726,24 +703,24 @@ describe("agent eval", () => {
     defineEval({
       agent: adapterDefinition({ generate: vi.fn(), stream: vi.fn(), tools: {}, version: "agent-v1" }),
       name: "support",
-      scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+      scenarios: helloScenarios,
       variants: [{ instructions: "Variant instructions.", name: "variant" }],
     })
 
-    await expect(evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, evaliteCalls[0]!.variants![0]!.input))
+    await expect(runEval(evaliteCalls[0]!.variants![0]!.input))
       .rejects
       .toThrow("Agent Evaluation variants with model, instructions, capabilities, or reasoningEffort require an Agent Definition created with defineAgent(...).")
   })
 
   it("ignores undefined variant override fields", async () => {
     defineEval({
-      agent: adapterDefinition({ generate: vi.fn(async () => ({ text: "ok" })), stream: vi.fn(), tools: {}, version: "agent-v1" }),
+      agent: okAdapter(),
       name: "support",
-      scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
+      scenarios: helloScenarios,
       variants: [{ instructions: undefined, name: "baseline" }],
     })
 
-    await expect(evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input, evaliteCalls[0]!.variants![0]!.input))
+    await expect(runEval(evaliteCalls[0]!.variants![0]!.input))
       .resolves
       .toMatchObject({ text: "ok" })
   })
