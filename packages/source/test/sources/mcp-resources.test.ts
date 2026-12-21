@@ -1,10 +1,45 @@
 import { readFile } from "node:fs/promises"
 
+import { LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js"
 import { describe, expect, it, vi } from "vitest"
 
 import { mcpResources } from "../../src/mcp.ts"
 
-import type { McpResourceContent, McpResourceDescriptor, McpResourcesClient } from "../../src/mcp.ts"
+import type { McpResourceContent, McpResourceDescriptor, McpResourcesClient, McpResourcesTransport } from "../../src/mcp.ts"
+
+type Message = Parameters<McpResourcesTransport["send"]>[0]
+const resource = { name: "resource.txt", uri: "file:///mock/resource.txt" }
+const initialize = {
+  capabilities: { resources: {} },
+  protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.at(-1),
+  serverInfo: { name: "mock", version: "test" },
+}
+
+class ResourceTransport implements McpResourcesTransport {
+  onmessage?: McpResourcesTransport["onmessage"]
+  onclose?: () => void
+  close = vi.fn(async () => this.onclose?.())
+  start = vi.fn(async () => {})
+  setProtocolVersion = vi.fn()
+  messages: Message[] = []
+  replies: Record<string, Record<string, unknown>> = {
+    initialize,
+    "resources/list": { resources: [resource] },
+    "resources/read": { contents: [{ text: "hello", uri: resource.uri }] },
+  }
+
+  async send(message: Message) {
+    this.messages.push(message)
+    if (!message.method || message.id === undefined) return
+    const progressToken = message.params?._meta?.progressToken
+    if (progressToken !== undefined) {
+      this.onmessage?.({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: 1 } })
+      await Promise.resolve()
+    }
+    const result = this.replies[message.method]
+    if (result) this.onmessage?.({ jsonrpc: "2.0", id: message.id, result })
+  }
+}
 
 function sparseArray<T>(): T[] {
   const values: T[] = []
@@ -274,75 +309,72 @@ describe("mcpResources", () => {
     await expect(source.getKeys({ rootDir: "/tmp" })).resolves.toEqual(["example/config.json"])
   })
 
-  it("closes owned MCP clients created from config", async () => {
-    const close = vi.fn()
-    const connect = vi.fn()
-    const transport = {
-      close: vi.fn(),
-      send: vi.fn(),
-      start: vi.fn(),
-    }
-    vi.doMock("@modelcontextprotocol/sdk/client/index.js", () => ({
-      Client: vi.fn(function () {
-        return {
-          close,
-          connect,
-          getServerVersion: () => ({ name: "mock", version: "test" }),
-          async listResources() {
-            return {
-              resources: [{
-                mimeType: "text/plain",
-                name: "resource.txt",
-                uri: "file:///mock/resource.txt",
-              }],
-            }
-          },
-          async readResource() {
-            return {
-              contents: [{ text: "hello", uri: "file:///mock/resource.txt" }],
-            }
-          },
-        }
-      }),
-    }))
-    vi.doMock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
-      StreamableHTTPClientTransport: vi.fn(function () {
-        return transport
-      }),
-    }))
-    vi.doMock("@modelcontextprotocol/sdk/client/sse.js", () => ({
-      SSEClientTransport: vi.fn(function () {
-        return transport
-      }),
-    }))
-    vi.resetModules()
-    const { mcpResources } = await import("../../src/sources/mcp-resources.ts")
-    const source = mcpResources({ server: { transport: { type: "http", url: "https://example.com/mcp" } } })
+  it("negotiates the server version, lists and reads resources, and closes the transport", async () => {
+    const transport = new ResourceTransport()
+    const onprogress = vi.fn()
+    const source = mcpResources({ server: { transport }, request: { onprogress } })
 
-    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({
-      content: "hello",
+    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
+    expect(transport.messages).toMatchObject([
+      { method: "initialize", params: {
+        protocolVersion: LATEST_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: "vitehub-source", version: "0.0.1" },
+      } },
+      { method: "notifications/initialized" },
+      { method: "resources/list" },
+      { method: "resources/read", params: { uri: resource.uri } },
+    ])
+    expect(transport.setProtocolVersion).toHaveBeenCalledWith(initialize.protocolVersion)
+    expect(onprogress).toHaveBeenCalledTimes(2)
+    expect(transport.close).toHaveBeenCalledOnce()
+  })
+
+  it("resumes HTTP sessions without another handshake", async () => {
+    const fetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("mcp-session-id")).toBe("existing")
+      const message = JSON.parse(String(init?.body))
+      expect(message.method).toBe("resources/list")
+      return Response.json({ jsonrpc: "2.0", id: message.id, result: { resources: [resource] } })
     })
-    expect(connect).toHaveBeenCalledWith(transport, { signal: expect.any(AbortSignal) })
-    expect(close).toHaveBeenCalledTimes(1)
+    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", sessionId: "existing", fetch } } })
 
+    await expect(source.getKeys({ rootDir: "/tmp" })).resolves.toEqual(["mock/resource.txt"])
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it("closes the transport when startup fails", async () => {
+    const transport = new ResourceTransport()
     const connectError = new Error("connect failed")
-    connect.mockRejectedValueOnce(connectError)
-    await expect(source.getKeys({ rootDir: "/tmp" })).rejects.toBe(connectError)
-    expect(close).toHaveBeenCalledTimes(2)
+    transport.start.mockRejectedValueOnce(connectError)
+    const source = mcpResources({ server: { transport } })
 
-    class ClassTransport {
-      async close() {}
-      async send() {}
-      async start() {}
-    }
-    const classTransport = new ClassTransport()
-    const classSource = mcpResources({ server: { transport: classTransport } })
-    await expect(classSource.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
-    expect(connect).toHaveBeenLastCalledWith(classTransport, { signal: expect.any(AbortSignal) })
-    vi.doUnmock("@modelcontextprotocol/sdk/client/index.js")
-    vi.doUnmock("@modelcontextprotocol/sdk/client/streamableHttp.js")
-    vi.doUnmock("@modelcontextprotocol/sdk/client/sse.js")
-    vi.resetModules()
+    await expect(source.getKeys({ rootDir: "/tmp" })).rejects.toBe(connectError)
+    expect(transport.close).toHaveBeenCalledOnce()
+  })
+
+  it("preserves the SDK error when a server selects an unsupported protocol version", async () => {
+    const transport = new ResourceTransport()
+    transport.replies.initialize = { ...initialize, protocolVersion: "unsupported" }
+    const source = mcpResources({ server: { transport } })
+
+    const pending = source.getKeys({ rootDir: "/tmp" })
+    await expect(pending).rejects.toThrow("Server's protocol version is not supported: unsupported")
+    await expect(pending).rejects.not.toHaveProperty("code")
+    expect(transport.close).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ["initialize", { ...initialize, serverInfo: {} }, /serverInfo/],
+    ["resources/list", { resources: [null] }, /resources/],
+    ["resources/read", { contents: [{ uri: resource.uri, text: false }] }, /contents/],
+  ] as const)("validates %s replies and closes the transport", async (method, result, error) => {
+    const transport = new ResourceTransport()
+    transport.replies[method] = result
+    const source = mcpResources({ server: { transport } })
+
+    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).rejects.toThrow(error)
+    expect(transport.close).toHaveBeenCalledOnce()
   })
 
   it("passes Source cancellation to requests without closing caller-owned clients", async () => {
@@ -381,48 +413,25 @@ describe("mcpResources", () => {
     const reason = new Error("source canceled")
     const controller = new AbortController()
     const order: string[] = []
-    let requestStarted!: () => void
-    const started = new Promise<void>(resolve => requestStarted = resolve)
-    const transport = { close: vi.fn(), send: vi.fn(), start: vi.fn() }
-    vi.doMock("@modelcontextprotocol/sdk/client/index.js", () => ({
-      Client: vi.fn(function () {
-        return {
-          async close() {
-            await Promise.resolve()
-            order.push("close")
-          },
-          connect: vi.fn(),
-          listResources() {
-            requestStarted()
-            return new Promise(() => {})
-          },
-          async readResource() {
-            return { contents: [] }
-          },
-        }
-      }),
-    }))
-    vi.doMock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
-      StreamableHTTPClientTransport: vi.fn(function () {
-        return transport
-      }),
-    }))
-    vi.resetModules()
-    const { mcpResources } = await import("../../src/sources/mcp-resources.ts")
-    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp" } } })
+    const transport = new ResourceTransport()
+    delete transport.replies["resources/list"]
+    transport.close.mockImplementation(async () => {
+      await Promise.resolve()
+      order.push("close")
+    })
+    const source = mcpResources({ server: { transport } })
 
     const pending = source.getKeys({ signal: controller.signal, rootDir: "/tmp" }).catch((error) => {
       order.push("rejected")
       return error
     })
-    await started
+    await vi.waitFor(() => expect(transport.messages.at(-1)?.method).toBe("resources/list"))
+    const requestId = transport.messages.at(-1)?.id
     controller.abort(reason)
 
     await expect(pending).resolves.toBe(reason)
+    expect(transport.messages.at(-1)).toMatchObject({ method: "notifications/cancelled", params: { requestId } })
     expect(order).toEqual(["close", "rejected"])
-    vi.doUnmock("@modelcontextprotocol/sdk/client/index.js")
-    vi.doUnmock("@modelcontextprotocol/sdk/client/streamableHttp.js")
-    vi.resetModules()
   })
 
   it("rejects malformed base64 resource content", async () => {

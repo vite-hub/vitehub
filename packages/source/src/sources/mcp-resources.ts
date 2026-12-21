@@ -193,12 +193,12 @@ async function createMcpTransport(config: McpResourcesTransportConfig): Promise<
 }
 
 async function createMcpClient(config: McpResourcesClientConfig) {
-  const [{ Client }, transport] = await Promise.all([
-    import("@modelcontextprotocol/sdk/client/index.js"),
+  const [{ McpResourceClient }, transport] = await Promise.all([
+    import("./mcp-resource-client.ts"),
     createMcpTransport(config.transport),
   ])
   return {
-    client: new Client({ name: "vitehub-source", version: "0.0.1" }),
+    client: new McpResourceClient(),
     transport,
   }
 }
