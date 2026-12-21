@@ -301,4 +301,14 @@ describe("ExecutionBudget", () => {
       vi.useRealTimers()
     }
   })
+
+  it("rejects undefined byte amounts on recordInputBytes and recordOutputBytes while defaulting consume()", () => {
+    const budget = createExecutionBudget()
+    expect(() => Reflect.apply(budget.recordInputBytes, budget, [undefined]))
+      .toThrow(expect.objectContaining({ code: "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID" }))
+    expect(() => Reflect.apply(budget.recordOutputBytes, budget, [undefined]))
+      .toThrow(expect.objectContaining({ code: "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID" }))
+    budget.consume("retries")
+    expect(budget.snapshot().usage).toEqual({ inputBytes: 0, outputBytes: 0, retries: 1, toolCalls: 0 })
+  })
 })

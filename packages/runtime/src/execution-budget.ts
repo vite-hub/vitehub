@@ -190,7 +190,7 @@ function createBudget(state: BudgetState, limits: ExecutionBudgetLimits, control
     if (isExecutionBudgetExceededError(controllerReason)) throw controllerReason
   }
 
-  function consume(counter: ExecutionBudgetCounter, amount = 1) {
+  function consumeAmount(counter: ExecutionBudgetCounter, amount: number) {
     assertAvailable(counter, amount)
     state.usage[counter] += amount
   }
@@ -230,10 +230,10 @@ function createBudget(state: BudgetState, limits: ExecutionBudgetLimits, control
         maxToolCalls: minDefined(limits.maxToolCalls, childLimits.maxToolCalls),
       }, childController, childNode, options.signal, childDeadlineController)
     },
-    consume,
-    recordInputBytes: amount => consume("inputBytes", amount),
-    recordOutputBytes: amount => consume("outputBytes", amount),
-    recordRetry: () => consume("retries", 1),
+    consume: (counter, amount = 1) => consumeAmount(counter, amount),
+    recordInputBytes: amount => consumeAmount("inputBytes", amount),
+    recordOutputBytes: amount => consumeAmount("outputBytes", amount),
+    recordRetry: () => consumeAmount("retries", 1),
     recordToolCall(inputBytes = 0) {
       assertAvailable("toolCalls", 1)
       if (inputBytes !== 0) assertAvailable("inputBytes", inputBytes)
