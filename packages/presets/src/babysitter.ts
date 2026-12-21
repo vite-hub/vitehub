@@ -15,6 +15,7 @@ import { resolveBabysitterMerge, type BabysitterMerge } from "./babysitter/merge
 import { presetsErrorDiagnostics } from "./error-diagnostics.ts";
 import { validBabysitterAdmission, type BabysitterAdmissionOptions } from "./babysitter/admission.ts";
 import { validWarmWorkspaces, type BabysitterWarmWorkspaces } from "./babysitter/pr-workspaces.ts";
+import { validCodeReview, type BabysitterCodeReview, type BabysitterCodeReviewReport } from "./babysitter/code-review.ts";
 import type { BabysitterMainRepair } from "./babysitter/main-repair.ts";
 import { validCounterparts, type BabysitterCounterpartRequest, type BabysitterCounterparts } from "./babysitter/counterpart.ts";
 import { channelAdapter, defineChannelTrigger } from "@vite-hub/agent/channels";
@@ -26,6 +27,8 @@ import { githubAuthorAssociations } from "./babysitter/pull-request-filter.ts";
 export type { BabysitterMerge, BabysitterMergeMethod, BabysitterMergeReadinessInput, BabysitterMergeReady } from "./babysitter/merge.ts";
 export type { BabysitterAdmissionOptions, BabysitterAdmissionPause } from "./babysitter/admission.ts";
 export type { BabysitterWarmWorkspaces } from "./babysitter/pr-workspaces.ts";
+export type { BabysitterCodeReview, BabysitterCodeReviewReport, CodeReviewVerdict } from "./babysitter/code-review.ts";
+export { codeReviewInstructions } from "./babysitter/code-review.ts";
 export type { BabysitterMainRepair } from "./babysitter/main-repair.ts";
 export type { BabysitterCounterpartRequest, BabysitterCounterparts } from "./babysitter/counterpart.ts";
 export type { AutomatedReviewClass } from "./babysitter/inbox/budgets.ts";
@@ -173,6 +176,13 @@ export interface BabysitterOptions {
    * once automated review settles.
    */
   ignoreAssessedBotThreads: boolean;
+  /**
+   * Each pass reviews the commit it leaves with a read-only reviewer subagent that follows
+   * `codeReviewInstructions` (or `instructions`), fixes the valid P0 and P1 findings, and starts
+   * another round for the new commits after a P0 or a large P1 fix, up to `maxRounds` per pass.
+   * Findings stay in the pass and its result, not on GitHub. `false` disables it. Defaults to `false`.
+   */
+  codeReview: false | BabysitterCodeReview;
   /**
    * Model passes on one PR in a rolling 24 hours. After that many, the PR parks until the oldest pass
    * is 24 hours old; its result and the health route show that time. A person's comment or review, the
@@ -339,6 +349,8 @@ export interface BabysitterPassResult {
   automatedReview?: AutomatedReviewClass;
   /** A counterpart pull request for the host to open or update. Read with `counterparts`. */
   counterpart?: BabysitterCounterpartRequest;
+  /** The code review the pass ran. Read with `codeReview`. */
+  codeReview?: BabysitterCodeReviewReport;
 }
 
 export const babysitterPassResultSchema: ReturnType<typeof createBabysitterPassResultSchema> = createBabysitterPassResultSchema();
@@ -502,6 +514,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     minorReviewRounds: false,
     reviewConvergencePushes: false,
     ignoreAssessedBotThreads: false,
+    codeReview: false,
     dailyPassBudget: 16,
     dailyPushBudget: false,
     priorityLabels: [],
@@ -524,7 +537,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     providerCooldownMs: 5 * 60_000,
     status: {},
   },
-  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, dailyPassBudget, dailyPushBudget, priorityLabels, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, webhookPressure, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
+  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, codeReview, dailyPassBudget, dailyPushBudget, priorityLabels, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, webhookPressure, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "concurrency", expected: "a positive integer" });
     }
@@ -557,6 +570,9 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     }
     if (!hasRuntimeType(ignoreAssessedBotThreads, "boolean")) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "ignoreAssessedBotThreads", expected: "a boolean" });
+    }
+    if (!validCodeReview(codeReview)) {
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "codeReview", expected: "false or { maxRounds, instructions } with a positive integer and a non-empty string" });
     }
     if (dailyPassBudget !== false && (!Number.isSafeInteger(dailyPassBudget) || dailyPassBudget < 1)) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "dailyPassBudget", expected: "a positive integer or false" });
@@ -635,7 +651,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
       driver: (driver === "codex" ? codexDriver : claudeCodeDriver)({
         permissions: "allow-edits-unattended",
         instructions: {
-          template: babysitterInstructions,
+          template: babysitterInstructions(codeReview !== false),
         },
         output: { schema: babysitterPassResultSchema },
       }),

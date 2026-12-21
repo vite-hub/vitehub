@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -11,6 +10,7 @@ import { VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/bu
 import { describe, expect, it } from "vitest";
 
 import { vitehub } from "../src/index.ts";
+import { tempDir } from "./support/slice-b/temp-dir.ts";
 
 async function freePort(): Promise<number> {
   const server = createServer();
@@ -47,54 +47,46 @@ it.each([
   { name: "a root base URL in the Nitro plugin options", nitroOptions: { baseURL: "/" }, nitroConfig: undefined },
   { name: "a root base URL in nitro.config.ts", nitroOptions: {}, nitroConfig: 'export default { baseURL: "/" }\n' },
 ])("serves the page tool routes below a Vite base when Nitro takes $name as its base URL", async ({ nitroOptions, nitroConfig }) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-nitro-base-build-"));
-  try {
-    await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir");
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }));
-    await writeFile(join(root, "index.html"), "<main>ok</main>\n");
-    if (nitroConfig) await writeFile(join(root, "nitro.config.ts"), nitroConfig);
-    const { nitro } = (await import("nitro/vite" as string)) as { nitro: (options: object) => unknown };
-    const builder = await createBuilder({
-      base: "/portal/",
-      configFile: false,
-      logLevel: "silent",
-      plugins: [nitro(nitroOptions) as never, vitehub({ host: "node", observability: { browserErrors: true } })],
-      root,
-    });
-    await builder.buildApp();
-    const response = await fetchBuiltServer(root, "/portal/_vitehub/browser-errors", { body: "{}", method: "POST" });
+  const root = await tempDir("vitehub-nitro-base-build-");
+  await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir");
+  await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }));
+  await writeFile(join(root, "index.html"), "<main>ok</main>\n");
+  if (nitroConfig) await writeFile(join(root, "nitro.config.ts"), nitroConfig);
+  const { nitro } = (await import("nitro/vite" as string)) as { nitro: (options: object) => unknown };
+  const builder = await createBuilder({
+    base: "/portal/",
+    configFile: false,
+    logLevel: "silent",
+    plugins: [nitro(nitroOptions) as never, vitehub({ host: "node", observability: { browserErrors: true } })],
+    root,
+  });
+  await builder.buildApp();
+  const response = await fetchBuiltServer(root, "/portal/_vitehub/browser-errors", { body: "{}", method: "POST" });
 
-    expect(response.status).toBe(403);
-  } finally {
-    await rm(root, { force: true, recursive: true, maxRetries: 3 });
-  }
+  expect(response.status).toBe(403);
 }, 120_000);
 
 describe("Source Collections through the Nitro Vite plugin", () => {
   it("uses the final client base supplied by a later config hook", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-source-base-"));
-    try {
-      await writeFile(join(root, "package.json"), JSON.stringify({ private: true }));
-      const resolved = await resolveConfig(
-        {
-          configFile: false,
-          root,
-          plugins: [
-            vitehub({ host: "node" }),
-            {
-              name: "collection-client-base",
-              enforce: "post",
-              config: { order: "post", handler: () => ({ base: "/portal/" }) },
-            },
-          ],
-        },
-        "build",
-      );
-      expect(resolved.define?.__VITEHUB_APP_BASE_URL__).toBe(JSON.stringify("/portal/"));
-      expect(resolved.environments.client?.define?.__VITEHUB_APP_BASE_URL__).toBe(JSON.stringify("/portal/"));
-    } finally {
-      await rm(root, { force: true, recursive: true, maxRetries: 3 });
-    }
+    const root = await tempDir("vitehub-source-base-");
+    await writeFile(join(root, "package.json"), JSON.stringify({ private: true }));
+    const resolved = await resolveConfig(
+      {
+        configFile: false,
+        root,
+        plugins: [
+          vitehub({ host: "node" }),
+          {
+            name: "collection-client-base",
+            enforce: "post",
+            config: { order: "post", handler: () => ({ base: "/portal/" }) },
+          },
+        ],
+      },
+      "build",
+    );
+    expect(resolved.define?.__VITEHUB_APP_BASE_URL__).toBe(JSON.stringify("/portal/"));
+    expect(resolved.environments.client?.define?.__VITEHUB_APP_BASE_URL__).toBe(JSON.stringify("/portal/"));
   });
 
   it.each([
@@ -106,113 +98,105 @@ describe("Source Collections through the Nitro Vite plugin", () => {
   ] as const)(
     "serves a generated Collection route with %j",
     async ({ nitroPosition, contributedConfig, conflictingRoute }) => {
-      const root = await mkdtemp(join(tmpdir(), "vitehub-source-nitro-build-"));
-      try {
-        const serverDir = contributedConfig ? "backend" : "server";
-        await mkdir(join(root, serverDir, "collections"), { recursive: true });
-        await symlink(
-          resolve(import.meta.dirname, "../../../node_modules"),
-          join(root, "node_modules"),
-          "dir",
-        );
+      const root = await tempDir("vitehub-source-nitro-build-");
+      const serverDir = contributedConfig ? "backend" : "server";
+      await mkdir(join(root, serverDir, "collections"), { recursive: true });
+      await symlink(
+        resolve(import.meta.dirname, "../../../node_modules"),
+        join(root, "node_modules"),
+        "dir",
+      );
+      await writeFile(
+        join(root, "package.json"),
+        JSON.stringify({ private: true, type: "module" }),
+      );
+      await writeFile(join(root, "index.html"), "<main>ok</main>\n");
+      await writeFile(
+        join(root, serverDir, "collections", "articles.ts"),
+        [
+          `import * as v from "valibot"`,
+          `import { defineCollection } from "vite-hub/source"`,
+          `// route: false belongs to an unrelated comment`,
+          ``,
+          `export const articles = defineCollection(async () => [{ id: "a", title: "A" }], {`,
+          `  access: "public",`,
+          `  cursor: article => article.id,`,
+          `  cursorSchema: v.string(),`,
+          `})`,
+          ``,
+        ].join("\n"),
+      );
+      if (conflictingRoute) {
+        await mkdir(join(root, "server/routes/api"), { recursive: true });
         await writeFile(
-          join(root, "package.json"),
-          JSON.stringify({ private: true, type: "module" }),
+          join(root, "server/routes/api/articles.get.ts"),
+          "export default () => []\n",
         );
-        await writeFile(join(root, "index.html"), "<main>ok</main>\n");
-        await writeFile(
-          join(root, serverDir, "collections", "articles.ts"),
-          [
-            `import * as v from "valibot"`,
-            `import { defineCollection } from "vite-hub/source"`,
-            `// route: false belongs to an unrelated comment`,
-            ``,
-            `export const articles = defineCollection(async () => [{ id: "a", title: "A" }], {`,
-            `  access: "public",`,
-            `  cursor: article => article.id,`,
-            `  cursorSchema: v.string(),`,
-            `})`,
-            ``,
-          ].join("\n"),
-        );
-        if (conflictingRoute) {
-          await mkdir(join(root, "server/routes/api"), { recursive: true });
-          await writeFile(
-            join(root, "server/routes/api/articles.get.ts"),
-            "export default () => []\n",
-          );
-        }
-        const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown };
-        const plugins =
-          nitroPosition === "before"
-            ? [nitro() as never, vitehub({ host: "node" })]
-            : [vitehub({ host: "node" }), nitro() as never];
-        const configuration: Plugin = {
-          name: "collection-host-configuration",
-          config() {
-            return {
-              root,
-              [VITEHUB_PROJECT_ROOT]: root,
-              [VITEHUB_SERVER_DIRS]: [serverDir],
-            };
-          },
-        };
-        const buildConfig = {
-          logLevel: "silent" as const,
-          ...(conflictingRoute ? { nitro: { serverDir: join(root, "server") } } : {}),
-          plugins: [...(contributedConfig ? [configuration] : []), ...plugins],
-          root: contributedConfig ? import.meta.dirname : root,
-        };
-        if (conflictingRoute) {
-          await expect(createBuilder(buildConfig)).rejects.toThrow(
-            'Generated Collection route "/api/articles" conflicts',
-          );
-          return;
-        }
-        const builder = await createBuilder(buildConfig);
-        await builder.buildApp();
-
-        const response = await fetchBuiltServer(root, "/api/articles");
-
-        expect(response.status).toBe(200);
-        expect(response.headers.get("content-type")).toContain("application/json");
-        await expect(response.json()).resolves.toMatchObject({ items: [{ id: "a", title: "A" }] });
-      } finally {
-        await rm(root, { force: true, recursive: true, maxRetries: 3 });
       }
+      const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown };
+      const plugins =
+        nitroPosition === "before"
+          ? [nitro() as never, vitehub({ host: "node" })]
+          : [vitehub({ host: "node" }), nitro() as never];
+      const configuration: Plugin = {
+        name: "collection-host-configuration",
+        config() {
+          return {
+            root,
+            [VITEHUB_PROJECT_ROOT]: root,
+            [VITEHUB_SERVER_DIRS]: [serverDir],
+          };
+        },
+      };
+      const buildConfig = {
+        logLevel: "silent" as const,
+        ...(conflictingRoute ? { nitro: { serverDir: join(root, "server") } } : {}),
+        plugins: [...(contributedConfig ? [configuration] : []), ...plugins],
+        root: contributedConfig ? import.meta.dirname : root,
+      };
+      if (conflictingRoute) {
+        await expect(createBuilder(buildConfig)).rejects.toThrow(
+          'Generated Collection route "/api/articles" conflicts',
+        );
+        return;
+      }
+      const builder = await createBuilder(buildConfig);
+      await builder.buildApp();
+
+      const response = await fetchBuiltServer(root, "/api/articles");
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("application/json");
+      await expect(response.json()).resolves.toMatchObject({ items: [{ id: "a", title: "A" }] });
     },
     120_000,
   );
 });
 
 it("reads a named Source bound at module scope in production Nitro middleware", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-named-source-build-"));
-  try {
-    await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir");
-    await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }));
-    await writeFile(join(root, "index.html"), "<main>ok</main>\n");
-    await Promise.all(["sources", "middleware", "routes"].map(directory => mkdir(join(root, "server", directory), { recursive: true })));
-    await writeFile(join(root, "server/sources/docs.ts"), `import { file } from "vite-hub/source"
+  const root = await tempDir("vitehub-named-source-build-");
+  await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir");
+  await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }));
+  await writeFile(join(root, "index.html"), "<main>ok</main>\n");
+  await Promise.all(["sources", "middleware", "routes"].map(directory => mkdir(join(root, "server", directory), { recursive: true })));
+  await writeFile(join(root, "server/sources/docs.ts"), `import { file } from "vite-hub/source"
 export default file({ content: "hello", workspacePath: "intro.md" })
 `);
-    await writeFile(join(root, "server/middleware/source.ts"), `import { useSource } from "vite-hub/source"
+  await writeFile(join(root, "server/middleware/source.ts"), `import { useSource } from "vite-hub/source"
 const docs = useSource("docs")
 export default async event => {
-  const [, intro = ""] = await docs.read("intro.md")
-  event.res.headers.set("x-source", intro)
+const [, intro = ""] = await docs.read("intro.md")
+event.res.headers.set("x-source", intro)
 }
 `);
-    await writeFile(join(root, "server/routes/status.get.ts"), `export default () => "ok"\n`);
+  await writeFile(join(root, "server/routes/status.get.ts"), `export default () => "ok"\n`);
 
-    const { nitro } = (await import("nitro/vite" as string)) as { nitro: (options: { preset: string }) => Plugin[] };
-    const builder = await createBuilder({ root, configFile: false, logLevel: "silent", plugins: [nitro({ preset: "standard" }), vitehub({ host: "node" })] });
-    await builder.buildApp();
+  const { nitro } = (await import("nitro/vite" as string)) as { nitro: (options: { preset: string }) => Plugin[] };
+  const builder = await createBuilder({ root, configFile: false, logLevel: "silent", plugins: [nitro({ preset: "standard" }), vitehub({ host: "node" })] });
+  await builder.buildApp();
 
-    const { default: app } = await import(pathToFileURL(join(root, ".output/server/index.mjs")).href) as { default: { fetch(request: Request): Promise<Response> } };
-    const response = await app.fetch(new Request("http://localhost/status"));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("x-source")).toBe("hello");
-  } finally {
-    await rm(root, { force: true, recursive: true, maxRetries: 3 });
-  }
+  const { default: app } = await import(pathToFileURL(join(root, ".output/server/index.mjs")).href) as { default: { fetch(request: Request): Promise<Response> } };
+  const response = await app.fetch(new Request("http://localhost/status"));
+  expect(response.status).toBe(200);
+  expect(response.headers.get("x-source")).toBe("hello");
 }, 120_000);
