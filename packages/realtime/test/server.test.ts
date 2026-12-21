@@ -824,6 +824,29 @@ describe("realtime server handler", () => {
     }
   })
 
+  it.each(["document", "presence"] as const)("frees %s rooms whose upgrade never opens a peer", async (kind) => {
+    serverMocks.openWorkspaceFiles.mockReturnValue(workspaceFacade({
+      exists: vi.fn().mockResolvedValue(false),
+      readFile: vi.fn(),
+      stat: vi.fn().mockResolvedValue(undefined),
+    }))
+    const handler = createRealtimeHandler(kind === "document"
+      ? realtimeRegistry()
+      : { docs: async () => ({ default: { access: "public", document: false } }) } as never)
+    const upgrade = (room: string) => handler.fetch(new Request(`https://example.com/_vitehub/realtime/docs/${room}`, {
+      headers: { upgrade: "websocket" },
+    })) as Promise<Response & { crossws: { close(peer: object): void, open(peer: object): void } }>
+
+    for (let index = 0; index < 128; index++) await upgrade(`abandoned-${index}.md`)
+
+    const response = await upgrade("room-129.md")
+    expect(response.crossws).toBeDefined()
+    const peer = { close: vi.fn(), publish: vi.fn(), send: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() }
+    response.crossws.open(peer)
+    expect(peer.close).not.toHaveBeenCalled()
+    expect(peer.subscribe).toHaveBeenCalled()
+  })
+
   it("does not evict inactive memory rooms with unsaved collaborative edits", async () => {
     mockEmptyWorkspace()
     const handler = createRealtimeHandler(realtimeRegistry({ persistence: false }))

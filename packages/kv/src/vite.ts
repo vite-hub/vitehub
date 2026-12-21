@@ -205,7 +205,7 @@ function createCloudflareKVWranglerConfig(kv: KVViteRuntimeConfig["kv"], provisi
 function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
   return [
     `import { createCloudflareKVStorage } from ${JSON.stringify(CLOUDFLARE_KV_RUNTIME_IMPORT_ID)};`,
-    `import { kvClearOptionsError, kvKeyError, kvInvalidLimitError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvExpiryOf, kvWriteOptions, kvResult, kvSetCodes, kvStoreNotFoundError, kvStoreWithMode, kvDriverCapabilities, kvUnsupportedOperationError } from ${JSON.stringify(KV_ERRORS_IMPORT_ID)};`,
+    `import { kvClearOptionsError, kvKeyError, kvInvalidPrefixError, kvInvalidLimitError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvExpiryOf, kvWriteOptions, kvResult, kvSetCodes, kvStoreNotFoundError, kvStoreWithMode, kvDriverCapabilities, kvUnsupportedOperationError } from ${JSON.stringify(KV_ERRORS_IMPORT_ID)};`,
     "",
     `const kvConfig = ${JSON.stringify(config, null, 2)}`,
     "const storages = new Map();",
@@ -246,7 +246,7 @@ function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
     "  return {",
     "    get capabilities() { return kvDriverCapabilities(resolveStoreConfig(name).driver); },",
     "    async clear(options) {",
-    "      const error = kvClearOptionsError(options);",
+    "      const error = kvClearOptionsError(options) ?? kvInvalidPrefixError(options);",
     "      if (error) return [error, undefined];",
     "      return kvResult(\"clear\", name, async () => { await resolveStorage(name).clear(options?.prefix); });",
     "    },",
@@ -258,7 +258,7 @@ function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
     "    async has(key) { return keyedKVResult(\"has\", name, [key], () => resolveStorage(name).hasItem(key), kvKeyLimitCodes); },",
     "    async increment(key) { return unsupported(\"increment\", name, key); },",
     "    lock(key) { return { async acquire() { return unsupported(\"lock\", name, key); }, async run() { return unsupported(\"lock\", name, key); } }; },",
-    "    async list(options = {}) { if (kvListLimitInvalid(options)) return [kvInvalidLimitError(), undefined]; return kvResult(\"list\", name, () => kvListPage(resolveStorage(name), options), [\"KV_INVALID_CURSOR\"]); },",
+    "    async list(options = {}) { const keyError = kvInvalidPrefixError(options); if (keyError) return [keyError, undefined]; if (kvListLimitInvalid(options)) return [kvInvalidLimitError(), undefined]; return kvResult(\"list\", name, () => kvListPage(resolveStorage(name), options), [\"KV_INVALID_CURSOR\"]); },",
     "    async set(key, value, options) { return keyedKVResult(\"set\", name, [key], async () => { const storage = resolveStorage(name); const write = kvWriteOptions(\"set\", options); await storage.setItem(key, value, Object.keys(write).length === 0 ? undefined : write); }, kvSetCodes); },",
     "    async setMany(entries, options) { return keyedKVResult(\"setMany\", name, Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), \"key\")) : entries, async () => { const storage = resolveStorage(name); const write = kvWriteOptions(\"setMany\", options); await storage.setMany(entries, Object.keys(write).length === 0 ? undefined : write); }, kvSetCodes); },",
     "    async setIfAbsent(key) { return unsupported(\"setIfAbsent\", name, key); },",
