@@ -51,36 +51,30 @@ type NetlifyEnvironmentContext = {
 const MAX_FETCH_RETRIES = 5
 const MIN_RETRY_DELAY = 1_000
 const RATE_LIMIT_HEADER = "X-RateLimit-Reset"
-function isNumber(value: unknown): value is number {
-  return Number(value) === value
-}
-
-function isBoolean(value: unknown): value is boolean {
-  return Boolean(value) === value
-}
+const RESERVED_ENVELOPE_FIELDS = new Set(["__contentType", "__lastModified", "__size", "__user"])
 
 function isString(value: unknown): value is string {
-  return String(value) === value
+  return typeof value === "string"
+}
+
+function isFiniteNonNegativeNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
 }
 
 function isStringRecord(value: unknown): value is Record<string, string> {
-  return isPlainObject(value)
-    && Object.values(value).every(isString)
+  return isPlainObject(value) && Object.values(value).every(isString)
 }
 
 function isFilesSdkEnvelope(metadata: StoredMetadata): boolean {
   return isString(metadata.__contentType)
-    && isNumber(metadata.__lastModified)
+    && typeof metadata.__lastModified === "number"
     && Number.isFinite(metadata.__lastModified)
-    && isNumber(metadata.__size)
-    && Number.isFinite(metadata.__size)
-    && metadata.__size >= 0
+    && isFiniteNonNegativeNumber(metadata.__size)
 }
 
 function rawCustomMetadata(metadata: StoredMetadata, envelope = isFilesSdkEnvelope(metadata)): Record<string, string> {
-  const reservedFields = envelope ? new Set(["__contentType", "__lastModified", "__size", "__user"]) : new Set<string>()
   return Object.fromEntries(Object.entries(metadata).flatMap(([key, value]): [string, string][] =>
-    !reservedFields.has(key) && isString(value) ? [[key, value]] : [],
+    (!envelope || !RESERVED_ENVELOPE_FIELDS.has(key)) && isString(value) ? [[key, value]] : [],
   ))
 }
 
@@ -100,9 +94,11 @@ function encodeBase64Url(value: string) {
 }
 
 function readProperty(value: unknown, key: string) {
-  return value === Object(value) && !Array.isArray(value)
-    ? Reflect.get(Object(value), key)
-    : undefined
+  return isPlainObject(value) ? Reflect.get(value, key) : undefined
+}
+
+function invalidListResponse(message = "Netlify Blobs list returned an invalid response.") {
+  return blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message })
 }
 
 function decodeCursor(cursor: string | null | undefined): FoldedCursor {
@@ -121,19 +117,15 @@ function decodeCursor(cursor: string | null | undefined): FoldedCursor {
   const index = readProperty(parsed, "index")
   const providerCursor = readProperty(parsed, "providerCursor")
   if (
-    !isBoolean(directoriesConsumed)
-    || !isNumber(index)
+    typeof directoriesConsumed !== "boolean"
+    || typeof index !== "number"
     || !Number.isInteger(index)
     || index < 0
     || (providerCursor !== undefined && !isString(providerCursor))
   ) {
     throw blobErrors.BLOB_INVALID_CURSOR()
   }
-  return {
-    directoriesConsumed,
-    index,
-    providerCursor,
-  }
+  return { directoriesConsumed, index, providerCursor }
 }
 
 function getEnvironmentContext(): NetlifyEnvironmentContext {
@@ -246,47 +238,37 @@ async function listPage(fetchPage: (parameters: Record<string, string>) => Promi
   }
   if (response.status !== 200) {
     await response.body?.cancel()
-    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: `Netlify Blobs list failed with status ${response.status}.` })
+    throw invalidListResponse(`Netlify Blobs list failed with status ${response.status}.`)
   }
   const body: unknown = await response.json()
-  if (!isPlainObject(body)) {
-    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
-  }
+  if (!isPlainObject(body)) throw invalidListResponse()
   const blobs = Object.hasOwn(body, "blobs") ? readProperty(body, "blobs") : []
   const directories = Object.hasOwn(body, "directories") ? readProperty(body, "directories") : []
   const nextCursor = readProperty(body, "next_cursor")
-  if (
-    !Array.isArray(blobs)
-    || !Array.isArray(directories)
-    || (nextCursor !== undefined && !isString(nextCursor))
-  ) {
-    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
+  if (!Array.isArray(blobs) || !Array.isArray(directories) || (nextCursor !== undefined && !isString(nextCursor))) {
+    throw invalidListResponse()
   }
   const normalizedBlobs: NetlifyListBlob[] = []
   for (const value of blobs) {
     const etag = readProperty(value, "etag")
     const key = readProperty(value, "key")
-    if (!isString(etag) || !isString(key)) {
-      throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
-    }
+    if (!isString(etag) || !isString(key)) throw invalidListResponse()
     const blob: NetlifyListBlob = { etag, key }
     const size = readProperty(value, "size")
-    if (size !== undefined && (!isNumber(size) || !Number.isFinite(size) || size < 0)) {
-      throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
+    if (size !== undefined) {
+      if (!isFiniteNonNegativeNumber(size)) throw invalidListResponse()
+      blob.size = size
     }
-    if (isNumber(size)) blob.size = size
     for (const field of ["last_modified", "lastModified", "uploaded_at", "uploadedAt"] as const) {
       const timestamp = readProperty(value, field)
-      if (timestamp !== undefined && !isString(timestamp)) {
-        throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
+      if (timestamp !== undefined) {
+        if (!isString(timestamp)) throw invalidListResponse()
+        blob[field] = timestamp
       }
-      if (isString(timestamp)) blob[field] = timestamp
     }
     normalizedBlobs.push(blob)
   }
-  if (!directories.every(isString)) {
-    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
-  }
+  if (!directories.every(isString)) throw invalidListResponse()
   return {
     blobs: normalizedBlobs,
     directories,
