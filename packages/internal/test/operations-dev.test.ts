@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as v from "valibot"
 import { EventEmitter } from "node:events"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { useViteHubDevPeerKey, viteHubDevPeerDevHandler, viteHubDevPeerHeader, viteHubDevPeerKeyEnv } from "../src/dev-peer.ts"
 import { createStandaloneOperationHandler } from "../src/operations-dev.ts"
 import { publishStandaloneOperationServer } from "../src/operations-vite.ts"
 import { findViteHubDevServerUrl, readViteHubDevServerFile } from "../src/cli.ts"
 import { callOperationFromCli, defineOperation, operationExpectedRootsHeader, projectRootHash } from "../src/operations.ts"
+import { tempDir } from "./support/temp.ts"
 
 function fixture() {
   const run = vi.fn((input: { text: string }) => input.text)
@@ -129,66 +130,57 @@ describe("local operation RPC", () => {
 
 describe("standalone operation installation", () => {
   it("publishes the listening address once and removes it on close", async () => {
-    const root = await mkdtemp(join(import.meta.dirname, ".operations-discovery-"))
-    try {
-      const http = Object.assign(new EventEmitter(), {
-        listening: false,
-        address: () => ({ address: "127.0.0.1", family: "IPv4", port: 5179 }),
-      })
-      const server = {
-        config: { root, base: "/portal/", server: {}, nitro: { handlers: [{ handler: join(root, ".vitehub/nitro/operations/rpc.mjs") }] } },
-        httpServer: http, resolvedUrls: null,
-      }
-      publishStandaloneOperationServer(server)
-      publishStandaloneOperationServer(server)
-      expect(http.listenerCount("listening")).toBe(1)
-      expect(readViteHubDevServerFile(root)).toBeUndefined()
-      http.emit("listening")
-      expect(findViteHubDevServerUrl([root], {})).toBe("http://127.0.0.1:5179/portal/")
-      http.emit("close")
-      expect(readViteHubDevServerFile(root)).toBeUndefined()
+    const root = await tempDir(".operations-discovery-", import.meta.dirname)
+    const http = Object.assign(new EventEmitter(), {
+      listening: false,
+      address: () => ({ address: "127.0.0.1", family: "IPv4", port: 5179 }),
+    })
+    const server = {
+      config: { root, base: "/portal/", server: {}, nitro: { handlers: [{ handler: join(root, ".vitehub/nitro/operations/rpc.mjs") }] } },
+      httpServer: http, resolvedUrls: null,
     }
-    finally { await rm(root, { force: true, recursive: true }) }
+    publishStandaloneOperationServer(server)
+    publishStandaloneOperationServer(server)
+    expect(http.listenerCount("listening")).toBe(1)
+    expect(readViteHubDevServerFile(root)).toBeUndefined()
+    http.emit("listening")
+    expect(findViteHubDevServerUrl([root], {})).toBe("http://127.0.0.1:5179/portal/")
+    http.emit("close")
+    expect(readViteHubDevServerFile(root)).toBeUndefined()
   })
 
   it("signs loopback requests in the dev server that serves the transport", async () => {
-    const root = await mkdtemp(join(import.meta.dirname, ".operations-install-"))
-    try {
-      vi.stubEnv(viteHubDevPeerKeyEnv, undefined)
-      const { installStandaloneOperationRpc } = await import("../src/operations-vite.ts")
-      const config = { root, plugins: [{ name: "@vite-hub/kv/vite", vitehub: { operations: [{ module: "/kv/dist/operations.js" }] } }] }
-      await installStandaloneOperationRpc(config, "serve", "/kv/dist/operations.js")
-      const nitro = Reflect.get(config, "nitro") as { devHandlers: Array<{ handler?: unknown }> }
-      expect(nitro.devHandlers.map(entry => entry.handler)).toEqual([viteHubDevPeerDevHandler])
-      expect(process.env[viteHubDevPeerKeyEnv]).toBe(useViteHubDevPeerKey())
-    }
-    finally { await rm(root, { force: true, recursive: true }) }
+    const root = await tempDir(".operations-install-", import.meta.dirname)
+    vi.stubEnv(viteHubDevPeerKeyEnv, undefined)
+    const { installStandaloneOperationRpc } = await import("../src/operations-vite.ts")
+    const config = { root, plugins: [{ name: "@vite-hub/kv/vite", vitehub: { operations: [{ module: "/kv/dist/operations.js" }] } }] }
+    await installStandaloneOperationRpc(config, "serve", "/kv/dist/operations.js")
+    const nitro = Reflect.get(config, "nitro") as { devHandlers: Array<{ handler?: unknown }> }
+    expect(nitro.devHandlers.map(entry => entry.handler)).toEqual([viteHubDevPeerDevHandler])
+    expect(process.env[viteHubDevPeerKeyEnv]).toBe(useViteHubDevPeerKey())
   })
 
   it.each(["kv-first", "forms-first"])("refreshes discovered Forms operations with relocated owner modules: %s", async (order) => {
-    const root = await mkdtemp(join(import.meta.dirname, ".operations-install-"))
-    try {
-      const { installStandaloneOperationRpc } = await import("../src/operations-vite.ts")
-      const kvModule = "/kv/dist/operations.js"
-      const formsModule = "@vite-hub/forms/operations"
-      let discovered = false
-      const kv = { name: "@vite-hub/kv/vite", vitehub: { operations: [{ module: kvModule }] } }
-      const forms = { name: "@vite-hub/forms/vite", vitehub: { operations: () => discovered ? [{ module: formsModule }] : [] } }
-      const config = { root, plugins: order === "kv-first" ? [kv, forms] : [forms, kv] }
-      const handler = join(root, ".vitehub/nitro/operations/rpc.mjs")
-      await installStandaloneOperationRpc(config, "serve", kvModule)
-      expect(await readFile(handler, "utf8")).not.toContain(formsModule)
+    const root = await tempDir(".operations-install-", import.meta.dirname)
+    const { installStandaloneOperationRpc } = await import("../src/operations-vite.ts")
+    const kvModule = "/kv/dist/operations.js"
+    const formsModule = "@vite-hub/forms/operations"
+    let discovered = false
+    const kv = { name: "@vite-hub/kv/vite", vitehub: { operations: [{ module: kvModule }] } }
+    const forms = { name: "@vite-hub/forms/vite", vitehub: { operations: () => discovered ? [{ module: formsModule }] : [] } }
+    const config = { root, plugins: order === "kv-first" ? [kv, forms] : [forms, kv] }
+    const handler = join(root, ".vitehub/nitro/operations/rpc.mjs")
+    await installStandaloneOperationRpc(config, "serve", kvModule)
+    expect(await readFile(handler, "utf8")).not.toContain(formsModule)
 
-      discovered = true
-      await installStandaloneOperationRpc(config, "serve", formsModule)
-      const source = await readFile(handler, "utf8")
-      expect(source).toContain(`import { createStandaloneOperationHandler } from ${JSON.stringify(order === "kv-first" ? kvModule : formsModule)}`)
-      expect(source).toMatch(new RegExp(`^import \\* as \\w+ from ${JSON.stringify(formsModule)}$`, "m"))
-      const nitro = Reflect.get(config, "nitro") as { handlers: Array<{ handler: string }>, devHandlers: Array<{ handler?: unknown }> }
-      expect(nitro.handlers).toEqual([{ handler, meta: { vitehubOwnAccess: true }, route: "/_vitehub/rpc/**" }])
-      expect(nitro.devHandlers.map(entry => entry.handler)).toEqual([viteHubDevPeerDevHandler])
-    }
-    finally { await rm(root, { force: true, recursive: true }) }
+    discovered = true
+    await installStandaloneOperationRpc(config, "serve", formsModule)
+    const source = await readFile(handler, "utf8")
+    expect(source).toContain(`import { createStandaloneOperationHandler } from ${JSON.stringify(order === "kv-first" ? kvModule : formsModule)}`)
+    expect(source).toMatch(new RegExp(`^import \\* as \\w+ from ${JSON.stringify(formsModule)}$`, "m"))
+    const nitro = Reflect.get(config, "nitro") as { handlers: Array<{ handler: string }>, devHandlers: Array<{ handler?: unknown }> }
+    expect(nitro.handlers).toEqual([{ handler, meta: { vitehubOwnAccess: true }, route: "/_vitehub/rpc/**" }])
+    expect(nitro.devHandlers.map(entry => entry.handler)).toEqual([viteHubDevPeerDevHandler])
   })
 
   it.each(["build", "root-disabled", "console"])("leaves the transport absent when another policy owns it: %s", async (mode) => {
