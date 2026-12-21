@@ -32,12 +32,18 @@ export function kvKeyError(keys: unknown): ResultError<"KV_INVALID_KEY" | "KV_KE
   if (!Array.isArray(keys)) return
   for (const key of keys) {
     if (typeof key !== "string") continue
-    if (key.includes("\u0000")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
+    if (key.includes("\u0000") || key.includes("?")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const normalized = normalizeKey(key)
     if (!normalized || /\p{Surrogate}/u.test(normalized) || normalized.split(":").some(segment => segment === "." || segment === "..")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const bytes = kvBytesAbove(normalized, kvMaxKeyBytes)
     if (bytes !== undefined) return kvErrorDiagnostics.KV_KEY_TOO_LONG({ bytes, limit: kvMaxKeyBytes })
   }
+}
+
+/** `KV_INVALID_KEY` for a list or clear prefix with a `?`, which unstorage would cut off. */
+export function kvInvalidPrefixError(options: unknown): ResultError<"KV_INVALID_KEY"> | undefined {
+  const prefix = typeof options === "object" && options !== null ? Reflect.get(options, "prefix") : undefined
+  if (typeof prefix === "string" && prefix.includes("?")) return kvErrorDiagnostics.KV_INVALID_KEY({ key: prefix })
 }
 
 /** Maximum UTF-8 byte length of a normalized KV key on every driver. */
