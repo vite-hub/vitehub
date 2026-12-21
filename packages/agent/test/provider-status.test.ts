@@ -191,6 +191,17 @@ describe("provider inspection", () => {
     expect(result.reason === "Subscription quota is exhausted.").toBe(readiness === "unavailable")
   })
 
+  it("checks the resolved model quota for a configured alias", async () => {
+    inspectProvider.mockResolvedValue({
+      ...ready(),
+      models: [{ slug: "claude-fable-5-2", aliases: ["default"] }],
+      usageLimits: { checkedAt: new Date().toISOString(), windows: [{ id: "seven_day_fable", kind: "weekly", label: "Weekly", usedPercent: 100 }] },
+    })
+    const result = await inspectAgentProvider({ provider: "claude-code", model: "default" }, context())
+    expect(result.reason).toBe("Subscription quota is exhausted.")
+    expect(result.usageLimits?.windows[0]?.model).toBe("fable")
+  })
+
   it("rejects a configured model before preparation when the provider model catalogue excludes it", async () => {
     inspectProvider.mockResolvedValue({ ...ready(), models: [{ slug: "gpt-5", aliases: ["latest"] }] })
     const result = await inspectAgentProvider({ provider: "codex", model: "gpt-6-astra" }, context())

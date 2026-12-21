@@ -1222,18 +1222,21 @@ function windowAppliesToModel(window: AgentProviderUsageLimits["windows"][number
   return `_${configuredModel.toLowerCase().replace(/[^a-z0-9]+/g, "_")}_`.includes(`_${window.model}_`)
 }
 
-function providerModelCompatibility(value: ProviderReadinessSnapshot, configuredModel: string | undefined, allowCatalog = true): AgentProviderReadinessCheck | undefined {
+function providerModelSlug(value: ProviderReadinessSnapshot, configuredModel: string | undefined): string | undefined {
+  if (!configuredModel || !Array.isArray(value.models)) return undefined
+  for (const model of value.models) {
+    if (!isRuntimeRecord(model) || typeof model.slug !== "string") continue
+    if (model.slug === configuredModel || (Array.isArray(model.aliases) && model.aliases.includes(configuredModel))) return model.slug
+  }
+}
+
+function providerModelCompatibility(value: ProviderReadinessSnapshot, configuredModel: string | undefined, allowCatalog: boolean, slug: string | undefined): AgentProviderReadinessCheck | undefined {
   if (!configuredModel) return undefined
   const explicit = providerReadinessCheck(value.modelCompatibility)
   if (explicit) return explicit
   if (!allowCatalog) return { status: "unknown", reason: "Provider does not report configured model compatibility." }
   if (!Array.isArray(value.models)) return { status: "unknown", reason: "Provider does not report configured model compatibility." }
-  const model = value.models.find(model => {
-    if (!isRuntimeRecord(model) || typeof model.slug !== "string") return false
-    if (model.slug === configuredModel) return true
-    return Array.isArray(model.aliases) && model.aliases.some(alias => alias === configuredModel)
-  })
-  return model
+  return slug
     ? { status: "ready" }
     : { status: "unavailable", reason: `Provider does not support configured model ${configuredModel}.` }
 }
@@ -1371,8 +1374,9 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     const requirementsUnknown = requirements.length > 0 && missingCommands === undefined
     const authenticated = snapshot.auth.status === "unknown" ? undefined : snapshot.auth.status === "authenticated"
     const usageWindows = snapshot.usageLimits?.windows.map(scopeUsageWindow)
-    const exhausted = usageWindows?.some(window => window.usedPercent >= 100 && windowAppliesToModel(window, options.model))
-    const modelCompatibility = providerModelCompatibility(snapshot, options.model, options.gateway === undefined)
+    const slug = options.gateway === undefined ? providerModelSlug(snapshot, options.model) : undefined
+    const exhausted = usageWindows?.some(window => window.usedPercent >= 100 && windowAppliesToModel(window, slug || options.model))
+    const modelCompatibility = providerModelCompatibility(snapshot, options.model, options.gateway === undefined, slug)
     const workspaceCapacity = providerReadinessCheck(snapshot.workspaceCapacity)
     const signalUnavailable = modelCompatibility?.status === "unavailable" || workspaceCapacity?.status === "unavailable"
     const signalUnknown = modelCompatibility?.status === "unknown" || modelCompatibility?.status === "unsupported"
