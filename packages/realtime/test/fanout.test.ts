@@ -26,41 +26,94 @@ async function flush(ms = 60): Promise<void> {
   }
 }
 
-function definition(adapter: RealtimeDocumentDefinition["document"]): RealtimeDocumentDefinition {
-  return { access: "public", document: adapter, editor: createStubEditor().editor }
+type CrosswsPeerClient = { peer: object, response: Response }
+type TestServer = ReturnType<typeof createTestServer>
+
+const pageKey = realtimeRoomKey("docs", "page")
+
+const sendFrame = (client: CrosswsPeerClient, frame: Uint8Array) =>
+  (client.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws.message(client.peer, { uint8Array: () => frame })
+
+function sendAwarenessStates(client: CrosswsPeerClient, awareness: awarenessProtocol.Awareness, clientId: number, states: readonly Record<string, unknown>[]) {
+  for (const state of states) {
+    awareness.setLocalState(state)
+    sendFrame(client, awarenessFrame(awareness, clientId))
+  }
 }
 
-function twoInstances(initial: Record<string, { body: string }> = { page: { body: "Start" } }) {
+const resetControls = (...clients: Array<{ controls: Array<{ type: string }> }>) =>
+  clients.flatMap(client => client.controls).filter(control => control.type === "reset")
+
+type PublishedBusMessage = Parameters<MemoryBus["publish"]>[0]
+type PublicDefinitionOverrides = Partial<Omit<Extract<RealtimeDocumentDefinition, { access: "public" }>, "access" | "document" | "editor">>
+
+function dropPublished(bus: MemoryBus, shouldDrop: (message: PublishedBusMessage) => boolean) {
+  const publish = bus.publish.bind(bus)
+  return vi.spyOn(bus, "publish").mockImplementation(message => shouldDrop(message) ? Promise.resolve() : publish(message))
+}
+
+function holdPublished(bus: MemoryBus, shouldHold: (message: PublishedBusMessage) => boolean) {
+  const held: Array<() => Promise<void>> = []
+  const publish = bus.publish.bind(bus)
+  vi.spyOn(bus, "publish").mockImplementation(message => shouldHold(message) ? (held.push(() => publish(message)), Promise.resolve()) : publish(message))
+  return async () => { for (const release of held.splice(0)) await release() }
+}
+
+function spyWriteRoom(bus: MemoryBus, onWrite: (record: Parameters<MemoryBus["writeRoom"]>[1], write: () => ReturnType<MemoryBus["writeRoom"]>) => ReturnType<MemoryBus["writeRoom"]>) {
+  const write = bus.writeRoom.bind(bus)
+  return vi.spyOn(bus, "writeRoom").mockImplementation((room, record, ifEpoch) => onWrite(record, () => write(room, record, ifEpoch)))
+}
+
+const definition = (adapter: RealtimeDocumentDefinition["document"], overrides: PublicDefinitionOverrides = {}): RealtimeDocumentDefinition =>
+  ({ access: "public", document: adapter, editor: createStubEditor().editor, ...overrides })
+
+function twoInstances(options: { definition?: PublicDefinitionOverrides, initial?: Record<string, { body: string }> } = {}) {
   const network = createMemoryBusNetwork()
-  const memory = createMemoryAdapter(initial)
+  const memory = createMemoryAdapter(options.initial ?? { page: { body: "Start" } })
   const buses: MemoryBus[] = [network.bus(), network.bus()]
-  const [a, b] = buses.map(bus => createTestServer(definition(memory.adapter), { handler: { bus: () => bus } }))
+  const [a, b] = buses.map(bus => createTestServer(definition(memory.adapter, options.definition), { handler: { bus: () => bus } }))
   return { a: a!, b: b!, busA: buses[0]!, busB: buses[1]!, memory, network }
+}
+
+async function connect(server: TestServer, options?: Parameters<TestServer["connect"]>[1]) {
+  const client = await server.connect("page", options)
+  await flush()
+  return client
+}
+
+async function connectPair(a: TestServer, b: TestServer) {
+  const onA = await a.connect("page")
+  const onB = await b.connect("page")
+  await flush()
+  return [onA, onB] as const
+}
+
+async function edit(client: { doc: Y.Doc }, text: string, ms?: number) {
+  appendParagraph(client.doc, text)
+  await flush(ms)
+}
+
+async function setAdaPresence(client: Parameters<typeof createClientAwareness>[0], state: Record<string, unknown>) {
+  const awareness = createClientAwareness(client)
+  awareness.set(state)
+  await flush()
+  return awareness
 }
 
 describe("rooms shared across instances", () => {
   it("repairs a missed reset without persistence or a later save", async () => {
-    const network = createMemoryBusNetwork()
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const [busA, busB] = [network.bus(), network.bus()]
-    const [a, b] = [busA, busB].map(bus => createTestServer({ ...definition(memory.adapter), persistence: false }, { handler: { bus: () => bus } }))
-    const onA = await a!.connect("page")
-    const onB = await b!.connect("page")
-    await flush()
-    const publish = busA.publish.bind(busA)
-    vi.spyOn(busA, "publish").mockImplementation(message => message.type === "reset" ? Promise.resolve() : publish(message))
+    const { a, b, busA, memory } = twoInstances({ definition: { persistence: false } })
+    const [onA, onB] = await connectPair(a, b)
+    dropPublished(busA, message => message.type === "reset")
     memory.write("page", "External")
-    expect((await a!.post("page", "refresh")).status).toBe(200)
+    expect((await a.post("page", "refresh")).status).toBe(200)
     await flush()
     expect(onA.closed?.code).toBe(4409)
-    const fresh = await a!.connect("page")
-    await flush()
+    const fresh = await connect(a)
     appendParagraph(fresh.doc, "New epoch edit")
-    appendParagraph(onB.doc, "Old epoch edit")
-    await flush(20_000)
+    await edit(onB, "Old epoch edit", 20_000)
     expect(onB.closed?.code).toBe(4409)
-    const recovered = await b!.connect("page")
-    await flush()
+    const recovered = await connect(b)
     expect(paragraphs(recovered.doc)).toEqual(["External", "New epoch edit"])
     expect(memory.adapter.save).not.toHaveBeenCalled()
   })
@@ -69,50 +122,40 @@ describe("rooms shared across instances", () => {
     const network = createMemoryBusNetwork()
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     const busA = network.bus()
-    const a = createTestServer({ ...definition(memory.adapter), persistence: false }, { handler: { bus: () => busA } })
+    const a = createTestServer(definition(memory.adapter, { persistence: false }), { handler: { bus: () => busA } })
     const b = createTestServer({ authorize: ({ mode }) => !readOnly || mode === "read", document: memory.adapter, editor: createStubEditor().editor, persistence: false }, { handler: { bus: () => network.bus() } })
-    await a.connect("page")
-    const stale = await b.connect("page")
-    await flush()
-    const publish = busA.publish.bind(busA)
-    vi.spyOn(busA, "publish").mockImplementation(message => message.type === "reset" ? Promise.resolve() : publish(message))
+    const [, stale] = await connectPair(a, b)
+    dropPublished(busA, message => message.type === "reset")
     memory.write("page", "External")
     expect((await a.post("page", "refresh")).status).toBe(200)
     await busA.close()
     await flush(20_000)
     expect(stale.closed?.code).toBe(4409)
-    const fresh = await b.connect("page")
-    await flush()
+    const fresh = await connect(b)
     expect(paragraphs(fresh.doc)).toEqual(["External"])
     expect(memory.adapter.save).not.toHaveBeenCalled()
   })
 
   it("sends an edit on instance A to a client on instance B, and starts B from the same Yjs history", async () => {
     const { a, b, network } = twoInstances()
-    const onA = await a.connect("page")
-    await flush()
-    const onB = await b.connect("page")
-    await flush()
+    const onA = await connect(a)
+    const onB = await connect(b)
 
-    expect(network.records.get(realtimeRoomKey("docs", "page"))).toMatchObject({ digest: "v1" })
+    expect(network.records.get(pageKey)).toMatchObject({ digest: "v1" })
     expect(paragraphs(onB.doc)).toEqual(["Start"])
-    appendParagraph(onA.doc, "From A")
-    await flush()
+    await edit(onA, "From A")
     expect(paragraphs(onB.doc)).toEqual(["Start", "From A"])
 
-    appendParagraph(onB.doc, "From B")
-    await flush()
+    await edit(onB, "From B")
     expect(paragraphs(onA.doc)).toEqual(["Start", "From A", "From B"])
-    expect([...onA.controls, ...onB.controls].filter(control => control.type === "reset")).toEqual([])
+    expect(resetControls(onA, onB)).toEqual([])
     expect(onA.controls[0]).toMatchObject({ type: "session" })
     expect(onB.controls[0]).toMatchObject({ type: "session", epoch: onA.controls[0]!.type === "session" ? onA.controls[0]!.epoch : undefined })
   })
 
   it.each([[false, false], [true, false], [false, true], [true, true]])("repairs a lost update (later update: %s, failed publish: %s)", async (later, throws) => {
     const { a, b, busA } = twoInstances()
-    const onA = await a.connect("page")
-    const onB = await b.connect("page")
-    await flush()
+    const [onA, onB] = await connectPair(a, b)
     const publish = busA.publish.bind(busA)
     let lost = false
     vi.spyOn(busA, "publish").mockImplementation(async (message) => {
@@ -123,16 +166,13 @@ describe("rooms shared across instances", () => {
       }
       await publish(message)
     })
-    appendParagraph(onA.doc, "Lost")
-    await flush()
+    await edit(onA, "Lost")
     if (later) appendParagraph(onA.doc, "After")
     await flush(later ? 500 : 15_000)
     expect(paragraphs(onB.doc)).toEqual(paragraphs(onA.doc))
-    appendParagraph(onB.doc, "Still writable")
-    await flush()
+    await edit(onB, "Still writable")
     expect(onB.closed).toBeUndefined()
-    const newcomer = await b.connect("page")
-    await flush()
+    const newcomer = await connect(b)
     expect(newcomer.closed).toBeUndefined()
     expect(paragraphs(onA.doc)).toContain("Still writable")
   })
@@ -141,14 +181,9 @@ describe("rooms shared across instances", () => {
     const { a, b } = twoInstances()
     const onA = await a.connect("page")
     const onB = await b.connect("page")
-    const watcher = await b.connect("page")
-    await flush()
-    const ada = createClientAwareness(onA)
-    ada.set({ user: { name: "Ada" }, cursor: 1 })
-    await flush()
-    const frame = awarenessFrame(ada.awareness, onA.doc.clientID)
-    ;(onB.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } })
-      .crossws.message(onB.peer, { uint8Array: () => frame })
+    const watcher = await connect(b)
+    const ada = await setAdaPresence(onA, { user: { name: "Ada" }, cursor: 1 })
+    sendFrame(onB, awarenessFrame(ada.awareness, onA.doc.clientID))
     await flush()
     ada.set({ user: { name: "Ada" }, cursor: 2 })
     await flush()
@@ -160,13 +195,9 @@ describe("rooms shared across instances", () => {
 
   it("gives an instance that opens a room later the edits of the instances that have it open", async () => {
     const { a, b } = twoInstances()
-    const onA = await a.connect("page")
-    await flush()
-    appendParagraph(onA.doc, "Unsaved on A")
-    await flush()
-
-    const onB = await b.connect("page")
-    await flush()
+    const onA = await connect(a)
+    await edit(onA, "Unsaved on A")
+    const onB = await connect(b)
     expect(paragraphs(onB.doc)).toEqual(["Start", "Unsaved on A"])
   })
 
@@ -174,64 +205,50 @@ describe("rooms shared across instances", () => {
     const { a, b } = twoInstances()
     const [onA, onB] = await Promise.all([a.connect("page"), b.connect("page")])
     await flush()
-    appendParagraph(onA.doc, "A")
-    await flush()
+    await edit(onA, "A")
     expect(paragraphs(onB.doc)).toEqual(["Start", "A"])
     expect(paragraphs(onA.doc)).toEqual(["Start", "A"])
   })
 
   it("saves the edits of both instances without a conflict or a lost update", async () => {
     const { a, b, memory } = twoInstances()
-    const onA = await a.connect("page")
-    const onB = await b.connect("page")
-    await flush()
+    const [onA, onB] = await connectPair(a, b)
     appendParagraph(onA.doc, "A")
-    appendParagraph(onB.doc, "B")
-    await flush()
+    await edit(onB, "B")
 
     await flush(3_000)
     const stored = memory.store.get("page")!
     expect(stored.body.split("\n\n").sort()).toEqual(["A", "B", "Start"])
-    expect([...onA.controls, ...onB.controls].filter(control => control.type === "reset")).toEqual([])
+    expect(resetControls(onA, onB)).toEqual([])
     expect(memory.adapter.save).toHaveBeenCalledTimes(1)
 
-    appendParagraph(onB.doc, "After the save")
-    await flush(3_000)
+    await edit(onB, "After the save", 3_000)
     expect(memory.store.get("page")!.body).toContain("After the save")
-    expect([...onA.controls, ...onB.controls].filter(control => control.type === "reset")).toEqual([])
+    expect(resetControls(onA, onB)).toEqual([])
   })
 
   it("re-seeds every instance when the stored document changed outside the room", async () => {
     const { a, b, memory } = twoInstances()
-    const onA = await a.connect("page")
-    const onB = await b.connect("page")
-    await flush()
+    const [onA, onB] = await connectPair(a, b)
     memory.write("page", "Written by an Agent")
-    appendParagraph(onA.doc, "Edit")
-    await flush(3_000)
+    await edit(onA, "Edit", 3_000)
 
     expect(onA.controls.at(-1)).toMatchObject({ type: "reset", reason: "source-changed" })
     expect(onB.controls.at(-1)).toMatchObject({ type: "reset", reason: "source-changed" })
     const [resetA, resetB] = [onA.controls.at(-1), onB.controls.at(-1)]
     expect(resetA?.type === "reset" && resetB?.type === "reset" && resetA.epoch === resetB.epoch).toBe(true)
 
-    const again = await b.connect("page", { epoch: resetA?.type === "reset" ? resetA.epoch : undefined })
-    await flush()
+    const again = await connect(b, { epoch: resetA?.type === "reset" ? resetA.epoch : undefined })
     expect(paragraphs(again.doc)).toEqual(["Written by an Agent"])
   })
 
   it("shares presence, and removes it on the other instance when an instance stops", async () => {
     const { a, b, busA } = twoInstances()
-    const onA = await a.connect("page")
-    const onB = await b.connect("page")
-    await flush()
-
-    createClientAwareness(onA).set({ user: { name: "Ada" } })
-    await flush()
+    const [onA, onB] = await connectPair(a, b)
+    await setAdaPresence(onA, { user: { name: "Ada" } })
     expect(presence(onB).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" } })
 
-    const late = await b.connect("page")
-    await flush()
+    const late = await connect(b)
     expect(presence(late).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" } })
 
     await busA.close()
@@ -241,11 +258,8 @@ describe("rooms shared across instances", () => {
 
   it("expires the presence of an instance that stopped without a goodbye", async () => {
     const { a, b, busA } = twoInstances()
-    const onA = await a.connect("page")
-    const onB = await b.connect("page")
-    await flush()
-    createClientAwareness(onA).set({ user: { name: "Ada" } })
-    await flush()
+    const [onA, onB] = await connectPair(a, b)
+    await setAdaPresence(onA, { user: { name: "Ada" } })
     expect(presence(onB).has(onA.doc.clientID)).toBe(true)
 
     busA.crash()
@@ -255,11 +269,8 @@ describe("rooms shared across instances", () => {
 
   it("removes presence on the other instance when a peer leaves", async () => {
     const { a, b } = twoInstances()
-    const onA = await a.connect("page")
-    const onB = await b.connect("page")
-    await flush()
-    createClientAwareness(onA).set({ user: { name: "Ada" } })
-    await flush()
+    const [onA, onB] = await connectPair(a, b)
+    await setAdaPresence(onA, { user: { name: "Ada" } })
     onA.close()
     await flush()
     expect(presence(onB).has(onA.doc.clientID)).toBe(false)
@@ -267,20 +278,14 @@ describe("rooms shared across instances", () => {
 
   it("lets a client that moved to another instance keep its presence", async () => {
     const { a, b } = twoInstances()
-    const onA = await a.connect("page")
-    const watcher = await b.connect("page")
-    await flush()
-    createClientAwareness(onA).set({ user: { name: "Ada" } })
-    await flush()
+    const [onA, watcher] = await connectPair(a, b)
+    await setAdaPresence(onA, { user: { name: "Ada" } })
 
-    const moved = await b.connect("page", { doc: onA.doc, clientId: true })
-    await flush()
+    const moved = await connect(b, { doc: onA.doc, clientId: true })
     const awareness = new awarenessProtocol.Awareness(onA.doc)
     awareness.setLocalState({ user: { name: "Ada" } })
     awareness.setLocalState({ user: { name: "Ada", moved: true } })
-    const frame = awarenessFrame(awareness, onA.doc.clientID)
-    ;(moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } })
-      .crossws.message(moved.peer, { uint8Array: () => frame })
+    sendFrame(moved, awarenessFrame(awareness, onA.doc.clientID))
     awareness.destroy()
     await flush()
     expect(moved.closed).toBeUndefined()
@@ -289,30 +294,15 @@ describe("rooms shared across instances", () => {
 
   it("shows a client that moved to another instance, even when its old claim reaches that instance late", async () => {
     const { a, b, busA } = twoInstances()
-    const held: Array<() => Promise<void>> = []
-    const publish = busA.publish.bind(busA)
-    vi.spyOn(busA, "publish").mockImplementation((message) => {
-      if (message.type !== "claim") return publish(message)
-      held.push(() => publish(message))
-      return Promise.resolve()
-    })
+    const releaseHeld = holdPublished(busA, message => message.type === "claim")
     const watcher = await a.connect("page")
-    const onA = await a.connect("page", { clientId: true })
-    await flush()
-    const ada = createClientAwareness(onA)
-    ada.set({ user: { name: "Ada" }, n: 1 })
-    await flush()
+    const onA = await connect(a, { clientId: true })
+    const ada = await setAdaPresence(onA, { user: { name: "Ada" }, n: 1 })
     onA.close()
-    const moved = await b.connect("page", { doc: onA.doc, clientId: true })
+    const moved = await connect(b, { doc: onA.doc, clientId: true })
+    await releaseHeld()
     await flush()
-    for (const release of held.splice(0)) await release()
-    await flush()
-    const hooks = (moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
-    for (const n of [2, 3]) {
-      ada.awareness.setLocalState({ user: { name: "Ada" }, n })
-      const frame = awarenessFrame(ada.awareness, onA.doc.clientID)
-      hooks.message(moved.peer, { uint8Array: () => frame })
-    }
+    sendAwarenessStates(moved, ada.awareness, onA.doc.clientID, [{ user: { name: "Ada" }, n: 2 }, { user: { name: "Ada" }, n: 3 }])
     await flush()
     expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" }, n: 3 })
     expect(moved.closed).toBeUndefined()
@@ -323,25 +313,16 @@ describe("rooms shared across instances", () => {
 
   it("sends the moved client a removal frame when its old claim and removal reach the new instance late", async () => {
     const { a, b, busA } = twoInstances()
-    const held: Array<() => Promise<void>> = []
     let leaving = false
-    const publish = busA.publish.bind(busA)
-    vi.spyOn(busA, "publish").mockImplementation((message) => {
-      if (message.type !== "claim" && !(leaving && message.type === "awareness")) return publish(message)
-      held.push(() => publish(message))
-      return Promise.resolve()
-    })
+    const releaseHeld = holdPublished(busA, message => message.type === "claim" || (leaving && message.type === "awareness"))
     await b.connect("page")
-    const onA = await a.connect("page", { clientId: true })
-    await flush()
-    createClientAwareness(onA).set({ user: { name: "Ada" }, n: 1 })
-    await flush()
+    const onA = await connect(a, { clientId: true })
+    await setAdaPresence(onA, { user: { name: "Ada" }, n: 1 })
     leaving = true
     onA.close()
-    const moved = await b.connect("page", { doc: onA.doc, clientId: true })
-    await flush()
+    const moved = await connect(b, { doc: onA.doc, clientId: true })
     expect(presence(moved).has(onA.doc.clientID)).toBe(true)
-    for (const release of held.splice(0)) await release()
+    await releaseHeld()
     await flush()
     expect(presence(moved).has(onA.doc.clientID)).toBe(false)
   })
@@ -358,24 +339,17 @@ describe("rooms shared across instances", () => {
       return subscribe(message => message.instance === busA.instance && (message.type === "claim" || message.type === "awareness") ? void held.push(message) : listener(message))
     }
     const watcher = await r.connect("page")
-    const onA = await a.connect("page", { clientId: true })
-    await flush()
+    const onA = await connect(a, { clientId: true })
     const ada = createClientAwareness(onA)
     ada.set({ user: { name: "Ada" }, n: 1 })
     onA.close()
-    const moved = await b.connect("page", { doc: onA.doc, clientId: true })
-    await flush()
+    const moved = await connect(b, { doc: onA.doc, clientId: true })
     expect(held.map(message => message.type)).toEqual(["claim", "awareness", "awareness"])
     for (const message of [held[0]!, held[2]!]) {
       for (const listener of listeners) await listener(message)
     }
     await flush()
-    const hooks = (moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
-    for (const n of [2, 3]) {
-      ada.awareness.setLocalState({ user: { name: "Ada" }, n })
-      const frame = awarenessFrame(ada.awareness, onA.doc.clientID)
-      hooks.message(moved.peer, { uint8Array: () => frame })
-    }
+    sendAwarenessStates(moved, ada.awareness, onA.doc.clientID, [{ user: { name: "Ada" }, n: 2 }, { user: { name: "Ada" }, n: 3 }])
     await flush()
     expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" }, n: 3 })
   })
@@ -385,15 +359,10 @@ describe("rooms shared across instances", () => {
     const c = createTestServer(definition(memory.adapter), { handler: { bus: () => network.bus() } })
     const onC = await c.connect("page")
     const onA = await a.connect("page", { clientId: true })
-    const watcher = await b.connect("page")
-    await flush()
-    const ada = createClientAwareness(onA)
-    ada.set({ user: { name: "Ada" }, cursor: 1 })
-    await flush()
+    const watcher = await connect(b)
+    const ada = await setAdaPresence(onA, { user: { name: "Ada" }, cursor: 1 })
     const moved = await b.connect("page", { doc: onA.doc, clientId: true })
-    const frame = awarenessFrame(ada.awareness, onA.doc.clientID)
-    ;(moved.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } })
-      .crossws.message(moved.peer, { uint8Array: () => frame })
+    sendFrame(moved, awarenessFrame(ada.awareness, onA.doc.clientID))
     await flush()
     ada.set(null)
     await flush()
@@ -411,8 +380,7 @@ describe("rooms shared across instances", () => {
   it("keeps the remote claim when a reclaim update exceeds the awareness quota", async () => {
     const { a, b, busA } = twoInstances()
     const onA = await a.connect("page", { clientId: true })
-    const onB = await b.connect("page", { doc: onA.doc, clientId: true })
-    await flush()
+    const onB = await connect(b, { doc: onA.doc, clientId: true })
     for (let index = 0; index < 8; index++) {
       const peer = await a.connect("page")
       createClientAwareness(peer).set({ payload: "x".repeat(1000 * 1024) })
@@ -421,24 +389,21 @@ describe("rooms shared across instances", () => {
     await flush()
     const publishedBefore = busA.published.length
 
-    createClientAwareness(onA).set({ payload: "x".repeat(256 * 1024) })
-    await flush()
+    await setAdaPresence(onA, { payload: "x".repeat(256 * 1024) })
     expect(onA.closed).toEqual({ code: 4400, reason: "Invalid awareness update." })
     expect(busA.published.slice(publishedBefore).some(message => message.type === "claim")).toBe(false)
 
-    createClientAwareness(onB).set({ user: { name: "Ada" } })
-    await flush()
+    await setAdaPresence(onB, { user: { name: "Ada" } })
     const watcher = await a.connect("page")
     expect(presence(watcher).get(onA.doc.clientID)).toEqual({ user: { name: "Ada" } })
   })
 
   it("ignores updates from another Yjs history", async () => {
     const { a, b, busA } = twoInstances()
-    const onB = await b.connect("page")
-    await flush()
+    const onB = await connect(b)
     const foreign = new Y.Doc()
     foreign.getXmlFragment("body").push([new Y.XmlElement("paragraph")])
-    await busA.publish({ type: "update", room: realtimeRoomKey("docs", "page"), epoch: "another-epoch", data: Y.encodeStateAsUpdate(foreign) })
+    await busA.publish({ type: "update", room: pageKey, epoch: "another-epoch", data: Y.encodeStateAsUpdate(foreign) })
     await flush()
     expect(paragraphs(onB.doc)).toEqual(["Start"])
     void a
@@ -492,25 +457,28 @@ function controllable(adapter: RealtimeDocumentAdapter) {
   }
 }
 
+function controlledInstances(options: Parameters<typeof createMemoryAdapter>[1] = {}) {
+  const network = createMemoryBusNetwork()
+  const memory = createMemoryAdapter({ page: { body: "Start" } }, options)
+  const [controlA, controlB] = [controllable(memory.adapter), controllable(memory.adapter)]
+  const [busA, busB] = [network.bus(), network.bus()]
+  const a = createTestServer(definition(controlA.adapter), { handler: { bus: () => busA } })
+  const b = createTestServer(definition(controlB.adapter), { handler: { bus: () => busB } })
+  return { a, b, busA, controlA, controlB, memory, network }
+}
+
 describe("saves across instances", () => {
   it("adopts a no-op save's deletion after the saving room closes", async () => {
-    const network = createMemoryBusNetwork()
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const busA = network.bus()
-    const [a, b] = [busA, network.bus()].map(bus => createTestServer({ ...definition(memory.adapter), persistence: false }, { handler: { bus: () => bus } }))
-    const onA = await a!.connect("page")
-    const onB = await b!.connect("page")
-    await flush()
-    appendParagraph(onA.doc, "Undone")
-    await flush()
-    const publish = busA.publish.bind(busA)
-    vi.spyOn(busA, "publish").mockImplementation(message => message.type === "update" ? Promise.resolve() : publish(message))
+    const { a, b, busA, memory } = twoInstances({ definition: { persistence: false } })
+    const [onA, onB] = await connectPair(a, b)
+    await edit(onA, "Undone")
+    dropPublished(busA, message => message.type === "update")
     onA.doc.getXmlFragment("body").delete(1, 1)
     await flush()
-    expect((await a!.post("page", "save", { state: Y.encodeStateAsUpdate(onA.doc) })).status).toBe(200)
+    expect((await a.post("page", "save", { state: Y.encodeStateAsUpdate(onA.doc) })).status).toBe(200)
     onA.close()
     await flush()
-    expect((await b!.post("page", "save", { state: Y.encodeStateAsUpdate(onB.doc) })).status).toBe(200)
+    expect((await b.post("page", "save", { state: Y.encodeStateAsUpdate(onB.doc) })).status).toBe(200)
     expect(memory.store.get("page")).toMatchObject({ body: "Start", digest: "v1" })
     expect(memory.adapter.save).not.toHaveBeenCalled()
     expect(paragraphs(onB.doc)).toEqual(["Start"])
@@ -524,53 +492,33 @@ describe("saves across instances", () => {
       return { id: "checkpoint", createdAt: new Date(), entries: {} }
     })
     const busA = network.bus()
-    const [a, b] = [busA, network.bus()].map(bus => createTestServer({
-      ...definition({ ...memory.adapter, checkpoint }), history: { checkpoint: true }, persistence: false,
-    }, { handler: { bus: () => bus } }))
-    const onA = await a!.connect("page")
-    await flush()
+    const [a, b] = [busA, network.bus()].map(bus => createTestServer(definition({ ...memory.adapter, checkpoint }, { history: { checkpoint: true }, persistence: false }), { handler: { bus: () => bus } }))
+    const onA = await connect(a!)
     if (interrupted) {
-      const write = busA.writeRoom.bind(busA)
-      vi.spyOn(busA, "writeRoom").mockImplementation((room, record, ifEpoch) => record.digest === "v2" ? Promise.reject(new Error("Record unavailable")) : write(room, record, ifEpoch))
+      spyWriteRoom(busA, (record, write) => record.digest === "v2" ? Promise.reject(new Error("Record unavailable")) : write())
     }
-    appendParagraph(onA.doc, "Saved")
-    await flush()
+    await edit(onA, "Saved")
     expect((await a!.post("page", "save", { state: Y.encodeStateAsUpdate(onA.doc) })).status).toBe(interrupted ? 500 : 200)
     await busA.close()
-    const onB = await b!.connect("page")
-    await flush()
+    const onB = await connect(b!)
     const response = await b!.post("page", "checkpoint", { state: Y.encodeStateAsUpdate(onB.doc) })
     expect(response.status).toBe(200)
     expect(checkpoint).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ digest: "v2" }))
   })
 
-  function controlledInstances(options: Parameters<typeof createMemoryAdapter>[1] = {}) {
-    const network = createMemoryBusNetwork()
-    const memory = createMemoryAdapter({ page: { body: "Start" } }, options)
-    const [controlA, controlB] = [controllable(memory.adapter), controllable(memory.adapter)]
-    const [busA, busB] = [network.bus(), network.bus()]
-    const a = createTestServer(definition(controlA.adapter), { handler: { bus: () => busA } })
-    const b = createTestServer(definition(controlB.adapter), { handler: { bus: () => busB } })
-    return { a, b, busA, controlA, controlB, memory, network }
-  }
-
   it.each([false, true])("clears an unfinished save when a retry finds that the edits cancelled out (record failure: %s)", async (recordFailure) => {
     const { a, b, busA, memory, network } = controlledInstances()
-    const onA = await a.connect("page")
-    await flush()
+    const onA = await connect(a)
     memory.adapter.save.mockImplementationOnce(async () => { throw new Error("Store unavailable") })
-    appendParagraph(onA.doc, "Deleted later")
-    await flush(2_100)
-    const key = realtimeRoomKey("docs", "page")
-    expect(network.records.get(key)).toMatchObject({ digest: "v1", pending: true })
-    const write = busA.writeRoom.bind(busA)
+    await edit(onA, "Deleted later", 2_100)
+    expect(network.records.get(pageKey)).toMatchObject({ digest: "v1", pending: true })
     let failures = 0
-    vi.spyOn(busA, "writeRoom").mockImplementation(async (room, record, ifEpoch) => {
+    spyWriteRoom(busA, async (record, write) => {
       if (recordFailure && !record.pending && failures < 3) {
         failures++
         throw new Error("Record write failed")
       }
-      return await write(room, record, ifEpoch)
+      return await write()
     })
 
     onA.doc.getXmlFragment("body").delete(1, 1)
@@ -582,7 +530,7 @@ describe("saves across instances", () => {
     const onB = await b.connect("page")
     await flush(3_000)
     expect(paragraphs(onB.doc)).toEqual(["Start"])
-    expect(network.records.get(key)?.pending).not.toBe(true)
+    expect(network.records.get(pageKey)?.pending).not.toBe(true)
     expect(memory.store.get("page")).toMatchObject({ body: "Start", digest: "v1" })
   })
 
@@ -590,83 +538,66 @@ describe("saves across instances", () => {
     const { a, b, busA, memory, network } = controlledInstances({
       normalize: document => ({ ...document, body: document.body.replace("saved by A", "Saved by A") }),
     })
-    const onA = await a.connect("page")
-    const onB = await b.connect("page")
-    await flush()
-    const key = realtimeRoomKey("docs", "page")
-    const epoch = network.records.get(key)!.epoch
-    const write = busA.writeRoom.bind(busA)
+    const [onA, onB] = await connectPair(a, b)
+    const epoch = network.records.get(pageKey)!.epoch
     let failures = 0
-    vi.spyOn(busA, "writeRoom").mockImplementation(async (room, record, ifEpoch) => {
+    spyWriteRoom(busA, async (record, write) => {
       if (record.digest === "v2" && failures < 3) {
         failures++
         if (failure === "reject") return false
         throw new Error("Record write failed")
       }
-      return await write(room, record, ifEpoch)
+      return await write()
     })
-    appendParagraph(onA.doc, "saved by A")
-    await flush(2_100)
+    await edit(onA, "saved by A", 2_100)
     expect(failures).toBe(3)
     expect(memory.store.get("page")!.body).toBe("Start\n\nSaved by A")
-    expect(network.records.get(key)).toMatchObject({ digest: "v1", pending: true })
-    appendParagraph(onB.doc, "Typed on B")
-    await flush(6_000)
+    expect(network.records.get(pageKey)).toMatchObject({ digest: "v1", pending: true })
+    await edit(onB, "Typed on B", 6_000)
 
     expect(memory.store.get("page")!.body).toBe("Start\n\nSaved by A\n\nTyped on B")
     expect(paragraphs(onA.doc)).toEqual(["Start", "Saved by A", "Typed on B"])
     expect(paragraphs(onB.doc)).toEqual(paragraphs(onA.doc))
-    expect([...onA.controls, ...onB.controls].filter(control => control.type === "reset")).toEqual([])
-    expect(network.records.get(key)).toMatchObject({ epoch, digest: memory.store.get("page")!.digest })
-    expect(network.records.get(key)?.pending).not.toBe(true)
+    expect(resetControls(onA, onB)).toEqual([])
+    expect(network.records.get(pageKey)).toMatchObject({ epoch, digest: memory.store.get("page")!.digest })
+    expect(network.records.get(pageKey)?.pending).not.toBe(true)
   })
 
   it.each(["stopped saver", "outside write"])("re-seeds an unmatched pending save after a %s", async (scenario) => {
     const { a, b, busA, controlA, memory, network } = controlledInstances({
       normalize: document => ({ ...document, body: document.body.replace("saved by A", "Saved by A") }),
     })
-    const onA = await a.connect("page")
-    const onB = await b.connect("page")
-    await flush()
-    const key = realtimeRoomKey("docs", "page")
-    const epoch = network.records.get(key)!.epoch
-    const write = busA.writeRoom.bind(busA)
-    vi.spyOn(busA, "writeRoom").mockImplementation(async (room, record, ifEpoch) => {
+    const [onA, onB] = await connectPair(a, b)
+    const epoch = network.records.get(pageKey)!.epoch
+    spyWriteRoom(busA, async (record, write) => {
       if (record.digest === "v2") throw new Error("Record write failed")
-      return await write(room, record, ifEpoch)
+      return await write()
     })
-    appendParagraph(onA.doc, "saved by A")
-    await flush(2_100)
+    await edit(onA, "saved by A", 2_100)
     if (scenario === "stopped saver") {
       busA.crash()
       controlA.crash()
     }
     else memory.write("page", "Changed outside the room")
-    appendParagraph(onB.doc, "Typed on B")
-    await flush(16_000)
+    await edit(onB, "Typed on B", 16_000)
 
     expect(onB.controls.at(-1)).toMatchObject({ type: "reset", reason: "source-changed" })
     expect(onB.closed).toMatchObject({ code: 4409 })
     expect(paragraphs(onB.doc)).toContain("Typed on B")
-    const fresh = await b.connect("page")
-    await flush()
+    const fresh = await connect(b)
     expect(paragraphs(fresh.doc)).toEqual(scenario === "stopped saver" ? ["Start", "Saved by A"] : ["Changed outside the room"])
-    expect(network.records.get(key)!.epoch).not.toBe(epoch)
-    expect(network.records.get(key)?.pending).not.toBe(true)
+    expect(network.records.get(pageKey)!.epoch).not.toBe(epoch)
+    expect(network.records.get(pageKey)?.pending).not.toBe(true)
   })
 
   it("keeps an edit that arrived during another instance's save unsaved, so it is saved when that instance crashes", async () => {
     const { a, b, busA, controlA, memory } = controlledInstances()
-    const onA = await a.connect("page")
-    const onB = await b.connect("page")
-    await flush()
+    const [onA, onB] = await connectPair(a, b)
 
     const releaseSave = controlA.holdSave()
-    appendParagraph(onA.doc, "Edit 1")
-    await flush()
+    await edit(onA, "Edit 1")
     await flush(2_000)
-    appendParagraph(onA.doc, "Edit 2")
-    await flush()
+    await edit(onA, "Edit 2")
     expect(paragraphs(onB.doc)).toEqual(["Start", "Edit 1", "Edit 2"])
 
     releaseSave()
@@ -680,25 +611,20 @@ describe("saves across instances", () => {
 
   it.each(["throw", "reject", "crash", "open"])("recovers a saved document when the final record write fails: %s", async (failure) => {
     const { a, b, busA, controlA, memory, network } = controlledInstances()
-    const onA = await a.connect("page")
-    const onB = await b.connect("page")
-    await flush()
-    const epoch = network.records.get(realtimeRoomKey("docs", "page"))!.epoch
-    const write = busA.writeRoom.bind(busA)
+    const [onA, onB] = await connectPair(a, b)
+    const epoch = network.records.get(pageKey)!.epoch
     let failed = false
-    vi.spyOn(busA, "writeRoom").mockImplementation(async (key, record, ifEpoch) => {
+    spyWriteRoom(busA, async (record, write) => {
       if (record.digest === "v2" && (!failed || failure === "crash" || failure === "open")) {
         failed = true
         if (failure === "reject") return false
         throw new Error("Record write failed")
       }
-      return await write(key, record, ifEpoch)
+      return await write()
     })
     const release = controlA.holdSave()
-    appendParagraph(onA.doc, "Saved by A")
-    await flush(2_100)
-    appendParagraph(onB.doc, "Typed on B")
-    await flush()
+    await edit(onA, "Saved by A", 2_100)
+    await edit(onB, "Typed on B")
     release()
     await settle()
     if (failure === "crash" || failure === "open") {
@@ -707,26 +633,23 @@ describe("saves across instances", () => {
     }
     if (failure === "open") {
       const c = createTestServer(definition(memory.adapter), { handler: { bus: () => network.bus() } })
-      const onC = await c.connect("page")
-      await flush()
+      const onC = await connect(c)
       expect(onC.closed).toBeUndefined()
       expect(paragraphs(onC.doc)).toContain("Typed on B")
     }
     await flush(10_000)
     expect(failed).toBe(true)
     expect(memory.store.get("page")!.body).toBe("Start\n\nSaved by A\n\nTyped on B")
-    expect([...onA.controls, ...onB.controls].filter(control => control.type === "reset")).toEqual([])
-    expect(network.records.get(realtimeRoomKey("docs", "page"))).toMatchObject({ epoch, digest: memory.store.get("page")!.digest })
+    expect(resetControls(onA, onB)).toEqual([])
+    expect(network.records.get(pageKey)).toMatchObject({ epoch, digest: memory.store.get("page")!.digest })
   })
 
   it("restores an unfinished pending save when its instance stops before the adapter writes", async () => {
     const { a, b, busA, controlA, memory, network } = controlledInstances()
-    const onA = await a.connect("page")
-    await flush()
+    const onA = await connect(a)
     const release = controlA.holdSave()
-    appendParagraph(onA.doc, "Pending")
-    await flush(2_100)
-    const record = network.records.get(realtimeRoomKey("docs", "page"))!
+    await edit(onA, "Pending", 2_100)
+    const record = network.records.get(pageKey)!
     expect(record).toMatchObject({ pending: true, digest: "v1" })
     controlA.crash()
     busA.crash()
@@ -737,18 +660,16 @@ describe("saves across instances", () => {
     expect(paragraphs(onB.doc)).toEqual(["Start", "Pending"])
     expect(onB.closed).toBeUndefined()
     expect(memory.store.get("page")!.body).toBe("Start\n\nPending")
-    expect(network.records.get(realtimeRoomKey("docs", "page"))).toMatchObject({ epoch: record.epoch, digest: "v2" })
+    expect(network.records.get(pageKey)).toMatchObject({ epoch: record.epoch, digest: "v2" })
   })
 
   it("does not re-seed when a room opens while another instance saves", async () => {
     const { a, b, controlA, controlB, network } = controlledInstances()
-    const onA = await a.connect("page")
-    await flush()
-    const epoch = network.records.get(realtimeRoomKey("docs", "page"))!.epoch
+    const onA = await connect(a)
+    const epoch = network.records.get(pageKey)!.epoch
 
     const releaseSave = controlA.holdSave()
-    appendParagraph(onA.doc, "Edit")
-    await flush(2_100)
+    await edit(onA, "Edit", 2_100)
     const releaseLoad = controlB.holdLoad()
     const opening = b.connect("page")
     await flush()
@@ -758,22 +679,16 @@ describe("saves across instances", () => {
     const onB = await opening
     await flush()
 
-    expect(onA.controls.filter(control => control.type === "reset")).toEqual([])
-    expect(network.records.get(realtimeRoomKey("docs", "page"))).toMatchObject({ digest: "v2", epoch })
+    expect(resetControls(onA)).toEqual([])
+    expect(network.records.get(pageKey)).toMatchObject({ digest: "v2", epoch })
     expect(paragraphs(onB.doc)).toEqual(["Start", "Edit"])
   })
 })
 
 describe("refresh across instances", () => {
   it("does not replace a newer shared record with a load from before another instance's reseed and save", async () => {
-    const network = createMemoryBusNetwork()
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const [controlA, controlB] = [controllable(memory.adapter), controllable(memory.adapter)]
-    const a = createTestServer(definition(controlA.adapter), { handler: { bus: () => network.bus() } })
-    const b = createTestServer(definition(controlB.adapter), { handler: { bus: () => network.bus() } })
-    await a.connect("page")
-    await b.connect("page")
-    await flush()
+    const { a, b, controlB, memory, network } = controlledInstances()
+    await connectPair(a, b)
 
     memory.write("page", "Written by an Agent")
     const releaseLoad = controlB.holdLoad()
@@ -781,10 +696,8 @@ describe("refresh across instances", () => {
     await flush()
     const refreshingA = a.post("page", "refresh")
     await flush()
-    const writer = await a.connect("page")
-    await flush()
-    appendParagraph(writer.doc, "Saved on A")
-    await flush(3_000)
+    const writer = await connect(a)
+    await edit(writer, "Saved on A", 3_000)
 
     releaseLoad()
     await Promise.all([refreshingA, refreshingB])
@@ -792,7 +705,7 @@ describe("refresh across instances", () => {
 
     const digests = network.writes.map(write => write.digest).filter((digest, index, all) => digest !== all[index - 1])
     expect(digests).toEqual([...new Set(digests)])
-    expect(network.records.get(realtimeRoomKey("docs", "page"))!.digest).toBe(memory.store.get("page")!.digest)
+    expect(network.records.get(pageKey)!.digest).toBe(memory.store.get("page")!.digest)
   })
 })
 
@@ -806,8 +719,7 @@ describe("awareness clocks", () => {
 
     const awareness = new awarenessProtocol.Awareness(client.doc)
     const frame = awarenessFrame(awareness, client.doc.clientID)
-    const hooks = (client.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
-    expect(() => hooks.message(client.peer, { uint8Array: () => frame })).not.toThrow()
+    expect(() => sendFrame(client, frame)).not.toThrow()
     awareness.destroy()
     expect(client.closed).toBeUndefined()
 

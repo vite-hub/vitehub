@@ -95,7 +95,7 @@ const pair = useTemplateRef("pair");
 </template>
 ```
 
-`sourceBlock()`, `sourcePathAt()`, `sourcePathOfText()`, and `sourceElement()` are the functions the link uses, for an editor or a preview of your own.
+`sourceBlock()`, `sourcePathAt()`, `sourcePathOfText()`, and `sourceElement()` are the functions the link uses, for an editor or a preview of your own. `sourceLinkPlugin()` outlines a block in a Tiptap editor, `markSourceBlock(editor, path)` sets that block, and `focusSourceBlock(editor, path)` puts the caret in it.
 
 ## Replace a side
 

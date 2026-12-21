@@ -121,6 +121,6 @@ Names need non-empty path segments, and no `.` or `..` segments, query strings, 
 
 ## Cloudflare Worker exports
 
-On Cloudflare, the named exports of `server/cloudflare.ts` become exports of the Worker entry, so a Durable Object, Workflow, or `WorkerEntrypoint` class in your app can run. Bindings and migrations stay in your project Wrangler config. Other hosts ignore the file. Read [Your own Worker classes](/docs/hosts/cloudflare#your-own-worker-classes).
+On Cloudflare, the named exports of `server/cloudflare.ts` become exports of the Worker entry, so a Durable Object, Workflow, or `WorkerEntrypoint` class in your app can run. Declare their bindings and migrations in `nitro.cloudflare.wrangler`. Other hosts ignore the file. Read [Your own Worker classes](/docs/hosts/cloudflare#your-own-worker-classes).
 
 Edit your Definition files, not generated files under `.vitehub/**` or host output folders. See [Generated files](/docs/development/generated-files), [Definitions and discovery](/docs/development/definition-discovery), and [Import paths](/docs/reference/import-paths).

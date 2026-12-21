@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
+import { writeFiles } from "./support/fs.ts";
 import { tempRoot } from "./support/temp-root.ts";
 import { listCommandFiles } from "../src/internal/file-listing.ts";
 
@@ -17,12 +17,13 @@ function listingFailure(result: { stderr: string }) {
 
 describe("command-backed Sandbox file listing", () => {
   it("owns recursive traversal, entry types, ordering, and literal paths", async () => {
-    const root = await tempRoot("vitehub-listing-", tmpdir());
+    const root = await tempRoot("vitehub-listing-");
     const directory = join(root, "with 'quote");
     const file = join(directory, "with\ttab\nand newline");
-    await mkdir(join(directory, "nested"), { recursive: true });
-    await writeFile(file, "payload");
-    await writeFile(join(directory, "nested", "child"), "child");
+    await writeFiles(directory, {
+      "with\ttab\nand newline": "payload",
+      "nested/child": "child",
+    });
     await symlink(file, join(directory, "link"));
     const run = async (options: { abortSignal?: AbortSignal; command: string }) => {
       const result = await execFileAsync("sh", ["-c", options.command], { signal: options.abortSignal });

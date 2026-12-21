@@ -1,12 +1,14 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { delimiter, dirname, join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
 import { buildOutput, builtProject, expectNoLeak, fakeHosts } from "./setup-deploy-helpers.ts"
 import { createProject, runSetup } from "./setup-helpers.ts"
+import { cloudflareEnv, denoEnv, hostTokens, netlifyEnv, vercelEnv } from "./support/host.ts"
+import { readLink, readText } from "./support/temp.ts"
 
 import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
@@ -14,19 +16,10 @@ import type { SetupDeployOutput, SetupError, SetupMissing } from "../src/setup/i
 
 type DeployJson = SetupDeployOutput & { error?: SetupError, missing?: SetupMissing[], rerun?: string }
 
-const cloudflareEnv = { CLOUDFLARE_ACCOUNT_ID: "acc-1", CLOUDFLARE_API_TOKEN: "cf-token-1" }
-const vercelEnv = { VERCEL_TEAM_ID: "team_1", VERCEL_TOKEN: "vercel-token-1" }
-const netlifyEnv = { NETLIFY_AUTH_TOKEN: "netlify-token-1" }
-const denoEnv = { DENO_DEPLOY_ORG: "acme", DENO_DEPLOY_TOKEN: "deno-token-1" }
-const tokens = ["cf-token-1", "vercel-token-1", "netlify-token-1", "deno-token-1"]
 const noEnv = { checked: [], missing: [], pushed: [], stage: "production" }
 
 function deploy(args: string[], root: string, env: NodeJS.ProcessEnv, options: { fetch?: typeof fetch, runHostCli?: HostCliRun, spawn?: ViteHubCliSpawn } = {}) {
   return runSetup<DeployJson>(["deploy", ...args, "--json"], root, env, options)
-}
-
-async function readLink(root: string): Promise<Record<string, unknown>> {
-  return JSON.parse(await readFile(join(root, ".vitehub/link.json"), "utf8")) as Record<string, unknown>
 }
 
 describe("vitehub deploy on Cloudflare", () => {
@@ -37,8 +30,8 @@ describe("vitehub deploy on Cloudflare", () => {
     const result = await deploy(["--no-build", "--yes"], root, hosts.env)
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
-    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(".output\n.vitehub\n.wrangler\n")
-    expect(await readFile(join(root, ".vitehub/link.json"), "utf8")).toBe(link)
+    expect(await readText(root, ".gitignore")).toBe(".output\n.vitehub\n.wrangler\n")
+    expect(await readText(root, ".vitehub/link.json")).toBe(link)
   })
 
   it("runs the deploy that the build wrote, and records the host project", async () => {
@@ -59,7 +52,7 @@ describe("vitehub deploy on Cloudflare", () => {
       url: "https://my-app.example.workers.dev",
       version: "version-1",
     })
-    expectNoLeak(calls, result.stdout + result.stderr, tokens)
+    expectNoLeak(calls, result.stdout + result.stderr, hostTokens)
     expect(await readLink(root)).toMatchObject({ default: "cloudflare", schemaVersion: 2, targets: { cloudflare: { account: { id: "acc-1" }, project: { name: "my-app" }, verified: false } } })
   })
 
@@ -126,7 +119,7 @@ describe("vitehub deploy on Cloudflare", () => {
       ["deploy", "--config", "./server/wrangler.json", "--keep-vars"],
     ])
     expect(calls.every(call => call.cwd === join(root, ".output") && call.accountId === "acc-1")).toBe(true)
-    expectNoLeak(calls, result.stdout + result.stderr, tokens)
+    expectNoLeak(calls, result.stdout + result.stderr, hostTokens)
   })
 
   it("does not deploy when a D1 migration fails", async () => {
@@ -302,10 +295,10 @@ describe("vitehub deploy on Cloudflare", () => {
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     const calls = await hosts.calls()
     expect(calls.map(call => call.argv)).toEqual([["deploy", "--config", "./server/wrangler.json", "--keep-vars", "--temporary"]])
-    expect(await readFile(join(root, ".output/server/wrangler.json"), "utf8")).toBe(buildOutput("cloudflare")[".output/server/wrangler.json"])
+    expect(await readText(root, ".output/server/wrangler.json")).toBe(buildOutput("cloudflare")[".output/server/wrangler.json"])
     expect(result.json).toMatchObject({ temporary: { claimUrl: "https://dash.cloudflare.com/claim/abc123" } })
     expect(Date.parse(result.json.temporary!.expiresAt!) - Date.now()).toBeGreaterThan(55 * 60_000)
-    expectNoLeak(calls, result.stdout + result.stderr, tokens)
+    expectNoLeak(calls, result.stdout + result.stderr, hostTokens)
     expect(existsSync(join(root, ".vitehub/link.json"))).toBe(false)
 
     const text = await runSetup(["deploy", "--no-build", "--yes", "--temporary"], root, (await fakeHosts()).env)
@@ -390,7 +383,7 @@ describe("vitehub deploy on Vercel", () => {
     for (const call of calls) {
       expect(call.argv).toEqual(expect.arrayContaining(["--project", linked ? "prj_1" : "my-app", "--scope", "team_1"]))
     }
-    expectNoLeak(calls, result.stdout + result.stderr, tokens)
+    expectNoLeak(calls, result.stdout + result.stderr, hostTokens)
   })
 
   it("creates the project with the deploy", async () => {
@@ -410,7 +403,7 @@ describe("vitehub deploy on Vercel", () => {
       schemaVersion: 1,
       url: "https://my-app.vercel.app",
     })
-    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, tokens)
+    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, hostTokens)
   })
 
   it.each([{}, { VERCEL_TEAM_ID: "other-team" }, { VERCEL_ORG_ID: "other-team" }])("uses the verified linked project and team for the deploy, with credential metadata %j", async (teamEnv) => {
@@ -427,7 +420,7 @@ describe("vitehub deploy on Vercel", () => {
     expect(calls.map(call => call.argv.slice(0, 2))).toEqual([["deploy", "--prebuilt"]])
     expect(calls[0]!.argv).toEqual(["deploy", "--prebuilt", "--yes", "--json", "--prod", "--project", "prj_1", "--scope", "team_1", "--meta", `vitehubCommit=${sha}`, "--meta", "vitehubDirty=false"])
     expect(result.stderr).toContain("vitehub link --host vercel --project my-app --account team_1 --create")
-    expectNoLeak(calls, result.stdout + result.stderr, tokens)
+    expectNoLeak(calls, result.stdout + result.stderr, hostTokens)
   })
 
   it("deploys with --temporary", async () => {
@@ -437,7 +430,7 @@ describe("vitehub deploy on Vercel", () => {
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect((await hosts.calls()).map(call => call.argv)).toEqual([["deploy", "--prebuilt", "--yes", "--json", "--prod", "--temporary"]])
-    expect(await readFile(join(root, ".vercel/output/functions/__server.func/.vc-config.json"), "utf8")).toBe(buildOutput("vercel")[".vercel/output/functions/__server.func/.vc-config.json"])
+    expect(await readText(root, ".vercel/output/functions/__server.func/.vc-config.json")).toBe(buildOutput("vercel")[".vercel/output/functions/__server.func/.vc-config.json"])
     expect(result.json).toMatchObject({ temporary: { claimUrl: "https://vercel.com/claim/xyz", expiresAt: "2026-11-07T00:00:00.000Z" } })
     expectNoLeak(await hosts.calls(), result.stdout + result.stderr, ["anonymous-token"])
   })
@@ -480,7 +473,7 @@ describe("vitehub deploy on Netlify", () => {
       ["deploy", "--no-build", "--dir", "dist", "--json", "--context", "deploy-preview", "--site-name", "my-app"],
     ])
     expect(result.json).toMatchObject({ url: "https://deploy--my-app.netlify.app" })
-    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, tokens)
+    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, hostTokens)
   })
 
   it("deploys to production and records the site", async () => {
@@ -493,7 +486,7 @@ describe("vitehub deploy on Netlify", () => {
       ["deploy", "--no-build", "--dir", "dist", "--json", "--prod", "--site-name", "my-app"],
     ])
     expect(result.json).toEqual({ deploymentId: "deploy-1", env: noEnv, host: "netlify", schemaVersion: 1, url: "https://my-app.netlify.app" })
-    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, tokens)
+    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, hostTokens)
     expect(await readLink(root)).toMatchObject({ default: "netlify", targets: { netlify: { project: { id: "site-1", name: "my-app" }, verified: false } } })
   })
 
@@ -527,7 +520,7 @@ describe("vitehub deploy on Deno", () => {
     }
     expect(result.stderr).toContain("create the app in Deno Deploy first")
     expect(result.stderr).toContain("`vitehub link --host deno --project my-app --account linked-org`")
-    expectNoLeak(calls, result.stdout + result.stderr, tokens)
+    expectNoLeak(calls, result.stdout + result.stderr, hostTokens)
   })
 
   it("creates the app with the first deploy", async () => {
@@ -540,7 +533,7 @@ describe("vitehub deploy on Deno", () => {
       [["deploy", "create", ".", "--source", "local", "--allow-node-modules", "--org", "acme", "--app", "my-app"], ""],
     ])
     expect(result.json).toEqual({ env: noEnv, host: "deno", schemaVersion: 1, url: "https://my-app.acme.deno.net" })
-    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, tokens)
+    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, hostTokens)
   })
 
   it("needs the organization, and has no --preview or --temporary", async () => {
@@ -594,7 +587,7 @@ describe("vitehub deploy --host", () => {
     expect(calls[0]!.argv).toEqual(expect.arrayContaining(["--project", "prj_1", "--scope", "team_1"]))
     expect(result.json).toMatchObject({ host: "vercel", url: "https://my-app.vercel.app" })
     expect(result.stderr).not.toContain("separate on each host")
-    expect(JSON.parse(await readFile(join(root, ".vitehub/link.json"), "utf8"))).toEqual(JSON.parse(twoTargets({ default: "cloudflare" })))
+    expect(await readLink(root)).toEqual(JSON.parse(twoTargets({ default: "cloudflare" })))
   })
 
   it("marks production builds to migrate and overrides inherited migration signals for previews", async () => {
@@ -658,7 +651,7 @@ describe("vitehub deploy --host", () => {
     expect(vercel.exitCode, vercel.stdout + vercel.stderr).toBe(0)
     expect(vercel.stderr).toContain("[vitehub] vercel is a new host for this app, next to cloudflare. Resources such as D1, KV, R2, and libSQL are separate on each host")
     expect(builds.hosts).toEqual([["cloudflare", "cli"], ["vercel", "cli"]])
-    expect(JSON.parse(await readFile(join(root, ".vitehub/link.json"), "utf8"))).toEqual({
+    expect(await readLink(root)).toEqual({
       default: "cloudflare",
       schemaVersion: 2,
       targets: {
@@ -700,7 +693,7 @@ describe("vitehub deploy", () => {
     expect(result.stderr).toContain("stdout token: <redacted>")
     expect(result.stderr).toContain("stderr token: <redacted>")
     if (fail) expect(result.json.error).toBeDefined()
-    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, tokens)
+    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, hostTokens)
   })
 
   it.each([undefined, "other-account"])("uses the linked Cloudflare account and Worker when the credential account is %s", async (accountId) => {
@@ -717,7 +710,7 @@ describe("vitehub deploy", () => {
       expect(call.accountId).toBe("linked-account")
       expect(call.argv.slice(call.argv.indexOf("--name"), call.argv.indexOf("--name") + 2)).toEqual(["--name", "linked-worker"])
     }
-    expectNoLeak(await hosts.calls(), "", tokens)
+    expectNoLeak(await hosts.calls(), "", hostTokens)
   })
 
   it("keeps a temporary Cloudflare deploy independent of a previously linked account", async () => {

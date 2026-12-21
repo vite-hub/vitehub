@@ -340,6 +340,7 @@ describe("framework package contract", () => {
         .sort(),
     ).toEqual([
       ".",
+      "./agent-plugins",
       "./cache",
       "./console",
       "./console/auth",

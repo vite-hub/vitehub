@@ -49,7 +49,7 @@ type Bytes = Uint8Array
 
 const ignored = new Set([".git", ".vitehub", "node_modules", ".ds_store"])
 /** Line patterns shared by working-tree scans and Git index searches. */
-export const conflictMarkerPatterns = ["^<{7}( |\r?$)", "^>{7}( |\r?$)"]
+export const conflictMarkerPatterns = ["^(\uFEFF)?<{7}( |\r?$)", "^(\uFEFF)?>{7}( |\r?$)"]
 const conflictMarkers = conflictMarkerPatterns.map(pattern => new RegExp(pattern, "m"))
 
 const temporarySuffix = ".vitehub-tmp"
@@ -117,7 +117,7 @@ function decode(file: Pick<WorkspaceHistoryContent, "content" | "encoding">): By
 
 function text(bytes: Bytes): string | undefined {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
   }
   catch {
     return undefined

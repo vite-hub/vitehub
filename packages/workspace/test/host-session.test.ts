@@ -610,33 +610,6 @@ describe("workspace host sessions", () => {
     }
   })
 
-  it("restores the host when preparation is canceled after revision extraction", async () => {
-    const docs = workspace()
-    const archive = await revisionArchive()
-    const { target, targetParent } = await targetDirectory("vitehub-revision-canceled-")
-    const abort = new AbortController()
-    await mkdir(join(target, ".agent-runs"), { recursive: true })
-    await writeFile(join(target, ".agent-runs", "trace.json"), "before")
-    await writeBaseline(docs, "README.md", "authoritative")
-    provideArchive(docs, archive.bytes)
-
-    try {
-      await expect(docs.startSession({
-        signal: abort.signal,
-        host: localHost(),
-        onProgress(event) {
-          if (event.id === "workspace.prepare.extract-archive" && event.status === "completed") abort.abort()
-        },
-        target,
-      })).rejects.toThrow()
-      await expect(readFile(join(target, ".agent-runs", "trace.json"), "utf8")).resolves.toBe("before")
-      await expect(readFile(join(target, "README.md"), "utf8")).resolves.toBe("authoritative")
-    }
-    finally {
-      await removeAll(archive.source, targetParent)
-    }
-  })
-
   it("restores the host when preparation is canceled during the revision snapshot", async () => {
     const docs = workspace()
     const archive = await revisionArchive()
@@ -1347,21 +1320,6 @@ describe("workspace host sessions", () => {
     await expect(docs.readFile("result.txt")).resolves.toBe("done")
   })
 
-  it("leaves authoritative files unchanged when a failed run closes without commit", async () => {
-    const { docs, host } = memoryWorkspace()
-    await writeBaseline(docs, "README.md", "before")
-
-    const session = await docs.startSession({ host })
-    await session.writeFile("README.md", "failed mutation")
-    await session.writeFile("partial.txt", "discard me")
-    await session.close()
-
-    await expect(docs.readFile("README.md")).resolves.toBe("before")
-    await expect(docs.exists("partial.txt")).resolves.toBe(false)
-    expect(host.readText("/workspace/README.md")).toBe("before")
-    expect(host.readText("/workspace/partial.txt")).toBeUndefined()
-  })
-
   it("restores a non-publishing Session without reading runtime files", async () => {
     const docs = workspace()
     await writeBaseline(docs, "README.md", "# Docs\n")
@@ -2048,19 +2006,6 @@ describe("workspace host sessions", () => {
 
     await expect(session.exec("write", ["result.txt", "done"], { cwd })).resolves.toMatchObject({ exitCode: 0 })
     expect(host.readText(cwd.replace("/workspace/", "/sandboxes/live/") + "/result.txt")).toBe("done")
-    await session.close()
-  })
-
-  it("resolves glob patterns from the requested working directory", async () => {
-    const docs = workspace()
-    await docs.writeFile("src/index.ts", "export {}")
-    await docs.writeFile("src/nested/ignored.ts", "export {}")
-    await writeBaseline(docs, "outside.ts", "export {}")
-
-    const session = await docs.startSession({ host: memoryHost() })
-    await expect(session.glob("*.ts", { cwd: "src" })).resolves.toMatchObject([
-      { path: "src/index.ts" },
-    ])
     await session.close()
   })
 

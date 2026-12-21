@@ -21,6 +21,7 @@ it("reads a string docs base from every catalog except the Agent catalogs, which
     "packages/agent/src/agent-diagnostics.ts",
     "packages/agent/src/invocation-diagnostics.ts",
     "packages/agent/src/message-diagnostics.ts",
+    "packages/agent/src/pack-diagnostics.ts",
     "packages/agent/src/state-diagnostics.ts",
   ])
 })

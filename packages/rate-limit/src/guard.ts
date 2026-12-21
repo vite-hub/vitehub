@@ -15,8 +15,8 @@ import type { CheckRateLimitOptions, RateLimitDecision, RateLimitHandle, RateLim
 
 const guardOptionKeys = {
   useRateLimit: new Set(rateLimitPolicyKeys),
-  checkRateLimit: new Set([...rateLimitPolicyKeys, "cost", "key"]),
-  requireRateLimit: new Set([...rateLimitPolicyKeys, "code", "cost", "key", "message"]),
+  checkRateLimit: new Set([...rateLimitPolicyKeys, "cost", "key", "keyLimit"]),
+  requireRateLimit: new Set([...rateLimitPolicyKeys, "code", "cost", "key", "keyLimit", "message"]),
 }
 
 function isWebRequest(value: unknown): value is Request {
@@ -95,18 +95,19 @@ async function consumeRateLimit(
   const { id, policy } = validateRateLimitCall(name, options, guard)
   const scope = getRequestScope(event)
   const handle = createRateLimitHandle(id, () => policy, () => scope)
-  if (isRateLimitPrerender()) return await handle.check("prerender", { cost: options.cost })
+  const checkOptions = { cost: options.cost, limit: options.keyLimit }
+  if (isRateLimitPrerender()) return await handle.check("prerender", checkOptions)
   const key = options.key ?? getRequestKey(scope) ?? (getViteHubTestMode() ? "test-client" : undefined)
   if (!key) {
     return [setupError(policy, `\`${guard}()\` could not determine a request key, because the request has no client address.`, "Pass `key`, such as the user or tenant ID, to `requireRateLimit()` or `checkRateLimit()` when the request has no client address."), undefined]
   }
-  const result = await handle.check(key, { cost: options.cost })
+  const result = await handle.check(key, checkOptions)
   const [refused, decision] = result
   if (refused || decision.cause !== undefined) {
     const retryAfter = refused?.code === "RATE_LIMIT_LIMITED" ? refused.data.retryAfter : undefined
     requestLog(event)?.set({ rateLimit: [{
       name: id,
-      limit: policy.limit,
+      limit: options.keyLimit ?? policy.limit,
       window: policy.window,
       driver: await resolveRateLimitCounter(policy),
       keySource: options.key === undefined ? "client-address" : "option",

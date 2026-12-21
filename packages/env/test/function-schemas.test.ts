@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest"
 
 import { env } from "../src/core/declarations.ts"
-import { createRuntimeRegistry, createSourceContext, resolveEnvEntries } from "../src/core/resolve.ts"
+import { createRuntimeRegistry } from "../src/core/resolve.ts"
 import { parseSchema } from "../src/schema.ts"
 import type { StandardSchemaV1 } from "../src/schema.ts"
 import { bindServerEnvSchemas, resolveServerEnv } from "../src/server.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
+import { captureError as capture, resolvePublicEnv } from "./support/env.ts"
 
 interface ArkLikeIssue {
   message: string
@@ -58,37 +59,12 @@ function throwingValidate(): StandardSchemaV1 {
 }
 
 function resolvePublic(schema: unknown, value: string): Promise<unknown> {
-  return resolveEnvEntries({
-    token: env({ schema, source: env.source("TOKEN") }),
-  }, {
-    context: createSourceContext({ env: { TOKEN: value }, mode: "build", rootDir: process.cwd() }),
-    exposure: "build public",
-    section: "env.public",
-    timing: "test",
-  })
-}
-
-function capture(operation: () => unknown): unknown {
-  try {
-    operation()
-  }
-  catch (error) {
-    return error
-  }
-  throw new Error("Expected operation to throw")
+  return resolvePublicEnv({ token: env({ schema, source: env.source("TOKEN") }) }, { TOKEN: value })
 }
 
 describe("function-shaped Standard Schemas", () => {
   it("rejects a bad public value and names the issue", async () => {
-    const resolving = resolveEnvEntries({
-      token: env({ schema: arkLikeSecret(), source: env.source("TOKEN") }),
-    }, {
-      context: createSourceContext({ env: { TOKEN: "short" }, mode: "build", rootDir: process.cwd() }),
-      exposure: "build public",
-      section: "env.public",
-      timing: "test",
-    })
-    await expect(resolving).rejects.toThrow("Invalid env.public.token: must be at least length 16")
+    await expect(resolvePublic(arkLikeSecret(), "short")).rejects.toThrow("Invalid env.public.token: must be at least length 16")
   })
 
   it("does not add a path segment for an empty ArkType path", () => {

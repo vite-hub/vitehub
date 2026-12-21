@@ -1,23 +1,16 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { hubSandbox } from "../src/vite.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 import type { SandboxConfigDriver } from "../src/use-sandbox.ts"
 import type { UserConfig } from "vite"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(async root => await rm(root, { force: true, recursive: true })))
-})
-
 async function configure(driver: SandboxConfigDriver): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-sandbox-vite-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-sandbox-vite-")
   const plugin = hubSandbox({ driver })
   const hook = plugin.config
   if (typeof hook !== "function") throw new Error("hubSandbox() has no config hook.")

@@ -694,6 +694,14 @@ describe("@vite-hub/runtime", () => {
     ])
   })
 
+  it("drops stack frames embedded in short trace error messages", async () => {
+    const log = createTraceEventLog()
+    const error = "failed\nmore details\n    at privateFrame (/srv/app.ts:1:1)"
+    await log.append({ attributes: { "error.message": error, "tool.error": error }, name: "agent.tool.error", type: "run" })
+
+    expect(log.entries()[0]?.attributes).toEqual({ "error.message": "failed\nmore details", "tool.error": "failed\nmore details" })
+  })
+
   it("marks accessor-backed content as omitted without invoking it", async () => {
     const log = createTraceEventLog()
     const getter = vi.fn(() => "secret")
@@ -1819,6 +1827,22 @@ describe("@vite-hub/runtime", () => {
     const [secondRoot, secondChild] = traceEventsToOpenTelemetrySpans(event("invocation-2", 4))
     expect(firstRoot?.spanId).not.toBe(secondRoot?.spanId)
     expect(firstChild?.spanId).not.toBe(secondChild?.spanId)
+  })
+
+  it("keeps logs and child spans correlated when the host supplies all-zero IDs", async () => {
+    const log = createTraceEventLog()
+    const id = "0".repeat(32)
+    const parentId = "0".repeat(16)
+    await log.append({ attributes: { "run.id": parentId }, name: "run.start", trace: { id }, type: "run" })
+    await log.append({ attributes: { "run.id": "child" }, name: "run.start", trace: { id, parentId }, type: "run" })
+
+    const [parent, child] = traceEventsToOpenTelemetrySpans(log.entries())
+    expect(parent?.traceId).toMatch(/^[a-f0-9]{32}$/)
+    expect(parent?.traceId).not.toBe(id)
+    expect(parent?.spanId).toMatch(/^[a-f0-9]{16}$/)
+    expect(parent?.spanId).not.toBe(parentId)
+    expect(child).toMatchObject({ parentSpanId: parent?.spanId, traceId: parent?.traceId })
+    expect(traceEventsToOpenTelemetryLogRecords(log.entries())[0]).toMatchObject({ spanId: parent?.spanId, traceId: parent?.traceId })
   })
 
   it("maps Trace Events to correlated OpenTelemetry LogRecords", () => {

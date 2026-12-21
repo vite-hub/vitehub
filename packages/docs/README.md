@@ -55,7 +55,9 @@ export default defineNuxtConfig({
 ```
 
 - The docs page answers only below `/docs`. The app keeps its own pages, its layouts, and its error page, also next to its own `pages/[...slug].vue`.
-- The app keeps its `app.vue`. The docs layouts draw the site header, the search, and the page head on docs pages only. Wrap `<NuxtPage />` in `<NuxtLayout>` to use these layouts.
+- The app keeps its `app.vue`. The docs layouts draw the sidebar and the page head on docs pages only. Wrap `<NuxtPage />` in `<NuxtLayout>` to use these layouts.
+- The host draws its own header, section rail, and search. Set `embed: { header: true, rail: true, search: "own" }` to bring any of them back. The mobile menu is part of the header, so a host without it needs its own button for the sidebar.
+- With `search: "host"`, the docs search button sets the `docs:search` state, and the host opens its own search from it. Without the header, `--ui-header-height` is `0px`.
 - The build prerenders every docs page and crawls nothing else, so the app's own pages stay server-rendered.
 - The docs theme applies to the docs pages only. The rest of the app keeps its theme. See [Theme](#theme).
 
@@ -385,6 +387,7 @@ The shell is a set of Nuxt components. Create a component with the same name in 
 | `AppSearch` | The search dialog. |
 | `DocsRail`, `DocsSidebars`, `DocsAsideLeftTop`, `DocsAsideLeftBody`, `DocsAsideFooter` | The section rail, the page sidebar with its brand, search, and title, and the row of links at its foot. |
 | `DocsPage`, `DocsArticle`, `DocsLanding`, `DocsMarkdown` | The page and its layouts. |
+| `DocsFooterLinks`, `DocsOutline` | The GitHub star count and social icons, and the "On this page" list. |
 | `DocsHeaderActions` | Empty. Replace it to add items to the site header or the desktop sidebar footer. |
 | `DocsPageHeaderLinks` | Copy page, View as Markdown, Open in ChatGPT or Claude, and the MCP links. |
 | `DocsCatalogFooter` | The catalog at the end of an Overview. |
@@ -393,6 +396,8 @@ The shell is a set of Nuxt components. Create a component with the same name in 
 Markdown blocks are components in `components/content/`. The package has `::tutorial-step`, `::product-features` with `:::product-feature-item`, `::example` and `::examples`, `::correct` and `::incorrect`, `::code-tree`, `::page-list`, `::mcp-install` with `:::mcp-client`, `::copy-prompt`, and `::agent-only`. `::copy-prompt` shows its text with a Copy prompt button for a coding agent, and raw Markdown keeps the text as a plain paragraph. Add your own in `app/components/content/`, for example `ProductHero.vue` for `::product-hero`. An app `app.vue`, `error.vue`, `layouts/docs.vue`, or `layouts/default.vue` also replaces the package one. In an app with its own `app.vue`, the plain articles outside the sections use the `docs-article` layout, so the app's `default` layout stays on its own pages. A catch-all page replaces the docs page only at the docs prefix: `pages/[...slug].vue` for docs at `/`, and `pages/docs/[...slug].vue` for docs at `/docs`. One at another prefix, such as `pages/blog/[...slug].vue`, does not.
 
 A replacement docs layout or sidebar keeps the site header. Render `<DocsSidebars panel head />` to supply the sidebar controls and hide the desktop header. A replacement `DocsSidebars` can opt in with `data-docs-sidebar-head` on its root after it supplies the brand, badge tooltip, search, and `<DocsAsideFooter />`. The header owns one `DocsHeaderActions` instance and moves it into the mounted footer on wide screens.
+
+`DocsFooterLinks`, `DocsArticle`, and `DocsOutline` are public, so a host app can place them in its own shell. `<DocsFooterLinks />` reads `socials` and `github` from the docs config. Pass `socials`, `github` (or `null`), or `stacked` to override them. `<DocsArticle :response>` takes a `DocsPageResponse`, and `<DocsOutline :links>` takes the `toc` of a document.
 
 Components read the site with auto-imported composables: `useDocsConfig()`, `useDocsManifest()`, `useDocsPage()`, `useDocsSection()`, `useDocsIcons()`, `useDocsAssistant()`, and `useDocsSearchResults()`.
 

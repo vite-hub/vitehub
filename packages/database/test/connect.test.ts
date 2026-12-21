@@ -1,5 +1,3 @@
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
@@ -8,10 +6,11 @@ import { createClient as createHttpClient } from "@libsql/client/http"
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { eq, sql } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { authTokenVariable, connectDatabase as connectWorker, parseDatabaseLocation } from "../src/connect.ts"
 import { connectDatabase } from "../src/connect/node.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { SQLInputValue } from "node:sqlite"
 
@@ -69,11 +68,8 @@ function fakeD1() {
   }
 }
 
-const directories: string[] = []
-
 afterEach(() => {
   vi.unstubAllEnvs()
-  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
 describe("database locations", () => {
@@ -105,34 +101,31 @@ describe("connectDatabase", () => {
   it.each(["D1", "libSQL", "Node"])("returns undefined for missing single rows on %s", async (driver) => {
     const d1 = fakeD1()
     const client = createClient({ url: ":memory:" })
+    onTestFinished(() => client.close())
     vi.mocked(createHttpClient).mockReturnValue(client)
     const options = { setup, schema: { notes } }
     const db = driver === "Node" ? connectDatabase(":memory:", options) : connectWorker(driver === "D1" ? "d1:NOTES" : "https://db.test", options)
-    try {
-      await runWithActiveCloudflareEnv({ NOTES: d1.binding }, async () => {
-        await db.insert(notes).values({ id: 1, body: "one" })
-        expect(await db.select().from(notes).where(eq(notes.id, 2)).get()).toBeUndefined()
-        expect(await db.query.notes.findFirst({ where: { id: 2 } })).toBeUndefined()
-        expect(await db.select().from(notes).where(eq(notes.id, 2)).all()).toEqual([])
-        expect(await db.select().from(notes).where(eq(notes.id, 1)).get()).toEqual({ id: 1, body: "one" })
-        expect(await db.query.notes.findFirst({ where: { id: 1 } })).toEqual({ id: 1, body: "one" })
-        expect(await db.batch([
-          db.query.notes.findFirst({ where: { id: 2 } }),
-          db.query.notes.findFirst({ where: { id: 1 } }),
-        ])).toEqual([undefined, { id: 1, body: "one" }])
-        expect(await db.all(sql`select id, body from notes`)).toEqual([{ id: 1, body: "one" }])
-        expect(await db.get(sql`select body from notes where id = ${1}`)).toEqual({ body: "one" })
-        expect(await db.get(sql`select body from notes where id = ${2}`)).toBeUndefined()
-      })
-    }
-    finally {
-      client.close()
-    }
+    await runWithActiveCloudflareEnv({ NOTES: d1.binding }, async () => {
+      await db.insert(notes).values({ id: 1, body: "one" })
+      expect(await db.select().from(notes).where(eq(notes.id, 2)).get()).toBeUndefined()
+      expect(await db.query.notes.findFirst({ where: { id: 2 } })).toBeUndefined()
+      expect(await db.select().from(notes).where(eq(notes.id, 2)).all()).toEqual([])
+      expect(await db.select().from(notes).where(eq(notes.id, 1)).get()).toEqual({ id: 1, body: "one" })
+      expect(await db.query.notes.findFirst({ where: { id: 1 } })).toEqual({ id: 1, body: "one" })
+      expect(await db.batch([
+        db.query.notes.findFirst({ where: { id: 2 } }),
+        db.query.notes.findFirst({ where: { id: 1 } }),
+      ])).toEqual([undefined, { id: 1, body: "one" }])
+      expect(await db.all(sql`select id, body from notes`)).toEqual([{ id: 1, body: "one" }])
+      expect(await db.get(sql`select body from notes where id = ${1}`)).toEqual({ body: "one" })
+      expect(await db.get(sql`select body from notes where id = ${2}`)).toBeUndefined()
+    })
   })
 
   it.each(["D1", "libSQL", "Node"])("decodes boolean, timestamp, and JSON columns on %s", async (driver) => {
     const d1 = fakeD1()
     const client = createClient({ url: ":memory:" })
+    onTestFinished(() => client.close())
     vi.mocked(createHttpClient).mockReturnValue(client)
     const flags = sqliteTable("flags", {
       id: integer("id").primaryKey(),
@@ -143,17 +136,12 @@ describe("connectDatabase", () => {
     const options = { setup: ["CREATE TABLE IF NOT EXISTS flags (id integer PRIMARY KEY, \"on\" integer NOT NULL, at integer NOT NULL, data text NOT NULL)"], schema: { flags } }
     const db = driver === "Node" ? connectDatabase(":memory:", options) : connectWorker(driver === "D1" ? "d1:NOTES" : "https://db.test", options)
     const row = { id: 1, on: true, at: new Date("2026-11-09T12:00:00.000Z"), data: { tags: ["a"] } }
-    try {
-      await runWithActiveCloudflareEnv({ NOTES: d1.binding }, async () => {
-        await db.insert(flags).values(row)
-        expect(await db.select().from(flags).get()).toEqual(row)
-        expect(await db.query.flags.findFirst()).toEqual(row)
-        expect(await db.batch([db.select().from(flags)])).toEqual([[row]])
-      })
-    }
-    finally {
-      client.close()
-    }
+    await runWithActiveCloudflareEnv({ NOTES: d1.binding }, async () => {
+      await db.insert(flags).values(row)
+      expect(await db.select().from(flags).get()).toEqual(row)
+      expect(await db.query.flags.findFirst()).toEqual(row)
+      expect(await db.batch([db.select().from(flags)])).toEqual([[row]])
+    })
   })
 
   it("creates the tables before the first query, once, on a D1 binding", async () => {
@@ -168,8 +156,7 @@ describe("connectDatabase", () => {
   })
 
   it("keeps rows in a SQLite file on Node", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-connect-"))
-    directories.push(directory)
+    const directory = await tempDir("vitehub-connect-")
     const where = `file:${join(directory, "nested", "app.sqlite")}`
     await connectDatabase(where, { setup }).insert(notes).values({ id: 1, body: "kept" })
     expect(await connectDatabase(where, { setup }).select().from(notes).all()).toEqual([{ id: 1, body: "kept" }])

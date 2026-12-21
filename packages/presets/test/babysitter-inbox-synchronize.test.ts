@@ -1,25 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
+import { checkRunEvent, openInbox, samplePullRequest } from './support/inbox.ts'
 
 const repository = 'vite-hub/vitehub'
-const pullRequest = (head: string, updatedAt: string) => ({
-  number: 7,
-  state: 'open',
-  user: { login: 'onmax' },
-  head: { sha: head, ref: 'fix' },
-  base: { sha: 'base', ref: 'main' },
-  updated_at: updatedAt,
-})
+const pullRequest = (head: string, updatedAt: string) => samplePullRequest(7, { head: { sha: head, ref: 'fix' }, updated_at: updatedAt })
 
-test('GitHub synchronize before/after fields advance the durable head and reject late CI', async t => {
-  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository] })
-  t.onTestFinished(() => inbox.close())
+test('GitHub synchronize before/after fields advance the durable head and reject late CI', async () => {
+  const inbox = openInbox({ repositories: [repository] })
   await inbox.seed(repository, pullRequest('old', '2026-10-13T08:00:00Z'))
-  await inbox.ingest('old-ci', 'check_run', {
-    repository: { full_name: repository },
-    check_run: { id: 1, head_sha: 'old', conclusion: 'failure' },
-  })
+  await inbox.ingest('old-ci', 'check_run', checkRunEvent(repository, { id: 1, head_sha: 'old', conclusion: 'failure' }))
   const result = await inbox.ingest('sync', 'pull_request', {
     repository: { full_name: repository },
     action: 'synchronize',
@@ -32,17 +21,15 @@ test('GitHub synchronize before/after fields advance the durable head and reject
   const current = await inbox.get(repository, 7)
   assert.equal(current?.pr?.head?.sha, 'new')
   assert.deepEqual(current?.checks, {})
-  const late = await inbox.ingest('late-ci', 'check_run', {
-    repository: { full_name: repository },
-    check_run: { id: 1, head_sha: 'old', pull_requests: [{ number: 7 }], conclusion: 'failure' },
-  })
+  const late = await inbox.ingest('late-ci', 'check_run', checkRunEvent(repository, {
+    id: 1, head_sha: 'old', pull_requests: [{ number: 7 }], conclusion: 'failure',
+  }))
   assert.deepEqual(late.updated, [])
   assert.equal((await inbox.get(repository, 7))?.generation, current?.generation)
 })
 
-test('a synchronize delivery with after fences an active old-head claim', async t => {
-  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository] })
-  t.onTestFinished(() => inbox.close())
+test('a synchronize delivery with after fences an active old-head claim', async () => {
+  const inbox = openInbox({ repositories: [repository] })
   await inbox.seed(repository, pullRequest('old', '2026-10-13T08:00:00Z'))
   const [claim] = await inbox.claim(1)
   assert.ok(claim)
@@ -59,9 +46,8 @@ test('a synchronize delivery with after fences an active old-head claim', async 
   assert.equal(next?.snapshot.pr?.head?.sha, 'new')
 })
 
-test('base branch pushes still wake their open children with a different after SHA', async t => {
-  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository] })
-  t.onTestFinished(() => inbox.close())
+test('base branch pushes still wake their open children with a different after SHA', async () => {
+  const inbox = openInbox({ repositories: [repository] })
   await inbox.seed(repository, pullRequest('head', '2026-10-13T08:00:00Z'))
   const [claim] = await inbox.claim(1)
   assert.ok(claim)

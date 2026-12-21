@@ -442,7 +442,7 @@ function createToolCallId(name: string): string {
   return `${name}-${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 
-function toolCallIdFromExecutionOptions(value: unknown): string | undefined {
+export function toolCallIdFromExecutionOptions(value: unknown): string | undefined {
   if (!value || typeof value !== "object") return
   const toolCallId = (value as { toolCallId?: unknown }).toolCallId
   return typeof toolCallId === "string" && toolCallId ? toolCallId : undefined

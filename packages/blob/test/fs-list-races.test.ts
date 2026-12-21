@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
+import { fsDriver } from "./support/storage.ts"
 
 const hooks = vi.hoisted(() => ({
   afterRead: undefined as ((path: string) => Promise<void>) | undefined,
@@ -22,20 +22,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   }
 })
 
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   hooks.afterRead = undefined
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 async function fixture() {
-  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-list-race-"))
-  roots.push(base)
+  const { base, driver } = await fsDriver("vitehub-blob-list-race-")
   await mkdir(join(base, "changing"))
   await writeFile(join(base, "changing", "old.txt"), "old")
   await writeFile(join(base, "stable.txt"), "stable")
-  return { base, driver: createDriver({ base, driver: "fs" }) }
+  return { base, driver }
 }
 
 it.each([

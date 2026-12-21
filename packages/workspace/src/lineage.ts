@@ -67,6 +67,7 @@ export function readDerivedFrom(path: string, bytes: Uint8Array): WorkspaceDeriv
 /** The derived files of a file set whose source changed or is gone, sorted by path. */
 export function staleDerivedFiles(files: ReadonlyMap<string, Uint8Array>): WorkspaceStaleFile[] {
   const stale: WorkspaceStaleFile[] = []
+  const digests = new Map<string, string>()
   for (const [path, bytes] of files) {
     const derivedFrom = readDerivedFrom(path, bytes)
     if (!derivedFrom) continue
@@ -75,7 +76,8 @@ export function staleDerivedFiles(files: ReadonlyMap<string, Uint8Array>): Works
       stale.push({ derivedFrom, path, reason: "missing" })
       continue
     }
-    const sourceDigest = lineageDigest(source)
+    const sourceDigest = digests.get(derivedFrom.path) ?? lineageDigest(source)
+    digests.set(derivedFrom.path, sourceDigest)
     if (sourceDigest !== derivedFrom.digest) stale.push({ derivedFrom, path, reason: "changed", sourceDigest })
   }
   return stale.sort((left, right) => left.path < right.path ? -1 : 1)

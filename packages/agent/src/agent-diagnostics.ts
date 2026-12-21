@@ -4,6 +4,7 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { agentDiagnosticOptions } from "./agent-diagnostic-options.ts"
 import { stateDiagnostics } from "./state-diagnostics.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
+import { packDiagnostics } from "./pack-diagnostics.ts"
 import { formatUnknownAgentMessage } from "./registry-error.ts"
 
 const agentTypeDiagnosticCodes = new Set([
@@ -2668,10 +2669,10 @@ type Guarded<TGuard> = TGuard extends (error: unknown) => error is infer TError 
  * Every Agent diagnostic handle. A spread does not copy the non-enumerable `is` of each registry,
  * so `is` is defined again here and checks each registry.
  */
-export const agentDiagnostics: Omit<typeof agentDiagnosticHandles & typeof messageDiagnostics & typeof stateDiagnostics, "is"> & {
-  is: (error: unknown) => error is Guarded<typeof agentDiagnosticHandles.is> | Guarded<typeof messageDiagnostics.is> | Guarded<typeof stateDiagnostics.is>
-} = /*#__PURE__*/ Object.defineProperty({ ...agentDiagnosticHandles, ...messageDiagnostics, ...stateDiagnostics }, "is", {
-  value: (error: unknown) => agentDiagnosticHandles.is(error) || messageDiagnostics.is(error) || stateDiagnostics.is(error),
+export const agentDiagnostics: Omit<typeof agentDiagnosticHandles & typeof messageDiagnostics & typeof packDiagnostics & typeof stateDiagnostics, "is"> & {
+  is: (error: unknown) => error is Guarded<typeof agentDiagnosticHandles.is> | Guarded<typeof messageDiagnostics.is> | Guarded<typeof packDiagnostics.is> | Guarded<typeof stateDiagnostics.is>
+} = /*#__PURE__*/ Object.defineProperty({ ...agentDiagnosticHandles, ...messageDiagnostics, ...packDiagnostics, ...stateDiagnostics }, "is", {
+  value: (error: unknown) => agentDiagnosticHandles.is(error) || messageDiagnostics.is(error) || packDiagnostics.is(error) || stateDiagnostics.is(error),
 })
 
 /** Preserves input-error HTTP status for application TypeErrors and Agent diagnostics. */

@@ -16,6 +16,10 @@ Live: <https://docs-demo.vitehub.dev>
 
 The docs assistant: the **Ask** button on every page opens a chat that answers from the pages and links them. It runs on Maxi's ChatGPT plan through the `chatgpt` Connection, with a model-backed Driver, because a Worker cannot start Codex. `server/agents/docs/agent.ts` is the Agent, `server/connections/chatgpt.ts` the Connection. The grant is in the `users` D1 Database, encrypted with the `VITEHUB_CONNECTIONS_KEY` secret.
 
+## Host app
+
+`host/` is a second, minimal Nuxt app with its own `app.vue`: a host rail, a host `⌘K` search over `useDocsSearchResults()`, `DocsFooterLinks` in the host sidebar, and the docs article and outline in the content area, with no docs header, rail, or search. Run it with `pnpm --filter playground-docs-demo exec nuxt dev host`.
+
 ## Files
 
 | File | Use |

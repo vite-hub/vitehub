@@ -1,5 +1,3 @@
-import { writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
@@ -12,26 +10,27 @@ import {
 } from "typescript"
 import { describe, expect, it } from "vitest"
 
+import { writeFiles } from "../support/fs.ts"
 import { tempRoot } from "../support/temp-root.ts"
 import { createSandboxTaskTypeTemplateContents } from "../../src/task/type-template.ts"
 
 describe("createSandboxTaskTypeTemplateContents", () => {
   it("type-checks inferred function payloads and results", async () => {
-    const root = await tempRoot("vitehub-sandbox-task-types-", tmpdir())
+    const root = await tempRoot("vitehub-sandbox-task-types-")
     const callable = join(root, "callable.ts")
     const zeroArgument = join(root, "zero-argument.ts")
     const generated = join(root, "sandbox-task.d.ts")
     const assertions = join(root, "assertions.ts")
     const stubs = join(root, "stubs.d.ts")
-    await Promise.all([
-      writeFile(callable, "export default async function (payload: { image: Blob }) { return { size: payload.image.size } }\n"),
-      writeFile(zeroArgument, "export default async function () { return 'ready' as const }\n"),
-      writeFile(stubs, "declare module '@vite-hub/sandbox/task' { export interface SandboxTaskDefinitionBundle {} export interface SandboxTaskDefinitionOptions {} }\n"),
-      writeFile(generated, createSandboxTaskTypeTemplateContents([
+    await writeFiles(root, {
+      "callable.ts": "export default async function (payload: { image: Blob }) { return { size: payload.image.size } }\n",
+      "zero-argument.ts": "export default async function () { return 'ready' as const }\n",
+      "stubs.d.ts": "declare module '@vite-hub/sandbox/task' { export interface SandboxTaskDefinitionBundle {} export interface SandboxTaskDefinitionOptions {} }\n",
+      "sandbox-task.d.ts": createSandboxTaskTypeTemplateContents([
         { handler: callable, kind: "package-entry", name: "callable" },
         { handler: zeroArgument, kind: "package-entry", name: "zero-argument" },
-      ])),
-      writeFile(assertions, [
+      ]),
+      "assertions.ts": [
         `type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false`,
         `type Assert<T extends true> = T`,
         `type Definitions = import("#vitehub-sandbox-task-registry").SandboxTaskDefinitionModules`,
@@ -41,8 +40,8 @@ describe("createSandboxTaskTypeTemplateContents", () => {
         `type ZeroArgumentResult = Assert<Equal<Definitions["zero-argument"]["result"], "ready">>`,
         `export type Assertions = CallablePayload | CallableResult | ZeroArgumentPayload | ZeroArgumentResult`,
         ``,
-      ].join("\n")),
-    ])
+      ].join("\n"),
+    })
 
     const program = createProgram({
       options: {

@@ -4,20 +4,17 @@ import {
   cp,
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
-  rm,
   symlink,
   unlink,
   writeFile,
 } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { gzipSync } from "node:zlib"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import {
   createReleaseArtifacts,
@@ -28,6 +25,7 @@ import {
   verifyReleaseArtifacts,
 } from "../.github/scripts/release-packages.mjs"
 import { readReleaseArtifactTarballs, resolveReleaseArtifactTarball } from "./utils/release-artifacts"
+import { tempDir } from "./utils/temp-dir"
 
 const execFileAsync = promisify(execFile)
 const repoRoot = resolve(import.meta.dirname, "..")
@@ -35,7 +33,6 @@ const scriptPath = resolve(repoRoot, ".github/scripts/release-packages.mjs")
 const sourceSha = "a".repeat(40)
 const sourceRef = "refs/tags/v1.2.3"
 const oidcEnv = { ACTIONS_ID_TOKEN_REQUEST_TOKEN: "github-request-token", ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.actions.test/oidc?api-version=2.0" }
-const temporaryDirectories: string[] = []
 
 interface FixturePackage {
   dependencies?: string[]
@@ -53,16 +50,6 @@ interface ReleaseEntry {
   version: string
   workspaceDependencies: string[]
 }
-
-async function temporaryDirectory(name: string) {
-  const directory = await mkdtemp(join(tmpdir(), name))
-  temporaryDirectories.push(directory)
-  return directory
-}
-
-afterEach(async () => {
-  await Promise.all(temporaryDirectories.splice(0).map(path => rm(path, { force: true, recursive: true })))
-})
 
 function writeTarString(header: Buffer, offset: number, length: number, value: string) {
   header.write(value, offset, Math.min(length, Buffer.byteLength(value)), "utf8")
@@ -313,7 +300,7 @@ function fakeRegistryRuntime(packages: ReleaseEntry[], initial = new Map<string,
 
 describe("release package artifacts", () => {
   it("packs twice, produces canonical stable bytes, and verifies the workspace graph", async () => {
-    const root = await temporaryDirectory("vitehub-release-pack-")
+    const root = await tempDir("vitehub-release-pack-")
     await writeWorkspace(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -336,7 +323,7 @@ describe("release package artifacts", () => {
   }, 30_000)
 
   it("rejects pre-existing and symlinked outputs", async () => {
-    const root = await temporaryDirectory("vitehub-release-output-")
+    const root = await tempDir("vitehub-release-output-")
     await writeWorkspace(root, [{ name: "@vite-hub/runtime" }])
     const existing = join(root, "existing")
     await mkdir(existing)
@@ -350,7 +337,7 @@ describe("release package artifacts", () => {
   })
 
   it("removes owned staging after a pack command failure", async () => {
-    const root = await temporaryDirectory("vitehub-release-pack-failure-")
+    const root = await tempDir("vitehub-release-pack-failure-")
     await writeWorkspace(root, [{ name: "@vite-hub/runtime" }])
     const output = join(root, ".release/npm")
     const runtime = {
@@ -365,7 +352,7 @@ describe("release package artifacts", () => {
   })
 
   it("excludes private packages from the ordered release set", async () => {
-    const root = await temporaryDirectory("vitehub-release-graph-")
+    const root = await tempDir("vitehub-release-graph-")
     await writeWorkspace(root, [
       { name: "@vite-hub/a" },
       { name: "@vite-hub/private" },
@@ -378,7 +365,7 @@ describe("release package artifacts", () => {
   })
 
   it("rejects a public package dependency cycle", async () => {
-    const root = await temporaryDirectory("vitehub-release-cycle-")
+    const root = await tempDir("vitehub-release-cycle-")
     await writeWorkspace(root, [
       { dependencies: ["@vite-hub/b"], name: "@vite-hub/a" },
       { dependencies: ["@vite-hub/a"], name: "@vite-hub/b" },
@@ -387,7 +374,7 @@ describe("release package artifacts", () => {
   })
 
   it("packs and verifies an optional peer back to its consumer", async () => {
-    const root = await temporaryDirectory("vitehub-release-optional-peer-")
+    const root = await tempDir("vitehub-release-optional-peer-")
     await writeWorkspace(root, [
       { dependencies: ["@vite-hub/env"], name: "@vite-hub/agent" },
       { name: "@vite-hub/env" },
@@ -442,7 +429,7 @@ describe("release package artifacts", () => {
       { content: "bad", path: "package/../escape.js" },
     ]],
   ])("rejects an actual tar archive with a %s", async (_name, members) => {
-    const root = await temporaryDirectory("vitehub-release-tar-")
+    const root = await tempDir("vitehub-release-tar-")
     const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
     const bytes = tarball(members)
     await replaceTarball(artifact.manifestPath, 0, bytes)
@@ -450,7 +437,7 @@ describe("release package artifacts", () => {
   })
 
   it("rejects corrupt gzip, missing and extra tarballs, and symlinked tarballs", async () => {
-    const root = await temporaryDirectory("vitehub-release-files-")
+    const root = await tempDir("vitehub-release-files-")
     const corrupt = await writeArtifact(join(root, "corrupt"), [{ name: "@vite-hub/runtime" }])
     await replaceTarball(corrupt.manifestPath, 0, Buffer.from("not gzip"))
     await expect(verifyReleaseArtifacts({ manifestPath: corrupt.manifestPath, sourceSha })).rejects.toThrow("Invalid or oversized gzip")
@@ -479,7 +466,7 @@ describe("release package artifacts", () => {
     ["peerDependencies", "github:onmax/ai-harnesses"],
     ["dependencies", "file:../ai-harnesses"],
   ])("rejects a packed %s specifier %s", async (section, specifier) => {
-    const root = await temporaryDirectory("vitehub-release-url-dependency-")
+    const root = await tempDir("vitehub-release-url-dependency-")
     const content = JSON.stringify({ [section]: { "ai-harnesses": specifier }, name: "@vite-hub/agent", version: "1.2.3" })
     const { manifestPath } = await writeArtifact(root, [{ files: [{ content, path: "package/package.json" }], name: "@vite-hub/agent" }])
 
@@ -488,7 +475,7 @@ describe("release package artifacts", () => {
   })
 
   it.each(["0.1.0-beta.14", "4.45.0", "=1.2.3", "= 1.2.3"])("rejects an exact packed peer %s", async (specifier) => {
-    const root = await temporaryDirectory("vitehub-release-exact-peer-")
+    const root = await tempDir("vitehub-release-exact-peer-")
     const content = JSON.stringify({ name: "@vite-hub/agent", peerDependencies: { "@ui-sdk/vue": specifier }, version: "1.2.3" })
     const { manifestPath } = await writeArtifact(root, [{ files: [{ content, path: "package/package.json" }], name: "@vite-hub/agent" }])
 
@@ -497,7 +484,7 @@ describe("release package artifacts", () => {
   })
 
   it("accepts registry specifiers and URL specifiers that installers ignore", async () => {
-    const root = await temporaryDirectory("vitehub-release-registry-dependency-")
+    const root = await tempDir("vitehub-release-registry-dependency-")
     const content = JSON.stringify({
       dependencies: { "aliased": "npm:effect@4.0.1", "effect": "4.0.1", "yaml": "^2.9.0" },
       devDependencies: { forges: "https://pkg.pr.new/danielroe/forges@abc" },
@@ -512,7 +499,7 @@ describe("release package artifacts", () => {
   })
 
   it("rejects symlinked and oversized manifests before parsing", async () => {
-    const root = await temporaryDirectory("vitehub-release-manifest-file-")
+    const root = await tempDir("vitehub-release-manifest-file-")
     const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
     const linkedManifest = join(root, "linked-manifest.json")
     await symlink(artifact.manifestPath, linkedManifest)
@@ -524,7 +511,7 @@ describe("release package artifacts", () => {
   })
 
   it("rejects manifest tampering, duplicates, and workspace package or graph drift", async () => {
-    const root = await temporaryDirectory("vitehub-release-manifest-")
+    const root = await tempDir("vitehub-release-manifest-")
     const packages = [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/zapp" },
@@ -548,7 +535,7 @@ describe("release package artifacts", () => {
     await unlink(join(missing, baseline.manifest.packages[1].tarball))
     await expect(verifyReleaseArtifacts({ manifestPath: join(missing, "release-manifest.json"), sourceSha, workspace: root })).rejects.toThrow("package count")
 
-    const driftedWorkspace = await temporaryDirectory("vitehub-release-drifted-")
+    const driftedWorkspace = await tempDir("vitehub-release-drifted-")
     await cp(join(root, "package.json"), join(driftedWorkspace, "package.json"))
     await cp(join(root, "pnpm-workspace.yaml"), join(driftedWorkspace, "pnpm-workspace.yaml"))
     await cp(join(root, "packages"), join(driftedWorkspace, "packages"), { recursive: true })
@@ -558,7 +545,7 @@ describe("release package artifacts", () => {
     await writeFile(appManifestPath, JSON.stringify(appManifest))
     await expect(verifyReleaseArtifacts({ manifestPath: baseline.manifestPath, sourceSha, workspace: driftedWorkspace })).rejects.toThrow("dependencies do not match")
 
-    const extraWorkspace = await temporaryDirectory("vitehub-release-extra-")
+    const extraWorkspace = await tempDir("vitehub-release-extra-")
     await writeWorkspace(extraWorkspace, [...packages, { name: "@vite-hub/extra" }])
     await expect(verifyReleaseArtifacts({ manifestPath: baseline.manifestPath, sourceSha, workspace: extraWorkspace })).rejects.toThrow("package count")
   })
@@ -574,7 +561,7 @@ describe("release package artifacts", () => {
     ["duplicate source manifest", (value: any) => { value.packages[1].sourceManifest = value.packages[0].sourceManifest }],
     ["duplicate tarball", (value: any) => { value.packages[1].tarball = value.packages[0].tarball }],
   ])("rejects %s manifest tampering", async (_name, mutate) => {
-    const root = await temporaryDirectory("vitehub-release-tamper-")
+    const root = await tempDir("vitehub-release-tamper-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -587,7 +574,7 @@ describe("release package artifacts", () => {
     ["name", { name: "@vite-hub/forged", version: "1.2.3" }],
     ["version", { name: "@vite-hub/runtime", version: "9.9.9" }],
   ])("rejects packed %s substitution", async (_field, identity) => {
-    const root = await temporaryDirectory("vitehub-release-packed-identity-")
+    const root = await tempDir("vitehub-release-packed-identity-")
     const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
     const members = [
       { content: packageJson(identity), path: "package/package.json" },
@@ -599,7 +586,7 @@ describe("release package artifacts", () => {
   })
 
   it("reuses every exact manifest tarball without invoking the pack fallback", async () => {
-    const root = await temporaryDirectory("vitehub-release-reuse-")
+    const root = await tempDir("vitehub-release-reuse-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { name: "@vite-hub/app" },
@@ -621,10 +608,10 @@ describe("release package artifacts", () => {
   })
 
   it("compares trusted source membership using the release version override", async () => {
-    const root = await temporaryDirectory("vitehub-release-trusted-source-")
+    const root = await tempDir("vitehub-release-trusted-source-")
     const packages = [{ name: "@vite-hub/runtime", version: "1.2.3" }]
     const artifact = await writeArtifact(root, packages)
-    const trusted = await temporaryDirectory("vitehub-release-trusted-workspace-")
+    const trusted = await tempDir("vitehub-release-trusted-workspace-")
     await writeWorkspace(trusted, [{ name: "@vite-hub/runtime", version: "0.0.1" }])
 
     await expect(verifyReleaseArtifacts({
@@ -640,7 +627,7 @@ describe("release package artifacts", () => {
 
 describe("release publication", () => {
   it("rejects an invalid artifact set before any registry or npm call", async () => {
-    const root = await temporaryDirectory("vitehub-release-invalid-publish-")
+    const root = await tempDir("vitehub-release-invalid-publish-")
     const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
     await rewriteManifest(artifact.manifestPath, value => {
       value.packages[0].integrity = `sha512-${Buffer.alloc(64, 1).toString("base64")}`
@@ -659,7 +646,7 @@ describe("release publication", () => {
   })
 
   it("dry-runs only exact manifest tarballs in order and makes no registry request", async () => {
-    const root = await temporaryDirectory("vitehub-release-dry-run-")
+    const root = await tempDir("vitehub-release-dry-run-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -679,7 +666,7 @@ describe("release publication", () => {
   })
 
   it("preflights the full registry before mutation", async () => {
-    const root = await temporaryDirectory("vitehub-release-preflight-")
+    const root = await tempDir("vitehub-release-preflight-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -700,7 +687,7 @@ describe("release publication", () => {
     ["rc", "1.2.3-rc.2"],
     ["next", "1.2.3-preview.2"],
   ])("rejects a stale queued %s release before mutation", async (tag, newerVersion) => {
-    const root = await temporaryDirectory("vitehub-release-stale-tag-")
+    const root = await tempDir("vitehub-release-stale-tag-")
     const candidateVersion = tag === "latest" ? "1.2.3" : `1.2.3-${tag === "next" ? "preview" : tag}.1`
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime", version: candidateVersion },
@@ -721,7 +708,7 @@ describe("release publication", () => {
   })
 
   it("checks that every unpublished package exists and trusts this workflow before mutation", async () => {
-    const root = await temporaryDirectory("vitehub-release-trusted-publisher-")
+    const root = await tempDir("vitehub-release-trusted-publisher-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -753,7 +740,7 @@ describe("release publication", () => {
   })
 
   it("stops on a staged version with a review step, then resumes once it is published and verified", async () => {
-    const root = await temporaryDirectory("vitehub-release-staged-")
+    const root = await tempDir("vitehub-release-staged-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/agent" },
@@ -789,7 +776,7 @@ describe("release publication", () => {
   })
 
   it("stops after a publish failure and resumes from verified registry state", async () => {
-    const root = await temporaryDirectory("vitehub-release-resume-")
+    const root = await tempDir("vitehub-release-resume-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -825,7 +812,7 @@ describe("release publication", () => {
   })
 
   it("publishes the whole set without waiting between packages, then verifies every package", async () => {
-    const root = await temporaryDirectory("vitehub-release-no-wait-")
+    const root = await tempDir("vitehub-release-no-wait-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -846,7 +833,7 @@ describe("release publication", () => {
   })
 
   it("shares one verification window across the whole published set", async () => {
-    const root = await temporaryDirectory("vitehub-release-shared-window-")
+    const root = await tempDir("vitehub-release-shared-window-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -861,7 +848,7 @@ describe("release publication", () => {
   })
 
   it("stops the whole-set verification at its deadline, even inside a round", async () => {
-    const root = await temporaryDirectory("vitehub-release-deadline-")
+    const root = await tempDir("vitehub-release-deadline-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -897,7 +884,7 @@ describe("release publication", () => {
   })
 
   it("shares one verification deadline between a conflict and the final set", async () => {
-    const root = await temporaryDirectory("vitehub-release-release-deadline-")
+    const root = await tempDir("vitehub-release-release-deadline-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -926,7 +913,7 @@ describe("release publication", () => {
   })
 
   it("verifies an already published version before its dependents and stops on other publish conflicts", async () => {
-    const root = await temporaryDirectory("vitehub-release-conflict-")
+    const root = await tempDir("vitehub-release-conflict-")
     const artifact = await writeArtifact(root, [
       { name: "@vite-hub/runtime" },
       { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
@@ -961,7 +948,7 @@ describe("release publication", () => {
   })
 
   it("retries the signature audit while npm catches up, then reports audit failures", async () => {
-    const root = await temporaryDirectory("vitehub-release-audit-retry-")
+    const root = await tempDir("vitehub-release-audit-retry-")
     const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
     const delayed = fakeRegistryRuntime(artifact.manifest.packages)
     delayed.setInstallFailures(2)
@@ -981,7 +968,7 @@ describe("release publication", () => {
       .rejects.toThrow("ETARGET")
     expect(exhausted.events).not.toContain("audit")
 
-    const auditRoot = await temporaryDirectory("vitehub-release-audit-failure-")
+    const auditRoot = await tempDir("vitehub-release-audit-failure-")
     const audit = await writeArtifact(auditRoot, [{ name: "@vite-hub/runtime" }])
     const registry = fakeRegistryRuntime(audit.manifest.packages)
     registry.setFailAudit()
@@ -991,7 +978,7 @@ describe("release publication", () => {
   })
 
   it("bounds a registry request that never settles", async () => {
-    const root = await temporaryDirectory("vitehub-release-timeout-")
+    const root = await tempDir("vitehub-release-timeout-")
     const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
     const never = (_input: string, init?: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
@@ -1014,7 +1001,7 @@ describe("release publication", () => {
       entry.attestations[1] = statement("https://slsa.dev/provenance/v1", pkg, { buildDefinition: { externalParameters: { workflow: { path: ".github/workflows/release.yml", ref: sourceRef, repository: "https://github.com/vite-hub/vitehub" } }, resolvedDependencies: [{ digest: { gitCommit: sourceSha }, uri: "git+https://example.invalid/forged" }] } })
     }],
   ])("rejects mismatched %s attestation", async (_name, mutate) => {
-    const root = await temporaryDirectory("vitehub-release-provenance-")
+    const root = await tempDir("vitehub-release-provenance-")
     const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
     const pkg = artifact.manifest.packages[0]
     const entry = verifiedRegistryEntry(pkg)
@@ -1051,7 +1038,7 @@ describe("release package CLI", () => {
   it("returns operational status 1 and successful status 0", async () => {
     const output = { stderr: { write: () => {} }, stdout: { write: () => {} } }
     await expect(runReleasePackagesCLI(["files", "--manifest", "/missing/release-manifest.json"], output)).resolves.toBe(1)
-    const root = await temporaryDirectory("vitehub-release-cli-")
+    const root = await tempDir("vitehub-release-cli-")
     const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
     await expect(runReleasePackagesCLI(["files", "--manifest", artifact.manifestPath], output)).resolves.toBe(0)
   })

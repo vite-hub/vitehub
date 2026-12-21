@@ -107,6 +107,12 @@ With `failure: 'allow'`, an unavailable driver returns a decision with `cause` s
 const [error] = await checkRateLimit(event, 'export', { cost: pages, limit: 100, window: '1h' })
 ```
 
+`keyLimit` sets the limit of the key for one call, such as a quota that each tenant or webhook sets. The static `limit` stays the default for calls without it, and the build reads only the static policy, so `keyLimit` can be a runtime value. Calls with another `keyLimit` share the counter of the key. `useRateLimit(name).check(key, { limit })` and `limiter.consume({ key, limit })` take the same value as `limit`. The Cloudflare binding holds its limit in the Wrangler config, so a call with another limit throws `RATE_LIMIT_KEY_LIMIT_UNSUPPORTED` there.
+
+```ts fragment
+await requireRateLimit(event, 'webhook', { key: hook.id, keyLimit: hook.maxPerHour, limit: 60, window: '1h' })
+```
+
 `algorithm` sets how the Rate Limit counts: `fixed-window` (default), `sliding-window` (stops edge bursts across windows), or `token-bucket` (burst up to `limit`, then `limit` per `window`). See [Compare the drivers](/docs/rate-limit/hosts#compare-the-drivers) for driver support.
 
 ```ts fragment
@@ -140,7 +146,7 @@ export async function runSync(accountId: string) {
 
 | Member | Use |
 | --- | --- |
-| `check(key, { cost })` | Consume the request. Returns `[error, decision]` like `checkRateLimit()`. |
+| `check(key, { cost, limit })` | Consume the request, with the limit of the call when you pass `limit`. Returns `[error, decision]` like `checkRateLimit()`. |
 | `peek(key)` | Read the counter without a token. Returns `[error, counter]`. |
 | `reset(key)` | Delete the counter. Returns `[error, undefined]`. |
 | `capabilities` | What the driver supports. It never throws. |

@@ -1,8 +1,7 @@
-import { createHmac, generateKeyPairSync } from "node:crypto"
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { createHmac } from "node:crypto"
+import { mkdir, symlink } from "node:fs/promises"
 import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { defineAgent, resolveAgentTriggerInvocation } from "@vite-hub/agent"
 import { getAgentProcessHostContribution, registerAgentProcessHostIntake } from "@vite-hub/agent/process"
 import { withDeclaredAgentWorkspace } from "@vite-hub/agent/server/internal"
@@ -10,8 +9,9 @@ import { babysitter } from "../src/babysitter.ts"
 import { usesProcessHostPreset } from "../../agent/src/discovery.ts"
 import { createAgentProcessHosts } from "../../agent/src/runtime/process.ts"
 import { createChannelWebhookRouteHandler } from "../../agent/src/server/routes.ts"
-import { createLibsqlAgentState } from "../../agent/src/state/sqlite.ts"
 import { githubForge } from "./fixtures/github-forge.ts"
+import { tempDir, testPrivateKey } from "./support/git.ts"
+import { openLibsqlState } from "./support/inbox.ts"
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -20,17 +20,12 @@ afterEach(() => {
 
 describe("Babysitter process host", () => {
   it("declares its process host subpath for the Vite plugin", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-presets-traits-"))
-    try {
-      await mkdir(join(root, "node_modules", "@vite-hub"), { recursive: true })
-      await symlink(join(import.meta.dirname, ".."), join(root, "node_modules", "@vite-hub", "presets"), "dir")
-      const file = join(root, "server", "agents", "babysitter.ts")
-      expect(usesProcessHostPreset(`import { babysitter } from "@vite-hub/presets/babysitter"`, file)).toBe(true)
-      expect(usesProcessHostPreset(`import { labeller } from "@vite-hub/presets/labeller"`, file)).toBe(false)
-    }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    const root = await tempDir("vitehub-presets-traits-")
+    await mkdir(join(root, "node_modules", "@vite-hub"), { recursive: true })
+    await symlink(join(import.meta.dirname, ".."), join(root, "node_modules", "@vite-hub", "presets"), "dir")
+    const file = join(root, "server", "agents", "babysitter.ts")
+    expect(usesProcessHostPreset(`import { babysitter } from "@vite-hub/presets/babysitter"`, file)).toBe(true)
+    expect(usesProcessHostPreset(`import { labeller } from "@vite-hub/presets/labeller"`, file)).toBe(false)
   })
 
   it("keeps the Babysitter host contribution through extends and options", () => {
@@ -49,10 +44,9 @@ describe("Babysitter process host", () => {
   })
 
   it("serves scheduler health while admission hangs and after reconcile stops", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-health-"))
-    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    const root = await tempDir("vitehub-babysitter-health-")
     vi.stubEnv("VITEHUB_GITHUB_APP_ID", "123")
-    vi.stubEnv("VITEHUB_GITHUB_PRIVATE_KEY", privateKey.export({ format: "pem", type: "pkcs1" }).toString())
+    vi.stubEnv("VITEHUB_GITHUB_PRIVATE_KEY", testPrivateKey("pkcs1"))
     vi.stubEnv("VITEHUB_GITHUB_WEBHOOK_SECRET", "webhook-secret")
     const { fetch } = await githubForge(({ path }) => path === "/app" ? { id: 123, slug: "repair" } : undefined)
     vi.stubGlobal("fetch", fetch)
@@ -60,38 +54,34 @@ describe("Babysitter process host", () => {
     const agent = defineAgent({ name: "babysitter", extends: babysitter, options: {
       filter: { repository: { allow: ["acme/app"] } }, install: false, merge: false, admission: { check },
     } })
-    const state = createLibsqlAgentState({ url: `file:${join(root, "state.sqlite")}` })
+    const state = openLibsqlState(`file:${join(root, "state.sqlite")}`)
     const hosts = createAgentProcessHosts({ names: ["babysitter"], registry: { babysitter: async () => ({ default: agent }) }, enabled: true, dataDir: root, state: () => state })
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
-    try {
-      hosts.start()
-      await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1), { timeout: 3000 })
-      const poll = hosts.health()
-      await vi.advanceTimersByTimeAsync(2000)
-      const pending = Symbol("pending")
-      const running = await Promise.race([poll, Promise.resolve(pending)])
-      expect(running).toMatchObject({ status: "degraded", agents: { babysitter: {
-        scheduler: { status: "ok", running: { step: "admission" } }, queue: expect.any(Object),
-        diagnostics: expect.arrayContaining([expect.objectContaining({ label: "Health data", detail: "admission" })]),
-      } } })
-      expect(running).not.toHaveProperty("agents.babysitter.admission")
-      await vi.advanceTimersByTimeAsync(15 * 60_000)
-      const afterStall = hosts.health()
-      await vi.advanceTimersByTimeAsync(2000)
-      expect(await Promise.race([afterStall, Promise.resolve(pending)])).toMatchObject({ status: "degraded", agents: { babysitter: {
-        status: "degraded", scheduler: { status: "stalled", lastStall: { step: "admission", count: 1 } },
-        diagnostics: expect.arrayContaining([expect.objectContaining({ label: "Scheduler" })]),
-      } } })
-    }
-    finally {
+    onTestFinished(async () => {
       const closing = hosts.close()
       await vi.advanceTimersByTimeAsync(15 * 60_000)
       await closing
       vi.useRealTimers()
       vi.unstubAllGlobals()
-      await state.disconnect()
-      await rm(root, { recursive: true, force: true })
-    }
+    })
+    hosts.start()
+    await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    const poll = hosts.health()
+    await vi.advanceTimersByTimeAsync(2000)
+    const pending = Symbol("pending")
+    const running = await Promise.race([poll, Promise.resolve(pending)])
+    expect(running).toMatchObject({ status: "degraded", agents: { babysitter: {
+      scheduler: { status: "ok", running: { step: "admission" } }, queue: expect.any(Object),
+      diagnostics: expect.arrayContaining([expect.objectContaining({ label: "Health data", detail: "admission" })]),
+    } } })
+    expect(running).not.toHaveProperty("agents.babysitter.admission")
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
+    const afterStall = hosts.health()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await Promise.race([afterStall, Promise.resolve(pending)])).toMatchObject({ status: "degraded", agents: { babysitter: {
+      status: "degraded", scheduler: { status: "stalled", lastStall: { step: "admission", count: 1 } },
+      diagnostics: expect.arrayContaining([expect.objectContaining({ label: "Scheduler" })]),
+    } } })
   })
 })
 
@@ -124,12 +114,10 @@ describe("Babysitter webhook intake", () => {
     const intake = vi.fn(async () => Response.json({ accepted: true }, { status: 202 }))
     registerAgentProcessHostIntake("babysitter", intake)
     const handler = createChannelWebhookRouteHandler(agent as never)
-    const state = createLibsqlAgentState({ url: ":memory:" })
-    try {
-      const response = await handler(request("webhook-secret"), "github", { agentName: "babysitter", webhookState: state })
-      expect(response.status).toBe(202)
-      expect(intake).toHaveBeenCalledWith(expect.objectContaining({ routeStartedAt: expect.any(Number) }))
-    } finally { await state.disconnect() }
+    const state = openLibsqlState(":memory:")
+    const response = await handler(request("webhook-secret"), "github", { agentName: "babysitter", webhookState: state })
+    expect(response.status).toBe(202)
+    expect(intake).toHaveBeenCalledWith(expect.objectContaining({ routeStartedAt: expect.any(Number) }))
   })
 
   it("rejects a wrong signature and fails closed without a webhook secret", async () => {

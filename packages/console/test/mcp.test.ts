@@ -1,46 +1,36 @@
 import { createHash, randomBytes } from "node:crypto"
-import { resolve } from "node:path"
 
-import { createClient } from "@libsql/client"
-import { betterAuth } from "better-auth"
-import { drizzleAdapter } from "better-auth/adapters/drizzle"
-import { organization } from "better-auth/plugins"
 import { eq } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate as migrateDatabase } from "drizzle-orm/libsql/migrator"
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { authSqliteSchema } from "vite-hub/auth/schema"
-import { mcpOAuth, serveMcpOAuthDiscovery, verifyMcpRequest } from "vite-hub/auth/mcp"
+import { serveMcpOAuthDiscovery, verifyMcpRequest } from "vite-hub/auth/mcp"
 import { createMcpHandler } from "@vite-hub/mcp/runtime"
 import { consoleOAuthScopes, consoleOperations, defineConsoleOperation, teamsList } from "@vite-hub/internal/console-operations"
-import { readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
+import { verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 
 import { authorizeHostedComments, handleHostedCommentsApi, redeemHostedComments } from "../src/hosted-comments.ts"
 import { setMemberApps } from "../src/member-apps.ts"
-import { consoleSchema, createConsoleProjectStore } from "../src/projects.ts"
+import { createConsoleProjectStore } from "../src/projects.ts"
 import { consoleMcpInstructions } from "../src/mcp-instructions.ts"
 import { consoleMcpTool } from "../server/utils/mcp.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { jsonPost, publicKeysFor } from "./support/auth.ts"
+import { consoleExampleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
+import { callMcpJsonRpc, createMcpOAuthHarness, loadConsoleMcpTools } from "./support/mcp.ts"
 
+import type { Client } from "@libsql/client"
 import type { ConsoleCaller } from "@vite-hub/internal/console-signature"
-import type { McpOAuthAuth } from "vite-hub/auth/mcp"
 import type { McpVerifyResult } from "@vite-hub/mcp/runtime"
-import type { McpToolDefinition } from "vite-hub/mcp"
-import type { H3Event } from "h3"
+import type { McpTestAuth } from "./support/mcp.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown }))
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 
-const origin = "https://console.example.com"
+const origin = consoleExampleOrigin
 const resource = `${origin}/mcp/account`
-const redirect = "http://127.0.0.1:53682/callback"
 const appUrl = "https://app.example.com"
-const secret = "s".repeat(64)
-const schema = { ...authSqliteSchema, ...consoleSchema }
-
 const docsAndPassthroughTools = ["get-page", "list-pages", "list_operations", "read_operation", "run_destructive_operation", "run_operation"]
-const tools = Object.fromEntries(Object.entries(import.meta.glob<McpToolDefinition>("../server/mcp/tools/*.ts", { eager: true, import: "default" }))
-  .map(([file, tool]) => [file.replace(/^.*\/(.*)\.ts$/, "$1"), tool]))
+const tools = loadConsoleMcpTools()
 
 const upstreamTools = [
   { name: "get-page", inputSchema: { type: "object", properties: { path: { type: "string", description: "Page path from list-pages, such as /docs/getting-started" } }, required: ["path"] } },
@@ -56,62 +46,23 @@ const upstreamTools = [
   },
 ]
 
-let auth: McpOAuthAuth & { handler: (request: Request) => Promise<Response> }
+let auth: McpTestAuth
+let client: Client
+let db: Awaited<ReturnType<typeof openConsoleDatabase>>["db"]
 let teamId = ""
 let tokens: Record<"ada" | "bob", string>
 const appCalls: Array<{ caller: ConsoleCaller, headers: Headers, input: unknown, operation: string }> = []
 let linkVariable = ""
 
-async function migrate() {
-  const client = createClient({ url: ":memory:" })
-  const folder = resolve(import.meta.dirname, "../server/databases/default/migrations")
-  const db = drizzle({ client })
-  await migrateDatabase(db, { migrationsFolder: folder })
-  return db
-}
-
-const post = (path: string, body: unknown, headers: Record<string, string> = {}) => auth.handler(new Request(`${origin}/api/auth${path}`, { body: JSON.stringify(body), headers: { "content-type": "application/json", origin, ...headers }, method: "POST" }))
-
-async function signInAgent(email: string): Promise<string> {
-  const registration = await post("/oauth2/register", { client_name: "Claude Code", redirect_uris: [redirect], token_endpoint_auth_method: "none" })
-  const { client_id } = await registration.json() as { client_id: string }
-  const verifier = randomBytes(32).toString("base64url")
-  const challenge = createHash("sha256").update(verifier).digest("base64url")
-  const query = new URLSearchParams({ client_id, code_challenge: challenge, code_challenge_method: "S256", redirect_uri: redirect, resource, response_type: "code", scope: "openid profile email offline_access", state: "s" })
-  const login = new URL((await auth.handler(new Request(`${origin}/api/auth/oauth2/authorize?${query}`))).headers.get("location") ?? "", origin)
-  expect(login.pathname).toBe("/oauth")
-  const signedIn = await post("/sign-in/email", { email, oauth_query: login.search.slice(1), password: "test-password-123" })
-  const consent = new URL((await signedIn.json() as { url: string }).url, origin)
-  expect(consent.pathname).toBe("/oauth")
-  const cookie = signedIn.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
-  const answer = await post("/oauth2/consent", { accept: true, oauth_query: consent.search.slice(1) }, { cookie })
-  const code = new URL((await answer.json() as { url: string }).url).searchParams.get("code") ?? ""
-  const token = await auth.handler(new Request(`${origin}/api/auth/oauth2/token`, {
-    body: new URLSearchParams({ client_id, code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirect, resource }),
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    method: "POST",
-  }))
-  expect(token.status).toBe(200)
-  return (await token.json() as { access_token: string }).access_token
-}
-
 beforeAll(async () => {
-  process.env.VITEHUB_CONSOLE_SECRET = secret
-  const db = await migrate()
+  process.env.VITEHUB_CONSOLE_SECRET = consoleTestSecret
+  const opened = await openConsoleDatabase({ closeOnFinish: false, foreignKeys: false })
+  client = opened.client
+  db = opened.db
   state.db = db
-  const instance = betterAuth({
-    baseURL: origin,
-    database: drizzleAdapter(db, { provider: "sqlite", schema }),
-    emailAndPassword: { enabled: true },
-    plugins: [organization({ creatorRole: "owner" }), ...mcpOAuth({ loginPage: "/oauth", resource })],
-    secret: "test-secret-at-least-32-bytes-long",
-  })
-  auth = instance as unknown as typeof auth
-  const ids: Record<string, string> = {}
-  for (const name of ["ada", "bob"]) {
-    const response = await post("/sign-up/email", { email: `${name}@example.com`, name, password: "test-password-123" })
-    ids[name] = (await response.json() as { user: { id: string } }).user.id
-  }
+  const oauth = createMcpOAuthHarness(db, origin, resource)
+  auth = oauth.auth
+  const ids = await oauth.signUp(["ada", "bob"])
   teamId = "team-acme"
   const now = new Date()
   await db.insert(authSqliteSchema.organization).values({ createdAt: now, id: teamId, name: "Acme", slug: "acme" })
@@ -120,7 +71,7 @@ beforeAll(async () => {
     { createdAt: now, id: "m-bob", organizationId: teamId, role: "member", userId: ids.bob! },
   ])
   await setMemberApps(db, "m-bob", "write")
-  tokens = { ada: await signInAgent("ada@example.com"), bob: await signInAgent("bob@example.com") }
+  tokens = { ada: await oauth.signInAgent("ada@example.com"), bob: await oauth.signInAgent("bob@example.com") }
 
   vi.stubGlobal("fetch", vi.fn(async (target: Request | string | URL, init?: RequestInit) => {
     const url = String(target)
@@ -132,8 +83,8 @@ beforeAll(async () => {
     }
     const headers = new Headers(init?.headers)
     const [name, value] = linkVariable.split("=")
-    const keys = readConsolePublicKeys({ [name!]: value })
-    const verified = keys instanceof Map ? await verifyConsoleSignature({ headers, keys, method: "POST", origin: appUrl, url }) : keys
+    const keys = publicKeysFor({ [name!]: value })
+    const verified = await verifyConsoleSignature({ headers, keys, method: "POST", origin: appUrl, url })
     const answer = (result: Parameters<typeof operationRpcResponse>[1]) => operationRpcResponse(target, result)
     if (!("caller" in verified)) return Response.json({ code: verified.code, message: verified.message, ok: false, status: 401 }, { status: 401 })
     const { input, operation } = operationRpcRequest(target, body)
@@ -158,6 +109,7 @@ const operationReference = [
 
 afterAll(() => {
   vi.unstubAllGlobals()
+  client?.close()
 })
 
 beforeEach(() => {
@@ -171,20 +123,18 @@ interface Answer {
   result: { content: Array<{ text: string }>, instructions?: string, isError: boolean, structuredContent?: Record<string, unknown>, tools: Array<{ annotations?: Record<string, boolean>, name: string, inputSchema: Record<string, unknown> }> }
 }
 
-async function rpc(server: typeof publicServer, path: string, method: string, params?: unknown, token?: string) {
-  const req = new Request(`${origin}${path}`, {
-    body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, ...(params ? { params } : {}) }),
-    headers: { "accept": "application/json, text/event-stream", "content-type": "application/json", "mcp-protocol-version": "2025-11-25", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    method: "POST",
-  })
-  const response = await server({ req, url: new URL(req.url) } as unknown as H3Event)
-  return { response, body: response.status === 200 ? await response.json() as Answer : undefined }
-}
+const rpc = (server: typeof publicServer, path: string, method: string, params?: unknown, token?: string) =>
+  callMcpJsonRpc<Answer>(server, `${origin}${path}`, method, params, token)
 
 const call = (name: string, args: Record<string, unknown>, token: string) => rpc(accountServer, "/mcp/account", "tools/call", { arguments: args, name }, token)
 
+async function firstAppId(token: string): Promise<string> {
+  const apps = (await call("list_apps", {}, token)).body!.result.structuredContent as { apps: Array<{ id: string }> }
+  return apps.apps[0]!.id
+}
+
 async function deleteApp(id: string) {
-  const store = createConsoleProjectStore(state.db as Awaited<ReturnType<typeof migrate>>, secret, teamId)
+  const store = createConsoleProjectStore(db, consoleTestSecret, teamId)
   await store.archive(id, "test")
   await store.purge(id)
 }
@@ -316,44 +266,39 @@ describe("ViteHub MCP at /mcp/account", () => {
   it("reads and resolves the Hosted Comments of a site with the comment operations of an app", async () => {
     const { body } = await call("link_app", { kind: "site", url: "https://docs.example.com" }, tokens.ada)
     const { id } = (body!.result.structuredContent as { app: { id: string } }).app
-    try {
-      const db = state.db as Awaited<ReturnType<typeof migrate>>
-      const [bob] = await db.select().from(authSqliteSchema.user).where(eq(authSqliteSchema.user.email, "bob@example.com"))
-      const verifier = randomBytes(32).toString("base64url")
-      const challenge = createHash("sha256").update(verifier).digest("base64url")
-      const authorized = await authorizeHostedComments(new Request(`${origin}/comments/${id}/authorize?challenge=${challenge}`), { db, userId: bob!.id })
-      const code = new URL(authorized.headers.get("location")!).hash.replace(/^#vhc=/, "")
-      const embed = { "content-type": "application/json", "origin": origin, "sec-fetch-site": "same-origin" }
-      const redeemed = await redeemHostedComments(new Request(`${origin}/comments/${id}/redeem`, { body: JSON.stringify({ code, verifier }), headers: embed, method: "POST" }), { db })
-      const { token } = await redeemed.json() as { token: string }
-      const created = await handleHostedCommentsApi(new Request(`${origin}/comments/${id}/api/threads`, { body: JSON.stringify({ anchor: { kind: "page" }, body: "Typo here", page: "/guide" }), headers: { ...embed, authorization: `Bearer ${token}` }, method: "POST" }), { db })
-      const { data: thread } = await created.json() as { data: { id: string } }
-      const reply = await handleHostedCommentsApi(new Request(`${origin}/comments/${id}/api/threads/${thread.id}/comments`, { body: JSON.stringify({ body: "In the heading" }), headers: { ...embed, authorization: `Bearer ${token}` }, method: "POST" }), { db })
-      expect(reply.status).toBe(200)
+    onTestFinished(() => deleteApp(id))
+    const [bob] = await db.select().from(authSqliteSchema.user).where(eq(authSqliteSchema.user.email, "bob@example.com"))
+    const verifier = randomBytes(32).toString("base64url")
+    const challenge = createHash("sha256").update(verifier).digest("base64url")
+    const authorized = await authorizeHostedComments(new Request(`${origin}/comments/${id}/authorize?challenge=${challenge}`), { db, userId: bob!.id })
+    const code = new URL(authorized.headers.get("location")!).hash.replace(/^#vhc=/, "")
+    const embed = { origin, "sec-fetch-site": "same-origin" }
+    const redeemed = await redeemHostedComments(jsonPost(`${origin}/comments/${id}/redeem`, { code, verifier }, embed), { db })
+    const { token } = await redeemed.json() as { token: string }
+    const created = await handleHostedCommentsApi(jsonPost(`${origin}/comments/${id}/api/threads`, { anchor: { kind: "page" }, body: "Typo here", page: "/guide" }, { ...embed, authorization: `Bearer ${token}` }), { db })
+    const { data: thread } = await created.json() as { data: { id: string } }
+    const reply = await handleHostedCommentsApi(jsonPost(`${origin}/comments/${id}/api/threads/${thread.id}/comments`, { body: "In the heading" }, { ...embed, authorization: `Bearer ${token}` }), { db })
+    expect(reply.status).toBe(200)
 
-      const threads = await call("read_operation", { id, operation: "comments.threads" }, tokens.bob)
-      expect(threads.body!.result).toMatchObject({ isError: false, structuredContent: { status: "open", threads: [{ id: thread.id, page: "/guide", comment: "Typo here", author: "bob" }] } })
-      const full = await call("read_operation", { id, input: { threadId: thread.id }, operation: "comments.get" }, tokens.bob)
-      expect(full.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id, status: "open", messages: [{ body: "Typo here" }, { body: "In the heading" }] } })
-      const listed = (await call("list_operations", { id }, tokens.bob)).body!.result.structuredContent as { operations: Array<{ name: string }> }
-      expect(listed.operations.map(operation => operation.name)).toEqual(["comments.threads", "comments.get", "comments.reply", "comments.resolve", "comments.reopen"])
-      const readOnly = await call("read_operation", { id, input: { threadId: thread.id, reply: "Fixed" }, operation: "comments.resolve" }, tokens.bob)
-      expect(readOnly.body!.result).toMatchObject({ content: [{ text: "comments.resolve changes data, and read_operation runs only reads and dry runs. Use run_operation." }], isError: true })
-      const resolved = await call("run_operation", { id, input: { threads: [{ threadId: thread.id, reply: "Fixed in abc123" }] }, operation: "comments.resolve" }, tokens.ada)
-      expect(resolved.body!.result.isError).toBe(false)
-      expect(JSON.parse(resolved.body!.result.content[0]!.text)).toMatchObject([{ id: thread.id, status: "resolved", messages: [{ body: "Typo here" }, { body: "In the heading" }, { body: "Fixed in abc123", author: { name: "ada" } }] }])
-      expect((await call("run_operation", { id, input: { threadId: thread.id }, operation: "comments.reopen" }, tokens.ada)).body!.result).toMatchObject({ content: [{ text: expect.stringContaining("run_destructive_operation with confirm: true") }], isError: true })
-      const reopened = await call("run_destructive_operation", { confirm: true, id, input: { threadId: thread.id }, operation: "comments.reopen" }, tokens.ada)
-      expect(reopened.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id, status: "open" } })
-      const replied = await call("run_operation", { id, input: { threadId: thread.id, body: "Which word?" }, operation: "comments.reply" }, tokens.bob)
-      expect(replied.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id } })
-      const unsupported = await call("read_operation", { id, operation: "kv.list" }, tokens.bob)
-      expect(unsupported.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONSOLE_SITE_OPERATION_UNSUPPORTED") }], isError: true })
-      expect(appCalls).toEqual([])
-    }
-    finally {
-      await deleteApp(id)
-    }
+    const threads = await call("read_operation", { id, operation: "comments.threads" }, tokens.bob)
+    expect(threads.body!.result).toMatchObject({ isError: false, structuredContent: { status: "open", threads: [{ id: thread.id, page: "/guide", comment: "Typo here", author: "bob" }] } })
+    const full = await call("read_operation", { id, input: { threadId: thread.id }, operation: "comments.get" }, tokens.bob)
+    expect(full.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id, status: "open", messages: [{ body: "Typo here" }, { body: "In the heading" }] } })
+    const listed = (await call("list_operations", { id }, tokens.bob)).body!.result.structuredContent as { operations: Array<{ name: string }> }
+    expect(listed.operations.map(operation => operation.name)).toEqual(["comments.threads", "comments.get", "comments.reply", "comments.resolve", "comments.reopen"])
+    const readOnly = await call("read_operation", { id, input: { threadId: thread.id, reply: "Fixed" }, operation: "comments.resolve" }, tokens.bob)
+    expect(readOnly.body!.result).toMatchObject({ content: [{ text: "comments.resolve changes data, and read_operation runs only reads and dry runs. Use run_operation." }], isError: true })
+    const resolved = await call("run_operation", { id, input: { threads: [{ threadId: thread.id, reply: "Fixed in abc123" }] }, operation: "comments.resolve" }, tokens.ada)
+    expect(resolved.body!.result.isError).toBe(false)
+    expect(JSON.parse(resolved.body!.result.content[0]!.text)).toMatchObject([{ id: thread.id, status: "resolved", messages: [{ body: "Typo here" }, { body: "In the heading" }, { body: "Fixed in abc123", author: { name: "ada" } }] }])
+    expect((await call("run_operation", { id, input: { threadId: thread.id }, operation: "comments.reopen" }, tokens.ada)).body!.result).toMatchObject({ content: [{ text: expect.stringContaining("run_destructive_operation with confirm: true") }], isError: true })
+    const reopened = await call("run_destructive_operation", { confirm: true, id, input: { threadId: thread.id }, operation: "comments.reopen" }, tokens.ada)
+    expect(reopened.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id, status: "open" } })
+    const replied = await call("run_operation", { id, input: { threadId: thread.id, body: "Which word?" }, operation: "comments.reply" }, tokens.bob)
+    expect(replied.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id } })
+    const unsupported = await call("read_operation", { id, operation: "kv.list" }, tokens.bob)
+    expect(unsupported.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONSOLE_SITE_OPERATION_UNSUPPORTED") }], isError: true })
+    expect(appCalls).toEqual([])
   })
 
   it("signs operations for the person as the mcp surface, and keeps the app's MCP rules", async () => {
@@ -396,7 +341,6 @@ describe("ViteHub MCP at /mcp/account", () => {
     const save = await call("run_destructive_operation", { confirm: true, id, input: { collection: "posts", id: "hello", text: "# Hi" }, operation: "content.save" }, tokens.bob)
     expect(save.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONTENT_R0009") }], isError: true })
 
-
     for (const { caller, headers } of appCalls) {
       expect(headers.has("authorization")).toBe(false)
       expect(headers.has("x-vitehub-surface")).toBe(false)
@@ -417,8 +361,7 @@ describe("ViteHub MCP at /mcp/account", () => {
   })
 
   it("runs reads and dry runs signed read-only, and routes changes to the right tool", async () => {
-    const apps = (await call("list_apps", {}, tokens.bob)).body!.result.structuredContent as { apps: Array<{ id: string }> }
-    const id = apps.apps[0]!.id
+    const id = await firstAppId(tokens.bob)
     const read = await call("read_operation", { id, input: { prefix: "a" }, operation: "kv.list" }, tokens.bob)
     expect(read.body!.result).toMatchObject({ isError: false, structuredContent: { deleted: 1 } })
     const dryRun = await call("read_operation", { id, input: { dryRun: true }, operation: "content.publish" }, tokens.bob)
@@ -436,8 +379,7 @@ describe("ViteHub MCP at /mcp/account", () => {
   })
 
   it("signs the subscription operations of an app as the person: reads read-only, changes only with confirm", async () => {
-    const apps = (await call("list_apps", {}, tokens.bob)).body!.result.structuredContent as { apps: Array<{ id: string }> }
-    const id = apps.apps[0]!.id
+    const id = await firstAppId(tokens.bob)
     for (const [operation, input] of [["webhooks.subscriptions", {}], ["webhooks.subscription-deliveries", { id: "whe_1" }]] as const) {
       expect((await call("read_operation", { id, input, operation }, tokens.bob)).body!.result.isError).toBe(false)
     }
@@ -465,26 +407,19 @@ describe("ViteHub MCP at /mcp/account", () => {
   })
 
   it("signs every call of a member without an app grant read-only, and tells them to ask for write access", async () => {
-    const db = state.db as Awaited<ReturnType<typeof migrate>>
-    const apps = (await call("list_apps", {}, tokens.bob)).body!.result.structuredContent as { apps: Array<{ id: string }> }
-    const id = apps.apps[0]!.id
+    const id = await firstAppId(tokens.bob)
     await setMemberApps(db, "m-bob", "read")
-    try {
-      expect((await call("read_operation", { id, input: { prefix: "a" }, operation: "kv.list" }, tokens.bob)).body!.result.isError).toBe(false)
-      const write = await call("run_destructive_operation", { confirm: true, id, input: { key: "a" }, operation: "kv.del" }, tokens.bob)
-      expect(write.body!.result).toMatchObject({ content: [{ text: "kv.del changes data, and you only read the apps of this team. Ask an owner or admin of the team to give you write access." }], isError: true })
-      expect(appCalls.map(entry => entry.caller.via === "console" && [entry.operation, entry.caller.readOnly, entry.caller.confirmed])).toEqual([
-        ["kv.list", true, undefined],
-        ["kv.del", true, true],
-      ])
-    }
-    finally {
-      await setMemberApps(db, "m-bob", "write")
-    }
+    onTestFinished(() => setMemberApps(db, "m-bob", "write"))
+    expect((await call("read_operation", { id, input: { prefix: "a" }, operation: "kv.list" }, tokens.bob)).body!.result.isError).toBe(false)
+    const write = await call("run_destructive_operation", { confirm: true, id, input: { key: "a" }, operation: "kv.del" }, tokens.bob)
+    expect(write.body!.result).toMatchObject({ content: [{ text: "kv.del changes data, and you only read the apps of this team. Ask an owner or admin of the team to give you write access." }], isError: true })
+    expect(appCalls.map(entry => entry.caller.via === "console" && [entry.operation, entry.caller.readOnly, entry.caller.confirmed])).toEqual([
+      ["kv.list", true, undefined],
+      ["kv.del", true, true],
+    ])
   })
 
   it("acts on the team that the person opened last", async () => {
-    const db = state.db as Awaited<ReturnType<typeof migrate>>
     const [bob] = await db.select().from(authSqliteSchema.user).where(eq(authSqliteSchema.user.email, "bob@example.com"))
     const now = new Date()
     await db.insert(authSqliteSchema.organization).values({ createdAt: now, id: "team-own", name: "Bob's", slug: "bob" })
@@ -540,19 +475,22 @@ describe("OAuth scopes of account operations", () => {
     return refused ? [refused, undefined] : [undefined, { ...caller, scopes: [...caller.scopes, ...scopes] }]
   }
 
+  const scopedServer = (scopes: string[], overrides: Partial<Parameters<typeof createMcpHandler>[0]> = {}) =>
+    createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(scopes), ...overrides })
+
   it("hides and refuses a tool when the grant lacks the scope of its operation", async () => {
-    const server = createMcpHandler({ name: "ViteHub", route: "/mcp/account", tools: scoped, verify: callerWith([]) })
+    const server = scopedServer([], { publicRoute: undefined, tools: scoped })
     const listed = await rpc(server, "/mcp/account", "tools/list", undefined, tokens.ada)
     expect(listed.body!.result.tools).toEqual([])
     const refused = await rpc(server, "/mcp/account", "tools/call", { arguments: {}, name: "list_teams" }, tokens.ada)
     expect(refused.response.status).toBe(403)
     expect(refused.response.headers.get("www-authenticate")).toContain("insufficient_scope")
-    const allowed = createMcpHandler({ name: "ViteHub", route: "/mcp/account", tools: scoped, verify: callerWith(["teams:write"]) })
+    const allowed = scopedServer(["teams:write"], { publicRoute: undefined, tools: scoped })
     expect((await rpc(allowed, "/mcp/account", "tools/call", { arguments: {}, name: "list_teams" }, tokens.ada)).body!.result.structuredContent).toMatchObject({ teams: [{ id: teamId }] })
   })
 
   it("tells the agent in the server instructions which scopes unlock tools", async () => {
-    const server = createMcpHandler({ instructions: consoleMcpInstructions, name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith([]) })
+    const server = scopedServer([], { instructions: consoleMcpInstructions })
     const { body } = await rpc(server, "/mcp/account", "initialize", { capabilities: {}, clientInfo: { name: "test", version: "1" }, protocolVersion: "2025-11-25" }, tokens.ada)
     const instructions = body?.result.instructions
     expect(typeof instructions).toBe("string")
@@ -561,65 +499,60 @@ describe("OAuth scopes of account operations", () => {
   })
 
   it("reports in whoami the scopes of the grant and the tools that the missing ones unlock", async () => {
-    const limited = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith([]) })
-    const { body } = await rpc(limited, "/mcp/account", "tools/call", { arguments: {}, name: "whoami" }, tokens.ada)
-    const { granted, missing } = (body!.result.structuredContent as { scopes: { granted: string[], missing: Array<{ scope: string, tools: string[] }> } }).scopes
+    const whoamiScopes = async (scopes: string[]) => {
+      const { body } = await rpc(scopedServer(scopes), "/mcp/account", "tools/call", { arguments: {}, name: "whoami" }, tokens.ada)
+      return (body!.result.structuredContent as { scopes: { granted: string[], missing: Array<{ scope: string, tools: string[] }> } }).scopes
+    }
+    const { granted, missing } = await whoamiScopes([])
     expect(granted).toEqual([])
     expect(missing.map(entry => entry.scope)).toEqual(Object.keys(consoleOAuthScopes))
     expect(missing.find(entry => entry.scope === "teams:write")!.tools).toEqual(expect.arrayContaining(["archive_team", "invite_member", "move_app"]))
     expect(missing.find(entry => entry.scope === "keys:write")!.tools).toEqual(expect.arrayContaining(["create_api_key"]))
 
-    const partial = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(["keys:write"]) })
-    const half = (await rpc(partial, "/mcp/account", "tools/call", { arguments: {}, name: "whoami" }, tokens.ada)).body!.result.structuredContent as { scopes: { granted: string[], missing: Array<{ scope: string }> } }
-    expect(half.scopes.granted).toEqual(["keys:write"])
-    expect(half.scopes.missing.map(entry => entry.scope)).toEqual(["teams:write"])
+    const half = await whoamiScopes(["keys:write"])
+    expect(half.granted).toEqual(["keys:write"])
+    expect(half.missing.map(entry => entry.scope)).toEqual(["teams:write"])
 
-    const full = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(Object.keys(consoleOAuthScopes)) })
-    const all = (await rpc(full, "/mcp/account", "tools/call", { arguments: {}, name: "whoami" }, tokens.ada)).body!.result.structuredContent as { scopes: { granted: string[], missing: unknown[] } }
-    expect(all.scopes.granted).toEqual(Object.keys(consoleOAuthScopes))
-    expect(all.scopes.missing).toEqual([])
+    const all = await whoamiScopes(Object.keys(consoleOAuthScopes))
+    expect(all.granted).toEqual(Object.keys(consoleOAuthScopes))
+    expect(all.missing).toEqual([])
   })
 
   it("moves a team to Trash and restores it only with teams:write, and has no tool that deletes forever", async () => {
-    const db = state.db as Awaited<ReturnType<typeof migrate>>
     const [ada] = await db.select().from(authSqliteSchema.member).where(eq(authSqliteSchema.member.id, "m-ada"))
     const now = new Date()
     await db.insert(authSqliteSchema.organization).values({ createdAt: now, id: "team-gamma", name: "Gamma", slug: "gamma" })
     await db.insert(authSqliteSchema.member).values({ createdAt: now, id: "m-gamma", organizationId: "team-gamma", role: "owner", userId: ada!.userId })
-    const granted = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(Object.keys(consoleOAuthScopes)) })
+    onTestFinished(async () => { await db.delete(authSqliteSchema.organization).where(eq(authSqliteSchema.organization.id, "team-gamma")) })
+    const granted = scopedServer(Object.keys(consoleOAuthScopes))
     const run = (server: typeof granted, name: string, args: Record<string, unknown>) => rpc(server, "/mcp/account", "tools/call", { arguments: args, name }, tokens.ada)
     const teamIds = async () => ((await call("list_teams", {}, tokens.ada)).body!.result.structuredContent as { teams: Array<{ id: string }> }).teams.map(team => team.id)
-    try {
-      const all = (await rpc(granted, "/mcp/account", "tools/list", undefined, tokens.ada)).body!.result.tools.map(tool => tool.name)
-      expect(all).toEqual(expect.arrayContaining(["archive_app", "archive_team", "list_trash", "restore_from_trash"]))
-      expect(all.filter(name => /purge|delete_team|unlink/u.test(name))).toEqual([])
-      expect(consoleOperations.find(operation => operation.name === "trash.purge")).toMatchObject({ exclude: { cli: expect.any(String), mcp: expect.any(String) } })
-      const limited = (await rpc(accountServer, "/mcp/account", "tools/list", undefined, tokens.ada)).body!.result.tools.map(tool => tool.name)
-      expect(limited).toEqual(expect.arrayContaining(["archive_app", "list_trash", "restore_from_trash"]))
-      expect(limited).not.toContain("archive_team")
+    const all = (await rpc(granted, "/mcp/account", "tools/list", undefined, tokens.ada)).body!.result.tools.map(tool => tool.name)
+    expect(all).toEqual(expect.arrayContaining(["archive_app", "archive_team", "list_trash", "restore_from_trash"]))
+    expect(all.filter(name => /purge|delete_team|unlink/u.test(name))).toEqual([])
+    expect(consoleOperations.find(operation => operation.name === "trash.purge")).toMatchObject({ exclude: { cli: expect.any(String), mcp: expect.any(String) } })
+    const limited = (await rpc(accountServer, "/mcp/account", "tools/list", undefined, tokens.ada)).body!.result.tools.map(tool => tool.name)
+    expect(limited).toEqual(expect.arrayContaining(["archive_app", "list_trash", "restore_from_trash"]))
+    expect(limited).not.toContain("archive_team")
 
-      const refused = await call("archive_team", { team: "gamma" }, tokens.ada)
-      expect(refused.response.status).toBe(403)
-      expect(refused.response.headers.get("www-authenticate")).toContain("insufficient_scope")
-      expect((await run(granted, "archive_team", { team: "gamma" })).body!.result.structuredContent).toEqual({ archived: { id: "team-gamma", name: "Gamma", slug: "gamma" } })
-      expect(await teamIds()).not.toContain("team-gamma")
-      expect((await call("list_apps", { team: "gamma" }, tokens.ada)).body!.result).toMatchObject({ content: [{ text: "CONSOLE_TEAM_REQUIRED: Choose a team that you are a member of." }], isError: true })
-      expect((await call("list_trash", {}, tokens.ada)).body!.result.structuredContent).toMatchObject({ items: [{ id: "team-gamma", kind: "team", name: "Gamma" }] })
+    const refused = await call("archive_team", { team: "gamma" }, tokens.ada)
+    expect(refused.response.status).toBe(403)
+    expect(refused.response.headers.get("www-authenticate")).toContain("insufficient_scope")
+    expect((await run(granted, "archive_team", { team: "gamma" })).body!.result.structuredContent).toEqual({ archived: { id: "team-gamma", name: "Gamma", slug: "gamma" } })
+    expect(await teamIds()).not.toContain("team-gamma")
+    expect((await call("list_apps", { team: "gamma" }, tokens.ada)).body!.result).toMatchObject({ content: [{ text: "CONSOLE_TEAM_REQUIRED: Choose a team that you are a member of." }], isError: true })
+    expect((await call("list_trash", {}, tokens.ada)).body!.result.structuredContent).toMatchObject({ items: [{ id: "team-gamma", kind: "team", name: "Gamma" }] })
 
-      const unscoped = await call("restore_from_trash", { id: "team-gamma", kind: "team" }, tokens.ada)
-      expect(unscoped.body!.result).toMatchObject({ content: [{ text: expect.stringMatching(/^CONSOLE_TRASH_RESTORE_SCOPE_MISSING: .* Fix: .*teams:write/u) }], isError: true })
-      expect(await teamIds()).not.toContain("team-gamma")
-      expect((await run(granted, "restore_from_trash", { id: "team-gamma", kind: "team" })).body!.result.structuredContent).toMatchObject({ restored: { id: "team-gamma", kind: "team" } })
-      expect(await teamIds()).toContain("team-gamma")
-    }
-    finally {
-      await db.delete(authSqliteSchema.organization).where(eq(authSqliteSchema.organization.id, "team-gamma"))
-    }
+    const unscoped = await call("restore_from_trash", { id: "team-gamma", kind: "team" }, tokens.ada)
+    expect(unscoped.body!.result).toMatchObject({ content: [{ text: expect.stringMatching(/^CONSOLE_TRASH_RESTORE_SCOPE_MISSING: .* Fix: .*teams:write/u) }], isError: true })
+    expect(await teamIds()).not.toContain("team-gamma")
+    expect((await run(granted, "restore_from_trash", { id: "team-gamma", kind: "team" })).body!.result.structuredContent).toMatchObject({ restored: { id: "team-gamma", kind: "team" } })
+    expect(await teamIds()).toContain("team-gamma")
   })
 
   it("exposes credential writes only to grants with keys:write", async () => {
     const names = ["create_api_key", "revoke_api_key", "revoke_mcp_connection"]
-    const allowed = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(["keys:write"]) })
+    const allowed = scopedServer(["keys:write"])
     const listed = await rpc(allowed, "/mcp/account", "tools/list", undefined, tokens.ada)
     expect(listed.body!.result.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(names))
     for (const name of names) {

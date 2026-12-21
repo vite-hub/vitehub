@@ -368,7 +368,7 @@ Install only the provider packages your app uses.
 
 ```sh
 pnpm add @openai/codex@0.169.0
-pnpm add @anthropic-ai/claude-agent-sdk@0.3.321
+pnpm add @anthropic-ai/claude-agent-sdk@0.3.326
 ```
 
 This section covers Codex and Claude Code, which support every provider option below. For Gemini CLI, Antigravity, OpenCode, Pi, Kimi Code, Cursor, and other CLIs, see [Harness Drivers](#harness-drivers).
@@ -762,7 +762,7 @@ Provider Drivers fail explicitly with model-specific Provider Tool contributions
 | ID | Driver | CLI | Install | Gateway route | Variables set with gateway or credentials | Live turn tested |
 | --- | --- | --- | --- | --- | --- | --- |
 | `codex` | `codexDriver()` | `codex` | `pnpm add @openai/codex@0.169.0` | `codex` (OpenAI Responses) | `VITEHUB_CODEX_LAUNCH_ARGS`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>`, `CODEX_HOME` | Yes |
-| `claude-code` | `claudeCodeDriver()` | `claude` | `pnpm add @anthropic-ai/claude-agent-sdk@0.3.321` | `claude-code` (Anthropic Messages) | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS` | Yes |
+| `claude-code` | `claudeCodeDriver()` | `claude` | `pnpm add @anthropic-ai/claude-agent-sdk@0.3.326` | `claude-code` (Anthropic Messages) | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS` | Yes |
 | `gemini` | `geminiDriver()` | `gemini` over ACP | ACP registry or `npm install -g @google/gemini-cli` | `gemini` (Gemini API) | `GEMINI_CLI_HOME`, `GEMINI_API_KEY`, `GEMINI_API_KEY_AUTH_MECHANISM`, `GOOGLE_GEMINI_BASE_URL`, `GEMINI_CLI_CUSTOM_HEADERS` | Yes, `gemini-3.8-flash-high` through CLIProxyAPI |
 | `antigravity` | `antigravityDriver()` | `agy` | Antigravity CLI with Google sign-in or `google()` | `gemini` (Gemini API) | `GEMINI_API_KEY`, `HOME` (`USERPROFILE` on Windows), `GOOGLE_GEMINI_BASE_URL` | Recorded fixture |
 | `opencode` | `opencodeDriver()` | `opencode` | `npm install -g opencode-ai` | `openai-compatible` (Chat Completions) | `OPENCODE_CONFIG_CONTENT`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>` | Yes, `claude-haiku-5-5` through CLIProxyAPI |

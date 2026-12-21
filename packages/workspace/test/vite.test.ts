@@ -1,11 +1,11 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { Readable } from "node:stream"
 import { pathToFileURL } from "node:url"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { mergeConfig } from "vite"
 
 import { createDefaultCloudflareOutputRoot } from "@vite-hub/internal/build/deployment-output"
@@ -104,6 +104,23 @@ function mergedConfigHook(hook: Plugin["config"]) {
     const result = await handler.call({} as never, config, env)
     return result ? mergeConfig(config, result) : config
   }
+}
+
+type NitroConfigResult = {
+  nitro?: {
+    alias?: Record<string, string>
+    cloudflare?: { wrangler?: { artifacts?: unknown } }
+    handlers?: Array<{ route?: string }>
+    plugins?: string[]
+    rollupConfig?: { external?: unknown }
+  }
+}
+
+function nitroConfigHook(plugin: Plugin) {
+  return mergedConfigHook(plugin.config) as (
+    config: { nitro?: Record<string, unknown>, plugins?: unknown[], root: string },
+    env: { command: "build" | "serve", mode: string },
+  ) => Promise<NitroConfigResult>
 }
 
 function createDeferred() {
@@ -205,9 +222,42 @@ async function invokeMiddleware(
   return output
 }
 
+async function configureDevServer(plugin: Plugin, root: string) {
+  const handlers: Connect.NextHandleFunction[] = []
+  await configurePluginServer(plugin, {
+    config: { root, server: { port: 3000 } },
+    middlewares: {
+      use: vi.fn((handler: Connect.NextHandleFunction) => handlers.push(handler)),
+    },
+    resolvedUrls: { local: ["http://localhost:3000/"] },
+    ssrLoadModule: vi.fn(async () => ({
+      default: {
+        docs: async () => ({ default: { store: { driver: "memory" } } }),
+      },
+    })),
+    watcher: { on: vi.fn() },
+  })
+  return handlers[0]!
+}
+
+async function postDevCommand(
+  handler: Connect.NextHandleFunction,
+  root: string,
+  workspaceCommand: Record<string, unknown>,
+  options: { accept?: string, onResponse?: (res: ServerResponse) => void } = {},
+) {
+  const { readWorkspaceDevToken, workspaceDevHeader, workspaceDevHeaderValue, workspaceDevRoute, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("../src/server.ts")
+  const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
+  return invokeMiddleware(handler, { workspaceCommand }, workspaceDevRoute, {
+    ...options.accept && { accept: options.accept },
+    "content-type": "application/json",
+    [workspaceDevHeader]: workspaceDevHeaderValue,
+    [workspaceDevTokenHeader]: token,
+  }, { onResponse: options.onResponse })
+}
+
 async function createViteRoot() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workspace-vite-"))
-  tempDirs.push(rootDir)
+  const rootDir = await tempRoot("vitehub-workspace-vite-")
   await mkdir(join(rootDir, "src"), { recursive: true })
   await mkdir(join(rootDir, "workspaces"), { recursive: true })
   await mkdir(join(rootDir, "node_modules", "@vite-hub", "workspace"), { recursive: true })
@@ -231,8 +281,7 @@ async function createViteRoot() {
 }
 
 async function createViteRootWithoutSrc() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workspace-vite-root-"))
-  tempDirs.push(rootDir)
+  const rootDir = await tempRoot("vitehub-workspace-vite-root-")
   await writeFile(join(rootDir, "docs.workspace.ts"), [
     `import { defineWorkspace } from "@vite-hub/workspace"`,
     `export default defineWorkspace({})`,
@@ -242,8 +291,7 @@ async function createViteRootWithoutSrc() {
 }
 
 async function createViteAssetRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-vite-assets-"))
-  tempDirs.push(root)
+  const root = await tempRoot("vitehub-workspace-vite-assets-")
   await mkdir(join(root, "src"), { recursive: true })
   for (const name of ["docs", "notes"]) {
     await writeFile(join(root, "src", `${name}.workspace.mjs`), [
@@ -260,6 +308,41 @@ async function createViteAssetRoot() {
     ].join("\n"))
   }
   return root
+}
+
+const definitionFilesArtifacts = [{ binding: "DEFINITION_FILES", namespace: "definition-workspaces" }]
+
+async function tempRoot(prefix: string, parent = tmpdir()) {
+  const root = await mkdtemp(join(parent, prefix))
+  tempDirs.push(root)
+  return root
+}
+
+async function writeSource(file: string, source: string) {
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, source)
+}
+
+async function buildWorkspace(plugin: Plugin, root: string) {
+  const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
+  const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
+  await configResolved({ command: "build", root })
+  await prepareWorkspaceProviderOutput(plugin)
+  await closeBundle.handler()
+}
+
+async function writeWrangler(outputRoot: string, config: unknown) {
+  await mkdir(outputRoot, { recursive: true })
+  await writeFile(join(outputRoot, "wrangler.json"), `${JSON.stringify(config, null, 2)}\n`, "utf8")
+}
+
+function readWrangler(outputRoot: string) {
+  return readFile(join(outputRoot, "wrangler.json"), "utf8").then(JSON.parse)
+}
+
+async function readWranglerArtifacts(root: string) {
+  const wrangler = await readWrangler(createDefaultCloudflareOutputRoot(root))
+  return wrangler.artifacts
 }
 
 afterEach(async () => {
@@ -423,39 +506,17 @@ describe("hubWorkspace", () => {
 
   it("normalizes Workspace Dev command definitions loaded from the Vite registry", async () => {
     const root = await createViteRoot()
-    const handlers: Connect.NextHandleFunction[] = []
-    const { readWorkspaceDevToken, workspaceDevHeader, workspaceDevHeaderValue, workspaceDevRoute, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("../src/server.ts")
     const plugin = hubWorkspace()
     const configResolved = plugin.configResolved as (config: { command: "serve", root: string }) => Promise<void>
 
     await configResolved({ command: "serve", root })
     expect(getWorkspaceHostedStoreLoader()).toBeUndefined()
-    await configurePluginServer(plugin, {
-      config: { root, server: { port: 3000 } },
-      middlewares: {
-        use: vi.fn((handler: Connect.NextHandleFunction) => handlers.push(handler)),
-      },
-      resolvedUrls: { local: ["http://localhost:3000/"] },
-      ssrLoadModule: vi.fn(async () => ({
-        default: {
-          docs: async () => ({ default: { store: { driver: "memory" } } }),
-        },
-      })),
-      watcher: { on: vi.fn() },
-    })
+    const handler = await configureDevServer(plugin, root)
     expect(getWorkspaceHostedStoreLoader()).toEqual(expect.any(Function))
-    const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
-
-    await invokeMiddleware(handlers[0]!, {
-      workspaceCommand: {
-        args: ["test"],
-        command: "pnpm",
-        workspace: "docs",
-      },
-    }, workspaceDevRoute, {
-      "content-type": "application/json",
-      [workspaceDevHeader]: workspaceDevHeaderValue,
-      [workspaceDevTokenHeader]: token,
+    await postDevCommand(handler, root, {
+      args: ["test"],
+      command: "pnpm",
+      workspace: "docs",
     })
 
     expect(runWorkspaceDevCommand).toHaveBeenCalledWith(expect.objectContaining({
@@ -477,18 +538,13 @@ describe("hubWorkspace", () => {
     expect(entries.map(entry => ({ export: entry.export, module: entry.module }))).toEqual([{ export: "workspaceOperations", module: ownModule(import.meta.url, "operations") }])
     await expect(entries[0]?.load?.()).resolves.toBe(workspaceOperations)
 
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: Record<string, unknown>, root: string },
-      env: { command: "build" | "serve", mode: string },
-    ) => Promise<{ nitro?: { handlers?: Array<{ route?: string }> } }>
+    const config = nitroConfigHook(plugin)
     const served = await config({ nitro: {}, root }, { command: "serve", mode: "development" })
     expect(served.nitro?.handlers ?? []).toEqual([{ handler: ownModule(import.meta.url, "runtime/request"), middleware: true, route: "/**" }])
   })
 
   it("streams Workspace Dev command progress from the Vite endpoint", async () => {
     const root = await createViteRoot()
-    const handlers: Connect.NextHandleFunction[] = []
-    const { readWorkspaceDevToken, workspaceDevHeader, workspaceDevHeaderValue, workspaceDevRoute, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("../src/server.ts")
     const plugin = hubWorkspace()
     const configResolved = plugin.configResolved as (config: { command: "serve", root: string }) => Promise<void>
 
@@ -506,32 +562,8 @@ describe("hubWorkspace", () => {
     })
 
     await configResolved({ command: "serve", root })
-    await configurePluginServer(plugin, {
-      config: { root, server: { port: 3000 } },
-      middlewares: {
-        use: vi.fn((handler: Connect.NextHandleFunction) => handlers.push(handler)),
-      },
-      resolvedUrls: { local: ["http://localhost:3000/"] },
-      ssrLoadModule: vi.fn(async () => ({
-        default: {
-          docs: async () => ({ default: { store: { driver: "memory" } } }),
-        },
-      })),
-      watcher: { on: vi.fn() },
-    })
-    const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
-
-    const output = await invokeMiddleware(handlers[0]!, {
-      workspaceCommand: {
-        command: "pnpm",
-        workspace: "docs",
-      },
-    }, workspaceDevRoute, {
-      accept: "application/x-ndjson",
-      "content-type": "application/json",
-      [workspaceDevHeader]: workspaceDevHeaderValue,
-      [workspaceDevTokenHeader]: token,
-    })
+    const handler = await configureDevServer(plugin, root)
+    const output = await postDevCommand(handler, root, { command: "pnpm", workspace: "docs" }, { accept: "application/x-ndjson" })
 
     const lines = output.trim().split("\n").map(line => JSON.parse(line))
     expect(lines).toEqual([
@@ -556,8 +588,6 @@ describe("hubWorkspace", () => {
 
   it("aborts Workspace Dev commands when the client disconnects", async () => {
     const root = await createViteRoot()
-    const handlers: Connect.NextHandleFunction[] = []
-    const { readWorkspaceDevToken, workspaceDevHeader, workspaceDevHeaderValue, workspaceDevRoute, workspaceDevTokenHeader, workspaceDevTokenServerId } = await import("../src/server.ts")
     const plugin = hubWorkspace()
     const configResolved = plugin.configResolved as (config: { command: "serve", root: string }) => Promise<void>
     let closeResponse: (() => void) | undefined
@@ -580,31 +610,8 @@ describe("hubWorkspace", () => {
     })
 
     await configResolved({ command: "serve", root })
-    await configurePluginServer(plugin, {
-      config: { root, server: { port: 3000 } },
-      middlewares: {
-        use: vi.fn((handler: Connect.NextHandleFunction) => handlers.push(handler)),
-      },
-      resolvedUrls: { local: ["http://localhost:3000/"] },
-      ssrLoadModule: vi.fn(async () => ({
-        default: {
-          docs: async () => ({ default: { store: { driver: "memory" } } }),
-        },
-      })),
-      watcher: { on: vi.fn() },
-    })
-    const token = await readWorkspaceDevToken(root, { serverId: workspaceDevTokenServerId(3000) })
-
-    const output = await invokeMiddleware(handlers[0]!, {
-      workspaceCommand: {
-        command: "pnpm",
-        workspace: "docs",
-      },
-    }, workspaceDevRoute, {
-      "content-type": "application/json",
-      [workspaceDevHeader]: workspaceDevHeaderValue,
-      [workspaceDevTokenHeader]: token,
-    }, {
+    const handler = await configureDevServer(plugin, root)
+    const output = await postDevCommand(handler, root, { command: "pnpm", workspace: "docs" }, {
       onResponse(res) {
         closeResponse = () => (res as ServerResponse & { emit: (event: string) => boolean }).emit("close")
       },
@@ -630,8 +637,7 @@ describe("hubWorkspace", () => {
   })
 
   it("discovers documented server workspace config files in the Vite integration", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-vite-server-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-workspace-vite-server-")
     await mkdir(join(root, "server", "workspaces", "tasks"), { recursive: true })
     const definitionFile = join(root, "server", "workspaces", "tasks", "config.ts")
     const definition = [
@@ -659,10 +665,8 @@ describe("hubWorkspace", () => {
   it("loads server workspace configs that import generated Env modules during build asset sync", async () => {
     const testRoot = join(process.cwd(), ".vitest-tmp")
     await mkdir(testRoot, { recursive: true })
-    const root = await mkdtemp(join(testRoot, "vitehub-workspace-vite-env-"))
-    tempDirs.push(root)
-    await mkdir(join(root, "server", "workspaces", "tasks"), { recursive: true })
-    await writeFile(join(root, "server", "workspaces", "tasks", "config.ts"), [
+    const root = await tempRoot("vitehub-workspace-vite-env-", testRoot)
+    await writeSource(join(root, "server", "workspaces", "tasks", "config.ts"), [
       `import { useServerEnv } from "#vitehub/env/server"`,
       `void useServerEnv`,
       `export default { store: { driver: "memory" }, sources: {} }`,
@@ -703,8 +707,7 @@ describe("hubWorkspace", () => {
   })
 
   it("uses the ViteHub project root for Nuxt app roots", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-nuxt-root-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-workspace-nuxt-root-")
     const appRoot = join(root, "app")
     await mkdir(join(root, "server", "workspaces", "mirror"), { recursive: true })
     await mkdir(appRoot, { recursive: true })
@@ -715,10 +718,7 @@ describe("hubWorkspace", () => {
     ].join("\n"))
 
     const plugin = hubWorkspace({})
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: Record<string, unknown>, root: string },
-      env: { command: "serve", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
     const configResolved = plugin.configResolved as (config: { command: "serve", root: string }) => Promise<void>
     const resolveId = idHook(plugin.resolveId)
     const load = idHook<string | Promise<string>>(plugin.load)
@@ -744,14 +744,13 @@ describe("hubWorkspace", () => {
 
   it("keeps the Nitro Workspace files when another config load renders the same bytes", async () => {
     const root = await createViteRoot()
-    await mkdir(join(root, "server", "workspaces", "mirror"), { recursive: true })
-    await writeFile(join(root, "server", "workspaces", "mirror", "config.ts"), [
+    await writeSource(join(root, "server", "workspaces", "mirror", "config.ts"), [
       `import { defineWorkspace } from "@vite-hub/workspace"`,
       `export default defineWorkspace({ store: { driver: "memory" } })`,
       ``,
     ].join("\n"))
     const load = async () => {
-      const config = mergedConfigHook(hubWorkspace().config) as (config: { nitro?: Record<string, unknown>, root: string }, env: { command: "serve", mode: string }) => Promise<unknown>
+      const config = nitroConfigHook(hubWorkspace())
       await config({ nitro: {}, root }, { command: "serve", mode: "development" })
     }
     const files = ["plugin.ts", "registry.js"].map(file => join(root, ".vitehub", "nitro", "workspace", file))
@@ -766,8 +765,7 @@ describe("hubWorkspace", () => {
 
   it("installs GitHub stores for discovered Nitro workspace definitions", async () => {
     const root = await createViteRoot()
-    await mkdir(join(root, "server", "workspaces", "mirror"), { recursive: true })
-    await writeFile(join(root, "server", "workspaces", "mirror", "config.ts"), [
+    await writeSource(join(root, "server", "workspaces", "mirror", "config.ts"), [
       `import { defineWorkspace } from "@vite-hub/workspace"`,
       `export default defineWorkspace({`,
       `  store: { driver: "github", repo: "onmax/bitacora-de-vida", root: "/" },`,
@@ -776,10 +774,7 @@ describe("hubWorkspace", () => {
     ].join("\n"))
 
     const plugin = hubWorkspace()
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: Record<string, unknown>, root: string },
-      env: { command: "serve", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
 
     await expect(config({ nitro: {}, root }, { command: "serve", mode: "development" })).resolves.toMatchObject({
       nitro: {
@@ -812,13 +807,9 @@ describe("hubWorkspace", () => {
       const root = rootDir ?? await createViteRoot()
       await writeFile(join(root, "src", "docs.workspace.ts"), customStore)
       for (const [name, source] of Object.entries(definitions)) {
-        await mkdir(join(root, "server", "workspaces", name), { recursive: true })
-        await writeFile(join(root, "server", "workspaces", name, "config.ts"), source)
+        await writeSource(join(root, "server", "workspaces", name, "config.ts"), source)
       }
-      const config = mergedConfigHook(hubWorkspace().config) as (
-        config: { nitro?: Record<string, unknown>, root: string },
-        env: { command: "build", mode: string },
-      ) => Promise<unknown>
+      const config = nitroConfigHook(hubWorkspace())
       await config({ nitro: {}, root }, { command: "build", mode: "production" })
       return await readFile(join(root, ".vitehub", "nitro", "workspace", "plugin.ts"), "utf8")
     }
@@ -912,12 +903,8 @@ describe("hubWorkspace", () => {
 
   it("gives a Nitro build outside Vite the bundled Workspace files, as Nuxt builds without the Nitro Vite environment", async () => {
     const root = await createViteRoot()
-    await mkdir(join(root, "server", "workspaces", "pages"), { recursive: true })
-    await writeFile(join(root, "server", "workspaces", "pages", "config.ts"), `import { defineWorkspace } from "@vite-hub/workspace"\nexport default defineWorkspace({})\n`)
-    const config = mergedConfigHook(hubWorkspace().config) as (
-      config: { nitro?: Record<string, unknown>, root: string },
-      env: { command: "build" | "serve", mode: string },
-    ) => Promise<{ nitro?: { alias?: Record<string, string> } }>
+    await writeSource(join(root, "server", "workspaces", "pages", "config.ts"), `import { defineWorkspace } from "@vite-hub/workspace"\nexport default defineWorkspace({})\n`)
+    const config = nitroConfigHook(hubWorkspace())
     await expect(config({ nitro: {}, root }, { command: "build", mode: "production" })).resolves.toMatchObject({
       nitro: { alias: { "#vitehub-workspace-assets-registry": join(root, ".vitehub/vite-runtime/workspace/assets/registry.mjs") } },
     })
@@ -927,8 +914,7 @@ describe("hubWorkspace", () => {
 
   it("installs hosted stores for discovered definitions with explicit local Nitro runtime config", async () => {
     const root = await createViteRoot()
-    await mkdir(join(root, "server", "workspaces", "mirror"), { recursive: true })
-    await writeFile(join(root, "server", "workspaces", "mirror", "config.ts"), [
+    await writeSource(join(root, "server", "workspaces", "mirror", "config.ts"), [
       `import { defineWorkspace } from "@vite-hub/workspace"`,
       `export default defineWorkspace({`,
       `  store: { driver: "github", repo: "onmax/bitacora-de-vida", root: "/" },`,
@@ -940,10 +926,7 @@ describe("hubWorkspace", () => {
       root: "server/workspaces",
       store: { driver: "local" },
     })
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: { plugins?: string[] }, root: string },
-      env: { command: "serve", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
 
     await expect(config({
       root,
@@ -966,10 +949,7 @@ describe("hubWorkspace", () => {
   it("imports Workspace runtime files by path in the Nitro plugin", async () => {
     const root = await createViteRoot()
     const plugin = hubWorkspace()
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: Record<string, unknown>, root: string },
-      env: { command: "serve", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
 
     await expect(config({ nitro: {}, root }, { command: "serve", mode: "development" })).resolves.toMatchObject({
       nitro: {
@@ -987,10 +967,7 @@ describe("hubWorkspace", () => {
   it("uses the facade hosting hint for workspace defaults", async () => {
     const root = await createViteRoot()
     const plugin = hubWorkspace({ hosting: "cloudflare-module" } as never)
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: Record<string, unknown>, root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<unknown>
+    const config = nitroConfigHook(plugin)
 
     await config({ nitro: {}, root }, { command: "build", mode: "production" })
 
@@ -1013,13 +990,9 @@ describe("hubWorkspace", () => {
       const imports = options.assets === false ? 'import rootDir from "virtual:root-dir"\n' : ""
       await writeFile(join(root, "src/docs.workspace.ts"), `${imports}export default ${definition}\n`)
     }
-    await mkdir(join(root, ".vitehub"), { recursive: true })
-    await writeFile(join(root, ".vitehub", "hints.json"), '{"hints":[{"code":"STALE"}]}')
+    await writeSource(join(root, ".vitehub", "hints.json"), '{"hints":[{"code":"STALE"}]}')
     const plugin = hubWorkspace(options as never)
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: Record<string, unknown>, root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<unknown>
+    const config = nitroConfigHook(plugin)
     const warn = vi.fn()
 
     await config({ nitro: {}, root }, { command: "build", mode: "production" })
@@ -1057,10 +1030,7 @@ describe("hubWorkspace", () => {
   it.each(["netlify", "node-server"])("keeps the inferred local store implicit for %s hosting", async (hosting) => {
     const root = await createViteRoot()
     const plugin = hubWorkspace({ hosting } as never)
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: Record<string, unknown>, root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<unknown>
+    const config = nitroConfigHook(plugin)
 
     await config({ nitro: {}, root }, { command: "build", mode: "production" })
 
@@ -1070,8 +1040,7 @@ describe("hubWorkspace", () => {
   })
 
   it("keeps Vite workspace names relative to nested Vite roots while writing project state", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-vite-suffix-root-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-workspace-vite-suffix-root-")
     await mkdir(join(root, "frontend", "src"), { recursive: true })
     await mkdir(join(root, "server", "workspaces", "mirror"), { recursive: true })
     await writeFile(join(root, "frontend", "src", "docs.workspace.ts"), [
@@ -1107,10 +1076,7 @@ describe("hubWorkspace", () => {
         root: "app/server/workspaces/mirror",
       },
     })
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: { plugins?: string[] }, root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
     const userConfig: Parameters<typeof config>[0] = {
       root,
     }
@@ -1161,10 +1127,7 @@ describe("hubWorkspace", () => {
         token: () => process.env.WORKSPACE_TOKEN,
       },
     } as never)
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: { plugins?: string[] }, root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
     const userConfig: Parameters<typeof config>[0] = { root }
 
     await expect(config(userConfig, { command: "build", mode: "production" })).resolves.toMatchObject({
@@ -1190,10 +1153,7 @@ describe("hubWorkspace", () => {
       hosting: "cloudflare-module",
       store: { driver: "github", repo: () => process.env.WORKSPACE_REPO, root: "", token: () => process.env.WORKSPACE_TOKEN },
     } as never)
-    const config = mergedConfigHook(plugin.config) as (
-      config: { root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<unknown>
+    const config = nitroConfigHook(plugin)
     await config({ root }, { command: "build", mode: "production" })
 
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "workspace", "plugin.ts"), "utf8")
@@ -1211,10 +1171,7 @@ describe("hubWorkspace", () => {
     if (signal !== "nitro.preset") vi.stubEnv(signal, "cloudflare-module")
     const { hubWorkspace } = await import("../src/vite.ts")
     const plugin = hubWorkspace({ store: { driver: "github", repo: "onmax/repo" } })
-    const config = mergedConfigHook(plugin.config) as (config: {
-      nitro?: { preset?: string }
-      root: string
-    }, env: { command: "build", mode: string }) => Promise<{ nitro?: { rollupConfig?: { external?: unknown } } }>
+    const config = nitroConfigHook(plugin)
 
     const result = await config({
       ...(nitro ? { nitro } : {}),
@@ -1240,11 +1197,7 @@ describe("hubWorkspace", () => {
     ].join("\n"))
     Reflect.deleteProperty(globalThis, "__vitehubWorkspaceDefinitionLoads")
     const plugin = hubWorkspace()
-    const config = mergedConfigHook(plugin.config) as (config: {
-      nitro?: { preset?: string }
-      plugins?: unknown[]
-      root: string
-    }, env: { command: "build" | "serve", mode: string }) => Promise<{ nitro?: { cloudflare?: { wrangler?: { artifacts?: unknown } } } }>
+    const config = nitroConfigHook(plugin)
 
     const result = await config({ ...(nitro ? { nitro } : {}), plugins: [{ name: "nitro:main" }], root }, { command, mode: command === "build" ? "production" : "development" })
 
@@ -1259,9 +1212,7 @@ describe("hubWorkspace", () => {
     vi.stubEnv("SERVER_PRESET", "cloudflare-module")
     const { hubWorkspace } = await import("../src/vite.ts")
     const plugin = hubWorkspace({ store: { driver: "github", repo: "onmax/repo" } })
-    const config = mergedConfigHook(plugin.config) as (config: {
-      root: string
-    }, env: { command: "build", mode: string }) => Promise<{ nitro?: { rollupConfig?: { external?: unknown } } }>
+    const config = nitroConfigHook(plugin)
 
     const result = await config({
       root,
@@ -1278,9 +1229,7 @@ describe("hubWorkspace", () => {
     vi.stubEnv("NITRO_PRESET", "cloudflare-module")
     const { hubWorkspace } = await import("../src/vite.ts")
     const plugin = hubWorkspace({ store: { branch: " ", driver: "github", repo: " ", root: " " } })
-    const config = mergedConfigHook(plugin.config) as (config: {
-      root: string
-    }, env: { command: "build", mode: string }) => Promise<unknown>
+    const config = nitroConfigHook(plugin)
 
     await config({
       root,
@@ -1299,9 +1248,7 @@ describe("hubWorkspace", () => {
     vi.stubEnv("VITEHUB_WORKSPACE_GITHUB_REPOSITORY", "vite-hub/build-repository")
     const { hubWorkspace } = await import("../src/vite.ts")
     const plugin = hubWorkspace({ store: { driver: "github" } })
-    const config = mergedConfigHook(plugin.config) as (config: {
-      root: string
-    }, env: { command: "build", mode: string }) => Promise<unknown>
+    const config = nitroConfigHook(plugin)
 
     await config({
       root,
@@ -1320,10 +1267,7 @@ describe("hubWorkspace", () => {
         driver: "vercel",
       },
     })
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: { plugins?: string[] }, root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
     const userConfig: Parameters<typeof config>[0] = {
       root,
     }
@@ -1350,10 +1294,7 @@ describe("hubWorkspace", () => {
     const root = await createViteRoot()
     const { hubWorkspace } = await import("../src/vite.ts")
     const plugin = hubWorkspace()
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: { plugins?: string[] }, root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
     const userConfig: Parameters<typeof config>[0] = { root }
 
     await expect(config(userConfig, { command: "build", mode: "production" })).resolves.toMatchObject({
@@ -1379,10 +1320,7 @@ describe("hubWorkspace", () => {
       root: "server/workspaces",
       store: { driver: "local" },
     })
-    const config = mergedConfigHook(plugin.config) as (
-      config: { nitro?: { plugins?: string[] }, root: string },
-      env: { command: "serve", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
     const userConfig: Parameters<typeof config>[0] = {
       root,
     }
@@ -1406,10 +1344,7 @@ describe("hubWorkspace", () => {
   it("emits Nitro runtime setup when the Nitro Vite plugin is installed", async () => {
     const root = await createViteRoot()
     const plugin = hubWorkspace()
-    const config = mergedConfigHook(plugin.config) as (
-      config: { plugins?: unknown[], root: string },
-      env: { command: "serve", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
 
     await expect(config({
       plugins: [{ name: "nitro:main" }],
@@ -1446,10 +1381,7 @@ describe("hubWorkspace", () => {
   it("activates Cloudflare Artifacts bindings in the Vite-generated Nitro runtime", async () => {
     const root = await createViteRoot()
     const plugin = hubWorkspace({ store: { driver: "cloudflare" } })
-    const config = mergedConfigHook(plugin.config) as (
-      config: { plugins?: unknown[], root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
 
     await expect(config({ plugins: [{ name: "nitro:main" }], root }, { command: "build", mode: "production" })).resolves.toMatchObject({
       nitro: {
@@ -1474,10 +1406,7 @@ describe("hubWorkspace", () => {
     await writeFile(join(root, "src", "docs.workspace.ts"), "export default { store: { driver: 'cloudflare' } }\n")
     const { hubWorkspace } = await import("../src/vite.ts")
     const plugin = hubWorkspace()
-    const config = mergedConfigHook(plugin.config) as (
-      config: { plugins?: unknown[], root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<unknown>
+    const config = nitroConfigHook(plugin)
 
     await config({ plugins: [{ name: "nitro:main" }], root }, { command: "build", mode: "production" })
 
@@ -1538,8 +1467,7 @@ describe("hubWorkspace", () => {
   it("uses discovered source roots from generated Nitro workspace registries", async () => {
     const testRoot = join(process.cwd(), "..", "..", ".vitest-tmp")
     await mkdir(testRoot, { recursive: true })
-    const root = await mkdtemp(join(testRoot, "vitehub-workspace-nitro-source-root-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-workspace-nitro-source-root-", testRoot)
     await mkdir(join(root, "server", "workspaces", "sync"), { recursive: true })
     await writeFile(join(root, "source.md"), "PROJECT_ROOT_FALLBACK_SHOULD_NOT_BE_READ\n")
     await writeFile(join(root, "server", "workspaces", "sync", "source.md"), "COLOCATED_SOURCE_SYNC_OK\n")
@@ -1560,22 +1488,16 @@ describe("hubWorkspace", () => {
 
     const registry = (await import(`${pathToFileURL(join(root, ".vitehub", "nitro", "workspace", "registry.js")).href}?t=${Date.now()}`)).default
     setWorkspaceRuntimeRegistry(registry)
-    try {
-      const workspace = useWorkspaceFacade("sync", { mode: "write" })
-      await workspace.sync({ sources: ["colocated"] })
-      await expect(workspace.fs.readFile("synced/source.md", { encoding: "utf8" })).resolves.toBe("COLOCATED_SOURCE_SYNC_OK\n")
-    }
-    finally {
-      resetWorkspaceRegistry()
-    }
+    onTestFinished(resetWorkspaceRegistry)
+    const workspace = useWorkspaceFacade("sync", { mode: "write" })
+    await workspace.sync({ sources: ["colocated"] })
+    await expect(workspace.fs.readFile("synced/source.md", { encoding: "utf8" })).resolves.toBe("COLOCATED_SOURCE_SYNC_OK\n")
   })
 
   it("keeps generated workspace files in project ViteHub state when Vite root is app", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-vite-app-root-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-workspace-vite-app-root-")
     await mkdir(join(root, "app"), { recursive: true })
-    await mkdir(join(root, "server", "workspaces", "mirror"), { recursive: true })
-    await writeFile(join(root, "server", "workspaces", "mirror", "config.ts"), [
+    await writeSource(join(root, "server", "workspaces", "mirror", "config.ts"), [
       `export default { store: { driver: "memory" } }`,
       ``,
     ].join("\n"))
@@ -1588,10 +1510,7 @@ describe("hubWorkspace", () => {
         root: "server/workspaces/mirror",
       },
     })
-    const config = mergedConfigHook(plugin.config) as (
-      config: { root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
 
     await expect(config({
       root: join(root, "app"),
@@ -1607,11 +1526,9 @@ describe("hubWorkspace", () => {
   })
 
   it("keeps generated workspace files in project ViteHub state when Vite root is nested", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-vite-nested-root-"))
-    tempDirs.push(root)
+    const root = await tempRoot("vitehub-workspace-vite-nested-root-")
     await mkdir(join(root, "frontend"), { recursive: true })
-    await mkdir(join(root, "server", "workspaces", "mirror"), { recursive: true })
-    await writeFile(join(root, "server", "workspaces", "mirror", "config.ts"), [
+    await writeSource(join(root, "server", "workspaces", "mirror", "config.ts"), [
       `export default { store: { driver: "memory" } }`,
       ``,
     ].join("\n"))
@@ -1624,10 +1541,7 @@ describe("hubWorkspace", () => {
         root: "server/workspaces/mirror",
       },
     })
-    const config = mergedConfigHook(plugin.config) as (
-      config: { root: string },
-      env: { command: "build", mode: string },
-    ) => Promise<{ nitro?: { plugins?: string[] } }>
+    const config = nitroConfigHook(plugin)
 
     await expect(config({
       root: join(root, "frontend"),
@@ -1645,13 +1559,9 @@ describe("hubWorkspace", () => {
   it("materializes the workspace runtime package for Vercel build output", async () => {
     const root = await createViteRoot()
     const plugin = hubWorkspace()
-    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
     providerOutput.addVercelRuntimePackages.mockClear()
 
-    await configResolved({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await closeBundle.handler()
+    await buildWorkspace(plugin, root)
 
     expect(providerOutput.addVercelRuntimePackages).toHaveBeenCalledWith({
       packages: [{ name: "@vite-hub/workspace", resolveFrom: expect.any(String) }],
@@ -1666,13 +1576,9 @@ describe("hubWorkspace", () => {
         driver: "vercel",
       },
     })
-    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
     providerOutput.addVercelRuntimePackages.mockClear()
 
-    await configResolved({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await closeBundle.handler()
+    await buildWorkspace(plugin, root)
 
     expect(providerOutput.addVercelRuntimePackages).toHaveBeenCalledWith({
       packages: [{ name: "@vite-hub/workspace", resolveFrom: expect.any(String) }],
@@ -1689,13 +1595,9 @@ describe("hubWorkspace", () => {
       `})`,
     ].join("\n"))
     const plugin = hubWorkspace()
-    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
     providerOutput.addVercelRuntimePackages.mockClear()
 
-    await configResolved({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await closeBundle.handler()
+    await buildWorkspace(plugin, root)
 
     expect(providerOutput.addVercelRuntimePackages).toHaveBeenCalledWith({
       packages: [{ name: "@vite-hub/workspace", resolveFrom: expect.any(String) }],
@@ -1706,11 +1608,10 @@ describe("hubWorkspace", () => {
   it("merges explicit Cloudflare Artifacts bindings into provider output", async () => {
     const root = await createViteRoot()
     const outputRoot = createDefaultCloudflareOutputRoot(root)
-    await mkdir(outputRoot, { recursive: true })
-    await writeFile(join(outputRoot, "wrangler.json"), `${JSON.stringify({
+    await writeWrangler(outputRoot, {
       artifacts: [{ binding: "APP_ARTIFACTS", namespace: "app" }],
       d1_databases: [{ binding: "DB", database_id: "database-id", database_name: "app" }],
-    }, null, 2)}\n`, "utf8")
+    })
     const plugin = hubWorkspace({
       store: {
         binding: "WORKSPACE_FILES",
@@ -1718,15 +1619,10 @@ describe("hubWorkspace", () => {
         driver: "cloudflare",
       },
     })
-    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
 
-    await configResolved({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await closeBundle.handler()
+    await buildWorkspace(plugin, root)
 
-    const wrangler = JSON.parse(await readFile(join(outputRoot, "wrangler.json"), "utf8"))
-    expect(wrangler).toEqual({
+    expect(await readWrangler(outputRoot)).toEqual({
       artifacts: [
         { binding: "APP_ARTIFACTS", namespace: "app" },
         { binding: "WORKSPACE_FILES", namespace: "workspaces" },
@@ -1737,8 +1633,7 @@ describe("hubWorkspace", () => {
 
   it("writes the module-level Artifacts binding when a Definition without a store cannot load at build time", async () => {
     const root = await createViteRoot()
-    await mkdir(join(root, "server", "workspaces", "mirror"), { recursive: true })
-    await writeFile(join(root, "server", "workspaces", "mirror", "config.ts"), [
+    await writeSource(join(root, "server", "workspaces", "mirror", "config.ts"), [
       `import { defineWorkspace } from "@vite-hub/workspace"`,
       `import { useServerEnv } from "#vitehub/env/server"`,
       `export default defineWorkspace({ rules: { "/**": { write: Boolean(useServerEnv) } } })`,
@@ -1759,8 +1654,7 @@ describe("hubWorkspace", () => {
     await prepareWorkspaceProviderOutput(plugin)
     await testFunction(plugin.closeBundle, async () => {})()
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([{ binding: "WORKSPACE_ARTIFACTS", namespace: "quiver-airtable" }])
+    expect(await readWranglerArtifacts(root)).toEqual([{ binding: "WORKSPACE_ARTIFACTS", namespace: "quiver-airtable" }])
   })
 
   it("skips a Definition that cannot load at build time when its source shows a store without an Artifacts binding", async () => {
@@ -1781,8 +1675,7 @@ describe("hubWorkspace", () => {
     await prepareWorkspaceProviderOutput(plugin)
     await testFunction(plugin.closeBundle, async () => {})()
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([{ binding: "WORKSPACE_FILES", namespace: "workspaces" }])
+    expect(await readWranglerArtifacts(root)).toEqual([{ binding: "WORKSPACE_FILES", namespace: "workspaces" }])
   })
 
   it("fails with WORKSPACE_B0005 when a Definition that cannot load at build time imports its store", async () => {
@@ -1853,17 +1746,10 @@ describe("hubWorkspace", () => {
       ``,
     ].join("\n"))
     const plugin = hubWorkspace()
-    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
 
-    await configResolved({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await closeBundle.handler()
+    await buildWorkspace(plugin, root)
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([
-      { binding: "DEFINITION_FILES", namespace: "definition-workspaces" },
-    ])
+    expect(await readWranglerArtifacts(root)).toEqual(definitionFilesArtifacts)
   })
 
   it("does not inspect source during Provider Output when Definitions load", async () => {
@@ -1871,22 +1757,20 @@ describe("hubWorkspace", () => {
     await writeFile(join(root, "src", "docs.workspace.ts"), `export default { store: { driver: "memory" } }\n`)
     const scanner = await import("@vite-hub/internal/build/scan-module")
     const scan = vi.spyOn(scanner, "scanModuleText")
-    try {
-      const plugin = hubWorkspace({ assets: false })
-      const config = await mergedConfigHook(plugin.config)({ root, plugins: [{ name: "nitro:main" }] }, { command: "build", mode: "production" })
-      const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-      const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
-      await configResolved({ ...config, command: "build", root })
-      expect(scan).toHaveBeenCalled()
-      await prepareWorkspaceProviderOutput(plugin)
-      scan.mockClear()
-      await closeBundle.handler()
-
-      expect(scan).not.toHaveBeenCalled()
-    }
-    finally {
+    onTestFinished(() => {
       scan.mockRestore()
-    }
+    })
+    const plugin = hubWorkspace({ assets: false })
+    const config = await mergedConfigHook(plugin.config)({ root, plugins: [{ name: "nitro:main" }] }, { command: "build", mode: "production" })
+    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
+    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
+    await configResolved({ ...config, command: "build", root })
+    expect(scan).toHaveBeenCalled()
+    await prepareWorkspaceProviderOutput(plugin)
+    scan.mockClear()
+    await closeBundle.handler()
+
+    expect(scan).not.toHaveBeenCalled()
   })
 
   it("discovers Cloudflare Artifacts definitions created after buildEnd", async () => {
@@ -1914,8 +1798,7 @@ describe("hubWorkspace", () => {
     ].join("\n"))
     await testFunction(plugin.closeBundle, async () => {})()
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toContainEqual({ binding: "LATE_WORKSPACE_FILES", namespace: "late" })
+    expect(await readWranglerArtifacts(root)).toContainEqual({ binding: "LATE_WORKSPACE_FILES", namespace: "late" })
     expect(browserWrite).toHaveBeenCalledOnce()
   })
 
@@ -1962,17 +1845,10 @@ describe("hubWorkspace", () => {
     await rm(join(root, "src", "docs.workspace.ts"))
     await writeFile(join(root, "src", "docs.workspace.cjs"), `module.exports = { store: { binding: "DEFINITION_FILES", namespace: "definition-workspaces", driver: "cloudflare" } }\n`)
     const plugin = hubWorkspace({ assets: false })
-    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
 
-    await configResolved({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await closeBundle.handler()
+    await buildWorkspace(plugin, root)
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([
-      { binding: "DEFINITION_FILES", namespace: "definition-workspaces" },
-    ])
+    expect(await readWranglerArtifacts(root)).toEqual(definitionFilesArtifacts)
   })
 
   it("resolves wrapped CommonJS default Workspace Definitions", async () => {
@@ -1980,12 +1856,9 @@ describe("hubWorkspace", () => {
     await rm(join(root, "src", "docs.workspace.ts"))
     await writeFile(join(root, "src", "docs.workspace.cjs"), `module.exports = { default: { store: { binding: "DEFINITION_FILES", namespace: "definition-workspaces", driver: "cloudflare" } } }\n`)
     const plugin = hubWorkspace({ assets: false })
-    await (plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>)({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await (plugin.closeBundle as { handler: () => Promise<void> }).handler()
+    await buildWorkspace(plugin, root)
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([{ binding: "DEFINITION_FILES", namespace: "definition-workspaces" }])
+    expect(await readWranglerArtifacts(root)).toEqual(definitionFilesArtifacts)
   })
 
   it.each([
@@ -2000,12 +1873,9 @@ describe("hubWorkspace", () => {
       : `module.exports = { artifactStore: { binding: "DEFINITION_FILES", namespace: "definition-workspaces", driver: "cloudflare" } }\n`)
     await writeFile(join(root, "src", `docs.workspace.${esm ? "ts" : "cjs"}`), `${definitionSource}\n`)
     const plugin = hubWorkspace({ assets: false })
-    await (plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>)({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await (plugin.closeBundle as { handler: () => Promise<void> }).handler()
+    await buildWorkspace(plugin, root)
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([{ binding: "DEFINITION_FILES", namespace: "definition-workspaces" }])
+    expect(await readWranglerArtifacts(root)).toEqual(definitionFilesArtifacts)
   })
 
   it.each(["exports.default", "module.exports.default"])("resolves %s CommonJS Workspace Definitions", async exportTarget => {
@@ -2013,12 +1883,9 @@ describe("hubWorkspace", () => {
     await rm(join(root, "src", "docs.workspace.ts"))
     await writeFile(join(root, "src", "docs.workspace.cjs"), `${exportTarget} = { store: { binding: "DEFINITION_FILES", namespace: "definition-workspaces", driver: "cloudflare" } }\n`)
     const plugin = hubWorkspace({ assets: false })
-    await (plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>)({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await (plugin.closeBundle as { handler: () => Promise<void> }).handler()
+    await buildWorkspace(plugin, root)
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([{ binding: "DEFINITION_FILES", namespace: "definition-workspaces" }])
+    expect(await readWranglerArtifacts(root)).toEqual(definitionFilesArtifacts)
   })
 
   it.each([
@@ -2030,17 +1897,10 @@ describe("hubWorkspace", () => {
     await writeFile(join(root, "src", "workspace-stores.cjs"), `exports.artifactStore = { binding: "DEFINITION_FILES", namespace: "definition-workspaces", driver: "cloudflare" }\n`)
     await writeFile(join(root, "src", "docs.workspace.cjs"), `${declaration}\nmodule.exports = { store }\n`)
     const plugin = hubWorkspace({ assets: false })
-    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
 
-    await configResolved({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await closeBundle.handler()
+    await buildWorkspace(plugin, root)
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([
-      { binding: "DEFINITION_FILES", namespace: "definition-workspaces" },
-    ])
+    expect(await readWranglerArtifacts(root)).toEqual(definitionFilesArtifacts)
   })
 
   it("resolves definition-level Cloudflare Artifacts bindings through raw text imports", async () => {
@@ -2059,17 +1919,10 @@ describe("hubWorkspace", () => {
       ``,
     ].join("\n"))
     const plugin = hubWorkspace()
-    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
 
-    await configResolved({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await closeBundle.handler()
+    await buildWorkspace(plugin, root)
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([
-      { binding: "DEFINITION_FILES", namespace: "definition-workspaces" },
-    ])
+    expect(await readWranglerArtifacts(root)).toEqual(definitionFilesArtifacts)
   })
 
   it("does not import Workspace Definitions when build-time assets are disabled", async () => {
@@ -2097,25 +1950,11 @@ describe("hubWorkspace", () => {
       ``,
     ].join("\n"))
     const plugin = hubWorkspace({ assets: false })
-    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
 
-    const previousDriver = process.env.WORKSPACE_DRIVER
-    process.env.WORKSPACE_DRIVER = "cloudflare"
-    try {
-      await configResolved({ command: "build", root })
-      await prepareWorkspaceProviderOutput(plugin)
-      await closeBundle.handler()
-    }
-    finally {
-      if (previousDriver === undefined) delete process.env.WORKSPACE_DRIVER
-      else process.env.WORKSPACE_DRIVER = previousDriver
-    }
+    vi.stubEnv("WORKSPACE_DRIVER", "cloudflare")
+    await buildWorkspace(plugin, root)
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([
-      { binding: "DEFINITION_FILES", namespace: "definition-workspaces" },
-    ])
+    expect(await readWranglerArtifacts(root)).toEqual(definitionFilesArtifacts)
   })
 
   it("emits aliased definition-level Cloudflare Artifacts bindings when assets are disabled", async () => {
@@ -2151,10 +1990,7 @@ describe("hubWorkspace", () => {
     await prepareWorkspaceProviderOutput(plugin)
     await closeBundle.handler()
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([
-      { binding: "DEFINITION_FILES", namespace: "definition-workspaces" },
-    ])
+    expect(await readWranglerArtifacts(root)).toEqual(definitionFilesArtifacts)
   })
 
   it("uses the aliased Definition entry to discover Cloudflare Artifacts bindings", async () => {
@@ -2176,8 +2012,7 @@ describe("hubWorkspace", () => {
     await prepareWorkspaceProviderOutput(plugin)
     await closeBundle.handler()
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([{ binding: "MAPPED_FILES", namespace: "mapped" }])
+    expect(await readWranglerArtifacts(root)).toEqual([{ binding: "MAPPED_FILES", namespace: "mapped" }])
   })
 
   it.each([false, ["notes"]] as Array<false | string[]>)("emits definition-level Cloudflare Artifacts bindings independently of asset selection", async (assets) => {
@@ -2189,17 +2024,10 @@ describe("hubWorkspace", () => {
       ``,
     ].join("\n"))
     const plugin = hubWorkspace({ assets, projectRoot: "." })
-    const configResolved = plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>
-    const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
 
-    await configResolved({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await closeBundle.handler()
+    await buildWorkspace(plugin, root)
 
-    const wrangler = JSON.parse(await readFile(join(createDefaultCloudflareOutputRoot(root), "wrangler.json"), "utf8"))
-    expect(wrangler.artifacts).toEqual([
-      { binding: "DEFINITION_FILES", namespace: "definition-workspaces" },
-    ])
+    expect(await readWranglerArtifacts(root)).toEqual(definitionFilesArtifacts)
   })
 
   it("preserves an app-owned empty Artifacts list when Workspace owns no bindings", async () => {
@@ -2210,9 +2038,7 @@ describe("hubWorkspace", () => {
     await writeFile(join(outputRoot, "wrangler.json"), appConfig, "utf8")
     const plugin = hubWorkspace({ store: { driver: "memory" } })
 
-    await (plugin.configResolved as (config: { command: "build", root: string }) => Promise<void>)({ command: "build", root })
-    await prepareWorkspaceProviderOutput(plugin)
-    await (plugin.closeBundle as { handler: () => Promise<void> }).handler()
+    await buildWorkspace(plugin, root)
 
     await expect(readFile(join(outputRoot, "wrangler.json"), "utf8")).resolves.toBe(appConfig)
     await expect(readFile(join(outputRoot, ".vitehub-workspace-artifacts-bindings.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
@@ -2221,24 +2047,19 @@ describe("hubWorkspace", () => {
   it("reuses an exact app-owned Cloudflare Artifacts binding without claiming it", async () => {
     const root = await createViteRoot()
     const outputRoot = createDefaultCloudflareOutputRoot(root)
-    await mkdir(outputRoot, { recursive: true })
-    await writeFile(join(outputRoot, "wrangler.json"), `${JSON.stringify({
+    await writeWrangler(outputRoot, {
       artifacts: [{ binding: "WORKSPACE_FILES", namespace: "workspaces" }],
-    }, null, 2)}\n`, "utf8")
+    })
 
     const enabledPlugin = hubWorkspace({
       store: { binding: "WORKSPACE_FILES", namespace: "workspaces", driver: "cloudflare" },
     })
-    await (enabledPlugin.configResolved as (config: { command: "build", root: string }) => Promise<void>)({ command: "build", root })
-    await prepareWorkspaceProviderOutput(enabledPlugin)
-    await (enabledPlugin.closeBundle as { handler: () => Promise<void> }).handler()
+    await buildWorkspace(enabledPlugin, root)
 
     const disabledPlugin = hubWorkspace({ store: { driver: "memory" } })
-    await (disabledPlugin.configResolved as (config: { command: "build", root: string }) => Promise<void>)({ command: "build", root })
-    await prepareWorkspaceProviderOutput(disabledPlugin)
-    await (disabledPlugin.closeBundle as { handler: () => Promise<void> }).handler()
+    await buildWorkspace(disabledPlugin, root)
 
-    await expect(readFile(join(outputRoot, "wrangler.json"), "utf8").then(JSON.parse)).resolves.toEqual({
+    await expect(readWrangler(outputRoot)).resolves.toEqual({
       artifacts: [{ binding: "WORKSPACE_FILES", namespace: "workspaces" }],
     })
   })
@@ -2246,10 +2067,9 @@ describe("hubWorkspace", () => {
   it("rejects collisions with app-owned Cloudflare Artifacts bindings", async () => {
     const root = await createViteRoot()
     const outputRoot = createDefaultCloudflareOutputRoot(root)
-    await mkdir(outputRoot, { recursive: true })
-    await writeFile(join(outputRoot, "wrangler.json"), `${JSON.stringify({
+    await writeWrangler(outputRoot, {
       artifacts: [{ binding: "WORKSPACE_FILES", namespace: "app" }],
-    }, null, 2)}\n`, "utf8")
+    })
     const plugin = hubWorkspace({
       store: { binding: "WORKSPACE_FILES", namespace: "workspaces", driver: "cloudflare" },
     })
@@ -2262,7 +2082,7 @@ describe("hubWorkspace", () => {
     await expect(closeBundle.handler()).rejects.toThrow(
       'Cloudflare Artifacts binding "WORKSPACE_FILES" already exists in Wrangler config with namespace "app", but Workspace requested namespace "workspaces"',
     )
-    await expect(readFile(join(outputRoot, "wrangler.json"), "utf8").then(JSON.parse)).resolves.toEqual({
+    await expect(readWrangler(outputRoot)).resolves.toEqual({
       artifacts: [{ binding: "WORKSPACE_FILES", namespace: "app" }],
     })
   })
@@ -2292,26 +2112,21 @@ describe("hubWorkspace", () => {
   it("replaces and removes only Workspace-owned Cloudflare Artifacts bindings", async () => {
     const root = await createViteRoot()
     const outputRoot = createDefaultCloudflareOutputRoot(root)
-    await mkdir(outputRoot, { recursive: true })
-    await writeFile(join(outputRoot, "wrangler.json"), `${JSON.stringify({
+    await writeWrangler(outputRoot, {
       artifacts: [{ binding: "APP_ARTIFACTS", namespace: "app" }],
-    }, null, 2)}\n`, "utf8")
+    })
 
     const oldPlugin = hubWorkspace({
       store: { binding: "OLD_WORKSPACE_FILES", namespace: "old", driver: "cloudflare" },
     })
-    await (oldPlugin.configResolved as (config: { command: "build", root: string }) => Promise<void>)({ command: "build", root })
-    await prepareWorkspaceProviderOutput(oldPlugin)
-    await (oldPlugin.closeBundle as { handler: () => Promise<void> }).handler()
+    await buildWorkspace(oldPlugin, root)
 
     const newPlugin = hubWorkspace({
       store: { binding: "NEW_WORKSPACE_FILES", namespace: "new", driver: "cloudflare" },
     })
-    await (newPlugin.configResolved as (config: { command: "build", root: string }) => Promise<void>)({ command: "build", root })
-    await prepareWorkspaceProviderOutput(newPlugin)
-    await (newPlugin.closeBundle as { handler: () => Promise<void> }).handler()
+    await buildWorkspace(newPlugin, root)
 
-    await expect(readFile(join(outputRoot, "wrangler.json"), "utf8").then(JSON.parse)).resolves.toEqual({
+    await expect(readWrangler(outputRoot)).resolves.toEqual({
       artifacts: [
         { binding: "APP_ARTIFACTS", namespace: "app" },
         { binding: "NEW_WORKSPACE_FILES", namespace: "new" },
@@ -2319,11 +2134,9 @@ describe("hubWorkspace", () => {
     })
 
     const disabledPlugin = hubWorkspace({ store: { driver: "memory" } })
-    await (disabledPlugin.configResolved as (config: { command: "build", root: string }) => Promise<void>)({ command: "build", root })
-    await prepareWorkspaceProviderOutput(disabledPlugin)
-    await (disabledPlugin.closeBundle as { handler: () => Promise<void> }).handler()
+    await buildWorkspace(disabledPlugin, root)
 
-    await expect(readFile(join(outputRoot, "wrangler.json"), "utf8").then(JSON.parse)).resolves.toEqual({
+    await expect(readWrangler(outputRoot)).resolves.toEqual({
       artifacts: [{ binding: "APP_ARTIFACTS", namespace: "app" }],
     })
   })
@@ -2357,7 +2170,7 @@ describe("hubWorkspace", () => {
     firstWrite.resolve()
     await Promise.all([firstClose, secondClose])
 
-    const wrangler = await readFile(join(outputRoot, "wrangler.json"), "utf8").then(JSON.parse)
+    const wrangler = await readWrangler(outputRoot)
     const ownedBindings = await readFile(join(outputRoot, ".vitehub-workspace-artifacts-bindings.json"), "utf8").then(JSON.parse)
     expect([
       [{ binding: "FIRST_WORKSPACE_FILES", namespace: "first" }],

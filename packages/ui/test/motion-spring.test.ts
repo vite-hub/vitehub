@@ -1,45 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { forceReducedMotion } from "../src/motion/reduced-motion.ts";
 import { createSpring, setMotionSlowFactor, springs } from "../src/motion/spring.ts";
+import { stubAnimationFrames } from "./support/dom.ts";
 
-let queue: FrameRequestCallback[] = [];
-let now = 0;
-let requests = 0;
-
-function tick(frames = 1): void {
-  for (let index = 0; index < frames; index++) {
-    const callbacks = queue;
-    queue = [];
-    now += 1000 / 60;
-    for (const callback of callbacks) callback(now);
-  }
-}
-
-function framesUntilIdle(limit = 2000): number {
-  let frames = 0;
-  while (queue.length && frames < limit) {
-    tick();
-    frames++;
-  }
-  return frames;
-}
+let raf: ReturnType<typeof stubAnimationFrames>;
+const tick = (frames = 1) => raf.tick(frames);
+const framesUntilIdle = (limit = 2000) => raf.flush(limit);
 
 beforeEach(() => {
-  queue = [];
-  now = 0;
-  requests = 0;
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    requests++;
-    queue.push(callback);
-    return requests;
-  });
+  raf = stubAnimationFrames();
 });
 
 afterEach(() => {
-  framesUntilIdle();
   setMotionSlowFactor(1);
   forceReducedMotion(undefined);
-  vi.unstubAllGlobals();
 });
 
 describe("createSpring", () => {
@@ -126,16 +100,16 @@ describe("createSpring", () => {
 
   it("asks for frames only while a spring moves", () => {
     const spring = createSpring(0, () => {});
-    expect(queue).toHaveLength(0);
+    expect(raf.queue).toHaveLength(0);
     spring.to(1);
     spring.to(2);
     createSpring(0, () => {}).to(1);
-    expect(queue).toHaveLength(1);
+    expect(raf.queue).toHaveLength(1);
     framesUntilIdle();
-    expect(queue).toHaveLength(0);
-    const asked = requests;
+    expect(raf.queue).toHaveLength(0);
+    const asked = raf.requests;
     tick(10);
-    expect(requests).toBe(asked);
+    expect(raf.requests).toBe(asked);
   });
 
   it("runs as many times slower as the slow factor", () => {
@@ -163,7 +137,7 @@ describe("createSpring", () => {
     const spring = createSpring(0, value => values.push(value));
     spring.to(1);
     expect(values).toEqual([1]);
-    expect(queue).toHaveLength(0);
+    expect(raf.queue).toHaveLength(0);
     spring.to(0, { tween: 0.15 });
     expect(spring.active).toBe(true);
   });

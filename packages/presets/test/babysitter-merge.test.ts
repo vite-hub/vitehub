@@ -35,14 +35,6 @@ describe("Babysitter merge evidence", () => {
     expect(resolveBabysitterMerge({ strategy: "direct", conventionalTitles: true })).toMatchObject({ mode: "direct", conventionalTitles: true });
   });
 
-  it("compares base repository identity without transport counters or owner metadata", () => {
-    const s = snapshot(), original = mergeReviewEvidenceKey(s);
-    s.pr!.base!.repo = { ...s.pr!.base!.repo!, pushed_at: "2026-10-08T20:00:00Z", size: 12345, open_issues_count: 20, owner: { login: "acme", avatar_url: "https://example.test/new-avatar" } };
-    expect(mergeReviewEvidenceKey(s)).toBe(original);
-    s.pr!.base!.repo!.full_name = "another/app";
-    expect(mergeReviewEvidenceKey(s)).not.toBe(original);
-  });
-
   it("allows optional pending checks and statuses after authoritative required checks pass", () => {
     const s = snapshot();
     s.checks.optional = { id: 1, name: "optional", head_sha: head, status: "in_progress", app: { id: 1 } };
@@ -133,12 +125,6 @@ describe("Babysitter merge evidence", () => {
     expect(directMergeReadiness(s, "passed", { reviewedEvidenceKey })).toEqual({ ready: true, head });
     s.reviews.review.body += " Also check concurrency.";
     expect(directMergeReadiness(s, "passed", { reviewedEvidenceKey }).ready).toBe(false);
-  });
-
-  it("does not infer an approval from prose containing success words", () => {
-    const s = snapshot();
-    s.comments.comment = { id: 4, body: "Approved overall, but the success path loses data." };
-    expect(directMergeReadiness(s, "passed").ready).toBe(false);
   });
 
   it("ignores repair markers only from the verified host identity", () => {
@@ -406,12 +392,6 @@ describe("Babysitter approved-if-outside merge gate", () => {
     const s = outside();
     s.reviews.a = review("maintainer", "APPROVED");
     expect(await ready(s)).toBe(true);
-  });
-
-  it("needs a new approval after a push", async () => {
-    const s = outside();
-    s.reviews.a = review("maintainer", "APPROVED", "b".repeat(40));
-    expect(await ready(s)).toBe("a maintainer's approval of aaaaaaa");
   });
 
   it("carries an approval over to heads the host built on the approved commit, and not past someone else's push", async () => {

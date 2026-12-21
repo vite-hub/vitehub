@@ -41,13 +41,90 @@ that differs from the linked Worker, set their names explicitly before you
 deploy (for example, set `blob.bucketName` and `queue.namePrefix`). Changing
 a resource name does not migrate its data.
 
+## Do not write a Wrangler config
+
+A ViteHub app on Cloudflare does not need its own `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml`. The build writes `.output/server/wrangler.json` with the bindings of your features, and `wrangler deploy` from the app root follows Nitro's redirect to that file. Put each Worker setting in the config that ViteHub reads:
+
+| Setting | Where to set it |
+| --- | --- |
+| Worker name | `name` |
+| Custom domain | `publicUrl`. See [Serve a Cloudflare Worker on its custom domain](/docs/development/integrations-and-output#serve-a-cloudflare-worker-on-its-custom-domain). |
+| D1 database id and name | `cloudflare` in the Database Definition, or `.vitehub/provision.json` after `vitehub provision run`. See [D1 with Drizzle](/docs/database/cloudflare-d1#select-cloudflare-and-identify-the-database). |
+| R2, KV, Queues, and other primitive resources | The primitive's options. ViteHub writes the binding. |
+| Compatibility date | `nitro.compatibilityDate` |
+| Vars, assets, observability, and bindings that no primitive writes | `nitro.cloudflare.wrangler` |
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    name: 'notes',
+    host: 'cloudflare',
+    publicUrl: 'https://notes.example.com',
+    database: true,
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      name: 'notes',
+      host: 'cloudflare',
+      publicUrl: 'https://notes.example.com',
+      database: true,
+    }),
+  ],
+})
+```
+:::
+::
+
+To set a Worker variable in either example, add this property at the top level of the config object:
+
+```ts fragment
+nitro: {
+  cloudflare: {
+    wrangler: { vars: { NOTES_MODE: 'public' } },
+  },
+},
+```
+
+Do not copy ids or bindings from `.output/server/wrangler.json` into a project file. Keep a project Wrangler config only when a tool outside the build reads it, such as a Deploy to Cloudflare template, or while you move an app from NuxtHub. Then [A project Wrangler config](#a-project-wrangler-config) tells you how ViteHub merges it.
+
 ## Workers Logs
 
-Cloudflare keeps no Worker logs unless `wrangler.json` turns on `observability`. ViteHub enables it in the generated `wrangler.json`, so `console.log` output and request logs appear in the Cloudflare dashboard after the first deploy. To turn it off or set a sampling rate, add `observability` to your project `wrangler.json`; ViteHub leaves your key unchanged:
+Cloudflare keeps no Worker logs unless `wrangler.json` turns on `observability`. ViteHub enables it in the generated `wrangler.json`, so `console.log` output and request logs appear in the Cloudflare dashboard after the first deploy. To turn it off or set a sampling rate, set `observability` in `nitro.cloudflare.wrangler`. ViteHub leaves your key unchanged:
 
-```json [wrangler.json]
-{ "observability": { "enabled": false } }
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts] fragment
+nitro: {
+  cloudflare: {
+    wrangler: { observability: { enabled: false } },
+  },
+},
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts] fragment
+nitro: {
+  cloudflare: {
+    wrangler: { observability: { enabled: false } },
+  },
+},
+```
+:::
+::
 
 ## Cloudflare boundaries
 
@@ -159,13 +236,13 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... pnpm vitehub provision run --
 
 In Nuxt, the host turns on Nitro's `cloudflare.deployConfig` by default, so a production build writes `.output/server/wrangler.json` (`nitro.cloudflare.deployConfig: false` turns that file off). Run `pnpm build` and `pnpm vitehub inspect output` to inspect generated files.
 
-The Worker gets ViteHub's tested `compatibility_date`, `2026-04-20`, not the day of the build, because Wrangler refuses a date newer than its own workerd. To use another date, set `nitro({ compatibilityDate: '2026-11-01' })` in Vite, or `nitro: { compatibilityDate: '2026-11-01' }` in `nuxt.config.ts`. You can also set `compatibility_date` in a project Wrangler config or set `COMPATIBILITY_DATE` in the build environment or the project's `.env` file.
+The Worker gets ViteHub's tested `compatibility_date`, `2026-04-20`, not the day of the build, because Wrangler refuses a date newer than its own workerd. To use another date, set `nitro: { compatibilityDate: '2026-11-01' }` in `vite.config.ts` or `nuxt.config.ts`. You can also set `COMPATIBILITY_DATE` in the build environment or the project's `.env` file.
 
 Some generated server files under `.vitehub/nitro/`, such as the Database middleware, import `cloudflare:workers`. ViteHub supplies the types that those files need, even without `@cloudflare/workers-types`. Install `@cloudflare/workers-types` to use other Worker APIs. The Nuxt server project loads the full Worker types. The app and `shared/` projects get `cloudflare:workers` and `DurableObjectState` without replacing browser DOM types, so Nuxt can check server auto-imports and typed routes. You do not need to add a `declare module "cloudflare:workers"` file or a `/// <reference types="@cloudflare/workers-types" />` line in the app.
 
 ### A project Wrangler config
 
-A project `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml` can declare bindings that ViteHub also writes, for example in a Deploy to Cloudflare template. Nitro merges that file into the generated config and joins the arrays. ViteHub then keeps one entry per name in `kv_namespaces`, `r2_buckets`, `ratelimits`, `hyperdrive`, `containers` (by matching `class_name` or `name`, with entries containing both linking the two forms), `durable_objects.bindings`, `migrations`, `queues`, `workflows`, `services`, `send_email`, and `analytics_engine_datasets`, at the top level and in each `env`. The Database integration does the same for `d1_databases`; see [Database hosts](/docs/database/hosts). It also removes repeated `compatibility_flags` and `secrets.required` names.
+Most apps do not need this file. See [Do not write a Wrangler config](#do-not-write-a-wrangler-config). A project `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml` can declare bindings that ViteHub also writes, for example in a Deploy to Cloudflare template. Nitro merges that file into the generated config and joins the arrays. ViteHub then keeps one entry per name in `kv_namespaces`, `r2_buckets`, `ratelimits`, `hyperdrive`, `containers` (by matching `class_name` or `name`, with entries containing both linking the two forms), `durable_objects.bindings`, `migrations`, `queues`, `workflows`, `services`, `send_email`, and `analytics_engine_datasets`, at the top level and in each `env`. The Database integration does the same for `d1_databases`; see [Database hosts](/docs/database/hosts). It also removes repeated `compatibility_flags` and `secrets.required` names.
 
 - ViteHub's entry wins. The project entry fills fields it lacks, such as a KV `id`.
 - An all-zero id, such as `00000000000000000000000000000000` or `00000000-0000-4000-8000-000000000000`, never names a resource. A real id from either side replaces it.
@@ -218,14 +295,35 @@ export class Counter extends DurableObject {
 }
 ```
 
-Declare the binding and its migration in your project Wrangler config. ViteHub does not write them:
+Declare the binding and its migration in `nitro.cloudflare.wrangler`. ViteHub does not write them:
 
-```json [wrangler.json]
-{
-  "durable_objects": { "bindings": [{ "name": "COUNTER", "class_name": "Counter" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }]
-}
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts] fragment
+nitro: {
+  cloudflare: {
+    wrangler: {
+      durable_objects: { bindings: [{ name: 'COUNTER', class_name: 'Counter' }] },
+      migrations: [{ tag: 'v1', new_sqlite_classes: ['Counter'] }],
+    },
+  },
+},
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts] fragment
+nitro: {
+  cloudflare: {
+    wrangler: {
+      durable_objects: { bindings: [{ name: 'COUNTER', class_name: 'Counter' }] },
+      migrations: [{ tag: 'v1', new_sqlite_classes: ['Counter'] }],
+    },
+  },
+},
+```
+:::
+::
 
 A route then reaches the class through `env.COUNTER` from `cloudflare:workers`. For the types of `DurableObject`, install `@cloudflare/workers-types`.
 
@@ -378,7 +476,7 @@ Set `browser: true` (or `browser: { remote: true }` to use hosted Browser Run du
 
 ## Read a binding
 
-For a Cloudflare feature that no primitive covers, such as a Range request on R2 or a `send_email` binding, declare the binding in the project `wrangler.json`, run `wrangler types` for `Cloudflare.Env` types, and read it with `getHostBinding()` from `vite-hub/runtime`:
+For a Cloudflare feature that no primitive covers, such as a Range request on R2 or a `send_email` binding, declare the binding in `nitro.cloudflare.wrangler`, build the app, run `wrangler types --config .output/server/wrangler.json` for `Cloudflare.Env` types, and read it with `getHostBinding()` from `vite-hub/runtime`:
 
 ```ts [server/routes/videos/[file].ts] fragment
 import { defineEventHandler, getRouterParam } from "vite-hub/server";

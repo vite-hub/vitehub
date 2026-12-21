@@ -1,16 +1,17 @@
 import { existsSync } from "node:fs"
-import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createBlobVercelProvisionStep } from "../../blob/src/provision.ts"
-import { runViteHubCli } from "../src/index.ts"
 import { provisionEnv } from "../src/provision.ts"
 import * as deployHost from "../src/setup/deploy/host.ts"
 import { buildOutput, builtProject, expectNoLeak, fakeHosts } from "./setup-deploy-helpers.ts"
 import { runSetup } from "./setup-helpers.ts"
+import { runCli } from "./support/cli.ts"
+import { cloudflareEnv, wranglerLogin } from "./support/host.ts"
+import { readJson, readText } from "./support/temp.ts"
 
 import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
@@ -19,7 +20,6 @@ import type { SetupDeployOutput, SetupError } from "../src/setup/index.ts"
 
 type DeployJson = SetupDeployOutput & { error?: SetupError, rerun?: string }
 
-const cloudflareEnv = { CLOUDFLARE_ACCOUNT_ID: "acc-1", CLOUDFLARE_API_TOKEN: "cf-token-1" }
 const migratingDeploy = "npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && npx wrangler deploy --config ./server/wrangler.json"
 
 function fakeD1(events: string[] = []) {
@@ -62,18 +62,6 @@ function fakeBuild(root: string, events: string[]): ViteHubCliSpawn {
     events.push(existsSync(join(root, ".vitehub/provision.json")) ? "build with ids" : "build without ids")
     return { exitCode: 0 }
   }
-}
-
-function wranglerLogin(accounts: Array<{ id: string, name: string }>): HostCliRun {
-  return async (_command, args) => {
-    if (args.includes("auth")) return { exitCode: 0, stdout: JSON.stringify({ token: "wrangler-login-token", type: "oauth" }) }
-    if (args.includes("whoami")) return { exitCode: 0, stdout: JSON.stringify({ accounts, loggedIn: true }) }
-    return { exitCode: 1, stdout: "" }
-  }
-}
-
-async function readState(root: string): Promise<unknown> {
-  return JSON.parse(await readFile(join(root, ".vitehub/provision.json"), "utf8"))
 }
 
 describe("vitehub deploy provisions the host", () => {
@@ -317,7 +305,7 @@ describe("vitehub deploy provisions the host", () => {
       changed: [{ kind: "cloudflare-d1", name: "my-app-db", status: "create", step: "database:cloudflare-d1" }],
       ids: { d1: { DB: "d1-1" } },
     })
-    expect(await readState(root)).toEqual({ cloudflare: { d1: { DB: "d1-1" } } })
+    expect(await readJson(root, ".vitehub/provision.json")).toEqual({ cloudflare: { d1: { DB: "d1-1" } } })
   })
 
   it("creates nothing on the second deploy", async () => {
@@ -327,14 +315,14 @@ describe("vitehub deploy provisions the host", () => {
     const d1 = fakeD1(events)
     const options = { provisionSteps: () => [d1.step], spawn: fakeBuild(root, events) }
     expect((await runSetup(["deploy", "--yes", "--json"], root, hosts.env, options)).exitCode).toBe(0)
-    const state = await readFile(join(root, ".vitehub/provision.json"), "utf8")
+    const state = await readText(root, ".vitehub/provision.json")
 
     const second = await runSetup<DeployJson>(["deploy", "--yes"], root, hosts.env, options)
     expect(second.exitCode, second.stdout + second.stderr).toBe(0)
     expect(second.stdout).not.toContain("Provision on")
     expect(d1.databases.size).toBe(1)
     expect(events).toEqual(["provision", "build with ids", "build with ids"])
-    expect(await readFile(join(root, ".vitehub/provision.json"), "utf8")).toBe(state)
+    expect(await readText(root, ".vitehub/provision.json")).toBe(state)
     expect((await hosts.state()).deploys).toBe(2)
 
     const json = await runSetup<DeployJson>(["deploy", "--yes", "--json"], root, hosts.env, options)
@@ -358,7 +346,7 @@ describe("vitehub deploy provisions the host", () => {
 
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.stdout).toContain("Provisioned 1 resource on cloudflare. Ids are in app/.vitehub/provision.json.\n")
-    expect(JSON.parse(await readFile(join(root, "app/.vitehub/provision.json"), "utf8"))).toEqual({ cloudflare: { d1: { DB: "d1-1" } } })
+    expect(await readJson(root, "app/.vitehub/provision.json")).toEqual({ cloudflare: { d1: { DB: "d1-1" } } })
   })
 
   it("skips provision with --no-provision", async () => {
@@ -380,7 +368,7 @@ describe("vitehub deploy provisions the host", () => {
     const d1 = fakeD1()
     const result = await runSetup<DeployJson>(["deploy", "--yes", "--json"], root, hosts.env, {
       provisionSteps: () => [d1.step],
-      runHostCli: wranglerLogin([{ id: "acc-login", name: "Mine" }]),
+      runHostCli: wranglerLogin([{ id: "acc-login", name: "Mine" }]).run,
       spawn: fakeBuild(root, []),
     })
 
@@ -395,7 +383,7 @@ describe("vitehub deploy provisions the host", () => {
     const root = await builtProject("cloudflare", { ".vitehub/link.json": JSON.stringify(link) })
     const hosts = await fakeHosts()
     const d1 = fakeD1()
-    const runHostCli = wranglerLogin([{ id: "acc-a", name: "A" }, { id: "acc-b", name: "B" }])
+    const runHostCli = wranglerLogin([{ id: "acc-a", name: "A" }, { id: "acc-b", name: "B" }]).run
     const result = await runSetup(["deploy", "--yes", "--json"], root, hosts.env, { provisionSteps: () => [d1.step], runHostCli, spawn: fakeBuild(root, []) })
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
@@ -407,7 +395,7 @@ describe("vitehub deploy provisions the host", () => {
     const hosts = await fakeHosts()
     const events: string[] = []
     const d1 = fakeD1(events)
-    const runHostCli = wranglerLogin([{ id: "acc-a", name: "A" }, { id: "acc-b", name: "B" }])
+    const runHostCli = wranglerLogin([{ id: "acc-a", name: "A" }, { id: "acc-b", name: "B" }]).run
     const result = await runSetup<DeployJson>(["deploy", "--yes", "--json"], root, hosts.env, { provisionSteps: () => [d1.step], runHostCli, spawn: fakeBuild(root, events) })
 
     expect(result.exitCode).toBe(2)
@@ -477,12 +465,13 @@ describe("vitehub deploy provisions the host", () => {
       const stdout = args[1] === "ls" ? JSON.stringify({ envs: [] }) : JSON.stringify({ url: "https://storefront.example" })
       return { exitCode: 0, stdout, stderr: "" }
     })
+    onTestFinished(() => runner.mockRestore())
     const result = await runSetup<DeployJson>(["deploy", "--host", "vercel", "--yes", "--json"], root, hosts.env, {
       fetch,
       provisionRoot: join(root, "client"),
       provisionSteps: () => [createBlobVercelProvisionStep(() => ({ driver: "vercel", access: "public" }))],
       spawn: fakeBuild(root, []),
-    }).finally(() => runner.mockRestore())
+    })
     expect(result.exitCode, JSON.stringify(result.json) + result.stderr).toBe(0)
     expect(result.stderr.includes("the link wins")).toBe(hasViteHubLink)
     expect(result.json.provision?.changed).toEqual([expect.objectContaining({ kind: "vercel-blob-store" })])
@@ -522,15 +511,12 @@ describe("vitehub deploy provisions the host", () => {
       process.env.CLOUDFLARE_API_TOKEN = "discovery-token"
       return { plugins: [{ vitehub: { cli: { namespaces: [], provision: [step] } } }], root, vitehubConfigResolved: true as const }
     })
-    let stdout = ""
-    const exitCode = await runViteHubCli({
+    const { exitCode, stdout } = await runCli({
       args: ["deploy", "--host", "cloudflare", "--yes", "--json"],
       cwd: root,
       env: hosts.env,
       loadConfig,
       spawn: fakeBuild(root, []),
-      stderr: { write: () => true },
-      stdout: { write: (chunk: string | Uint8Array) => { stdout += String(chunk) } },
     })
 
     expect(exitCode, stdout).toBe(0)

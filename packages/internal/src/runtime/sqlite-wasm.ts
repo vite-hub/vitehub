@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import type { Database, PreparedStatement, SqlValue } from "@sqlite.org/sqlite-wasm"
 
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { sqliteFileUrlParts } from "./sqlite-url.ts"
 
 type Sqlite3 = Awaited<ReturnType<typeof import("@sqlite.org/sqlite-wasm").default>>
 type IntMode = "bigint" | "number" | "string"
@@ -114,10 +115,12 @@ export function wasmSqliteStatus(): WasmSqliteStatus {
 /** The absolute path of a local SQLite file URL or path. Remote URLs and in-memory databases have none. */
 export function localSqliteFilePath(url: string): string | undefined {
   if (/^(?:libsql|https?|wss?):/i.test(url)) return
+  const { file, memory } = sqliteFileUrlParts(url)
+  if (memory) return
   let path = url
-  if (/^file:\/\//i.test(url)) path = fileURLToPath(url.split(/[?#]/, 1)[0]!)
-  else if (/^file:/i.test(url)) path = decodeURIComponent(url.slice(5).split(/[?#]/, 1)[0]!)
-  if (!path || path === ":memory:" || /[?&]mode=memory(?:&|$)/.test(url)) return
+  if (/^file:\/\//i.test(url)) path = fileURLToPath(file)
+  else if (/^file:/i.test(url)) path = decodeURIComponent(file.slice(5))
+  if (!path || path === ":memory:") return
   return resolve(path)
 }
 

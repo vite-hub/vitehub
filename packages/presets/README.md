@@ -88,6 +88,12 @@ the approved commit.
 
 ### Host install and repair invariants
 
+Set `codeReview: {}` to have a read-only reviewer subagent check the commit
+each pass leaves. The worker fixes valid P0 and P1 findings and keeps the review
+off GitHub. Review is off by default. Set `maxRounds` to change the limit of
+three rounds per pass and `instructions` to replace the exported
+`codeReviewInstructions`.
+
 `install` defaults to `true` and requires Git and Corepack in the trusted host
 PATH (install Corepack separately on Node 25 and newer). Installers run one at a
 time per host process, disable lifecycle scripts, repository package-manager
