@@ -1,13 +1,14 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, truncate, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, readdir, stat, truncate, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createBlobCliNamespaces, runBlobCli } from "../src/cli.ts"
 import { blobDevMaximumUploadBytes } from "../src/results.ts"
 import { hubBlob } from "../src/vite.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { cliStream } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
@@ -17,30 +18,12 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 let cwd: string
 
 beforeEach(async () => {
-  cwd = await mkdtemp(join(tmpdir(), "vitehub-blob-cli-"))
+  cwd = await tempRoot("vitehub-blob-cli-")
 })
-
-afterEach(async () => {
-  await rm(cwd, { force: true, recursive: true })
-})
-
-function stream() {
-  let value = ""
-  const bytes: Uint8Array[] = []
-  return {
-    bytes: () => bytes,
-    output: () => value,
-    write(chunk: string | Uint8Array) {
-      if (typeof chunk !== "string") bytes.push(chunk)
-      else value += chunk
-      return true
-    },
-  }
-}
 
 function context() {
-  const stdout = stream()
-  const stderr = stream()
+  const stdout = cliStream()
+  const stderr = cliStream()
   return { context: { cwd, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" } as NodeJS.ProcessEnv, rootDir: cwd, stderr, stdout }, stderr, stdout }
 }
 
