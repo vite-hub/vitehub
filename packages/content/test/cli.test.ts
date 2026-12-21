@@ -3,36 +3,25 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { createClient } from "@libsql/client"
 import { defineBlocks } from "comark-blocks"
 import * as m from "markshape"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import * as v from "valibot"
 
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { createOperationRegistry, operationExpectedRootsHeader, projectRootHash } from "@vite-hub/internal/operations"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { createContentCliContributor, runContentCli } from "../src/cli.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { contentSource, defineContent } from "../src/index.ts"
 import { contentOperations } from "../src/operations.ts"
 import { hubContent } from "../src/vite.ts"
 import { operationRpcRequest, operationRpcResponse, operationRpcStatus } from "../../internal/test-utils/operation-rpc.ts"
+import { historyWorkspace as createHistoryWorkspace } from "./history-workspace.ts"
 
 import type { ContentCliOptions } from "../src/cli.ts"
 
-const migration = [
-  await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8"),
-  await readFile(new URL("./fixtures/sessions.sql", import.meta.url), "utf8"),
-].join(";\n")
 const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 const rootDir = "/app"
 
 afterEach(async () => {
@@ -47,20 +36,17 @@ async function tempDir(prefix: string): Promise<string> {
   return root
 }
 
-async function historyWorkspace(): Promise<string> {
-  const root = await tempDir("vitehub-content-cli-")
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client })
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const workspace = `site-cli-${++workspaces}`
-  registerWorkspace(workspace, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace }) })
-  return workspace
+function historyWorkspace(): Promise<string> {
+  return createHistoryWorkspace(cleanup, { sessions: true })
+}
+
+function track<T extends { dispose: () => Promise<void> | void }>(content: T): T {
+  cleanup.push(() => content.dispose())
+  return content
 }
 
 function contentOn(workspace: string, title: z.ZodType = z.string().min(1), authorize?: () => boolean) {
-  const content = defineContent({
+  return track(defineContent({
     workspace,
     ...(authorize ? { authorize } : {}),
     collections: {
@@ -68,15 +54,19 @@ function contentOn(workspace: string, title: z.ZodType = z.string().min(1), auth
       pages: documents({ path: "pages/*.md", fields: { title: z.string() } }),
     },
     logger: false,
-  })
-  cleanup.push(() => content.dispose())
-  return content
+  }))
 }
 
 async function setup(authorize?: () => boolean) {
   const workspace = await historyWorkspace()
   const content = contentOn(workspace, undefined, authorize)
   return { content, pages: content.collection("pages"), posts: content.collection("posts"), workspace }
+}
+
+async function writeTempFile(prefix: string, name: string, text: string) {
+  const file = join(await tempDir(prefix), name)
+  await writeFile(file, text)
+  return file
 }
 
 function stream() {
@@ -90,27 +80,44 @@ function stream() {
   }
 }
 
+const contentModuleKey = Symbol.for("vitehub.content.module")
+const devCliContext = { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" } as const
+const openHttpContext = { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" } as const
+
+function mountContent(content: unknown) {
+  Reflect.set(globalThis, contentModuleKey, content === undefined ? undefined : async () => ({ default: content }))
+  cleanup.push(() => { Reflect.deleteProperty(globalThis, contentModuleKey) })
+}
+
+function operationsOn(content: unknown) {
+  mountContent(content)
+  const registry = createOperationRegistry([{ operations: contentOperations }])
+  const call = (name: string, input: unknown, context: Parameters<typeof registry.call>[2] = openHttpContext) => registry.call(name, input, context)
+  return { call, registry, resolve: (path: string) => call("content.resolve", { path }) }
+}
+
 function devServer(content: unknown) {
   vi.stubEnv("NODE_ENV", "development")
-  const registry = createOperationRegistry([{ operations: contentOperations }])
-  Reflect.set(globalThis, Symbol.for("vitehub.content.module"), content === undefined ? undefined : async () => ({ default: content }))
-  cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
+  const { call } = operationsOn(content)
   return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const { input, operation } = operationRpcRequest(url, init?.body)
-    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
-    return operationRpcResponse(url, result)
+    return operationRpcResponse(url, await call(operation, input, devCliContext))
   })
+}
+
+async function runCli(args: string[], options: { cwd?: string, env?: Record<string, string | undefined> } = {}, cliOptions?: ContentCliOptions) {
+  const stdout = stream()
+  const stderr = stream()
+  const code = await runContentCli(args, { cwd: options.cwd ?? rootDir, env: options.env ?? {}, rootDir, stderr, stdout }, cliOptions)
+  return { code, stderr: stderr.output(), stdout: stdout.output() }
 }
 
 function cli(content: unknown, options: ContentCliOptions = {}) {
   const fetch = devServer(content)
-  const run = async (...args: string[]) => {
-    const stdout = stream()
-    const stderr = stream()
-    const code = await runContentCli(args, { cwd: rootDir, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir, stderr, stdout }, { fetch, ...options })
-    return { code, stderr: stderr.output(), stdout: stdout.output() }
+  return {
+    fetch,
+    run: (...args: string[]) => runCli(args, { env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" } }, { fetch, ...options }),
   }
-  return { fetch, run }
 }
 
 const hello = { data: { title: "Hello", tags: ["vue"] }, body: "# Hello\n\nFirst post.\n" }
@@ -118,12 +125,12 @@ const hello = { data: { title: "Hello", tags: ["vue"] }, body: "# Hello\n\nFirst
 describe("vitehub content", { timeout: 30_000 }, () => {
   it("requires a digest for MCP saves and preserves CLI saves without one", async () => {
     const { content, posts } = await setup(() => true)
-    devServer(content)
-    const registry = createOperationRegistry([{ operations: contentOperations }])
+    vi.stubEnv("NODE_ENV", "development")
+    const { call } = operationsOn(content)
     const context = { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "mcp" } as const
     const input = { collection: "posts", id: "hello", text: "---\ntitle: Changed\n---\nUpdated\n" }
     const first = await posts.save("hello", hello, { ifDigest: null })
-    const save = (value: unknown) => registry.call("content.save", value, context)
+    const save = (value: unknown) => call("content.save", value, context)
 
     await expect(save(input)).resolves.toMatchObject({ failure: { status: 400, code: "CONTENT_R0009", why: expect.stringContaining("content.save requires ifDigest") }, ok: false })
     expect((await posts.raw("hello", { ref: "draft" }))?.digest).toBe(first.digest)
@@ -131,22 +138,20 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     await expect(save({ ...input, ifDigest: first.digest })).resolves.toMatchObject({ ok: true })
     await expect(save({ ...input, ifDigest: first.digest })).resolves.toMatchObject({ failure: { status: 409 }, ok: false })
     await expect(save({ ...input, id: "new", ifDigest: null })).resolves.toMatchObject({ ok: true })
-    await expect(registry.call("content.save", input, { ...context, app: { ...context.app, surface: "cli" as const }, caller: "http" as const })).resolves.toMatchObject({ ok: true })
+    await expect(call("content.save", input, devCliContext)).resolves.toMatchObject({ ok: true })
   })
 
   it.each([
     { paths: ["content/posts/**/*.md", "content/news/*.md"], id: "news/fresh", path: "content/news/fresh.md" },
     { paths: ["docs/pages/**/*.md", "packages/*/docs/**/*.md"], id: "packages/zoom/docs/fresh", path: "packages/zoom/docs/fresh.md" },
   ])("creates a document at $path in a multi-folder collection", async ({ paths, id, path }) => {
-    const workspace = await historyWorkspace()
-    const content = defineContent({ workspace, collections: { pages: documents({ path: paths, fields: { title: z.string() } }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const content = track(defineContent({ workspace: await historyWorkspace(), collections: { pages: documents({ path: paths, fields: { title: z.string() } }) }, logger: false }))
     const editor = vi.fn(async (file: string) => {
       expect(await readFile(file, "utf8")).toBe("---\ntitle: null\n---\n")
       await writeFile(file, "---\ntitle: Fresh\n---\n")
     })
     const { run } = cli(content, { editor })
-    const template = await createOperationRegistry([{ operations: contentOperations }]).call("content.show", { collection: "pages", id, create: true }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
+    const template = await createOperationRegistry([{ operations: contentOperations }]).call("content.show", { collection: "pages", id, create: true }, devCliContext)
     expect(template).toMatchObject({ ok: true, output: { path, digest: null, ref: "draft" } })
     expect((await run("edit", "pages", id)).code).toBe(0)
     expect(editor).toHaveBeenCalledOnce()
@@ -208,9 +213,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
   })
 
   it("prints the default sort of a collection", async () => {
-    const workspace = await historyWorkspace()
-    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string(), date: z.string() }, sort: { field: "date", direction: "desc" } }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const content = track(defineContent({ workspace: await historyWorkspace(), collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string(), date: z.string() }, sort: { field: "date", direction: "desc" } }) }, logger: false }))
     const { run } = cli(content)
 
     expect((await run("schema", "posts")).stdout).toContain("  Sorted by: date desc\n")
@@ -264,7 +267,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       fragments: { headline: m.heading(), routes: m.optional(m.array(route)), body: m.richText() },
     })
     const notes = defineBlocks({ "field-note": { ...note, schema, props: { tone: { description: "Emphasis" } } } })
-    const content = defineContent({
+    const content = track(defineContent({
       markdown: { plugins: [notes.plugin] },
       workspace: await historyWorkspace(),
       collections: {
@@ -278,8 +281,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
         }),
       },
       logger: false,
-    })
-    cleanup.push(() => content.dispose())
+    }))
     const posts = content.collection("posts")
     const body = await notes.create("field-note")
     await posts.save("routes", { data: { title: "Routes" }, body })
@@ -313,7 +315,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
   })
 
   it("prints unions in text and JSON field summaries", async () => {
-    const content = defineContent({
+    const content = track(defineContent({
       workspace: await historyWorkspace(),
       collections: {
         posts: documents({
@@ -326,8 +328,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
         }),
       },
       logger: false,
-    })
-    cleanup.push(() => content.dispose())
+    }))
     const { run } = cli(content)
 
     const result = await run("schema", "posts")
@@ -579,9 +580,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
 
   it("saves drafts from a file or an editor and reports field issues", async () => {
     const { content, posts } = await setup()
-    const root = await tempDir("vitehub-content-edit-")
-    const file = join(root, "hello.md")
-    await writeFile(file, "---\ntitle: Hello\ntags: [vue]\n---\n\nFrom a file.\n")
+    const file = await writeTempFile("vitehub-content-edit-", "hello.md", "---\ntitle: Hello\ntags: [vue]\n---\n\nFrom a file.\n")
     const { run } = cli(content)
 
     const created = await run("edit", "posts", "hello", "--file", file, "--message", "Write hello")
@@ -636,9 +635,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     const { content, posts } = await setup()
     await posts.save("hello", hello)
     await content.sessions.acquire("posts", "hello", { session: "tab-ana-0001", user: { id: "ana", name: "Ana" } })
-    const root = await tempDir("vitehub-content-lease-")
-    const file = join(root, "hello.md")
-    await writeFile(file, "---\ntitle: From the CLI\n---\n")
+    const file = await writeTempFile("vitehub-content-lease-", "hello.md", "---\ntitle: From the CLI\n---\n")
     const { run } = cli(content)
 
     const held = await run("edit", "posts", "hello", "--file", file)
@@ -715,8 +712,8 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     const saved = await posts.save("hello", hello)
     const [first] = (await content.revisions("posts", "hello")).revisions
     await content.sessions.acquire("posts", "hello", { session: "tab-ana-0001", user: { id: "ana", name: "Ana" } })
-    devServer(content)
-    const registry = createOperationRegistry([{ operations: contentOperations }])
+    vi.stubEnv("NODE_ENV", "development")
+    const { call } = operationsOn(content)
     const context = { app: { access: { mode: "open" as const, sections: "all" as const }, user: null }, caller: surface }
     const text = "---\ntitle: From a model\ntags: []\n---\n"
 
@@ -725,7 +722,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       ["content.remove", { collection: "posts", id: "hello", ifDigest: saved.digest, lease: "override" }],
       ["content.restore", { collection: "posts", id: "hello", revision: first!.id, lease: "override" }],
     ] as const) {
-      expect(await registry.call(operation, input, context)).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", status: 403 }, ok: false })
+      expect(await call(operation, input, context)).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", status: 403 }, ok: false })
     }
     for (const overrideLeases of [false, true]) {
       for (const [operation, input] of [
@@ -733,43 +730,39 @@ describe("vitehub content", { timeout: 30_000 }, () => {
         ["content.remove", { collection: "posts", id: "hello", ifDigest: saved.digest }],
         ["content.restore", { collection: "posts", id: "hello", revision: first!.id }],
       ] as const) {
-        const held = await registry.call(operation, input, { ...context, app: { ...context.app, overrideLeases } })
+        const held = await call(operation, input, { ...context, app: { ...context.app, overrideLeases } })
         expect(held).toMatchObject({ failure: { code: "CONTENT_LEASE_HELD", status: 409, why: "Ana is editing Content document \"posts/hello\". Nothing was saved.", details: { holder: { user: { name: "Ana" } } } }, ok: false })
         expect(JSON.stringify(held)).not.toContain("override")
       }
     }
     expect(await posts.get("hello", { ref: "draft" })).toMatchObject({ data: { title: "Hello" } })
 
-    expect(await registry.call("content.save", { collection: "posts", id: "hello", text, ifDigest: saved.digest, lease: "override" }, { ...context, app: { ...context.app, overrideLeases: true } })).toMatchObject({ ok: true })
+    expect(await call("content.save", { collection: "posts", id: "hello", text, ifDigest: saved.digest, lease: "override" }, { ...context, app: { ...context.app, overrideLeases: true } })).toMatchObject({ ok: true })
   })
 
   it("deletes through the operation only with the draft digest that the caller read", async () => {
     const { content, posts } = await setup(() => true)
     const saved = await posts.save("hello", hello)
-    devServer(content)
-    const registry = createOperationRegistry([{ operations: contentOperations }])
+    vi.stubEnv("NODE_ENV", "development")
+    const { call } = operationsOn(content)
     const context = { app: { access: { mode: "open" as const, sections: "all" as const }, user: null }, caller: "mcp" as const }
-    expect(await registry.call("content.remove", { collection: "posts", id: "hello" }, context)).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
-    expect(await registry.call("content.remove", { collection: "posts", id: "hello", ifDigest: "stale" }, context)).toMatchObject({ failure: { code: "WORKSPACE_CONFLICT", status: 409 }, ok: false })
-    expect(await registry.call("content.remove", { collection: "posts", id: "hello", ifDigest: saved.digest }, context)).toMatchObject({ ok: true, output: { collection: "posts", id: "hello" } })
+    expect(await call("content.remove", { collection: "posts", id: "hello" }, context)).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
+    expect(await call("content.remove", { collection: "posts", id: "hello", ifDigest: "stale" }, context)).toMatchObject({ failure: { code: "WORKSPACE_CONFLICT", status: 409 }, ok: false })
+    expect(await call("content.remove", { collection: "posts", id: "hello", ifDigest: saved.digest }, context)).toMatchObject({ ok: true, output: { collection: "posts", id: "hello" } })
     expect(await posts.get("hello", { ref: "draft" })).toBeNull()
   })
 
   it("works with singletons", async () => {
-    const workspace = await historyWorkspace()
-    const content = defineContent({
-      workspace,
+    const content = track(defineContent({
+      workspace: await historyWorkspace(),
       collections: {
         posts: documents({ path: "posts/*.md", fields: { title: z.string() } }),
         settings: singleton({ path: "settings.json", label: "Site settings", fields: { title: z.string().min(1), social: z.array(z.string()).default([]) } }),
       },
       logger: false,
-    })
-    cleanup.push(() => content.dispose())
+    }))
     const settings = content.collection("settings")
-    const root = await tempDir("vitehub-content-singleton-")
-    const file = join(root, "settings.json")
-    await writeFile(file, `${JSON.stringify({ title: "ViteHub" })}\n`)
+    const file = await writeTempFile("vitehub-content-singleton-", "settings.json", `${JSON.stringify({ title: "ViteHub" })}\n`)
     const { run } = cli(content)
 
     expect((await run("edit", "settings", "--file", file)).code).toBe(0)
@@ -850,14 +843,12 @@ describe("vitehub content", { timeout: 30_000 }, () => {
   })
 
   it("prints the sitemap", async () => {
-    const workspace = await historyWorkspace()
-    const content = defineContent({
-      workspace,
+    const content = track(defineContent({
+      workspace: await historyWorkspace(),
       collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }) },
       seo: { site: "https://example.com" },
       logger: false,
-    })
-    cleanup.push(() => content.dispose())
+    }))
     const { run } = cli(content)
     expect(await run("sitemap")).toMatchObject({ code: 0, stdout: "" })
     await content.collection("posts").save("hello", { data: { title: "Hello" } })
@@ -871,17 +862,15 @@ describe("vitehub content", { timeout: 30_000 }, () => {
   })
 
   it("prints the share link of a draft, and explains when a document has none", async () => {
-    const workspace = await historyWorkspace()
-    const content = defineContent({
-      workspace,
+    const content = track(defineContent({
+      workspace: await historyWorkspace(),
       collections: {
         posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }),
         notes: documents({ path: "notes/*.md", fields: { title: z.string() } }),
       },
       seo: { site: "https://example.com/docs/" },
       logger: false,
-    })
-    cleanup.push(() => content.dispose())
+    }))
     const posts = content.collection("posts")
     await posts.save("hello", { data: { title: "Hello" } })
     await posts.save("old", { data: { title: "Old" } })
@@ -902,19 +891,16 @@ describe("vitehub content", { timeout: 30_000 }, () => {
   })
 
   it("explains when the app is unreachable and when it has no Content", async () => {
-    const stdout = stream()
-    const stderr = stream()
     const offline = vi.fn(async () => { throw new TypeError("fetch failed") })
-    const code = await runContentCli(["status"], { cwd: rootDir, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir, stderr, stdout }, { fetch: offline })
-    expect(code).toBe(1)
-    expect(stderr.output()).toContain("The request to http://localhost:5173 failed")
-    expect(stderr.output()).toContain("Fix: Start the dev server")
+    const failed = await runCli(["status"], { env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" } }, { fetch: offline })
+    expect(failed.code).toBe(1)
+    expect(failed.stderr).toContain("The request to http://localhost:5173 failed")
+    expect(failed.stderr).toContain("Fix: Start the dev server")
 
-    const unknown = stream()
-    const unknownErr = stream()
     const none = vi.fn()
-    expect(await runContentCli(["status", "--json"], { cwd: rootDir, env: {}, rootDir, stderr: unknownErr, stdout: unknown }, { fetch: none })).toBe(1)
-    expect(JSON.parse(unknown.output()).error).toMatchObject({ code: "CONTENT_R0015", fix: expect.stringContaining("vite dev") })
+    const unknown = await runCli(["status", "--json"], {}, { fetch: none })
+    expect(unknown.code).toBe(1)
+    expect(JSON.parse(unknown.stdout).error).toMatchObject({ code: "CONTENT_R0015", fix: expect.stringContaining("vite dev") })
     expect(none).not.toHaveBeenCalled()
 
     const undefinedContent = await cli(undefined).run("collections", "--json")
@@ -938,20 +924,16 @@ describe("Content operations", () => {
   it("requires collection and document read access for every document in a schedule", async () => {
     let collectionReadable = false
     let documentReadable = true
-    const content = defineContent({
+    const content = track(defineContent({
       workspace: await historyWorkspace(),
       authorize: ({ id }) => id === undefined ? collectionReadable : documentReadable,
       collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
       logger: false,
-    })
-    cleanup.push(() => content.dispose())
+    }))
     const saved = await content.collection("posts").save("hello", { data: { title: "Hello" } })
     const schedule = await content.schedule({ at: new Date(Date.now() + 3_600_000), expect: [{ collection: "posts", id: "hello", digest: saved.digest }] })
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    const context = { app: { access: { mode: "open", sections: "all" as const }, user: null }, caller: "http" as const }
-    const list = (input: unknown) => registry.call("content.schedules", input, context)
+    const { call } = operationsOn(content)
+    const list = (input: unknown) => call("content.schedules", input)
     for (const input of [{}, { collection: "posts" }, { collection: "posts", id: "hello" }]) {
       expect(await list(input)).toMatchObject({ ok: true, output: { schedules: [] } })
     }
@@ -962,45 +944,38 @@ describe("Content operations", () => {
   })
 
   it("filters document policy before pagination and sitemap output", async () => {
-    const content = defineContent({
+    const content = track(defineContent({
       workspace: await historyWorkspace(),
       authorize: ({ id }) => id === undefined || id.startsWith("visible"),
       collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }) },
       sources: { guides: contentSource({ async items() { return [{ key: "start.md", path: "guides/start.md", content: "# Start" }] } }, { url: "/:id" }) },
       seo: { site: "https://example.com" },
       logger: false,
-    })
-    cleanup.push(() => content.dispose())
+    }))
     for (const id of ["hidden", "visible-a", "visible-b"]) await content.collection("posts").save(id, { data: { title: id } })
     await content.publish()
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    const context = { app: { access: { mode: "open", sections: "all" as const }, user: null }, caller: "http" as const }
-    const first = await registry.call("content.list", { collection: "posts", limit: 1 }, context)
+    const { call } = operationsOn(content)
+    const first = await call("content.list", { collection: "posts", limit: 1 })
     expect(first).toMatchObject({ ok: true, output: { items: [{ id: "visible-a" }], total: 2, cursor: expect.any(String) } })
     if (!first.ok) throw new Error(first.failure.why)
     const page = v.parse(v.object({ cursor: v.string() }), first.output)
-    expect(await registry.call("content.list", { collection: "posts", limit: 1, cursor: page.cursor }, context))
+    expect(await call("content.list", { collection: "posts", limit: 1, cursor: page.cursor }))
       .toMatchObject({ ok: true, output: { items: [{ id: "visible-b" }], total: 2 } })
-    const sitemap = await registry.call("content.sitemap", {}, context)
+    const sitemap = await call("content.sitemap", {})
     expect(sitemap).toMatchObject({ ok: true, output: { entries: [{ id: "visible-a" }, { id: "visible-b" }, { collection: "guides", id: "guides/start" }] } })
   })
 
   it("shares a draft with the same access as other draft reads and keeps the request mount", async () => {
-    const content = defineContent({
+    const content = track(defineContent({
       workspace: await historyWorkspace(),
       authorize: ({ id }) => id === undefined || id.startsWith("visible"),
       collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }) },
       logger: false,
-    })
-    cleanup.push(() => content.dispose())
+    }))
     for (const id of ["hidden", "visible"]) await content.collection("posts").save(id, { data: { title: id } })
     await content.publish()
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    const share = (id: string, surface: "agent" | "cli" | "http" | "mcp", mount = "") => registry.call("content.share", { collection: "posts", id }, { app: { access: { mode: "open", sections: "all" }, user: { id: "editor" }, ...(surface === "agent" ? {} : { request: new Request(`https://app.example.com${mount}/_vitehub/rpc/content.share`, { method: "POST" }) }) }, caller: surface })
+    const { call, registry } = operationsOn(content)
+    const share = (id: string, surface: "agent" | "cli" | "http" | "mcp", mount = "") => call("content.share", { collection: "posts", id }, { app: { access: { mode: "open", sections: "all" }, user: { id: "editor" }, ...(surface === "agent" ? {} : { request: new Request(`https://app.example.com${mount}/_vitehub/rpc/content.share`, { method: "POST" }) }) }, caller: surface })
     expect(registry.get("content.share")).toMatchObject({ kind: "read" })
     expect(await share("visible", "mcp")).toEqual(expect.objectContaining({ ok: true, output: { url: "https://app.example.com/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } }))
     expect(await share("visible", "http")).toEqual(expect.objectContaining({ ok: true, output: { url: "https://app.example.com/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } }))
@@ -1011,24 +986,21 @@ describe("Content operations", () => {
   })
 
   it("links unpublished and moved drafts like any other draft", async () => {
-    const content = defineContent({
+    const content = track(defineContent({
       workspace: await historyWorkspace(),
       authorize: ({ user }) => user?.id === "editor",
       collections: { posts: documents({ path: "posts/*.md", fields: { slug: z.string() }, url: "/blog/:slug" }) },
       seo: { site: "https://www.example.com" },
       logger: false,
-    })
-    cleanup.push(() => content.dispose())
+    }))
     const posts = content.collection("posts")
     await posts.save("moved", { data: { slug: "old" } })
     await content.publish()
     await posts.save("moved", { data: { slug: "new" } })
     await posts.save("unpublished", { data: { slug: "unpublished" } })
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
+    const { call } = operationsOn(content)
     for (const id of ["unpublished", "moved"]) {
-      const result = await registry.call("content.share", { collection: "posts", id }, { app: { access: { mode: "open", sections: "all" }, user: { id: "editor" }, request: new Request("https://app.example.com/portal/_vitehub/rpc/content.share", { method: "POST" }) }, caller: "mcp" })
+      const result = await call("content.share", { collection: "posts", id }, { app: { access: { mode: "open", sections: "all" }, user: { id: "editor" }, request: new Request("https://app.example.com/portal/_vitehub/rpc/content.share", { method: "POST" }) }, caller: "mcp" })
       if (!result.ok) throw new Error(result.failure.why)
       const { url } = v.parse(v.object({ url: v.string() }), result.output)
       expect(url).toBe(`https://app.example.com/portal/_vitehub/site?kind=preview&section=content&collection=posts&id=${id}`)
@@ -1036,20 +1008,14 @@ describe("Content operations", () => {
   })
 
   it("does not trust runtime NODE_ENV as production Content authorization", async () => {
-    const content = contentOn(await historyWorkspace())
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
+    const { call } = operationsOn(contentOn(await historyWorkspace()))
     vi.stubEnv("NODE_ENV", "development")
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    expect(await registry.call("content.list", { collection: "posts" }, { app: { access: { mode: "open", sections: "all" }, user: null, surface: "cli" }, caller: "http" })).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" }, ok: false })
+    expect(await call("content.list", { collection: "posts" }, { app: { access: { mode: "open", sections: "all" }, user: null, surface: "cli" }, caller: "http" })).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" }, ok: false })
   })
 
   it("rejects a publish that does not pin the digests of a dry run", async () => {
     const { content } = await setup()
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    const run = (input: unknown) => registry.call("content.publish", input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
+    const { call } = operationsOn(content)
     for (const input of [
       {},
       { collection: "posts" },
@@ -1058,32 +1024,27 @@ describe("Content operations", () => {
       { collection: "posts", expect: [{ collection: "posts", digest: null, id: "hello" }] },
       { dryRun: true, expect: [{ collection: "posts", digest: null, id: "hello" }] },
     ]) {
-      const result = await run(input)
+      const result = await call("content.publish", input, devCliContext)
       expect(result, JSON.stringify(input)).toMatchObject({ ok: false })
       expect(operationRpcStatus(result), JSON.stringify(input)).toBe(400)
     }
   })
 
   it("finds the document at a public path for the comments overlay, and nothing else", async () => {
-    const workspace = await historyWorkspace()
-    const content = defineContent({
+    const content = track(defineContent({
       authorize: ({ action, id, user }) => action === "read-draft" ? id !== "secret" : user?.id === "editor",
       collections: {
         pages: documents({ path: "pages/*.md", fields: { title: z.string() }, url: "/:id" }),
         posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }),
       },
       logger: false,
-      workspace,
-    })
-    cleanup.push(() => content.dispose())
+      workspace: await historyWorkspace(),
+    }))
     await content.collection("posts").save("hello world", { data: { title: "Hello" } })
     await content.collection("pages").save("about", { data: { title: "About" } })
     await content.collection("pages").save("secret", { data: { title: "Secret" } })
     await content.publish()
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    const { resolve } = operationsOn(content)
     expect(await resolve("/blog/hello%20world")).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello world" } }))
     expect(await resolve("/blog/hello%20world/")).toMatchObject({ output: { id: "hello world" } })
     expect(await resolve("/about?ref=1")).toEqual(expect.objectContaining({ ok: true, output: { collection: "pages", id: "about" } }))
@@ -1092,21 +1053,17 @@ describe("Content operations", () => {
   })
 
   it("resolves published URLs while a draft changes or deletes the page", async () => {
-    const content = defineContent({
+    const content = track(defineContent({
       authorize: ({ id }) => id !== "secret",
       collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:title" }) },
       logger: false,
       workspace: await historyWorkspace(),
-    })
-    cleanup.push(() => content.dispose())
+    }))
     const posts = content.collection("posts")
     await posts.save("hello", { data: { title: "published" } })
     await posts.save("secret", { data: { title: "secret" } })
     await content.publish()
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    const { resolve } = operationsOn(content)
     const found = expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } })
     await posts.save("hello", { data: { title: "draft" } })
     expect(await resolve("/blog/draft")).toEqual(expect.objectContaining({ ok: true, output: null }))
@@ -1121,22 +1078,18 @@ describe("Content operations", () => {
 
   it("resolves the document served by the current published or preview ref when URLs collide", async () => {
     vi.stubEnv("VITEHUB_CONTENT_KEY", "42".repeat(32))
-    const content = defineContent({
+    const content = track(defineContent({
       authorize: () => true,
       collections: { pages: documents({ path: "pages/*.md", fields: { title: z.string() }, url: "/:title" }) },
       logger: false,
       workspace: await historyWorkspace(),
-    })
-    cleanup.push(() => content.dispose())
+    }))
     const pages = content.collection("pages")
     await pages.save("live", { data: { title: "about" } })
     await content.publish()
     await pages.save("live", { data: { title: "moved" } })
     await pages.save("unpublished", { data: { title: "about" } })
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    const { resolve } = operationsOn(content)
     expect(await resolve("/about")).toEqual(expect.objectContaining({ ok: true, output: { collection: "pages", id: "live" } }))
     expect(await resolve("/moved")).toEqual(expect.objectContaining({ ok: true, output: null }))
     const { setCookie } = await content.preview.enable(new Request("https://site.test/_vitehub"))
@@ -1151,20 +1104,16 @@ describe("Content operations", () => {
   }, 15_000)
 
   it("resolves a readable document even when collection enumeration is denied", async () => {
-    const content = defineContent({
+    const content = track(defineContent({
       authorize: ({ action, id }) => action === "read-draft" && id === "hello",
       collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }) },
       logger: false,
       workspace: await historyWorkspace(),
-    })
-    cleanup.push(() => content.dispose())
+    }))
     await content.collection("posts").save("hello", { data: { title: "Hello" } })
     await content.collection("posts").save("secret", { data: { title: "Secret" } })
     await content.publish()
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    const { resolve } = operationsOn(content)
     expect(await resolve("/blog/hello")).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } }))
     expect(await resolve("/blog/secret")).toEqual(expect.objectContaining({ ok: true, output: null }))
   })
@@ -1175,46 +1124,38 @@ describe("Content operations", () => {
     ["/blog/:title/", "", "/blog"],
     ["/blog/?lang=en#top", "Hello", "/blog"],
   ])("resolves normalized paths for the URL pattern %s", async (url, title, target) => {
-    const content = defineContent({
+    const content = track(defineContent({
       authorize: () => true,
       collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url }) },
       logger: false,
       workspace: await historyWorkspace(),
-    })
-    cleanup.push(() => content.dispose())
+    }))
     await content.collection("posts").save("hello", { data: { title } })
     await content.publish()
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
+    const { resolve } = operationsOn(content)
     for (const path of [target, `${target}/`, `${target}/?ref=1#top`]) {
-      expect(await registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } }))
+      expect(await resolve(path)).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } }))
     }
   })
 
   it("lists each collection once per head, and not at all when no route can produce the path", async () => {
-    const workspace = await historyWorkspace()
-    const content = defineContent({
+    const content = track(defineContent({
       authorize: () => true,
       collections: {
         pages: documents({ path: "pages/*.md", fields: { title: z.string() }, url: "/:id" }),
         posts: documents({ path: "posts/*.md", fields: { title: z.string() }, url: "/blog/:id" }),
       },
       logger: false,
-      workspace,
-    })
-    cleanup.push(() => content.dispose())
+      workspace: await historyWorkspace(),
+    }))
     const pages = content.collection("pages")
     const posts = content.collection("posts")
     await posts.save("hello", { data: { title: "Hello" } })
     await pages.save("about", { data: { title: "About" } })
     await content.publish()
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const postList = vi.spyOn(posts, "list")
     const pageList = vi.spyOn(pages, "list")
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    const { resolve } = operationsOn(content)
 
     expect(await resolve("/blog/hello")).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } }))
     expect(await resolve("/blog/hello")).toEqual(expect.objectContaining({ ok: true, output: { collection: "posts", id: "hello" } }))
@@ -1256,10 +1197,7 @@ describe("Content operations", () => {
       sitemap: async () => undefined,
       unschedule: async () => undefined,
     }
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: runtime }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    const resolve = (path: string) => registry.call("content.resolve", { path }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "http" })
+    const { resolve } = operationsOn(runtime)
     expect(await resolve("/d/d4999")).toEqual(expect.objectContaining({ ok: true, output: { collection: "docs", id: "d4999" } }))
     expect(collection.list).toHaveBeenCalledTimes(5)
     expect(await resolve("/d/d2500")).toMatchObject({ output: { id: "d2500" } })
@@ -1267,23 +1205,19 @@ describe("Content operations", () => {
   })
 
   it("applies content.can() for a signed-in user and for an Agent Actor", async () => {
-    const workspace = await historyWorkspace()
-    const content = defineContent({
+    const content = track(defineContent({
       authorize: ({ action, user }) => action === "read-draft" || user?.id === "editor",
       collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }) },
       logger: false,
-      workspace,
-    })
-    cleanup.push(() => content.dispose())
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
+      workspace: await historyWorkspace(),
+    }))
+    const { call } = operationsOn(content)
     const text = "---\ntitle: Hello\n---\n\nHi\n"
     const as = (id: string | undefined) => ({ app: { access: { mode: "open", sections: "all" as const }, user: id ? { id } : null }, caller: "http" as const })
-    expect(await registry.call("content.save", { collection: "posts", id: "hello", ifDigest: null, text }, as("reader"))).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", fix: expect.stringContaining("authorize"), status: 403 }, ok: false })
-    expect(await registry.call("content.save", { collection: "posts", id: "hello", ifDigest: null, text }, as("editor"))).toMatchObject({ ok: true })
-    expect(await registry.call("content.list", { collection: "posts" }, as(undefined))).toMatchObject({ ok: true, output: { items: [{ id: "hello" }] } })
-    expect(await registry.call("content.publish", { dryRun: true }, as(undefined))).toMatchObject({ ok: true })
+    expect(await call("content.save", { collection: "posts", id: "hello", ifDigest: null, text }, as("reader"))).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", fix: expect.stringContaining("authorize"), status: 403 }, ok: false })
+    expect(await call("content.save", { collection: "posts", id: "hello", ifDigest: null, text }, as("editor"))).toMatchObject({ ok: true })
+    expect(await call("content.list", { collection: "posts" }, as(undefined))).toMatchObject({ ok: true, output: { items: [{ id: "hello" }] } })
+    expect(await call("content.publish", { dryRun: true }, as(undefined))).toMatchObject({ ok: true })
   })
 })
 
@@ -1342,10 +1276,9 @@ describe("hubContent", () => {
     const [entry] = await operations()
     const generated = await import(pathToFileURL(entry!.module).href) as { contentOperations: typeof contentOperations }
     const registry = createOperationRegistry([{ operations: generated.contentOperations }])
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const context = { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" } as const
-    expect(await registry.call("content.collections", {}, context)).toMatchObject({ ok: true, output: { collections: [] } })
-    expect(await registry.call("content.sitemap", {}, context)).toMatchObject({ ok: true, output: { entries: [{ collection: "guides", id: "guides/start" }] } })
+    cleanup.push(() => { Reflect.deleteProperty(globalThis, contentModuleKey) })
+    expect(await registry.call("content.collections", {}, devCliContext)).toMatchObject({ ok: true, output: { collections: [] } })
+    expect(await registry.call("content.sitemap", {}, devCliContext)).toMatchObject({ ok: true, output: { entries: [{ collection: "guides", id: "guides/start" }] } })
   })
 
   it.each([
@@ -1390,30 +1323,20 @@ describe("hubContent", () => {
 })
 
 describe("Content operations in a development server and for Agents", () => {
-  async function operationsOn(content: ReturnType<typeof defineContent>) {
-    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const registry = createOperationRegistry([{ operations: contentOperations }])
-    return (name: string, input: unknown, context: Parameters<typeof registry.call>[2]) => registry.call(name, input, context)
-  }
-
   async function policed() {
-    const workspace = await historyWorkspace()
-    const content = defineContent({
+    return track(defineContent({
       authorize: ({ user }) => user?.id === "editor",
       collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }) },
       logger: false,
-      workspace,
-    })
-    cleanup.push(() => content.dispose())
-    return content
+      workspace: await historyWorkspace(),
+    }))
   }
 
   const text = "---\ntitle: Hello\n---\n\nHi\n"
   const cli = (mode: string, development = false) => ({ app: { access: { mode, sections: "all" as const }, development, user: null, surface: "cli" as const }, caller: "http" as const })
 
   it("trusts the CLI without a user only in a development server, with local or open access", async () => {
-    const run = await operationsOn(await policed())
+    const { call: run } = operationsOn(await policed())
     const list = { collection: "posts" }
     for (const mode of ["local", "open"]) {
       vi.stubEnv("NODE_ENV", "development")
@@ -1427,7 +1350,7 @@ describe("Content operations in a development server and for Agents", () => {
   })
 
   it("rejects lease override from an Agent unless the developer allowed it", async () => {
-    const run = await operationsOn(await policed())
+    const { call: run } = operationsOn(await policed())
     const input = { collection: "posts", id: "hello", ifDigest: null, lease: "override", text }
     const agent = { app: { access: { mode: "agent", sections: "all" as const }, actor: { id: "agent_1" }, user: { id: "editor" } }, caller: "agent" as const }
     expect(await run("content.save", input, agent)).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", fix: expect.stringContaining("overrideLeases"), status: 403 }, ok: false })
@@ -1445,36 +1368,33 @@ describe("Content operations in a development server and for Agents", () => {
 })
 
 describe("vitehub content infer", () => {
+  const inferCwd = fileURLToPath(new URL("./fixtures/infer", import.meta.url))
+
   it("prints the documents() call of existing files without a running app", async () => {
-    const stdout = stream()
-    const stderr = stream()
-    const cwd = fileURLToPath(new URL("./fixtures/infer", import.meta.url))
-    const code = await runContentCli(["infer", "posts/**/*.md"], { cwd, env: {}, rootDir, stderr, stdout })
-    expect(code).toBe(0)
-    expect(stdout.output()).toContain("title: z.string(),")
-    expect(stderr.output()).toContain("Read 4 files of posts/**/*.md.")
-    expect(stderr.output()).toContain("views is number in most files, but string in posts/nested.md.")
+    const result = await runCli(["infer", "posts/**/*.md"], { cwd: inferCwd })
+    expect(result.code).toBe(0)
+    expect(result.stdout).toContain("title: z.string(),")
+    expect(result.stderr).toContain("Read 4 files of posts/**/*.md.")
+    expect(result.stderr).toContain("views is number in most files, but string in posts/nested.md.")
   })
 
   it("prints JSON with --json and fails for a pattern without files", async () => {
-    const cwd = fileURLToPath(new URL("./fixtures/infer", import.meta.url))
-    const json = stream()
-    expect(await runContentCli(["infer", "posts/*.md", "--json"], { cwd, env: {}, rootDir, stderr: stream(), stdout: json })).toBe(0)
-    expect(JSON.parse(json.output())).toMatchObject({ files: 4, titleField: "title" })
-    const stderr = stream()
-    expect(await runContentCli(["infer", "none/*.md"], { cwd, env: {}, rootDir, stderr, stdout: stream() })).toBe(1)
-    expect(stderr.output()).toContain("found no file")
+    const json = await runCli(["infer", "posts/*.md", "--json"], { cwd: inferCwd })
+    expect(json.code).toBe(0)
+    expect(JSON.parse(json.stdout)).toMatchObject({ files: 4, titleField: "title" })
+    const missing = await runCli(["infer", "none/*.md"], { cwd: inferCwd })
+    expect(missing.code).toBe(1)
+    expect(missing.stderr).toContain("found no file")
   })
 })
 
 describe("vitehub content import usage", () => {
   it("prints the usage of import and needs a collection and a folder", async () => {
-    const stdout = stream()
-    const stderr = stream()
-    expect(await runContentCli(["import", "--help"], { cwd: rootDir, env: {}, rootDir, stderr, stdout })).toBe(0)
-    expect(stdout.output()).toContain("Usage: vitehub content import <collection> <dir> [--dry-run] [--publish] [--message <text>] [--override-lease] [--json] [--url <url>]")
-    const missing = stream()
-    expect(await runContentCli(["import", "posts"], { cwd: rootDir, env: {}, rootDir, stderr: missing, stdout: stream() })).toBe(1)
-    expect(missing.output()).toContain("Missing dir.")
+    const help = await runCli(["import", "--help"])
+    expect(help.code).toBe(0)
+    expect(help.stdout).toContain("Usage: vitehub content import <collection> <dir> [--dry-run] [--publish] [--message <text>] [--override-lease] [--json] [--url <url>]")
+    const missing = await runCli(["import", "posts"])
+    expect(missing.code).toBe(1)
+    expect(missing.stderr).toContain("Missing dir.")
   })
 })
