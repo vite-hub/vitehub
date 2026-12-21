@@ -368,7 +368,6 @@ export function nextScheduleOccurrences(schedule: ScheduleCronRecord, from: Date
     return results
   }
 
-  // Validate the time zone even when the cron has no matching calendar date.
   const offsetCache = new Map<number, number>()
   const getOffset = (utcMs: number): number => {
     let cached = offsetCache.get(utcMs)
