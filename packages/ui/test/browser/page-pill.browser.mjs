@@ -29,8 +29,14 @@ test("the history tab stays compact and matches the bar on light and dark pages"
       const history = await tab.boundingBox()
       assert.equal(history.y + history.height, main.y)
       assert.ok(Math.abs(history.x + history.width / 2 - (main.x + main.width / 2)) < 0.1)
-      assert.equal(history.width, hasTouch ? 136 : 70)
-      assert.equal((await undo.boundingBox()).height, hasTouch ? 44 : 20)
+      assert.equal(history.width, hasTouch ? 136 : 76)
+      const design = await bar.getByRole("button", { name: "Design" }).boundingBox()
+      const targets = await tab.getByRole("button").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect()))
+      for (const target of targets) {
+        assert.equal(target.width, hasTouch ? 44 : 24)
+        assert.equal(target.height, hasTouch ? 44 : 20)
+        assert.ok(design.y - (target.y + target.height / 2) >= 12)
+      }
       assert.equal((await undo.locator("svg").boundingBox()).width, 12)
     }
   }
