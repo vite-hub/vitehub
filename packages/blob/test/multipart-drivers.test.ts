@@ -6,10 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { createDriver as createR2Driver, getOptionalBucket } from "../src/drivers/cloudflare-native.ts"
 import { createDriver as createVercelDriver } from "../src/drivers/vercel-bundled.ts"
 import { createBlobStorage } from "../src/storage.ts"
+import { ok } from "./support/storage.ts"
 
-import type { Result } from "@vite-hub/runtime"
-
-import type { BlobErrorCode, BlobMultipartHandlerOptions } from "../src/types.ts"
+import type { BlobMultipartHandlerOptions } from "../src/types.ts"
 
 const vercel = vi.hoisted(() => ({
   completeMultipartUpload: vi.fn(async (pathname: string) => ({ pathname, url: `https://store.public.blob.vercel-storage.com/${pathname}` })),
@@ -27,12 +26,6 @@ const vercel = vi.hoisted(() => ({
 }))
 
 vi.mock("@vercel/blob", () => ({ ...vercel, get: vi.fn(), list: vi.fn(), put: vi.fn() }))
-
-function ok<T>(result: Result<T, BlobErrorCode>): T {
-  const [error, value] = result
-  if (error) throw error
-  return value
-}
 
 afterEach(() => {
   Reflect.deleteProperty(globalThis, "TEST_R2")
