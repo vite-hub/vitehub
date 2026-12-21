@@ -249,7 +249,7 @@ describe("blob config", () => {
       route: "assets",
       store: "default",
     }
-    expect(normalizeBlobOptions({ base: ".data/assets", driver: "fs", serve })).toEqual({
+    expect(normalizeBlobOptions({ base: ".data/assets", driver: "fs", serve: structuredClone(serve) })).toEqual({
       serve,
       store: { base: ".data/assets", driver: "fs" },
     })
@@ -292,17 +292,17 @@ describe("blob config", () => {
   it("gives each named fs store without base its own folder", () => {
     const stores = { avatars: { driver: "fs" as const }, default: { driver: "fs" as const }, exports: { driver: "fs" as const } }
 
-    expect(normalizeBlobOptions({ stores }, { env: {} })?.stores).toEqual({
+    expect(normalizeBlobOptions({ stores: structuredClone(stores) }, { env: {} })?.stores).toEqual({
       avatars: { base: ".vitehub/data/blob-avatars", driver: "fs" },
       default: { base: ".vitehub/data/blob", driver: "fs" },
       exports: { base: ".vitehub/data/blob-exports", driver: "fs" },
     })
-    expect(normalizeBlobOptions({ stores }, { env: { BLOB_FS_BASE: "/var/lib/app/blob" } })?.stores).toEqual({
+    expect(normalizeBlobOptions({ stores: structuredClone(stores) }, { env: { BLOB_FS_BASE: "/var/lib/app/blob" } })?.stores).toEqual({
       avatars: { base: "/var/lib/app/blob-avatars", driver: "fs" },
       default: { base: "/var/lib/app/blob", driver: "fs" },
       exports: { base: "/var/lib/app/blob-exports", driver: "fs" },
     })
-    expect(normalizeBlobOptions({ stores: { ...stores, avatars: { base: ".data/avatars", driver: "fs" } } }, { env: {} })?.stores?.avatars).toEqual({ base: ".data/avatars", driver: "fs" })
+    expect(normalizeBlobOptions({ stores: { ...structuredClone(stores), avatars: { base: ".data/avatars", driver: "fs" } } }, { env: {} })?.stores?.avatars).toEqual({ base: ".data/avatars", driver: "fs" })
   })
 
   it.each(["/var/lib/app/blob/", "/var/lib/app/blob/."])("keeps named fs and R2 fallback roots beside %s", (base) => {
@@ -335,7 +335,7 @@ describe("blob config", () => {
 
   it("normalizes serving from a configured named Blob store", () => {
     const stores = { assets: { base: ".data/assets", driver: "fs" as const }, default: { base: ".vitehub/data/blob", driver: "fs" as const } }
-    expect(normalizeBlobOptions({ serve: { access: "public", store: "assets" }, stores })).toEqual({
+    expect(normalizeBlobOptions({ serve: { access: "public", store: "assets" }, stores: structuredClone(stores) })).toEqual({
       serve: { access: "public", route: "/_vitehub/blob", store: "assets" },
       store: stores.default,
       stores,
@@ -383,7 +383,7 @@ describe("blob config", () => {
     ["Docker env", { MINIO_ROOT_PASSWORD: "password", MINIO_ROOT_USER: "minio" }],
     ["Files SDK env names", { MINIO_ACCESS_KEY_ID: "minio", MINIO_SECRET_ACCESS_KEY: "password" }],
   ])("rehydrates MinIO credentials from %s", (_label, env) => {
-    expect(resolveRuntimeMinioBlobStore(maskedMinio, env)).toEqual({
+    expect(resolveRuntimeMinioBlobStore(structuredClone(maskedMinio), env)).toEqual({
       ...maskedMinio,
       accessKeyId: "minio",
       secretAccessKey: "password",
@@ -391,7 +391,7 @@ describe("blob config", () => {
   })
 
   it("throws when MinIO runtime credentials are missing", () => {
-    expect(() => resolveRuntimeMinioBlobStore(maskedMinio, {}))
+    expect(() => resolveRuntimeMinioBlobStore(structuredClone(maskedMinio), {}))
       .toThrow("Missing runtime environment variable `MINIO_ACCESS_KEY_ID`, `MINIO_ACCESS_KEY`, `MINIO_ROOT_USER`, or `AWS_ACCESS_KEY_ID` for MinIO Blob.")
   })
 
