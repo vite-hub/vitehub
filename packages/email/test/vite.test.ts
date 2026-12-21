@@ -23,10 +23,35 @@ import {
   resolvePlugin,
 } from "./support/vite.ts"
 
+const emailProject = (files?: Record<string, string>) => createTempProject("vitehub-email-vite-", files)
+const readText = (root: string, ...parts: string[]) => readFile(join(root, ...parts), "utf8")
+const hostedEmail = (options: Parameters<typeof hubEmail>[0] & { databaseImport?: string, hosting?: string }) => hubEmail(options)
+const resendApiKeyPlugin = (extra: Partial<Parameters<typeof hubEmail>[0]> = {}) =>
+  hubEmail({ driver: "resend", options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) }, ...extra })
+const openEmailServer = (root: string, plugins: unknown[], extra: Record<string, unknown> = {}) =>
+  openViteServer({ appType: "custom", configFile: false, plugins, root, server: { middlewareMode: true }, ...extra } as never)
+const importBuiltDefinition = <T = { default: Parameters<typeof createEmail>[0] & { canSend: boolean } }>(plugin: ReturnType<typeof hubEmail>) =>
+  import(pathToFileURL(plugin.api.getDefinition()!.handler).href) as Promise<T>
+
+async function setupCloudflareWrangler(nitro: Record<string, unknown> = {}) {
+  const root = await emailProject()
+  const serverDir = join(root, ".output", "server")
+  const configFile = join(serverDir, "wrangler.json")
+  await mkdir(serverDir, { recursive: true })
+  const plugin = hubEmail({ driver: "cloudflare" })
+  const compiled: Array<() => Promise<void>> = []
+  plugin.nitro.setup({ hooks: { hook: (_name, callback) => compiled.push(callback) }, options: { output: { serverDir } } })
+  await buildConfigHook(plugin)({ nitro: { preset: "cloudflare-module", ...nitro } })
+  const runCompiled = async () => {
+    for (const callback of compiled) await callback()
+  }
+  return { configFile, runCompiled }
+}
+
 describe("hubEmail", () => {
   it("builds template sends without an Email Definition import warning", async () => {
     const runtime = fileURLToPath(new URL("../dist/index.js", import.meta.url))
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "server/emails/welcome.md": "---\nsubject: Welcome\n---\n\nHello!\n",
       "server.mjs": `export { email } from ${JSON.stringify(runtime)}\n`,
     })
@@ -56,21 +81,15 @@ describe("hubEmail", () => {
   })
 
   it("removes stale Email declarations when the integration is disabled", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      ".vitehub/types/email.d.ts": "stale declarations\n",
-    })
-    const declaration = join(root, ".vitehub", "types", "email.d.ts")
+    const root = await emailProject({ ".vitehub/types/email.d.ts": "stale declarations\n" })
 
     await hubEmailOptionalPeerResolver().api.prepareTypes(root)
 
-    await expect(readFile(declaration, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(readText(root, ".vitehub", "types", "email.d.ts")).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("preserves declarations owned by a separately installed Email plugin", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      ".vitehub/types/email.d.ts": "owned declarations\n",
-    })
-    const declaration = join(root, ".vitehub", "types", "email.d.ts")
+    const root = await emailProject({ ".vitehub/types/email.d.ts": "owned declarations\n" })
     const resolver = hubEmailOptionalPeerResolver()
 
     await functionHook(resolver.configResolved, "configResolved")({
@@ -78,7 +97,7 @@ describe("hubEmail", () => {
       root,
     })
 
-    await expect(readFile(declaration, "utf8")).resolves.toBe("owned declarations\n")
+    await expect(readText(root, ".vitehub", "types", "email.d.ts")).resolves.toBe("owned declarations\n")
   })
 
   it("filters the resolveId and load hooks to the ids that Email handles", () => {
@@ -118,23 +137,15 @@ describe("hubEmail", () => {
   })
 
   it("generates a server-only Email definition without resolving credentials at config time", async () => {
-    const root = await createTempProject("vitehub-email-vite-")
+    const root = await emailProject()
     const secret = "re_build-secret-sentinel"
     stubEnv("RESEND_API_KEY", secret)
-    const plugin = hubEmail({
-      driver: "resend",
-      options: {
-        apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }),
-      },
-    })
+    const plugin = resendApiKeyPlugin()
 
     await resolvePlugin(plugin, root)
 
     const definition = plugin.api.getDefinition()
-    expect(definition).toMatchObject({
-      driver: "resend",
-      name: "default",
-    })
+    expect(definition).toMatchObject({ driver: "resend", name: "default" })
     expect(resolveDefinition(plugin)).toBe(`\0${EMAIL_DEFINITION_ID}`)
     expect(loadDefinition(plugin)).toContain(JSON.stringify(definition?.handler))
     const source = await loadConfiguredDefinition(plugin)
@@ -145,9 +156,7 @@ describe("hubEmail", () => {
   })
 
   it("preserves prototype-named options in the executable Email definition", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "capture-driver.mjs": "export default options => options\n",
-    })
+    const root = await emailProject({ "capture-driver.mjs": "export default options => options\n" })
     const driver = join(root, "capture-driver.mjs")
     stubEnv("EMAIL_PROTOTYPE_SECRET", "prototype-secret")
     const plugin = hubEmail({
@@ -173,10 +182,9 @@ describe("hubEmail", () => {
     onTestFinished(() => bundler.mockRestore())
     await resolvePlugin(plugin, root)
 
-    const definition = plugin.api.getDefinition()!
-    const module = await import(pathToFileURL(definition.handler).href) as {
+    const module = await importBuiltDefinition<{
       default: { driver: () => Record<string, unknown> & { nested: Record<string, unknown> } }
-    }
+    }>(plugin)
     const options = module.default.driver()
     expect(Object.hasOwn(options, "__proto__")).toBe(true)
     expect(options["__proto__"]).toBe("prototype-secret")
@@ -192,13 +200,8 @@ describe("hubEmail", () => {
   })
 
   it("reads Cloudflare Email credentials from the current runtime binding", async () => {
-    const root = await createTempProject("vitehub-email-vite-")
-    const plugin = hubEmail({
-      driver: "resend",
-      options: {
-        apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }),
-      },
-    })
+    const root = await emailProject()
+    const plugin = resendApiKeyPlugin()
     const config = buildConfigHook(plugin)
 
     const cloudflareConfig = { nitro: {
@@ -220,11 +223,8 @@ describe("hubEmail", () => {
   })
 
   it("passes withIdempotency of the Database to the Email definition", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "database.mjs": "export const withIdempotency = async () => []\n",
-    })
-    const database = join(root, "database.mjs")
-    const plugin = hubEmail({ driver: "log", databaseImport: database } as Parameters<typeof hubEmail>[0])
+    const root = await emailProject({ "database.mjs": "export const withIdempotency = async () => []\n" })
+    const plugin = hostedEmail({ driver: "log", databaseImport: join(root, "database.mjs") })
     await resolvePlugin(plugin, root)
 
     const source = await loadConfiguredDefinition(plugin)
@@ -233,7 +233,7 @@ describe("hubEmail", () => {
   })
 
   it("wires the Cloudflare Email driver to its Worker binding", async () => {
-    const root = await createTempProject("vitehub-email-vite-")
+    const root = await emailProject()
     const plugin = hubEmail({ driver: "cloudflare" })
     const config = buildConfigHook(plugin)
     const cloudflareConfig = { nitro: { preset: "cloudflare-module" } }
@@ -255,42 +255,24 @@ describe("hubEmail", () => {
   })
 
   it("keeps one EMAIL binding when the project's Wrangler file also declares it", async () => {
-    const root = await createTempProject("vitehub-email-vite-")
-    const serverDir = join(root, ".output", "server")
-    const configFile = join(serverDir, "wrangler.json")
-    await mkdir(serverDir, { recursive: true })
-    const plugin = hubEmail({ driver: "cloudflare" })
-    const compiled: Array<() => Promise<void>> = []
-    plugin.nitro.setup({ hooks: { hook: (_name, callback) => compiled.push(callback) }, options: { output: { serverDir } } })
-    await buildConfigHook(plugin)({ nitro: { preset: "cloudflare-module" } })
-    const runCompiled = async () => {
-      for (const callback of compiled) await callback()
+    const { configFile, runCompiled } = await setupCloudflareWrangler()
+    const compileBindings = async (send_email: unknown[]) => {
+      await writeFile(configFile, JSON.stringify({ send_email }))
+      await runCompiled()
       return JSON.parse(await readFile(configFile, "utf8")).send_email
     }
 
-    await writeFile(configFile, JSON.stringify({ send_email: [{ name: "EMAIL" }, { name: "EMAIL", destination_address: "me@example.com" }, { name: "ALERTS" }] }))
-    await expect(runCompiled()).resolves.toEqual([{ name: "EMAIL", destination_address: "me@example.com" }, { name: "ALERTS" }])
-
-    await writeFile(configFile, JSON.stringify({ send_email: [{ name: "EMAIL" }, { name: "EMAIL" }] }))
-    await expect(runCompiled()).resolves.toEqual([{ name: "EMAIL" }])
-
-    await writeFile(configFile, JSON.stringify({ send_email: [{ name: "EMAIL" }] }))
-    await expect(runCompiled()).resolves.toEqual([{ name: "EMAIL" }])
+    await expect(compileBindings([{ name: "EMAIL" }, { name: "EMAIL", destination_address: "me@example.com" }, { name: "ALERTS" }])).resolves.toEqual([{ name: "EMAIL", destination_address: "me@example.com" }, { name: "ALERTS" }])
+    await expect(compileBindings([{ name: "EMAIL" }, { name: "EMAIL" }])).resolves.toEqual([{ name: "EMAIL" }])
+    await expect(compileBindings([{ name: "EMAIL" }])).resolves.toEqual([{ name: "EMAIL" }])
   })
 
   it("leaves EMAIL bindings that the project declares in Nitro config", async () => {
-    const root = await createTempProject("vitehub-email-vite-")
-    const serverDir = join(root, ".output", "server")
-    const configFile = join(serverDir, "wrangler.json")
-    await mkdir(serverDir, { recursive: true })
-    const plugin = hubEmail({ driver: "cloudflare" })
-    const compiled: Array<() => Promise<void>> = []
-    plugin.nitro.setup({ hooks: { hook: (_name, callback) => compiled.push(callback) }, options: { output: { serverDir } } })
-    await buildConfigHook(plugin)({ nitro: { preset: "cloudflare-module", cloudflare: { wrangler: { send_email: [{ name: "EMAIL" }] } } } })
+    const { configFile, runCompiled } = await setupCloudflareWrangler({ cloudflare: { wrangler: { send_email: [{ name: "EMAIL" }] } } })
 
     const source = JSON.stringify({ send_email: [{ name: "EMAIL" }, { name: "EMAIL" }] })
     await writeFile(configFile, source)
-    for (const callback of compiled) await callback()
+    await runCompiled()
     expect(await readFile(configFile, "utf8")).toBe(source)
   })
 
@@ -305,7 +287,7 @@ describe("hubEmail", () => {
   })
 
   it("fails the build of the smtp driver when nodemailer is not installed", async () => {
-    const root = await createTempProject("vitehub-email-vite-")
+    const root = await emailProject()
     const plugin = hubEmail({ driver: "smtp", options: { host: "smtp.example.com" } })
     await buildConfigHook(plugin)({ root })
 
@@ -313,7 +295,7 @@ describe("hubEmail", () => {
   })
 
   it("leaves nodemailer for the app build to resolve", async () => {
-    const root = await createTempProject("vitehub-email-vite-")
+    const root = await emailProject()
     await mkdir(join(root, "node_modules"), { recursive: true })
     await symlink(fileURLToPath(new URL("../node_modules/nodemailer", import.meta.url)), join(root, "node_modules", "nodemailer"), "dir")
     stubEnv("SMTP_HOST", undefined)
@@ -325,7 +307,7 @@ describe("hubEmail", () => {
     const source = await loadConfiguredDefinition(plugin)
     expect(source).toMatch(/import\(["'`]nodemailer["'`]\)/)
     expect(source).not.toContain("etherealWeb")
-    const { default: definition } = await import(pathToFileURL(plugin.api.getDefinition()!.handler).href)
+    const { default: definition } = await importBuiltDefinition(plugin)
     expect(definition.canSend).toBe(false)
     stubEnv("SMTP_HOST", "smtp.example.com")
     expect(definition.canSend).toBe(true)
@@ -339,7 +321,7 @@ describe("hubEmail", () => {
   })
 
   it("loads only discovered Email template modules", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "prompt.template.md": "Other template",
       "server/emails/welcome.md": "Hello {{ data.name }}",
     })
@@ -355,7 +337,7 @@ describe("hubEmail", () => {
   })
 
   it("generates exact virtual module types for discovered Email templates", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "server/emails/_layout.md": "Layout",
       "server/emails/_partials/footer.md": "Footer",
       "server/emails/monthly-recap.md": '---\nsubject: \'Your recap for `{{ data.month }}` :insert{:markdown="data.ignored"}\'\n---\n\nHello there',
@@ -428,7 +410,7 @@ describe("hubEmail", () => {
   })
 
   it("stops the build for a template written before `data.` bindings, and names the file", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "server/emails/analysis-error.md": "Strata could not complete the run for `{{ repoPath }}`.\n\n```text\n{{ errorMessage }}\n```\n\n[Open the analysis]({{ resultUrl }})\n",
     })
     const file = join(root, "server", "emails", "analysis-error.md")
@@ -448,13 +430,11 @@ describe("hubEmail", () => {
 
     await writeFile(file, "Strata could not complete the run for **{{ data.repoPath }}**.\n")
     await plugin.api.prepareTypes({ projectRoot: root })
-    expect(await readFile(join(root, ".vitehub", "types", "email-templates.d.ts"), "utf8")).toContain("\"repoPath\": string | number | boolean")
+    expect(await readText(root, ".vitehub", "types", "email-templates.d.ts")).toContain("\"repoPath\": string | number | boolean")
   })
 
   it.each(["title: Hi", "subject: [Hi]"])("reports invalid template frontmatter: %s", async (frontmatter) => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "server/emails/welcome.md": `---\n${frontmatter}\n---\n\nHello there`,
-    })
+    const root = await emailProject({ "server/emails/welcome.md": `---\n${frontmatter}\n---\n\nHello there` })
 
     await expect(hubEmail({ driver: "log" }).api.prepareTypes({ projectRoot: root })).rejects.toMatchObject({
       code: "EMAIL_TEMPLATE_FRONTMATTER_INVALID",
@@ -463,13 +443,8 @@ describe("hubEmail", () => {
   })
 
   it("materializes templates before Cloudflare builds", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "server/emails/monthly-recap.md": "Hello there",
-    })
-    const plugin = hubEmail({
-      driver: "cloudflare",
-      hosting: "cloudflare-module",
-    } as Parameters<typeof hubEmail>[0])
+    const root = await emailProject({ "server/emails/monthly-recap.md": "Hello there" })
+    const plugin = hostedEmail({ driver: "cloudflare", hosting: "cloudflare-module" })
     const config = buildConfigHook(plugin)
 
     expect(await config({ root })).toMatchObject({ resolve: { alias: [
@@ -481,31 +456,23 @@ describe("hubEmail", () => {
     ] } })
     await resolvePlugin(plugin, root)
 
-    expect(await readFile(join(root, ".vitehub", "email", "templates", "monthly-recap.mjs"), "utf8"))
-      .toContain("Hello there")
+    expect(await readText(root, ".vitehub", "email", "templates", "monthly-recap.mjs")).toContain("Hello there")
     const buildStart = functionHook(plugin.buildStart, "buildStart")
     const addWatchFile = vi.fn()
     await buildStart.call({ addWatchFile })
     expect(addWatchFile).toHaveBeenCalledWith(join(root, "server", "emails"))
     await writeFile(join(root, "server", "emails", "monthly-recap.md"), "Updated template")
     await buildStart.call({ addWatchFile: vi.fn() })
-    expect(await readFile(join(root, ".vitehub", "email", "templates", "monthly-recap.mjs"), "utf8"))
-      .toContain("Updated template")
+    expect(await readText(root, ".vitehub", "email", "templates", "monthly-recap.mjs")).toContain("Updated template")
   })
 
   it("renders Email templates in development and materialized output without a Markdown import plugin", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "server/emails/welcome.md": "Hello {{ data.name }}\n\n@../shared/policy.md",
       "server/shared/policy.md": "::if{ready}\nReady for review.\n::else\nPending.\n::",
     })
     const plugin = hubEmail({ driver: "resend" })
-    const server = await openViteServer({
-      appType: "custom",
-      configFile: false,
-      plugins: [plugin],
-      root,
-      server: { middlewareMode: true },
-    })
+    const server = await openEmailServer(root, [plugin])
     const development = await server.ssrLoadModule("#vitehub/emails/welcome") as { default: (data: { name: string, ready: boolean }) => Promise<{ html: string, text: string }> }
     await expect(development.default({ name: "*Draft*", ready: false })).resolves.toEqual({ html: "<p>Hello *Draft*</p>\n<p>@../shared/policy.md</p>", text: "Hello \\*Draft\\*\n\n@../shared/policy.md" })
     await server.close()
@@ -516,7 +483,7 @@ describe("hubEmail", () => {
   })
 
   it("materializes templates before Nuxt writes the tsconfig files that the app tsconfig.json references", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "server/emails/welcome.md": "Hello {{ data.name }}",
       "tsconfig.json": JSON.stringify({ files: [], references: [{ path: "./.nuxt/tsconfig.app.json" }, { path: "./.nuxt/tsconfig.server.json" }] }),
     })
@@ -528,7 +495,7 @@ describe("hubEmail", () => {
   })
 
   it("bundles the Email definition before Nuxt writes the tsconfig files that the app tsconfig.json references", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "tsconfig.json": JSON.stringify({ files: [], references: [{ path: "./.nuxt/tsconfig.app.json" }, { path: "./.nuxt/tsconfig.server.json" }] }),
     })
     const plugin = hubEmail({ driver: "cloudflare" })
@@ -540,26 +507,16 @@ describe("hubEmail", () => {
   })
 
   it("resolves nested standalone host templates through exact aliases", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "server/emails/monthly.md": "Monthly",
-    })
+    const root = await emailProject({ "server/emails/monthly.md": "Monthly" })
     const nestedTemplate = join(root, "server", "emails", "monthly", "detail.md")
-    const server = await openViteServer({
-      appType: "custom",
-      configFile: false,
-      plugins: [hubEmail({ driver: "resend", hosting: "vercel" } as Parameters<typeof hubEmail>[0])],
-      root,
-      server: { middlewareMode: true },
-    })
+    const server = await openEmailServer(root, [hostedEmail({ driver: "resend", hosting: "vercel" })])
     await writeFiles(root, { "server/emails/monthly/detail.md": "Nested detail" })
     expect((await server.pluginContainer.resolveId("#vitehub/emails/monthly/detail"))?.id)
       .toBe(`${posix.join("/@fs", nestedTemplate.replaceAll("\\", "/"))}?email-template`)
   })
 
   it("refreshes when a template is added under ..notes", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "server/emails/welcome.md": "Welcome",
-    })
+    const root = await emailProject({ "server/emails/welcome.md": "Welcome" })
     const emails = join(root, "server", "emails")
     await mkdir(join(emails, "..notes"), { recursive: true })
     const plugin = hubEmail({ driver: "resend" })
@@ -580,9 +537,7 @@ describe("hubEmail", () => {
   })
 
   it("drains active and queued template refreshes and removes listeners on close", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "server/emails/welcome.md": "Initial template",
-    })
+    const root = await emailProject({ "server/emails/welcome.md": "Initial template" })
     const template = join(root, "server", "emails", "welcome.md")
     const plugin = hubEmail({ driver: "resend" })
     await plugin.api.prepareTypes({ materialize: true, projectRoot: root })
@@ -620,13 +575,12 @@ describe("hubEmail", () => {
     await closing
     expect(logError).not.toHaveBeenCalled()
     expect(send).not.toHaveBeenCalled()
-    expect(await readFile(join(root, ".vitehub", "email", "templates", "welcome.mjs"), "utf8"))
-      .toContain("Latest template")
+    expect(await readText(root, ".vitehub", "email", "templates", "welcome.mjs")).toContain("Latest template")
     expect(bundler).toHaveBeenCalledTimes(2)
   })
 
   it("discovers every configured Email server directory", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "layers/first/server/emails/first.md": "First",
       "layers/second/server/emails/first/second.md": "Second",
     })
@@ -640,12 +594,12 @@ describe("hubEmail", () => {
   })
 
   it("discovers an Email-only project root above an app Vite root", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "app/package.json": JSON.stringify({ private: true }),
       "server/emails/welcome.md": "Welcome",
     })
     const appRoot = join(root, "app")
-    const plugin = hubEmail({ driver: "resend", hosting: "vercel" } as Parameters<typeof hubEmail>[0])
+    const plugin = hostedEmail({ driver: "resend", hosting: "vercel" })
     const config = buildConfigHook(plugin)
     await expect(config({ root: appRoot })).resolves.toMatchObject({ resolve: { alias: [
       { find: EMAIL_DEFINITION_ID, replacement: join(root, ".vitehub", "email", "definition.mjs") },
@@ -657,9 +611,7 @@ describe("hubEmail", () => {
   })
 
   it("invalidates discovered source templates without materializing them", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "server/emails/welcome.md": "Welcome",
-    })
+    const root = await emailProject({ "server/emails/welcome.md": "Welcome" })
     const template = join(root, "server", "emails", "welcome.md")
     const plugin = hubEmail({ driver: "resend" })
     await plugin.api.prepareTypes({ projectRoot: root })
@@ -675,15 +627,13 @@ describe("hubEmail", () => {
     watcher.emit("change", template)
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
     for (const module of modules) expect(invalidateModule).toHaveBeenCalledWith(module)
-    await expect(readFile(join(root, ".vitehub", "email", "preview.mjs"), "utf8")).resolves.toContain("Updated welcome")
+    await expect(readText(root, ".vitehub", "email", "preview.mjs")).resolves.toContain("Updated welcome")
     await expect(stat(join(root, ".vitehub", "email", "templates"))).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("builds templates with preserved Markdown attributes and renders those attributes to HTML", async () => {
     const source = "![Logo](/logo.png){:class=\"logo\"}\n\n# Status {:class=\"notice\"}"
-    const root = await createTempProject("vitehub-email-vite-", {
-      "server/emails/status.md": source,
-    })
+    const root = await emailProject({ "server/emails/status.md": source })
     await hubEmail({ driver: "log" }).api.prepareTypes({ projectRoot: root })
     const { html } = await renderEmailMarkdown(source)
     expect(html).toMatch(/<img\b[^>]* class="logo"/)
@@ -691,16 +641,10 @@ describe("hubEmail", () => {
   })
 
   it("serializes template refreshes and leaves relative references literal", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "server/emails/monthly-recap.md": "Hello\n@../shared/footer.md",
-    })
+    const root = await emailProject({ "server/emails/monthly-recap.md": "Hello\n@../shared/footer.md" })
     const template = join(root, "server", "emails", "monthly-recap.md")
-    const plugin = hubEmail({
-      driver: "resend",
-      hosting: "vercel",
-    } as Parameters<typeof hubEmail>[0])
-    const config = buildConfigHook(plugin)
-    await config({ root })
+    const plugin = hostedEmail({ driver: "resend", hosting: "vercel" })
+    await buildConfigHook(plugin)({ root })
     await resolvePlugin(plugin, root)
 
     const generatedModule = { id: join(root, ".vitehub", "email", "templates", "monthly-recap.mjs") }
@@ -715,8 +659,7 @@ describe("hubEmail", () => {
       expect(send).toHaveBeenCalledOnce()
     }, { timeout: 5_000 })
     expect(invalidateModule).toHaveBeenCalledWith(generatedModule)
-    expect(await readFile(join(root, ".vitehub", "email", "templates", "monthly-recap.mjs"), "utf8"))
-      .toContain("Updated footer")
+    expect(await readText(root, ".vitehub", "email", "templates", "monthly-recap.mjs")).toContain("Updated footer")
 
     await writeFile(template, "@../shared/missing.md")
     watcher.emit("change", template)
@@ -730,8 +673,7 @@ describe("hubEmail", () => {
     expect(watcher.add).not.toHaveBeenCalledWith(expect.arrayContaining([
       join(root, "server", "shared", "missing.md"),
     ]))
-    expect(await readFile(join(root, ".vitehub", "email", "templates", "monthly-recap.mjs"), "utf8"))
-      .toContain("@../shared/missing.md")
+    expect(await readText(root, ".vitehub", "email", "templates", "monthly-recap.mjs")).toContain("@../shared/missing.md")
 
     await writeFile(template, "Hello {{ userName }}")
     watcher.emit("change", template)
@@ -744,14 +686,9 @@ describe("hubEmail", () => {
   }, 15_000)
 
   it("uses the development Nitro preset instead of the deployment target", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "server/emails/monthly-recap.md": "Initial template",
-    })
+    const root = await emailProject({ "server/emails/monthly-recap.md": "Initial template" })
     const template = join(root, "server", "emails", "monthly-recap.md")
-    const plugin = hubEmail({
-      driver: "resend",
-      hosting: "cloudflare-module",
-    } as Parameters<typeof hubEmail>[0])
+    const plugin = hostedEmail({ driver: "resend", hosting: "cloudflare-module" })
     const config = buildConfigHook(plugin)
 
     expect(await config({ nitro: { preset: "node-server" } })).not.toHaveProperty("nitro")
@@ -765,26 +702,19 @@ describe("hubEmail", () => {
     watcher.emit("change", template)
 
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
-    expect(await readFile(join(root, ".vitehub", "email", "templates", "monthly-recap.mjs"), "utf8"))
-      .toContain("Updated template")
+    expect(await readText(root, ".vitehub", "email", "templates", "monthly-recap.mjs")).toContain("Updated template")
   })
 
   it("requires a callable send on the Cloudflare EMAIL binding", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "cloudflare-email.ts": "export class EmailMessage {}\n",
       "cloudflare-workers.ts": "export const env: Record<string, unknown> = {}\n",
     })
     const cloudflareWorkers = join(root, "cloudflare-workers.ts")
-    const cloudflareEmail = join(root, "cloudflare-email.ts")
-    const server = await openViteServer({
-      appType: "custom",
-      configFile: false,
+    const server = await openEmailServer(root, [hubEmail({ driver: "cloudflare", remote: true })], {
       nitro: { preset: "cloudflare-module" },
-      plugins: [hubEmail({ driver: "cloudflare", remote: true })],
-      resolve: { alias: { "cloudflare:workers": cloudflareWorkers, "cloudflare:email": cloudflareEmail } },
-      root,
-      server: { middlewareMode: true },
-    } as never)
+      resolve: { alias: { "cloudflare:workers": cloudflareWorkers, "cloudflare:email": join(root, "cloudflare-email.ts") } },
+    })
 
     const { default: definition } = await server.ssrLoadModule(EMAIL_DEFINITION_ID)
     const { env: bindings } = await server.ssrLoadModule(cloudflareWorkers)
@@ -797,25 +727,12 @@ describe("hubEmail", () => {
   })
 
   it("resolves a fresh Cloudflare credential for every send", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
-      "cloudflare-workers.ts": "export const env: Record<string, unknown> = {}\n",
-    })
+    const root = await emailProject({ "cloudflare-workers.ts": "export const env: Record<string, unknown> = {}\n" })
     const cloudflareWorkers = join(root, "cloudflare-workers.ts")
-    const server = await openViteServer({
-      appType: "custom",
-      configFile: false,
+    const server = await openEmailServer(root, [resendApiKeyPlugin({ remote: true })], {
       nitro: { preset: "cloudflare-module" },
-      plugins: [hubEmail({
-        driver: "resend",
-        options: {
-          apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }),
-        },
-        remote: true,
-      })],
       resolve: { alias: { "cloudflare:workers": cloudflareWorkers } },
-      root,
-      server: { middlewareMode: true },
-    } as never)
+    })
     const authorizations: string[] = []
     stubGlobal("fetch", async (_input: string | URL | Request, init?: RequestInit) => {
       authorizations.push(new Headers(init?.headers).get("authorization") ?? "")
@@ -837,7 +754,7 @@ describe("hubEmail", () => {
   })
 
   it("compiles a driver module with the app and passes it the resolved options", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "server/email-driver.mjs": [
         "export default options => ({",
         "  name: 'custom',",
@@ -858,8 +775,7 @@ describe("hubEmail", () => {
     expect(source).toContain('"../../server/email-driver.mjs"')
     expect(source).not.toContain("name:'custom'")
     expect(source).not.toContain("custom-id")
-    const definition = plugin.api.getDefinition()!
-    const module = await import(pathToFileURL(definition.handler).href) as { default: Parameters<typeof createEmail>[0] & { canSend: boolean } }
+    const module = await importBuiltDefinition(plugin)
     expect(module.default.canSend).toBe(true)
     const [error, data] = await createEmail(module.default).send({ from: "app@example.com", subject: "hello", text: "Hi", to: "ada@example.com" })
     expect(error).toBeUndefined()
@@ -867,18 +783,14 @@ describe("hubEmail", () => {
   })
 
   it("throws EMAIL_NOT_CONFIGURED with the driver name when a required option has no value", async () => {
-    const root = await createTempProject("vitehub-email-vite-")
+    const root = await emailProject()
     stubEnv("RESEND_API_KEY", undefined)
     stubEnv("VITEHUB_OPTIONS_API_KEY", undefined)
-    const plugin = hubEmail({
-      driver: "resend",
-      options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) },
-    })
+    const plugin = resendApiKeyPlugin()
 
     await resolvePlugin(plugin, root)
 
-    const definition = plugin.api.getDefinition()!
-    const module = await import(pathToFileURL(definition.handler).href) as { default: Parameters<typeof createEmail>[0] }
+    const module = await importBuiltDefinition(plugin)
     const send = createEmail(module.default).send({ from: "app@example.com", subject: "hello", text: "Hi", to: "ada@example.com" })
     await expect(send).rejects.toMatchObject({
       cause: { cause: { code: "ENV_REQUIRED_MISSING" }, code: "NOT_CONFIGURED", driver: "resend" },
@@ -888,15 +800,12 @@ describe("hubEmail", () => {
   })
 
   it("reads the provider key at runtime, so one build sends when the host sets it", async () => {
-    const root = await createTempProject("vitehub-email-vite-")
+    const root = await emailProject()
     stubEnv("RESEND_API_KEY", undefined)
     stubEnv("VITEHUB_OPTIONS_API_KEY", undefined)
-    const plugin = hubEmail({
-      driver: "resend",
-      options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) },
-    })
+    const plugin = resendApiKeyPlugin()
     await resolvePlugin(plugin, root)
-    const module = await import(pathToFileURL(plugin.api.getDefinition()!.handler).href) as { default: Parameters<typeof createEmail>[0] & { canSend: boolean } }
+    const module = await importBuiltDefinition(plugin)
     const message = { from: "app@example.com", subject: "hello", text: "Hi", to: "ada@example.com" }
 
     expect(module.default.canSend).toBe(false)
@@ -911,7 +820,7 @@ describe("hubEmail", () => {
   })
 
   it("resolves an extensionless driver module path", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "server/email-driver.ts": "export default () => ({ name: 'custom', send: () => [undefined, { at: new Date(), driver: 'custom', id: '1' }] })\n",
     })
     const plugin = hubEmail({ driver: "./server/email-driver" })
@@ -922,7 +831,7 @@ describe("hubEmail", () => {
   })
 
   it("resolves a driver module from the framework project root instead of the Vite package root", async () => {
-    const root = await createTempProject("vitehub-email-vite-", {
+    const root = await emailProject({
       "frontend/package.json": JSON.stringify({ private: true }),
       "server/email-driver.ts": "export default () => ({ name: 'custom', send: () => {} })\n",
     })
@@ -937,7 +846,7 @@ describe("hubEmail", () => {
   })
 
   it("names the missing file of a driver module", async () => {
-    const root = await createTempProject("vitehub-email-vite-")
+    const root = await emailProject()
     const plugin = hubEmail({ driver: "./server/missing-driver.ts" })
 
     await expect(resolvePlugin(plugin, root)).rejects.toMatchObject({
