@@ -105,7 +105,7 @@ const sessionItems = computed(() =>
 const addablePrimitives = computed(() => consoleAddablePrimitives(sections.value));
 const sessionCounts = computed(() => {
   const statuses = recentSessions.items.value.map(item => item.status);
-  return { failed: statuses.filter(status => status === "failed").length, running: statuses.filter(status => status === "running" || status === "pending").length };
+  return { failed: statuses.filter(status => status === "failed").length, running: statuses.filter(status => status === "running").length };
 });
 function sectionLink(id: ConsoleSectionId): { name: string } | undefined {
   const section = availableSections.value.find(item => item.id === id);
@@ -119,9 +119,10 @@ const kpis = computed(() => {
   if (comments) items.push({ id: "comments", label: "Open comments", value: comments.open, to: sectionLink("comments") });
   if (agentsEnabled.value && !recentSessions.error.value && !activityLoading.value) {
     const agents = sectionLink("agents");
+    const hint = `of the last ${recentSessions.items.value.length}`;
     items.push(
-      { id: "running", label: "Sessions running", value: sessionCounts.value.running, hint: "now", to: agents },
-      { id: "failed", label: "Sessions failed", value: sessionCounts.value.failed, hint: `of the last ${recentSessions.items.value.length}`, tone: sessionCounts.value.failed ? "error" : undefined, to: agents },
+      { id: "running", label: "Sessions running", value: sessionCounts.value.running, hint, to: agents },
+      { id: "failed", label: "Sessions failed", value: sessionCounts.value.failed, hint, tone: sessionCounts.value.failed ? "error" : undefined, to: agents },
     );
   }
   if (build.value) items.push({ id: "deployed", label: "Last deploy", value: recentTimestamp(build.value.time, sessionsLoadedAt.value) || "now", hint: build.value.commit?.branch });
