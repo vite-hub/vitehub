@@ -1,7 +1,7 @@
 import * as v from "valibot"
 
 import { invariantError } from "@vite-hub/internal/invariant"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { journalDiagnostics } from "./journal-diagnostics.ts"
 
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { agentUsageCostParts, agentUsageFractionDigits, agentUsageMetrics, agentUsageStatement, usageIdBindings } from "./invocations/usage-sql.ts"
@@ -900,7 +900,7 @@ export async function readAgentUsage(
   settings: { table?: string } = {},
 ): Promise<AgentUsageSummary> {
   const table = settings.table ?? "vitehub_agent_invocations"
-  if (!/^[A-Za-z_]\w*$/.test(table)) throw agentDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
+  if (!/^[A-Za-z_]\w*$/.test(table)) throw journalDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
   const idBindings = options.search === undefined ? undefined : usageIdBindings(await searchedUsageIds(client, table, options, period))
   const readEvidence = async () => {
     const exact = await client.execute(agentUsageStatement(table, options, period, idBindings, "exact"))
