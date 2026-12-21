@@ -69,7 +69,8 @@ import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEn
 import type { BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
 import { isTransientNetworkError, retryTransient } from "./transient.ts";
-import { babysitterQueueHealth } from "./queue-health.ts";
+import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
+export type { BabysitterSchedulerHealth } from "./queue-health.ts";
 import { isFailedBaseRun, mainRepairWorkerContext, repairBaseBranch } from "./main-repair.ts";
 import { createGitHubRest } from "./github-rest.ts";
 
@@ -176,20 +177,6 @@ function mergeResultStatus(error: MergeBlockedError): string | undefined {
 }
 
 const providerFailureReleaseMs = 10 * 60_000;
-
-/**
- * Whether the reconcile loop still makes progress, for the health route. `stalled`: the last reconcile
- * waited longer than `stallMs` and was stopped. `silent`: no reconcile finished for `stallMs` plus one
- * minute while the host accepts work.
- */
-export interface BabysitterSchedulerHealth {
-  status: "ok" | "stalled" | "silent";
-  /** The reconcile that runs now and the step it waits on. */
-  running?: { reason: string; step: string; subject?: string; startedAt: string; stepAt: string };
-  lastFinishedAt?: string;
-  /** The last stopped reconcile, and how many reconciles in a row were stopped. */
-  lastStall?: { at: string; step: string; subject?: string; count: number };
-}
 
 /** Own one durable PR inbox and its repair passes inside a process host. */
 export interface BabysitterRuntime {
@@ -1744,6 +1731,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   let lastFinishedAt: number | undefined;
   let lastStall: { at: number; step: string; subject?: string; count: number } | undefined;
   let stallsInRow = 0;
+  let lastHeartbeat: number | undefined;
 
   function scheduler(accepting = true): BabysitterSchedulerHealth {
     const now = Date.now();
@@ -1819,6 +1807,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     runningTick = tick;
     try {
       await Promise.race([reconcileTick(reason, context, isAccepting, step, signal), stalled]);
+      const now = Date.now();
+      if (lastHeartbeat === undefined || now - lastHeartbeat >= 5 * 60_000) {
+        lastHeartbeat = now;
+        schedulerEvent("babysitter.reconcile.heartbeat", { reason });
+      }
     } finally {
       clearTimeout(timer);
       if (!signal.aborted) {

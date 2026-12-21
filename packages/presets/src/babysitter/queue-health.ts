@@ -25,3 +25,17 @@ export function babysitterQueueHealth(items: readonly GitHubInboxSummary[], now 
     },
   };
 }
+
+/**
+ * Whether the reconcile loop still makes progress, for the health route. `stalled`: the last reconcile
+ * waited longer than `stallMs` and was stopped. `silent`: no reconcile finished for `stallMs` plus one
+ * minute while the host accepts work.
+ */
+export interface BabysitterSchedulerHealth {
+  status: "ok" | "stalled" | "silent";
+  /** The reconcile that runs now and the step it waits on. */
+  running?: { reason: string; step: string; subject?: string; startedAt: string; stepAt: string };
+  lastFinishedAt?: string;
+  /** The last stopped reconcile, and how many reconciles in a row were stopped. */
+  lastStall?: { at: string; step: string; subject?: string; count: number };
+}

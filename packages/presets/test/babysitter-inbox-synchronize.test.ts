@@ -61,3 +61,31 @@ test('base branch pushes still wake their open children with a different after S
   assert.deepEqual(result.queued, [7])
   assert.equal((await inbox.get(repository, 7))?.pr?.head?.sha, 'head')
 })
+
+test.each([false, true])('base pushes only wake pending CI for deferred work (deferred: %s)', async deferred => {
+  const inbox = openInbox({ repositories: [repository] })
+  await inbox.seed(repository, pullRequest('head', '2026-10-13T08:00:00Z'))
+  const check = { id: 1, name: 'tests', app: { id: 1, slug: 'github-actions' }, head_sha: 'head', created_at: new Date().toISOString() }
+  await inbox.ingest('pending', 'check_run', checkRunEvent(repository, { ...check, status: 'in_progress' }, 'created'))
+  const [claim] = await inbox.claim(1)
+  assert.ok(claim)
+  await inbox.finish(claim, { text: 'Waiting', wait: { kind: 'checks', defer: deferred ? 'checks' : undefined, headSha: 'head', reason: 'CI', evidenceKey: 'ci' } })
+  const before = (await inbox.get(repository, 7))!
+  const push = (after: string) => inbox.ingest(after, 'push', { repository: { full_name: repository }, ref: 'refs/heads/main', after })
+  await push('first')
+  const refreshed = (await inbox.get(repository, 7))!
+  assert.equal(refreshed.refresh, true)
+  if (deferred) {
+    assert.ok(refreshed.generation > before.generation)
+    return
+  }
+  assert.equal(refreshed.generation, before.generation)
+  await push('second')
+  assert.deepEqual(await inbox.get(repository, 7), refreshed)
+  await inbox.ingest('done', 'check_run', checkRunEvent(repository, { ...check, status: 'completed', conclusion: 'success' }))
+  const done = (await inbox.get(repository, 7))!
+  assert.ok(done.generation > refreshed.generation)
+  assert.equal(done.refresh, true)
+  await push('third')
+  assert.ok((await inbox.get(repository, 7))!.generation > done.generation)
+})

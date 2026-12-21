@@ -11,7 +11,7 @@ import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, type PullRequ
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import type { ClaimState } from './claim-state.ts'
-import { isStatusDeliveryCurrent, statusProjectionText, statusAcknowledgementSchema, statusDeliverySchema, statusOutboxPrefix, statusSentPrefix, statusWriterPrefix, statusTargetKey, workerBlockerPrefix, type StatusDelivery } from './status-delivery.ts'
+import { isStatusDeliveryCurrent, statusContentKey, statusProjectionText, statusAcknowledgementSchema, statusDeliverySchema, statusOutboxPrefix, statusSentPrefix, statusWriterPrefix, statusTargetKey, workerBlockerPrefix, type StatusDelivery } from './status-delivery.ts'
 
 import type { GitHubPullRequestFilter, GitHubPullRequestFilterContext } from '@vite-hub/agent/channels'
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
@@ -75,8 +75,6 @@ export type Claim = {
 }
 export type DirectMergeAttempt = { token: string; generation: number; revision: number; head: string; startedAt: number; asynchronous?: boolean; enqueued?: boolean; foldInto?: number }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const statusContentKey = (snapshot: Snapshot, head = snapshot.wait?.headSha ?? snapshot.pr?.head?.sha) =>
-  digest([head, snapshot.generation, snapshot.status, snapshot.lastResult, snapshot.wait?.reasonCode, snapshot.wait?.reason, snapshot.wait?.wake, snapshot.mergedHead])
 const stamp = (value: GitHubEvidence) => Date.parse(value.updated_at ?? value.updatedAt ?? value.submitted_at ?? value.completed_at ?? value.started_at ?? value.created_at ?? '') || 0
 /** Normalize REST and discovery records once, before they enter the inbox. */
 export const normalizePullRequest: typeof parsePullRequest = parsePullRequest
@@ -683,7 +681,7 @@ export class PullRequestInbox {
           await this.reconcileStatusWriterIn(tx, observed)
           return false
         }
-        await this.setMetaIn(tx, `${statusSentPrefix}${statusTargetKey(observed)}`, { contentKey: observed.contentKey, runId: observed.activity.runId, status: observed.activity.status, head: observed.head, deliveredAt: this.clock() })
+        await this.setMetaIn(tx, `${statusSentPrefix}${statusTargetKey(observed)}`, { contentKey: observed.contentKey, generation: observed.generation, runId: observed.activity.runId, status: observed.activity.status, head: observed.head, deliveredAt: this.clock() })
       }
       if (writers.length) {
         if (outcome === 'discarded') await this.reconcileStatusWriterIn(tx, observed)
@@ -737,7 +735,7 @@ export class PullRequestInbox {
     const resultCurrent = !current.lease && current.lastResult?.trim()
       && (current.status !== 'terminal' && current.generation === current.handled || survivingCurrent && !surviving.output.projection
         || current.status === 'terminal' && isStatusDeliveryCurrent(observed, current)
-        || current.status === 'ready' && sent.success && sent.output.contentKey === contentKey)
+        || current.status === 'ready' && sent.success && sent.output.generation === current.generation && sent.output.contentKey === contentKey)
     if (!resultCurrent) {
       await this.enqueueStatusProjectionIn(tx, current)
       return true

@@ -806,6 +806,11 @@ test('acknowledging an unchanged wait preserves its pending publication', async 
   assert.equal(await inbox.acknowledgeWait(current), true)
   await recovery.flush()
   assert.deepEqual(published, ['Waiting for remaining checks'])
+  await inbox.ingest('another-check', 'check_run', { repository: { full_name: repository }, action: 'completed',
+    check_run: { id: 2, name: 'another', head_sha: head, status: 'completed', conclusion: 'success', pull_requests: [{ number: pr.number }] } })
+  assert.equal(await inbox.acknowledgeWait((await inbox.get(repository, pr.number))!), true)
+  await recovery.flush()
+  assert.deepEqual(published, ['Waiting for remaining checks'])
 })
 
 test('a writer that settles after lease replacement does not relabel a retry result after newer feedback', async t => {
