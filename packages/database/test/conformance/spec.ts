@@ -8,7 +8,7 @@ import { chunkParameters } from "../../src/runtime/chunk-parameters.ts"
 import { isDatabaseTransaction } from "../../src/runtime/transaction.ts"
 import { postgresSchema, sqliteSchema } from "./host.ts"
 
-import type { DatabaseConformanceHost, PostgresConformanceDatabase, SqliteConformanceDatabase } from "./host.ts"
+import type { DatabaseConformanceHost, SqliteConformanceDatabase } from "./host.ts"
 
 const TEST_TIMEOUT = 30_000
 
@@ -40,11 +40,17 @@ interface QueryTransaction {
   transaction: <T>(run: (tx: QueryTransaction) => Promise<T>) => Promise<T>
 }
 
-function sqliteKit(db: SqliteConformanceDatabase): NotesKit {
-  const { notes } = sqliteSchema
+const createNotesTable = sql`create table if not exists vitehub_conformance_notes (id integer primary key, title text not null)`
+
+function createNotesKit(
+  db: SqliteConformanceDatabase,
+  notes: typeof sqliteSchema.notes,
+  createTable: () => Promise<unknown>,
+  parameter: (index: number) => string,
+): NotesKit {
   return {
     async reset() {
-      await db.run(sql`create table if not exists vitehub_conformance_notes (id integer primary key, title text not null)`)
+      await createTable()
       await db.delete(notes)
     },
     async insert(note) { await db.insert(notes).values(note) },
@@ -67,45 +73,23 @@ function sqliteKit(db: SqliteConformanceDatabase): NotesKit {
       if (first) await db.batch([first, ...rest])
     },
     async transaction(run) { await db.transaction(async tx => await run(async note => void await tx.insert(notes).values(note))) },
-    parameter: () => "?",
+    parameter,
     query: async (text, params) => await db.$query(text, params),
     inTransaction: async run => await db.transaction(async tx => await run(tx)),
     root: db,
   }
 }
 
-function postgresKit(db: PostgresConformanceDatabase): NotesKit {
-  const { notes } = postgresSchema
-  return {
-    async reset() {
-      await db.execute(sql`create table if not exists vitehub_conformance_notes (id integer primary key, title text not null)`)
-      await db.delete(notes)
-    },
-    async insert(note) { await db.insert(notes).values(note) },
-    async titles() { return (await db.select().from(notes).orderBy(asc(notes.id))).map(row => row.title) },
-    async rename(note) { await db.update(notes).set({ title: note.title }).where(eq(notes.id, note.id)) },
-    async remove(id) { await db.delete(notes).where(eq(notes.id, id)) },
-    async batch(rows) { return await db.batch(rows.map(row => db.insert(notes).values(row))) },
-    async batchRead(note) {
-      const [inserted, rows, found] = await db.batch([db.insert(notes).values(note).returning(), db.select().from(notes), db.query.notes.findMany()])
-      return [inserted, rows, found.length] as const
-    },
-    async selectIds(ids) { return (await db.select({ id: notes.id }).from(notes).where(inArray(notes.id, ids)).orderBy(asc(notes.id))).map(row => row.id) },
-    async selectIdsInChunks(ids) {
-      const found: number[] = []
-      for (const chunk of chunkParameters(ids)) found.push(...(await db.select({ id: notes.id }).from(notes).where(inArray(notes.id, chunk))).map(row => row.id))
-      return found.sort((a, b) => a - b)
-    },
-    async insertInChunks(rows) {
-      const [first, ...rest] = chunkParameters(rows, { per: notes }).map(chunk => db.insert(notes).values(chunk))
-      if (first) await db.batch([first, ...rest])
-    },
-    async transaction(run) { await db.transaction(async tx => await run(async note => void await tx.insert(notes).values(note))) },
-    parameter: index => `$${index}`,
-    query: async (text, params) => await db.$query(text, params),
-    inTransaction: async run => await db.transaction(async tx => await run(tx)),
-    root: db,
+function notesKit(host: DatabaseConformanceHost): NotesKit {
+  if (host.dialect === "sqlite") {
+    return createNotesKit(host.db, sqliteSchema.notes, () => host.db.run(createNotesTable), () => "?")
   }
+  return createNotesKit(
+    host.db as unknown as SqliteConformanceDatabase,
+    postgresSchema.notes as unknown as typeof sqliteSchema.notes,
+    () => host.db.execute(createNotesTable),
+    index => `$${index}`,
+  )
 }
 
 async function settle(run: () => Promise<unknown>): Promise<readonly [unknown, unknown]> {
@@ -118,7 +102,7 @@ async function settle(run: () => Promise<unknown>): Promise<readonly [unknown, u
 }
 
 export function defineDatabaseConformanceSuite(host: DatabaseConformanceHost): void {
-  const kit = host.dialect === "sqlite" ? sqliteKit(host.db) : postgresKit(host.db)
+  const kit = notesKit(host)
 
   describe(`database conformance: ${host.name}`, () => {
     beforeAll(async () => {
