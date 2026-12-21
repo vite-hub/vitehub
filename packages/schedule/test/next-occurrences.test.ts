@@ -147,4 +147,44 @@ describe("useSchedule(name).nextOccurrences()", () => {
       expect(isScheduleDue(record, instant)).toBe(true)
     }
   })
+
+  it("handles extreme offsets, OR day-of-month/weekday crons, and historical rollbacks when jumping dates", () => {
+    const kiritimati = { cron: "0 0 1 1 *", id: "kiritimati", timeZone: "Pacific/Kiritimati" }
+    expect(nextScheduleOccurrences(kiritimati, new Date("2026-01-01T00:00:00Z"), 2).map(date => date.toISOString())).toEqual([
+      "2026-12-31T10:00:00.000Z",
+      "2027-12-31T10:00:00.000Z",
+    ])
+
+    const pagoPago = { cron: "0 0 1 1 *", id: "pago-pago", timeZone: "Pacific/Pago_Pago" }
+    expect(nextScheduleOccurrences(pagoPago, new Date("2026-01-01T00:00:00Z"), 2).map(date => date.toISOString())).toEqual([
+      "2026-01-01T11:00:00.000Z",
+      "2027-01-01T11:00:00.000Z",
+    ])
+
+    const orFebMonday = { cron: "0 0 31 2 1", id: "or-feb-mon", timeZone: "Europe/Madrid" }
+    const orOccurrences = nextScheduleOccurrences(orFebMonday, new Date("2026-01-01T00:00:00Z"), 4)
+    expect(orOccurrences.map(date => date.toISOString())).toEqual([
+      "2026-02-01T23:00:00.000Z",
+      "2026-02-08T23:00:00.000Z",
+      "2026-02-15T23:00:00.000Z",
+      "2026-02-22T23:00:00.000Z",
+    ])
+    for (const instant of orOccurrences) expect(isScheduleDue(orFebMonday, instant)).toBe(true)
+
+    const kwajalein = { cron: "30 1 * * *", id: "kwajalein", timeZone: "Kwajalein" }
+    const kwajaleinOccurrences = nextScheduleOccurrences(kwajalein, new Date("1969-09-29T00:00:00Z"), 4)
+    expect(kwajaleinOccurrences.map(date => date.toISOString())).toEqual([
+      "1969-09-29T14:30:00.000Z",
+      "1969-10-01T13:30:00.000Z",
+      "1969-10-02T13:30:00.000Z",
+      "1969-10-03T13:30:00.000Z",
+    ])
+    for (const instant of kwajaleinOccurrences) expect(isScheduleDue(kwajalein, instant)).toBe(true)
+
+    const unalignedLordHowe = { cron: "15 2 * * *", id: "lord-howe-unaligned", timeZone: "Australia/Lord_Howe" }
+    expect(nextScheduleOccurrences(unalignedLordHowe, new Date("2026-10-03T15:10:00Z"), 2).map(date => date.toISOString())).toEqual([
+      "2026-10-03T15:45:00.000Z",
+      "2026-10-04T15:15:00.000Z",
+    ])
+  })
 })

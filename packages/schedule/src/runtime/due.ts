@@ -11,10 +11,30 @@ const hourMs = hourMinutes * minuteMs
 const dayMinutes = 24 * hourMinutes
 const dayMs = dayMinutes * minuteMs
 const maxOccurrenceSearchMs = 8 * 366 * dayMs
+const maxDaysByMonth = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const
+const maxCompiledCronCacheSize = 256
 const timeZoneFormatters = new Map<string, Intl.DateTimeFormat>()
 
 type ScheduleCron = ReturnType<typeof parseCronExpression>
-const parsedScheduleCrons = new WeakMap<ScheduleCronRecord, { expression: string, cron: ScheduleCron }>()
+
+interface CompiledCron {
+  bothDayAndWeekdayRestricted: boolean
+  canRepeatFixedLocalTime: boolean
+  cron: ScheduleCron
+  dayMask: number
+  firstMonth: number
+  hasPossibleDate: boolean
+  hourMask: number
+  hours: readonly number[]
+  minuteHi: number
+  minuteLo: number
+  minutes: readonly number[]
+  monthMask: number
+  weekdayMask: number
+}
+
+const parsedScheduleCrons = new WeakMap<ScheduleCronRecord, { expression: string, compiled: CompiledCron }>()
+const compiledCronsByExpression = new Map<string, CompiledCron>()
 
 /** The cron fields of one Schedule that the process checks. `timeZone` defaults to UTC. */
 export interface ScheduleCronRecord {
@@ -42,47 +62,207 @@ function timeZoneFormatter(timeZone: string): Intl.DateTimeFormat {
 }
 
 function scheduleDateFields(scheduledAt: Date, timeZone: string | undefined): ScheduleDateFields {
-  if (!timeZone || timeZone === "UTC") return { day: scheduledAt.getUTCDate(), hour: scheduledAt.getUTCHours(), minute: scheduledAt.getUTCMinutes(), month: scheduledAt.getUTCMonth(), weekday: scheduledAt.getUTCDay(), year: scheduledAt.getUTCFullYear() }
-  const values = new Map(timeZoneFormatter(timeZone).formatToParts(scheduledAt).map(part => [part.type, part.value]))
-  const weekday = weekdayIndexes.get(values.get("weekday") || "")
-  const day = Number(values.get("day")); const hour = Number(values.get("hour")); const minute = Number(values.get("minute")); const month = Number(values.get("month")) - 1; const year = Number(values.get("year"))
-  if (weekday === undefined || [day, hour, minute, month, year].some(value => !Number.isInteger(value))) throw scheduleErrorDiagnostics.SCHEDULE_R0022({ message: `Schedule time zone could not resolve calendar fields: ${timeZone}` })
+  if (!timeZone || timeZone === "UTC") {
+    return {
+      day: scheduledAt.getUTCDate(),
+      hour: scheduledAt.getUTCHours(),
+      minute: scheduledAt.getUTCMinutes(),
+      month: scheduledAt.getUTCMonth(),
+      weekday: scheduledAt.getUTCDay(),
+      year: scheduledAt.getUTCFullYear(),
+    }
+  }
+  let day = Number.NaN
+  let hour = Number.NaN
+  let minute = Number.NaN
+  let month = Number.NaN
+  let weekday: number | undefined
+  let year = Number.NaN
+  for (const part of timeZoneFormatter(timeZone).formatToParts(scheduledAt)) {
+    switch (part.type) {
+      case "day":
+        day = Number(part.value)
+        break
+      case "hour":
+        hour = Number(part.value)
+        break
+      case "minute":
+        minute = Number(part.value)
+        break
+      case "month":
+        month = Number(part.value) - 1
+        break
+      case "weekday":
+        weekday = weekdayIndexes.get(part.value)
+        break
+      case "year":
+        year = Number(part.value)
+        break
+    }
+  }
+  if (
+    weekday === undefined
+    || !Number.isInteger(day)
+    || !Number.isInteger(hour)
+    || !Number.isInteger(minute)
+    || !Number.isInteger(month)
+    || !Number.isInteger(year)
+  ) {
+    throw scheduleErrorDiagnostics.SCHEDULE_R0022({ message: `Schedule time zone could not resolve calendar fields: ${timeZone}` })
+  }
   return { day, hour, minute, month, weekday, year }
 }
 
-function parseScheduleCron(schedule: ScheduleCronRecord): ScheduleCron {
+function compileScheduleCron(cron: ScheduleCron): CompiledCron {
+  let monthMask = 0
+  let firstMonth = 12
+  for (const month of cron.months) {
+    monthMask |= 1 << month
+    if (month < firstMonth) firstMonth = month
+  }
+  let dayMask = 0
+  for (const day of cron.days) dayMask |= 1 << (day - 1)
+  let weekdayMask = 0
+  for (const weekday of cron.weekdays) weekdayMask |= 1 << weekday
+  let hourMask = 0
+  for (const hour of cron.hours) hourMask |= 1 << hour
+  let minuteLo = 0
+  let minuteHi = 0
+  for (const minute of cron.minutes) {
+    if (minute < 30) minuteLo |= 1 << minute
+    else minuteHi |= 1 << (minute - 30)
+  }
+  const bothDayAndWeekdayRestricted = cron.days.length !== 31 && cron.weekdays.length !== 7
+  const hasCalendarDayMatch = cron.months.some(month => cron.days.some(day => day <= maxDaysByMonth[month]!))
+  const hasPossibleDate = cron.months.length > 0
+    && cron.hours.length > 0
+    && cron.minutes.length > 0
+    && (cron.weekdays.length === 7
+      ? hasCalendarDayMatch
+      : cron.days.length === 31
+        ? cron.weekdays.length > 0
+        : cron.weekdays.length > 0 || hasCalendarDayMatch)
+  return {
+    bothDayAndWeekdayRestricted,
+    canRepeatFixedLocalTime: cron.minutes.length !== hourMinutes && cron.hours.length !== 24,
+    cron,
+    dayMask,
+    firstMonth,
+    hasPossibleDate,
+    hourMask,
+    hours: cron.hours,
+    minuteHi,
+    minuteLo,
+    minutes: cron.minutes,
+    monthMask,
+    weekdayMask,
+  }
+}
+
+function parseScheduleCron(schedule: ScheduleCronRecord): CompiledCron {
   const expression = schedule.cron
   const cached = parsedScheduleCrons.get(schedule)
-  if (cached?.expression === expression) return cached.cron
-  if (expression.trim().split(/\s+/).length !== 5) throw scheduleErrorDiagnostics.SCHEDULE_R0023({ message: `Schedule "${schedule.id}" must use a five-field cron expression.` })
-  const cron = parseCronExpression(expression)
-  parsedScheduleCrons.set(schedule, { expression, cron })
-  return cron
+  if (cached?.expression === expression) return cached.compiled
+  let compiled = compiledCronsByExpression.get(expression)
+  if (!compiled) {
+    if (expression.trim().split(/\s+/).length !== 5) throw scheduleErrorDiagnostics.SCHEDULE_R0023({ message: `Schedule "${schedule.id}" must use a five-field cron expression.` })
+    compiled = compileScheduleCron(parseCronExpression(expression))
+    if (compiledCronsByExpression.size >= maxCompiledCronCacheSize) compiledCronsByExpression.clear()
+    compiledCronsByExpression.set(expression, compiled)
+  }
+  parsedScheduleCrons.set(schedule, { compiled, expression })
+  return compiled
 }
 
-function matchesCronDate(cron: ScheduleCron, fields: ScheduleDateFields): boolean {
-  if (!cron.months.includes(fields.month)) return false
-  if (cron.days.length !== 31 && cron.weekdays.length !== 7) return cron.days.includes(fields.day) || cron.weekdays.includes(fields.weekday)
-  return cron.days.includes(fields.day) && cron.weekdays.includes(fields.weekday)
+function matchesCronMinute(compiled: CompiledCron, minute: number): boolean {
+  return minute < 30 ? (compiled.minuteLo & (1 << minute)) !== 0 : (compiled.minuteHi & (1 << (minute - 30))) !== 0
 }
 
-function matchesCronHour(cron: ScheduleCron, fields: ScheduleDateFields): boolean {
-  return cron.hours.includes(fields.hour) && matchesCronDate(cron, fields)
+function matchesCronDateFields(compiled: CompiledCron, month: number, day: number, weekday: number): boolean {
+  if ((compiled.monthMask & (1 << month)) === 0) return false
+  const dayMatches = (compiled.dayMask & (1 << (day - 1))) !== 0
+  const weekdayMatches = (compiled.weekdayMask & (1 << weekday)) !== 0
+  return compiled.bothDayAndWeekdayRestricted ? dayMatches || weekdayMatches : dayMatches && weekdayMatches
+}
+
+function matchesCronHour(compiled: CompiledCron, fields: ScheduleDateFields): boolean {
+  return (compiled.hourMask & (1 << fields.hour)) !== 0 && matchesCronDateFields(compiled, fields.month, fields.day, fields.weekday)
 }
 
 function localEpochMs(fields: ScheduleDateFields): number {
+  if (fields.year >= 100) return Date.UTC(fields.year, fields.month, fields.day, fields.hour, fields.minute)
   const date = new Date(0)
   date.setUTCFullYear(fields.year, fields.month, fields.day)
   date.setUTCHours(fields.hour, fields.minute, 0, 0)
   return date.getTime()
 }
 
+function utcMidnightMs(year: number, month: number, day: number): number {
+  if (year >= 100) return Date.UTC(year, month, day)
+  const date = new Date(0)
+  date.setUTCFullYear(year, month, day)
+  date.setUTCHours(0, 0, 0, 0)
+  return date.getTime()
+}
+
+function daysInUtcMonth(year: number, month: number): number {
+  if (month === 1) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28
+  return maxDaysByMonth[month]!
+}
+
+function matchesLocalDay(compiled: CompiledCron, localDayMs: number): boolean {
+  const date = new Date(localDayMs)
+  return matchesCronDateFields(compiled, date.getUTCMonth(), date.getUTCDate(), date.getUTCDay())
+}
+
+function nextMatchingLocalDayMs(compiled: CompiledCron, startLocalDayMs: number, maxLocalDayMs: number): number | undefined {
+  if (startLocalDayMs > maxLocalDayMs || !compiled.hasPossibleDate) return undefined
+  const start = new Date(startLocalDayMs)
+  let year = start.getUTCFullYear()
+  let month = start.getUTCMonth()
+  let day = start.getUTCDate()
+  let weekday = start.getUTCDay()
+
+  while (true) {
+    const baseMs = utcMidnightMs(year, month, day)
+    if (baseMs > maxLocalDayMs) return undefined
+    if ((compiled.monthMask & (1 << month)) === 0) {
+      let nextMonth = month + 1
+      while (nextMonth < 12 && (compiled.monthMask & (1 << nextMonth)) === 0) nextMonth++
+      if (nextMonth < 12) {
+        month = nextMonth
+      }
+      else {
+        year++
+        month = compiled.firstMonth
+      }
+      day = 1
+      weekday = new Date(utcMidnightMs(year, month, 1)).getUTCDay()
+      continue
+    }
+    const monthDays = daysInUtcMonth(year, month)
+    for (let currentDay = day; currentDay <= monthDays; currentDay++) {
+      if (matchesCronDateFields(compiled, month, currentDay, weekday)) {
+        const matchMs = baseMs + (currentDay - day) * dayMs
+        return matchMs <= maxLocalDayMs ? matchMs : undefined
+      }
+      weekday = weekday === 6 ? 0 : weekday + 1
+    }
+    month++
+    if (month === 12) {
+      month = 0
+      year++
+    }
+    day = 1
+  }
+}
+
 function sameLocalMinute(left: ScheduleDateFields, right: ScheduleDateFields): boolean {
   return left.minute === right.minute && left.hour === right.hour && left.day === right.day && left.month === right.month && left.year === right.year
 }
 
-function isRepeatedFixedLocalTime(cron: ScheduleCron, fields: ScheduleDateFields, scheduledAt: Date, timeZone: string | undefined): boolean {
-  if (!timeZone || timeZone === "UTC" || cron.minutes.length === hourMinutes || cron.hours.length === 24) return false
+function isRepeatedFixedLocalTime(compiled: CompiledCron, fields: ScheduleDateFields, scheduledAt: Date, timeZone: string | undefined): boolean {
+  if (!timeZone || timeZone === "UTC" || !compiled.canRepeatFixedLocalTime) return false
   const previous = new Date(scheduledAt.getTime() - dayMinutes * minuteMs)
   const currentOffset = localEpochMs(fields) - scheduledAt.getTime()
   const previousFields = scheduleDateFields(previous, timeZone)
@@ -92,7 +272,7 @@ function isRepeatedFixedLocalTime(cron: ScheduleCron, fields: ScheduleDateFields
   return sameLocalMinute(scheduleDateFields(firstOccurrence, timeZone), fields)
 }
 
-function matchesSkippedLocalTime(cron: ScheduleCron, fields: ScheduleDateFields, scheduledAt: Date, timeZone: string | undefined): boolean {
+function matchesSkippedLocalTime(compiled: CompiledCron, fields: ScheduleDateFields, scheduledAt: Date, timeZone: string | undefined): boolean {
   if (!timeZone || timeZone === "UTC") return false
   const currentOffset = localEpochMs(fields) - scheduledAt.getTime()
   const previous = new Date(scheduledAt.getTime() - dayMinutes * minuteMs)
@@ -101,22 +281,61 @@ function matchesSkippedLocalTime(cron: ScheduleCron, fields: ScheduleDateFields,
   const beforeGap = new Date(scheduledAt.getTime() - (currentOffset - previousOffset))
   if (localEpochMs(scheduleDateFields(beforeGap, timeZone)) - beforeGap.getTime() !== previousOffset) return false
   const skipped = scheduleDateFields(new Date(scheduledAt.getTime() + previousOffset), undefined)
-  return cron.minutes.includes(skipped.minute) && matchesCronHour(cron, skipped)
+  return matchesCronMinute(compiled, skipped.minute) && matchesCronHour(compiled, skipped)
+}
+
+function isScheduleDueCompiled(compiled: CompiledCron, timeZone: string | undefined, scheduledAt: Date): boolean {
+  const fields = scheduleDateFields(scheduledAt, timeZone)
+  if (matchesCronMinute(compiled, fields.minute) && matchesCronHour(compiled, fields)) {
+    return !isRepeatedFixedLocalTime(compiled, fields, scheduledAt, timeZone)
+  }
+  return matchesSkippedLocalTime(compiled, fields, scheduledAt, timeZone)
 }
 
 /** Returns `true` when `schedule` is due at the exact minute `scheduledAt`. */
 export function isScheduleDue(schedule: ScheduleCronRecord, scheduledAt: Date): boolean {
   if (scheduledAt.getUTCSeconds() !== 0 || scheduledAt.getUTCMilliseconds() !== 0) return false
-  const cron = parseScheduleCron(schedule)
-  const fields = scheduleDateFields(scheduledAt, schedule.timeZone)
-  if (cron.minutes.includes(fields.minute) && matchesCronHour(cron, fields)) return !isRepeatedFixedLocalTime(cron, fields, scheduledAt, schedule.timeZone)
-  return matchesSkippedLocalTime(cron, fields, scheduledAt, schedule.timeZone)
+  return isScheduleDueCompiled(parseScheduleCron(schedule), schedule.timeZone, scheduledAt)
+}
+
+function offsetMinutesAt(utcMinuteMs: number, timeZone: string): number {
+  return Math.round((localEpochMs(scheduleDateFields(new Date(utcMinuteMs), timeZone)) - utcMinuteMs) / minuteMs)
 }
 
 /** Minutes east of UTC that `timeZone` uses at `at`, such as `120` for Madrid in summer. */
 export function timeZoneOffsetMinutes(at: Date, timeZone: string): number {
-  const minute = new Date(Math.floor(at.getTime() / minuteMs) * minuteMs)
-  return Math.round((localEpochMs(scheduleDateFields(minute, timeZone)) - minute.getTime()) / minuteMs)
+  return offsetMinutesAt(Math.floor(at.getTime() / minuteMs) * minuteMs, timeZone)
+}
+
+function emitConstantOffsetWindow(
+  compiled: CompiledCron,
+  startMs: number,
+  endMs: number,
+  offsetMin: number,
+  results: Date[],
+  limit: number,
+): void {
+  const offsetMs = offsetMin * minuteMs
+  let localCursor = startMs + offsetMs
+  const localEnd = endMs + offsetMs
+  while (results.length < limit && localCursor < localEnd) {
+    const localDayMs = Math.floor(localCursor / dayMs) * dayMs
+    if (matchesLocalDay(compiled, localDayMs)) {
+      for (const hour of compiled.hours) {
+        const hourStart = localDayMs + hour * hourMs
+        if (hourStart + hourMs <= localCursor) continue
+        if (hourStart >= localEnd) break
+        for (const minute of compiled.minutes) {
+          const candidateLocal = hourStart + minute * minuteMs
+          if (candidateLocal < localCursor) continue
+          if (candidateLocal >= localEnd) break
+          results.push(new Date(candidateLocal - offsetMs))
+          if (results.length >= limit) return
+        }
+      }
+    }
+    localCursor = localDayMs + dayMs
+  }
 }
 
 /**
@@ -125,76 +344,91 @@ export function timeZoneOffsetMinutes(at: Date, timeZone: string): number {
  */
 export function nextScheduleOccurrences(schedule: ScheduleCronRecord, from: Date, limit: number): Date[] {
   if (!Number.isInteger(limit) || limit < 1) return []
-  const cron = parseScheduleCron(schedule)
+  const compiled = parseScheduleCron(schedule)
   const timeZone = schedule.timeZone
   const startMs = Math.floor(from.getTime() / minuteMs) * minuteMs + minuteMs
   const endMs = startMs + maxOccurrenceSearchMs
   const results: Date[] = []
 
   if (!timeZone || timeZone === "UTC") {
+    if (!compiled.hasPossibleDate) return results
+    const maxLocalDayMs = Math.floor((endMs - minuteMs) / dayMs) * dayMs
     let cursor = startMs
     while (results.length < limit && cursor < endMs) {
-      const fields = scheduleDateFields(new Date(cursor), undefined)
-      if (!matchesCronDate(cron, fields)) {
-        cursor = Math.floor(cursor / dayMs) * dayMs + dayMs
-        continue
-      }
-      if (!cron.hours.includes(fields.hour)) {
-        cursor = Math.floor(cursor / hourMs) * hourMs + hourMs
-        continue
-      }
-      const hourEnd = Math.min(Math.floor(cursor / hourMs) * hourMs + hourMs, endMs)
-      for (let time = cursor; time < hourEnd && results.length < limit; time += minuteMs) {
-        const minute = Math.floor((time % hourMs + hourMs) % hourMs / minuteMs)
-        if (!cron.minutes.includes(minute)) continue
-        const candidate = new Date(time)
-        if (isScheduleDue(schedule, candidate)) results.push(candidate)
-      }
-      cursor = hourEnd
+      const cursorDayMs = Math.floor(cursor / dayMs) * dayMs
+      const matchingDayMs = nextMatchingLocalDayMs(compiled, cursorDayMs, maxLocalDayMs)
+      if (matchingDayMs === undefined) break
+      const windowStart = matchingDayMs > cursor ? matchingDayMs : cursor
+      const windowEnd = Math.min(matchingDayMs + dayMs, endMs)
+      emitConstantOffsetWindow(compiled, windowStart, windowEnd, 0, results, limit)
+      cursor = matchingDayMs + dayMs
     }
     return results
   }
 
+  // Validate the time zone even when the cron has no matching calendar date.
+  const offsetCache = new Map<number, number>()
+  const getOffset = (utcMs: number): number => {
+    let cached = offsetCache.get(utcMs)
+    if (cached === undefined) {
+      cached = offsetMinutesAt(utcMs, timeZone)
+      offsetCache.set(utcMs, cached)
+    }
+    return cached
+  }
+  getOffset(startMs)
+  if (!compiled.hasPossibleDate) return results
+
+  const maxLocalDayMs = Math.floor((endMs + 24 * hourMs) / dayMs) * dayMs
   let cursor = startMs
   while (results.length < limit && cursor < endMs) {
-    const offsetStart = timeZoneOffsetMinutes(new Date(cursor), timeZone)
-    const offsetPrevDay = timeZoneOffsetMinutes(new Date(cursor - dayMs), timeZone)
-    if (cursor + dayMs <= endMs && offsetStart === offsetPrevDay) {
-      const offsetMid = timeZoneOffsetMinutes(new Date(cursor + 12 * hourMs), timeZone)
-      const offsetEnd = timeZoneOffsetMinutes(new Date(cursor + dayMs), timeZone)
-      if (offsetStart === offsetMid && offsetMid === offsetEnd) {
-        const startFields = scheduleDateFields(new Date(cursor), timeZone)
-        const endFields = scheduleDateFields(new Date(cursor + dayMs - minuteMs), timeZone)
-        if (!matchesCronDate(cron, startFields) && !matchesCronDate(cron, endFields)) {
-          cursor += dayMs
+    const offsetStart = getOffset(cursor)
+    const offsetPrevDay = getOffset(cursor - dayMs)
+    const windowEnd = Math.min(cursor + dayMs, endMs)
+    const offsetMid = cursor + 12 * hourMs < windowEnd ? getOffset(cursor + 12 * hourMs) : offsetStart
+    const offsetEnd = getOffset(windowEnd)
+
+    if (offsetPrevDay === offsetStart && offsetStart === offsetMid && offsetMid === offsetEnd) {
+      const offsetMs = offsetStart * minuteMs
+      const startLocalDayMs = Math.floor((cursor + offsetMs) / dayMs) * dayMs
+      const endLocalDayMs = Math.floor((windowEnd - minuteMs + offsetMs) / dayMs) * dayMs
+      if (
+        matchesLocalDay(compiled, startLocalDayMs)
+        || (endLocalDayMs !== startLocalDayMs && matchesLocalDay(compiled, endLocalDayMs))
+      ) {
+        emitConstantOffsetWindow(compiled, cursor, windowEnd, offsetStart, results, limit)
+        cursor = windowEnd
+        continue
+      }
+      if (!matchesLocalDay(compiled, startLocalDayMs - dayMs)) {
+        const nextLocalDay = nextMatchingLocalDayMs(compiled, endLocalDayMs + dayMs, maxLocalDayMs)
+        if (nextLocalDay === undefined) break
+        const safeJump = nextLocalDay - 48 * hourMs
+        if (safeJump > windowEnd) {
+          cursor = Math.min(safeJump, endMs)
           continue
         }
       }
+      cursor = windowEnd
+      continue
     }
 
-    const hourEnd = Math.min(cursor + hourMs, endMs)
-    const offsetEnd = timeZoneOffsetMinutes(new Date(hourEnd), timeZone)
-    if (offsetStart === offsetPrevDay && offsetStart === offsetEnd) {
-      const startFields = scheduleDateFields(new Date(cursor), timeZone)
-      const lastFields = scheduleDateFields(new Date(hourEnd - minuteMs), timeZone)
-      if (!matchesCronHour(cron, startFields) && !matchesCronHour(cron, lastFields)) {
-        cursor = hourEnd
-        continue
+    for (let hourStart = cursor; hourStart < windowEnd && results.length < limit; hourStart += hourMs) {
+      const hourEnd = Math.min(hourStart + hourMs, windowEnd)
+      const hourOffsetStart = getOffset(hourStart)
+      const hourOffsetPrev = getOffset(hourStart - dayMs)
+      const hourOffsetEnd = getOffset(hourEnd)
+      if (hourOffsetStart === hourOffsetPrev && hourOffsetStart === hourOffsetEnd) {
+        emitConstantOffsetWindow(compiled, hourStart, hourEnd, hourOffsetStart, results, limit)
       }
-      for (let time = cursor; time < hourEnd && results.length < limit; time += minuteMs) {
-        const localMinute = (((Math.floor(time / minuteMs) + offsetStart) % hourMinutes) + hourMinutes) % hourMinutes
-        if (!cron.minutes.includes(localMinute)) continue
-        const candidate = new Date(time)
-        if (isScheduleDue(schedule, candidate)) results.push(candidate)
-      }
-    }
-    else {
-      for (let time = cursor; time < hourEnd && results.length < limit; time += minuteMs) {
-        const candidate = new Date(time)
-        if (isScheduleDue(schedule, candidate)) results.push(candidate)
+      else {
+        for (let time = hourStart; time < hourEnd && results.length < limit; time += minuteMs) {
+          const candidate = new Date(time)
+          if (isScheduleDueCompiled(compiled, timeZone, candidate)) results.push(candidate)
+        }
       }
     }
-    cursor = hourEnd
+    cursor = windowEnd
   }
 
   return results
@@ -205,10 +439,21 @@ export function nextScheduleOccurrences(schedule: ScheduleCronRecord, from: Date
  * This is an estimate for hosts without a scheduled timestamp, not an identity for delayed or retried deliveries.
  */
 export function latestCronMinute(cron: string, at: Date): Date {
-  const record: ScheduleCronRecord = { cron, id: cron }
+  const compiled = parseScheduleCron({ cron, id: cron })
   const latest = Math.floor(at.getTime() / minuteMs) * minuteMs
-  for (let time = latest; time > latest - dayMinutes * minuteMs; time -= minuteMs) {
-    if (isScheduleDue(record, new Date(time))) return new Date(time)
+  const earliest = latest - dayMinutes * minuteMs
+  if (!compiled.hasPossibleDate) return new Date(latest)
+  for (let dayMsCursor = Math.floor(latest / dayMs) * dayMs; dayMsCursor + dayMs > earliest; dayMsCursor -= dayMs) {
+    if (!matchesLocalDay(compiled, dayMsCursor)) continue
+    for (let h = compiled.hours.length - 1; h >= 0; h--) {
+      const hourStart = dayMsCursor + compiled.hours[h]! * hourMs
+      if (hourStart > latest) continue
+      if (hourStart + hourMs <= earliest) break
+      for (let m = compiled.minutes.length - 1; m >= 0; m--) {
+        const candidate = hourStart + compiled.minutes[m]! * minuteMs
+        if (candidate <= latest && candidate > earliest) return new Date(candidate)
+      }
+    }
   }
   return new Date(latest)
 }
