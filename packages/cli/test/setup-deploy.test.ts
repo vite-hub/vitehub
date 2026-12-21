@@ -17,29 +17,41 @@ import type { SetupDeployOutput, SetupError, SetupMissing } from "../src/setup/i
 type DeployJson = SetupDeployOutput & { error?: SetupError, missing?: SetupMissing[], rerun?: string }
 
 const noEnv = { checked: [], missing: [], pushed: [], stage: "production" }
+const noBuildYes = ["--no-build", "--yes"]
 
 function deploy(args: string[], root: string, env: NodeJS.ProcessEnv, options: { fetch?: typeof fetch, runHostCli?: HostCliRun, spawn?: ViteHubCliSpawn } = {}) {
   return runSetup<DeployJson>(["deploy", ...args, "--json"], root, env, options)
 }
 
+async function deployOk(args: string[], root: string, env: NodeJS.ProcessEnv, options?: { fetch?: typeof fetch, runHostCli?: HostCliRun, spawn?: ViteHubCliSpawn }) {
+  const result = await deploy(args, root, env, options)
+  expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+  return result
+}
+
+const v1Link = (host: string, fields: Record<string, unknown>) =>
+  JSON.stringify({ host, linkedAt: "", schemaVersion: 1, verified: true, ...fields })
+
+async function setupTarget(host: "cloudflare" | "vercel" | "netlify" | "deno", env?: NodeJS.ProcessEnv, files?: Record<string, string>) {
+  const root = await builtProject(host, files)
+  const hosts = await fakeHosts(env)
+  return { hosts, root }
+}
+
 describe("vitehub deploy on Cloudflare", () => {
   it("updates an existing .gitignore for an already linked project", async () => {
-    const link = JSON.stringify({ account: { id: "acc-1" }, host: "cloudflare", linkedAt: "", project: { name: "my-app" }, schemaVersion: 1, verified: true })
-    const root = await builtProject("cloudflare", { ".gitignore": ".output\n.vitehub\n", ".vitehub/link.json": link })
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const link = v1Link("cloudflare", { account: { id: "acc-1" }, project: { name: "my-app" } })
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv, { ".gitignore": ".output\n.vitehub\n", ".vitehub/link.json": link })
+    await deployOk(noBuildYes, root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect(await readText(root, ".gitignore")).toBe(".output\n.vitehub\n.wrangler\n")
     expect(await readText(root, ".vitehub/link.json")).toBe(link)
   })
 
   it("runs the deploy that the build wrote, and records the host project", async () => {
-    const root = await builtProject("cloudflare")
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv)
+    const result = await deployOk(noBuildYes, root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     const calls = await hosts.calls()
     expect(calls.map(call => [call.name, call.argv, call.stdin])).toEqual([
       ["wrangler", ["deploy", "--config", "./server/wrangler.json", "--keep-vars"], ""],
@@ -57,15 +69,12 @@ describe("vitehub deploy on Cloudflare", () => {
   })
 
   it("says that the link wins when the build names the app differently", async () => {
-    const root = await builtProject("cloudflare")
-    const hosts = await fakeHosts(cloudflareEnv)
-    const first = await deploy(["--no-build", "--yes"], root, hosts.env)
-    expect(first.exitCode, first.stdout + first.stderr).toBe(0)
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv)
+    const first = await deployOk(noBuildYes, root, hosts.env)
     expect(first.stderr).not.toContain("the link wins")
 
     await writeFile(join(root, ".output/deployment.json"), JSON.stringify({ host: "cloudflare", identity: { name: "my-shop", source: "vitehub.name" } }))
-    const renamed = await deploy(["--no-build", "--yes"], root, { ...hosts.env, CLOUDFLARE_ACCOUNT_ID: "other-account" })
-    expect(renamed.exitCode, renamed.stdout + renamed.stderr).toBe(0)
+    const renamed = await deployOk(noBuildYes, root, { ...hosts.env, CLOUDFLARE_ACCOUNT_ID: "other-account" })
     expect((await hosts.calls()).at(-1)!.argv).toContain("my-app")
     expect(renamed.stderr).toContain("the link wins")
     expect(renamed.stderr).toContain("vitehub link --host cloudflare --project my-shop --account acc-1 --create")
@@ -73,10 +82,9 @@ describe("vitehub deploy on Cloudflare", () => {
   })
 
   it("passes the flags of the build command through and rejects any other command", async () => {
-    const root = await builtProject("cloudflare", buildOutput("cloudflare", "npx wrangler deploy --config './server/my wrangler.json' --containers-rollout=gradual"))
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv, buildOutput("cloudflare", "npx wrangler deploy --config './server/my wrangler.json' --containers-rollout=gradual"))
     await writeFile(join(root, ".output/server/my wrangler.json"), JSON.stringify({ main: "index.mjs", name: "my-app" }))
-    const hosts = await fakeHosts(cloudflareEnv)
-    expect((await deploy(["--no-build", "--yes"], root, hosts.env)).exitCode).toBe(0)
+    await deployOk(noBuildYes, root, hosts.env)
     expect((await hosts.calls())[0]!.argv).toEqual(["deploy", "--config", "./server/my wrangler.json", "--containers-rollout=gradual", "--keep-vars"])
 
     const deployCommand = "npx wrangler deploy --config ./server/wrangler.json"
@@ -94,9 +102,8 @@ describe("vitehub deploy on Cloudflare", () => {
       `${deployCommand} && npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json`,
       `${deployCommand} --secrets-file ./.env`,
     ]) {
-      const rejected = await builtProject("cloudflare", buildOutput("cloudflare", command))
-      const other = await fakeHosts(cloudflareEnv)
-      const json = await deploy(["--no-build", "--yes"], rejected, other.env)
+      const { hosts: other, root: rejected } = await setupTarget("cloudflare", cloudflareEnv, buildOutput("cloudflare", command))
+      const json = await deploy(noBuildYes, rejected, other.env)
       expect(json.exitCode, command).toBe(1)
       expect(json.json.error?.code, command).toBe("SETUP_DEPLOY_COMMAND_REJECTED")
       expect(await other.calls(), command).toEqual([])
@@ -107,11 +114,9 @@ describe("vitehub deploy on Cloudflare", () => {
   const migratingDeploy = [migrateCommand("DB"), migrateCommand("DB_ANALYTICS"), "npx wrangler deploy --config ./server/wrangler.json"].join(" && ")
 
   it("applies the D1 migrations of the build command before it deploys", async () => {
-    const root = await builtProject("cloudflare", buildOutput("cloudflare", migratingDeploy))
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv, buildOutput("cloudflare", migratingDeploy))
+    const result = await deployOk(noBuildYes, root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     const calls = await hosts.calls()
     expect(calls.map(call => call.argv)).toEqual([
       ["d1", "migrations", "apply", "DB", "--remote", "--config", "./server/wrangler.json"],
@@ -123,9 +128,8 @@ describe("vitehub deploy on Cloudflare", () => {
   })
 
   it("does not deploy when a D1 migration fails", async () => {
-    const root = await builtProject("cloudflare", buildOutput("cloudflare", migratingDeploy))
-    const hosts = await fakeHosts({ ...cloudflareEnv, FAKE_HOST_FAIL: "wrangler d1 migrations" })
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare", { ...cloudflareEnv, FAKE_HOST_FAIL: "wrangler d1 migrations" }, buildOutput("cloudflare", migratingDeploy))
+    const result = await deploy(noBuildYes, root, hosts.env)
 
     expect(result.exitCode).toBe(1)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_FAILED")
@@ -135,11 +139,9 @@ describe("vitehub deploy on Cloudflare", () => {
   })
 
   it("does not apply D1 migrations for a preview version", async () => {
-    const root = await builtProject("cloudflare", buildOutput("cloudflare", migratingDeploy))
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await deploy(["--no-build", "--yes", "--preview"], root, hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv, buildOutput("cloudflare", migratingDeploy))
+    await deployOk([...noBuildYes, "--preview"], root, hosts.env)
 
-    expect(result.exitCode, result.stderr).toBe(0)
     expect((await hosts.calls()).map(call => call.argv)).toEqual([["versions", "upload", "--no-experimental-provision", "--config", "./server/wrangler.json", "--keep-vars"]])
   })
 
@@ -154,10 +156,21 @@ describe("vitehub deploy on Cloudflare", () => {
   })
   const ledgerQuery = (binding: string, sql: string) => ["d1", "execute", binding, "--remote", "--config", "./server/wrangler.json", "--json", "--command", sql]
 
+  async function expectProdAllowedPreviewBlocked(root: string, env: NodeJS.ProcessEnv) {
+    const production = await fakeHosts(env)
+    await deployOk(["--no-build", "--no-provision", "--yes"], root, production.env)
+    expect((await production.calls()).map(call => call.argv[0])).toEqual(["deploy"])
+
+    const preview = await fakeHosts(env)
+    const rejected = await deploy(["--no-build", "--no-provision", "--yes", "--preview"], root, preview.env)
+    expect(rejected.json.error?.code).toBe("SETUP_DEPLOY_D1_DATABASE_ID_MISSING")
+    expect(rejected.json.error?.fix).toContain("Set `database_id`")
+    expect(await preview.calls()).toEqual([])
+  }
+
   it("stops before it deploys when the remote D1 database has not applied a migration of the build", async () => {
-    const root = await builtProject("cloudflare", d1Output({ DB: ["0001_init.sql", "0002_draft_images.sql"] }))
-    const hosts = await fakeHosts({ ...cloudflareEnv, FAKE_D1_APPLIED: JSON.stringify({ DB: ["0001_init.sql"] }) })
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare", { ...cloudflareEnv, FAKE_D1_APPLIED: JSON.stringify({ DB: ["0001_init.sql"] }) }, d1Output({ DB: ["0001_init.sql", "0002_draft_images.sql"] }))
+    const result = await deploy(noBuildYes, root, hosts.env)
 
     expect(result.exitCode).toBe(1)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_D1_MIGRATIONS_PENDING")
@@ -172,9 +185,8 @@ describe("vitehub deploy on Cloudflare", () => {
   })
 
   it("counts every migration as pending when the D1 database has no migrations table", async () => {
-    const root = await builtProject("cloudflare", d1Output({ DB: ["0001_init.sql"] }))
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv, d1Output({ DB: ["0001_init.sql"] }))
+    const result = await deploy(noBuildYes, root, hosts.env)
 
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_D1_MIGRATIONS_PENDING")
     expect(result.json.error?.why).toContain(": 0001_init.sql.")
@@ -184,17 +196,15 @@ describe("vitehub deploy on Cloudflare", () => {
 
   it("checks only the D1 bindings in the selected Wrangler environment", async () => {
     const config = "./server dir/wrangler.json"
-    const output = buildOutput("cloudflare", `npx wrangler deploy --config '${config}'`)
-    const root = await builtProject("cloudflare", {
-      ...output,
+    const { hosts, root } = await setupTarget("cloudflare", { ...cloudflareEnv, CLOUDFLARE_ENV: "production", FAKE_D1_APPLIED: JSON.stringify({ DB: [] }) }, {
+      ...buildOutput("cloudflare", `npx wrangler deploy --config '${config}'`),
       ".output/server dir/wrangler.json": JSON.stringify({
         d1_databases: [{ binding: "DB_DEFAULT", migrations_dir: "migrations" }],
         env: { production: { d1_databases: [{ binding: "DB", database_id: "id-DB", migrations_dir: "migrations", migrations_table: "prod_migrations" }] } },
       }),
       ".output/server dir/migrations/0001_init.sql": "CREATE TABLE t (id INTEGER);\n",
     })
-    const hosts = await fakeHosts({ ...cloudflareEnv, CLOUDFLARE_ENV: "production", FAKE_D1_APPLIED: JSON.stringify({ DB: [] }) })
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const result = await deploy(noBuildYes, root, hosts.env)
 
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_D1_MIGRATIONS_PENDING")
     expect(result.json.error?.fix).toContain(`npx wrangler d1 migrations apply DB --remote --config '${config}' --env production`)
@@ -206,9 +216,8 @@ describe("vitehub deploy on Cloudflare", () => {
   })
 
   it("stops before it calls Wrangler when a D1 binding of the build has no database id", async () => {
-    const output = buildOutput("cloudflare")
     const root = await builtProject("cloudflare", {
-      ...output,
+      ...buildOutput("cloudflare"),
       ".output/server/wrangler.json": JSON.stringify({
         d1_databases: [{ binding: "DB", database_name: "my-app-db", migrations_dir: ".vitehub/database/migrations/DB" }],
         main: "index.mjs",
@@ -235,16 +244,7 @@ describe("vitehub deploy on Cloudflare", () => {
       ".output/server/wrangler.json": JSON.stringify({ name: "my-app", main: "index.mjs", d1_databases: [{ binding: "DB", database_name: "existing-db" }] }),
       ".output/server/.vitehub/d1-bindings.json": JSON.stringify([{ binding: "DB", database_name: "managed-db" }]),
     })
-    const production = await fakeHosts(cloudflareEnv)
-    const result = await deploy(["--no-build", "--no-provision", "--yes"], root, production.env)
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
-    expect((await production.calls()).map(call => call.argv[0])).toEqual(["deploy"])
-
-    const preview = await fakeHosts(cloudflareEnv)
-    const rejected = await deploy(["--no-build", "--no-provision", "--yes", "--preview"], root, preview.env)
-    expect(rejected.json.error?.code).toBe("SETUP_DEPLOY_D1_DATABASE_ID_MISSING")
-    expect(rejected.json.error?.fix).toContain("Set `database_id`")
-    expect(await preview.calls()).toEqual([])
+    await expectProdAllowedPreviewBlocked(root, cloudflareEnv)
   })
 
   it("does not apply top-level D1 ownership to an identically named Wrangler environment binding", async () => {
@@ -253,46 +253,31 @@ describe("vitehub deploy on Cloudflare", () => {
       ".output/server/wrangler.json": JSON.stringify({ name: "my-app", main: "index.mjs", d1_databases: bindings, env: { production: { d1_databases: bindings } } }),
       ".output/server/.vitehub/d1-bindings.json": JSON.stringify(bindings),
     })
-    const production = await fakeHosts({ ...cloudflareEnv, CLOUDFLARE_ENV: "production" })
-    const result = await deploy(["--no-build", "--no-provision", "--yes"], root, production.env)
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
-    expect((await production.calls()).map(call => call.argv[0])).toEqual(["deploy"])
-
-    const preview = await fakeHosts({ ...cloudflareEnv, CLOUDFLARE_ENV: "production" })
-    const rejected = await deploy(["--no-build", "--no-provision", "--yes", "--preview"], root, preview.env)
-    expect(rejected.json.error?.code).toBe("SETUP_DEPLOY_D1_DATABASE_ID_MISSING")
-    expect(rejected.json.error?.fix).toContain("Set `database_id`")
-    expect(await preview.calls()).toEqual([])
+    await expectProdAllowedPreviewBlocked(root, { ...cloudflareEnv, CLOUDFLARE_ENV: "production" })
   })
 
   it("deploys with quiet Wrangler logging when D1 has applied every migration of the build", async () => {
-    const root = await builtProject("cloudflare", d1Output({ DB: ["0001_init.sql", "0002_draft_images.sql"] }))
-    const hosts = await fakeHosts({ ...cloudflareEnv, WRANGLER_LOG: "error", FAKE_D1_APPLIED: JSON.stringify({ DB: ["0001_init.sql", "0002_draft_images.sql"] }) })
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare", { ...cloudflareEnv, WRANGLER_LOG: "error", FAKE_D1_APPLIED: JSON.stringify({ DB: ["0001_init.sql", "0002_draft_images.sql"] }) }, d1Output({ DB: ["0001_init.sql", "0002_draft_images.sql"] }))
+    await deployOk(noBuildYes, root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect((await hosts.calls()).map(call => call.argv[1])).toEqual(["execute", "execute", "--config"])
     expect((await hosts.state()).deploys).toBe(1)
   })
 
   it("does not read the migrations table of a binding that the build command migrates, or for a preview version", async () => {
-    const migrated = await builtProject("cloudflare", d1Output({ DB: ["0001_init.sql"] }, [migrateCommand("DB"), "npx wrangler deploy --config ./server/wrangler.json"].join(" && ")))
-    const hosts = await fakeHosts(cloudflareEnv)
-    expect((await deploy(["--no-build", "--yes"], migrated, hosts.env)).exitCode).toBe(0)
+    const { hosts, root: migrated } = await setupTarget("cloudflare", cloudflareEnv, d1Output({ DB: ["0001_init.sql"] }, [migrateCommand("DB"), "npx wrangler deploy --config ./server/wrangler.json"].join(" && ")))
+    await deployOk(noBuildYes, migrated, hosts.env)
     expect((await hosts.calls()).map(call => call.argv.slice(0, 3))).toEqual([["d1", "migrations", "apply"], ["deploy", "--config", "./server/wrangler.json"]])
 
-    const preview = await builtProject("cloudflare", d1Output({ DB: ["0001_init.sql"] }))
-    const other = await fakeHosts(cloudflareEnv)
-    expect((await deploy(["--no-build", "--yes", "--preview", "--allow-shared", "d1:DB"], preview, other.env)).exitCode).toBe(0)
+    const { hosts: other, root: preview } = await setupTarget("cloudflare", cloudflareEnv, d1Output({ DB: ["0001_init.sql"] }))
+    await deployOk([...noBuildYes, "--preview", "--allow-shared", "d1:DB"], preview, other.env)
     expect((await other.calls()).map(call => call.argv[0])).toEqual(["versions"])
   })
 
   it("deploys without credentials with --temporary", async () => {
-    const root = await builtProject("cloudflare")
-    const hosts = await fakeHosts()
-    const result = await deploy(["--no-build", "--yes", "--temporary"], root, hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare")
+    const result = await deployOk([...noBuildYes, "--temporary"], root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     const calls = await hosts.calls()
     expect(calls.map(call => call.argv)).toEqual([["deploy", "--config", "./server/wrangler.json", "--keep-vars", "--temporary"]])
     expect(await readText(root, ".output/server/wrangler.json")).toBe(buildOutput("cloudflare")[".output/server/wrangler.json"])
@@ -301,15 +286,14 @@ describe("vitehub deploy on Cloudflare", () => {
     expectNoLeak(calls, result.stdout + result.stderr, hostTokens)
     expect(existsSync(join(root, ".vitehub/link.json"))).toBe(false)
 
-    const text = await runSetup(["deploy", "--no-build", "--yes", "--temporary"], root, (await fakeHosts()).env)
+    const text = await runSetup(["deploy", ...noBuildYes, "--temporary"], root, (await fakeHosts()).env)
     expect(text.stdout).toContain("Claim it within 60 minutes")
     expect(text.stdout).toContain("https://dash.cloudflare.com/claim/abc123")
   })
 
   it("exits 2 without credentials and offers --temporary", async () => {
-    const root = await builtProject("cloudflare")
-    const hosts = await fakeHosts()
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare")
+    const result = await deploy(noBuildYes, root, hosts.env)
 
     expect(result.exitCode).toBe(2)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_CREDENTIALS_MISSING")
@@ -321,42 +305,38 @@ describe("vitehub deploy on Cloudflare", () => {
   })
 
   it("refuses --temporary with credentials, because Wrangler refuses it with a login", async () => {
-    const result = await deploy(["--no-build", "--yes", "--temporary"], await builtProject("cloudflare"), (await fakeHosts(cloudflareEnv)).env)
+    const result = await deploy([...noBuildYes, "--temporary"], await builtProject("cloudflare"), (await fakeHosts(cloudflareEnv)).env)
     expect(result.exitCode).toBe(3)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_TEMPORARY_UNSUPPORTED")
   })
 
   it("uploads a preview version with --preview", async () => {
-    const root = await builtProject("cloudflare", buildOutput("cloudflare", "npx wrangler deploy --config ./server/wrangler.json --containers-rollout=gradual"))
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await deploy(["--no-build", "--yes", "--preview"], root, hosts.env)
-    expect(result.exitCode, result.stderr).toBe(0)
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv, buildOutput("cloudflare", "npx wrangler deploy --config ./server/wrangler.json --containers-rollout=gradual"))
+    const result = await deployOk([...noBuildYes, "--preview"], root, hosts.env)
     expect((await hosts.calls())[0]!.argv).toEqual(["versions", "upload", "--no-experimental-provision", "--config", "./server/wrangler.json", "--keep-vars"])
     expect(result.json.url).toBe("https://v1-my-app.example.workers.dev")
   })
 
   it("marks the deploy with the git commit", async () => {
-    const root = await builtProject("cloudflare")
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv)
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env: { GIT_AUTHOR_EMAIL: "t@example.com", GIT_AUTHOR_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", LC_ALL: "C", PATH: "/usr/bin:/bin" } }).toString().trim()
     git("init", "-q")
     git("add", ".")
     git("commit", "-q", "-m", "init")
     const sha = git("rev-parse", "HEAD")
-    const hosts = await fakeHosts(cloudflareEnv)
 
-    const clean = await deploy(["--no-build", "--yes"], root, hosts.env)
-    expect(clean.exitCode, clean.stderr).toBe(0)
+    const clean = await deployOk(noBuildYes, root, hosts.env)
     expect(clean.json.commit).toEqual({ dirty: false, sha })
     expect((await hosts.calls())[0]!.argv).toEqual(["deploy", "--config", "./server/wrangler.json", "--keep-vars", "--tag", sha.slice(0, 12), "--message", `vitehub:{"commit":"${sha}","dirty":false}`])
 
     await writeFile(join(root, "changed.txt"), "x")
-    const dirty = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const dirty = await deployOk(noBuildYes, root, hosts.env)
     expect(dirty.json.commit).toEqual({ dirty: true, sha })
   })
 
   it("has no commit marker outside git", async () => {
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await deploy(["--no-build", "--yes"], await builtProject("cloudflare"), hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv)
+    const result = await deployOk(noBuildYes, root, hosts.env)
     expect(result.json.commit).toBeUndefined()
     expect((await hosts.calls())[0]!.argv).not.toContain("--tag")
   })
@@ -364,17 +344,15 @@ describe("vitehub deploy on Cloudflare", () => {
 
 describe("vitehub deploy on Vercel", () => {
   it.each([false, true])("uses a saved CLI login for deploy (linked: %s)", async (linked) => {
-    const root = await builtProject("vercel", linked ? { ".vitehub/link.json": JSON.stringify({ account: { id: "team_1" }, host: "vercel", linkedAt: "", project: { id: "prj_1", name: "shop" }, schemaVersion: 1, verified: true }) } : {})
-    const hosts = await fakeHosts({ VERCEL_TEAM_ID: linked ? "other-team" : "team_1" })
+    const { hosts, root } = await setupTarget("vercel", { VERCEL_TEAM_ID: linked ? "other-team" : "team_1" }, linked ? { ".vitehub/link.json": v1Link("vercel", { account: { id: "team_1" }, project: { id: "prj_1", name: "shop" } }) } : {})
     const probes: string[][] = []
     const runHostCli: HostCliRun = async (command, args, options) => {
       probes.push([command, ...args])
       expect(options).toEqual({ cwd: root, env: hosts.env })
       return { exitCode: 0, stdout: "saved-user\n" }
     }
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env, { runHostCli })
+    const result = await deployOk(noBuildYes, root, hosts.env, { runHostCli })
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect(probes).toHaveLength(1)
     expect(probes[0]!.at(-1)).toBe("whoami")
     expect(probes[0]).toContain(join(hosts.env.PATH!.split(delimiter)[0]!, "vercel"))
@@ -387,11 +365,9 @@ describe("vitehub deploy on Vercel", () => {
   })
 
   it("creates the project with the deploy", async () => {
-    const root = await builtProject("vercel")
-    const hosts = await fakeHosts(vercelEnv)
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("vercel", vercelEnv)
+    const result = await deployOk(noBuildYes, root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     const project = ["--project", "my-app", "--scope", "team_1"]
     expect((await hosts.calls()).map(call => [call.argv, call.stdin])).toEqual([
       [["deploy", "--prebuilt", "--yes", "--json", "--prod", ...project, "--create-if-missing"], ""],
@@ -407,15 +383,13 @@ describe("vitehub deploy on Vercel", () => {
   })
 
   it.each([{}, { VERCEL_TEAM_ID: "other-team" }, { VERCEL_ORG_ID: "other-team" }])("uses the verified linked project and team for the deploy, with credential metadata %j", async (teamEnv) => {
-    const root = await builtProject("vercel", {
-      ".vitehub/link.json": JSON.stringify({ account: { id: "team_1" }, host: "vercel", linkedAt: "", project: { id: "prj_1", name: "shop" }, schemaVersion: 1, verified: true }),
+    const { hosts, root } = await setupTarget("vercel", { VERCEL_TOKEN: "vercel-token-1", ...teamEnv }, {
+      ".vitehub/link.json": v1Link("vercel", { account: { id: "team_1" }, project: { id: "prj_1", name: "shop" } }),
     })
     const sha = "0123456789abcdef0123456789abcdef01234567"
-    const hosts = await fakeHosts({ VERCEL_TOKEN: "vercel-token-1", ...teamEnv })
     await writeFile(join(hosts.env.PATH!.split(":")[0]!, "git"), `#!/bin/sh\n[ "$1" = rev-parse ] && echo ${sha}\nexit 0\n`, { mode: 0o755 })
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const result = await deployOk(noBuildYes, root, hosts.env)
 
-    expect(result.exitCode, result.stderr).toBe(0)
     const calls = await hosts.calls()
     expect(calls.map(call => call.argv.slice(0, 2))).toEqual([["deploy", "--prebuilt"]])
     expect(calls[0]!.argv).toEqual(["deploy", "--prebuilt", "--yes", "--json", "--prod", "--project", "prj_1", "--scope", "team_1", "--meta", `vitehubCommit=${sha}`, "--meta", "vitehubDirty=false"])
@@ -424,11 +398,9 @@ describe("vitehub deploy on Vercel", () => {
   })
 
   it("deploys with --temporary", async () => {
-    const root = await builtProject("vercel")
-    const hosts = await fakeHosts()
-    const result = await deploy(["--no-build", "--yes", "--temporary"], root, hosts.env)
+    const { hosts, root } = await setupTarget("vercel")
+    const result = await deployOk([...noBuildYes, "--temporary"], root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect((await hosts.calls()).map(call => call.argv)).toEqual([["deploy", "--prebuilt", "--yes", "--json", "--prod", "--temporary"]])
     expect(await readText(root, ".vercel/output/functions/__server.func/.vc-config.json")).toBe(buildOutput("vercel")[".vercel/output/functions/__server.func/.vc-config.json"])
     expect(result.json).toMatchObject({ temporary: { claimUrl: "https://vercel.com/claim/xyz", expiresAt: "2026-11-07T00:00:00.000Z" } })
@@ -437,13 +409,13 @@ describe("vitehub deploy on Vercel", () => {
 
   it("refuses --temporary in a linked folder and in CI", async () => {
     const linked = await builtProject("vercel", { ".vercel/project.json": "{}" })
-    expect((await deploy(["--no-build", "--yes", "--temporary"], linked, (await fakeHosts()).env)).json.error?.code).toBe("SETUP_DEPLOY_TEMPORARY_UNSUPPORTED")
-    const ci = await deploy(["--no-build", "--yes", "--temporary"], await builtProject("vercel"), (await fakeHosts({ CI: "1" })).env)
+    expect((await deploy([...noBuildYes, "--temporary"], linked, (await fakeHosts()).env)).json.error?.code).toBe("SETUP_DEPLOY_TEMPORARY_UNSUPPORTED")
+    const ci = await deploy([...noBuildYes, "--temporary"], await builtProject("vercel"), (await fakeHosts({ CI: "1" })).env)
     expect(ci.exitCode).toBe(3)
   })
 
   it("exits 2 without credentials and offers --temporary", async () => {
-    const result = await deploy(["--no-build", "--yes"], await builtProject("vercel"), (await fakeHosts()).env)
+    const result = await deploy(noBuildYes, await builtProject("vercel"), (await fakeHosts()).env)
     expect(result.exitCode).toBe(2)
     expect(result.json.missing).toEqual([{ field: "VERCEL_TOKEN" }])
     expect(result.json.rerun).toBe("vitehub deploy --no-build --temporary --yes --json")
@@ -452,23 +424,19 @@ describe("vitehub deploy on Vercel", () => {
 
 describe("vitehub deploy on Netlify", () => {
   it("asks for the team slug when giving relink instructions", async () => {
-    const root = await builtProject("netlify", {
-      ".vitehub/link.json": JSON.stringify({ account: { id: "account-1", name: "Team Name" }, host: "netlify", linkedAt: "", project: { id: "site-1", name: "linked-site" }, schemaVersion: 1, verified: true }),
+    const { hosts, root } = await setupTarget("netlify", netlifyEnv, {
+      ".vitehub/link.json": v1Link("netlify", { account: { id: "account-1", name: "Team Name" }, project: { id: "site-1", name: "linked-site" } }),
     })
-    const hosts = await fakeHosts(netlifyEnv)
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const result = await deployOk(noBuildYes, root, hosts.env)
 
-    expect(result.exitCode, result.stderr).toBe(0)
     expect((await hosts.calls())[0]!.argv).toEqual(expect.arrayContaining(["--site", "site-1"]))
     expect(result.stderr).toContain("vitehub link --host netlify --project my-app --account <team-slug> --create")
   })
 
   it("deploys a draft with --preview", async () => {
-    const root = await builtProject("netlify")
-    const hosts = await fakeHosts(netlifyEnv)
-    const result = await deploy(["--no-build", "--yes", "--preview"], root, hosts.env)
+    const { hosts, root } = await setupTarget("netlify", netlifyEnv)
+    const result = await deployOk([...noBuildYes, "--preview"], root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect((await hosts.calls()).map(call => call.argv)).toEqual([
       ["deploy", "--no-build", "--dir", "dist", "--json", "--context", "deploy-preview", "--site-name", "my-app"],
     ])
@@ -477,11 +445,9 @@ describe("vitehub deploy on Netlify", () => {
   })
 
   it("deploys to production and records the site", async () => {
-    const root = await builtProject("netlify")
-    const hosts = await fakeHosts(netlifyEnv)
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("netlify", netlifyEnv)
+    const result = await deployOk(noBuildYes, root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect((await hosts.calls()).map(call => call.argv)).toEqual([
       ["deploy", "--no-build", "--dir", "dist", "--json", "--prod", "--site-name", "my-app"],
     ])
@@ -491,13 +457,13 @@ describe("vitehub deploy on Netlify", () => {
   })
 
   it("has no temporary deploy", async () => {
-    const result = await deploy(["--no-build", "--yes", "--temporary"], await builtProject("netlify"), (await fakeHosts()).env)
+    const result = await deploy([...noBuildYes, "--temporary"], await builtProject("netlify"), (await fakeHosts()).env)
     expect(result.exitCode).toBe(3)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_TEMPORARY_UNSUPPORTED")
   })
 
   it("exits 2 without credentials and offers no --temporary", async () => {
-    const result = await deploy(["--no-build", "--yes"], await builtProject("netlify"), (await fakeHosts()).env)
+    const result = await deploy(noBuildYes, await builtProject("netlify"), (await fakeHosts()).env)
     expect(result.exitCode).toBe(2)
     expect(result.json.rerun).toBeUndefined()
     expect(result.json.error?.fix).not.toContain("--temporary")
@@ -506,13 +472,11 @@ describe("vitehub deploy on Netlify", () => {
 
 describe("vitehub deploy on Deno", () => {
   it.each([undefined, "other-org"])("uses the linked organization and app when DENO_DEPLOY_ORG is %s", async (organization) => {
-    const root = await builtProject("deno", {
-      ".vitehub/link.json": JSON.stringify({ account: { id: "linked-org" }, host: "deno", linkedAt: "", project: { name: "linked-app" }, schemaVersion: 1, verified: true }),
+    const { hosts, root } = await setupTarget("deno", { DENO_DEPLOY_ORG: organization, DENO_DEPLOY_TOKEN: "deno-token-1" }, {
+      ".vitehub/link.json": v1Link("deno", { account: { id: "linked-org" }, project: { name: "linked-app" } }),
     })
-    const hosts = await fakeHosts({ DENO_DEPLOY_ORG: organization, DENO_DEPLOY_TOKEN: "deno-token-1" })
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const result = await deployOk(noBuildYes, root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     const calls = await hosts.calls()
     expect(calls.some(call => call.argv.includes("create"))).toBe(true)
     for (const call of calls) {
@@ -524,11 +488,9 @@ describe("vitehub deploy on Deno", () => {
   })
 
   it("creates the app with the first deploy", async () => {
-    const root = await builtProject("deno")
-    const hosts = await fakeHosts(denoEnv)
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("deno", denoEnv)
+    const result = await deployOk(noBuildYes, root, hosts.env)
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect((await hosts.calls()).map(call => [call.argv, call.stdin])).toEqual([
       [["deploy", "create", ".", "--source", "local", "--allow-node-modules", "--org", "acme", "--app", "my-app"], ""],
     ])
@@ -538,11 +500,11 @@ describe("vitehub deploy on Deno", () => {
 
   it("needs the organization, and has no --preview or --temporary", async () => {
     const root = await builtProject("deno")
-    const noOrg = await deploy(["--no-build", "--yes"], root, (await fakeHosts({ DENO_DEPLOY_TOKEN: "deno-token-1" })).env)
+    const noOrg = await deploy(noBuildYes, root, (await fakeHosts({ DENO_DEPLOY_TOKEN: "deno-token-1" })).env)
     expect(noOrg.exitCode).toBe(2)
     expect(noOrg.json.missing).toEqual([{ field: "DENO_DEPLOY_ORG" }])
-    expect((await deploy(["--no-build", "--yes", "--preview"], root, (await fakeHosts(denoEnv)).env)).json.error?.code).toBe("SETUP_DEPLOY_PREVIEW_UNSUPPORTED")
-    expect((await deploy(["--no-build", "--yes", "--temporary"], root, (await fakeHosts()).env)).exitCode).toBe(3)
+    expect((await deploy([...noBuildYes, "--preview"], root, (await fakeHosts(denoEnv)).env)).json.error?.code).toBe("SETUP_DEPLOY_PREVIEW_UNSUPPORTED")
+    expect((await deploy([...noBuildYes, "--temporary"], root, (await fakeHosts()).env)).exitCode).toBe(3)
   })
 })
 
@@ -574,13 +536,13 @@ const twoTargets = (fields: Record<string, unknown>) => JSON.stringify({
 })
 
 describe("vitehub deploy --host", () => {
-  it("builds with VITEHUB_HOST=vercel and runs the Vercel deploy, next to a default Cloudflare target", async () => {
-    const root = await builtProject("cloudflare", { ".vitehub/link.json": twoTargets({ default: "cloudflare" }) })
-    const hosts = await fakeHosts({ ...cloudflareEnv, ...vercelEnv })
-    const builds = recordBuilds()
-    const result = await deploy(["--host", "vercel", "--yes"], root, hosts.env, { spawn: builds.spawn })
+  const cfVercelEnv = { ...cloudflareEnv, ...vercelEnv }
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+  it("builds with VITEHUB_HOST=vercel and runs the Vercel deploy, next to a default Cloudflare target", async () => {
+    const { hosts, root } = await setupTarget("cloudflare", cfVercelEnv, { ".vitehub/link.json": twoTargets({ default: "cloudflare" }) })
+    const builds = recordBuilds()
+    const result = await deployOk(["--host", "vercel", "--yes"], root, hosts.env, { spawn: builds.spawn })
+
     expect(builds.hosts).toEqual([["vercel", "cli"]])
     const calls = await hosts.calls()
     expect(calls.map(call => [call.name, ...call.argv.slice(0, 2)])).toEqual([["vercel", "deploy", "--prebuilt"]])
@@ -593,35 +555,31 @@ describe("vitehub deploy --host", () => {
   it("marks production builds to migrate and overrides inherited migration signals for previews", async () => {
     const root = await builtProject("cloudflare", { ".vitehub/link.json": twoTargets({ default: "cloudflare" }) })
     const builds = recordBuilds()
-    expect((await deploy(["--host", "vercel", "--yes"], root, (await fakeHosts({ ...cloudflareEnv, ...vercelEnv })).env, { spawn: builds.spawn })).exitCode).toBe(0)
-    const preview = await fakeHosts({ ...cloudflareEnv, ...vercelEnv, VERCEL: "1", VERCEL_ENV: "production", VITEHUB_MIGRATE_ON_DEPLOY: "1" })
-    expect((await deploy(["--host", "vercel", "--yes", "--preview"], root, preview.env, { spawn: builds.spawn })).exitCode).toBe(0)
+    await deployOk(["--host", "vercel", "--yes"], root, (await fakeHosts(cfVercelEnv)).env, { spawn: builds.spawn })
+    const preview = await fakeHosts({ ...cfVercelEnv, VERCEL: "1", VERCEL_ENV: "production", VITEHUB_MIGRATE_ON_DEPLOY: "1" })
+    await deployOk(["--host", "vercel", "--yes", "--preview"], root, preview.env, { spawn: builds.spawn })
     expect(builds.migrate).toEqual(["1", "0"])
   })
 
   it("overrides an inherited migration marker for a temporary build", async () => {
-    const root = await builtProject("cloudflare")
+    const { hosts, root } = await setupTarget("cloudflare", { VITEHUB_MIGRATE_ON_DEPLOY: "1" })
     const builds = recordBuilds()
-    const hosts = await fakeHosts({ VITEHUB_MIGRATE_ON_DEPLOY: "1" })
-    expect((await deploy(["--yes", "--temporary"], root, hosts.env, { spawn: builds.spawn })).exitCode).toBe(0)
+    await deployOk(["--yes", "--temporary"], root, hosts.env, { spawn: builds.spawn })
     expect(builds.migrate).toEqual(["0"])
   })
 
   it("uses the default target without --host", async () => {
-    const root = await builtProject("vercel", { ".vitehub/link.json": twoTargets({ default: "cloudflare" }) })
-    const hosts = await fakeHosts({ ...cloudflareEnv, ...vercelEnv })
+    const { hosts, root } = await setupTarget("vercel", cfVercelEnv, { ".vitehub/link.json": twoTargets({ default: "cloudflare" }) })
     const builds = recordBuilds()
-    const result = await deploy(["--yes"], root, hosts.env, { spawn: builds.spawn })
+    const result = await deployOk(["--yes"], root, hosts.env, { spawn: builds.spawn })
 
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect(builds.hosts).toEqual([["cloudflare", "cli"]])
     expect((await hosts.calls()).map(call => call.name)).toEqual(["wrangler"])
     expect(result.json.host).toBe("cloudflare")
   })
 
   it("fails with a fix line when several hosts are linked and none is the default", async () => {
-    const root = await builtProject("cloudflare", { ".vitehub/link.json": twoTargets({}) })
-    const hosts = await fakeHosts({ ...cloudflareEnv, ...vercelEnv })
+    const { hosts, root } = await setupTarget("cloudflare", cfVercelEnv, { ".vitehub/link.json": twoTargets({}) })
     const builds = recordBuilds()
     const result = await deploy(["--yes"], root, hosts.env, { spawn: builds.spawn })
 
@@ -633,22 +591,19 @@ describe("vitehub deploy --host", () => {
     expect(builds.hosts).toEqual([])
     expect(await hosts.calls()).toEqual([])
 
-    expect((await deploy(["--host", "vercel", "--yes"], root, hosts.env, { spawn: builds.spawn })).exitCode).toBe(0)
+    await deployOk(["--host", "vercel", "--yes"], root, hosts.env, { spawn: builds.spawn })
   })
 
   it("reads a version 1 link file as the default target, and adds a new host next to it with a note once", async () => {
-    const root = await builtProject("cloudflare", {
-      ".vitehub/link.json": JSON.stringify({ account: { id: "acc-1" }, host: "cloudflare", linkedAt: "", project: { name: "linked-worker" }, schemaVersion: 1, verified: true }),
+    const { hosts, root } = await setupTarget("cloudflare", cfVercelEnv, {
+      ".vitehub/link.json": v1Link("cloudflare", { account: { id: "acc-1" }, project: { name: "linked-worker" } }),
     })
-    const hosts = await fakeHosts({ ...cloudflareEnv, ...vercelEnv })
     const builds = recordBuilds()
 
-    const first = await deploy(["--yes"], root, hosts.env, { spawn: builds.spawn })
-    expect(first.exitCode, first.stdout + first.stderr).toBe(0)
+    const first = await deployOk(["--yes"], root, hosts.env, { spawn: builds.spawn })
     expect(first.json.url).toContain("linked-worker")
 
-    const vercel = await deploy(["--host", "vercel", "--yes"], root, hosts.env, { spawn: builds.spawn })
-    expect(vercel.exitCode, vercel.stdout + vercel.stderr).toBe(0)
+    const vercel = await deployOk(["--host", "vercel", "--yes"], root, hosts.env, { spawn: builds.spawn })
     expect(vercel.stderr).toContain("[vitehub] vercel is a new host for this app, next to cloudflare. Resources such as D1, KV, R2, and libSQL are separate on each host")
     expect(builds.hosts).toEqual([["cloudflare", "cli"], ["vercel", "cli"]])
     expect(await readLink(root)).toEqual({
@@ -660,20 +615,18 @@ describe("vitehub deploy --host", () => {
       },
     })
 
-    const again = await deploy(["--host", "vercel", "--yes"], root, hosts.env, { spawn: builds.spawn })
-    expect(again.exitCode).toBe(0)
+    const again = await deployOk(["--host", "vercel", "--yes"], root, hosts.env, { spawn: builds.spawn })
     expect(again.stderr).not.toContain("separate on each host")
   })
 
   it("rejects a build output made for another host, and an unknown or Node host", async () => {
-    const root = await builtProject("cloudflare", { ".vitehub/link.json": twoTargets({ default: "cloudflare" }) })
-    const hosts = await fakeHosts({ ...cloudflareEnv, ...vercelEnv })
+    const { hosts, root } = await setupTarget("cloudflare", cfVercelEnv, { ".vitehub/link.json": twoTargets({ default: "cloudflare" }) })
     for (const [file, content] of Object.entries(buildOutput("vercel"))) {
       await mkdir(dirname(join(root, file)), { recursive: true })
       await writeFile(join(root, file), content)
     }
     await writeFile(join(root, ".vercel/output/deployment.json"), JSON.stringify({ host: "cloudflare" }))
-    const stale = await deploy(["--host", "vercel", "--no-build", "--yes"], root, hosts.env)
+    const stale = await deploy(["--host", "vercel", ...noBuildYes], root, hosts.env)
     expect(stale.exitCode).toBe(3)
     expect(stale.json.error?.code).toBe("SETUP_DEPLOY_HOST_MISMATCH")
     expect(stale.json.error?.fix).toContain("vitehub deploy --host vercel")
@@ -686,9 +639,8 @@ describe("vitehub deploy --host", () => {
 
 describe("vitehub deploy", () => {
   it.each([false, true])("redacts echoed host credentials with failure=%s", async (fail) => {
-    const root = await builtProject("cloudflare")
-    const hosts = await fakeHosts({ ...cloudflareEnv, FAKE_HOST_ECHO_TOKEN: "1", ...(fail ? { FAKE_HOST_FAIL: "wrangler deploy ./server/wrangler.json" } : {}) })
-    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare", { ...cloudflareEnv, FAKE_HOST_ECHO_TOKEN: "1", ...(fail ? { FAKE_HOST_FAIL: "wrangler deploy ./server/wrangler.json" } : {}) })
+    const result = await deploy(noBuildYes, root, hosts.env)
     expect(result.exitCode, result.stdout + result.stderr).toBe(fail ? 1 : 0)
     expect(result.stderr).toContain("stdout token: <redacted>")
     expect(result.stderr).toContain("stderr token: <redacted>")
@@ -697,13 +649,11 @@ describe("vitehub deploy", () => {
   })
 
   it.each([undefined, "other-account"])("uses the linked Cloudflare account and Worker when the credential account is %s", async (accountId) => {
-    const root = await builtProject("cloudflare", {
-      ".vitehub/link.json": JSON.stringify({ account: { id: "linked-account" }, host: "cloudflare", project: { name: "linked-worker" }, schemaVersion: 1, verified: true, linkedAt: "" }),
+    const { hosts, root } = await setupTarget("cloudflare", { CLOUDFLARE_API_TOKEN: cloudflareEnv.CLOUDFLARE_API_TOKEN, ...(accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {}) }, {
+      ".vitehub/link.json": v1Link("cloudflare", { account: { id: "linked-account" }, project: { name: "linked-worker" } }),
     })
-    const hosts = await fakeHosts({ CLOUDFLARE_API_TOKEN: cloudflareEnv.CLOUDFLARE_API_TOKEN, ...(accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {}) })
     for (const flags of [[], ["--preview"]]) {
-      const result = await deploy(["--no-build", "--yes", ...flags], root, hosts.env)
-      expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+      const result = await deployOk([...noBuildYes, ...flags], root, hosts.env)
       expect(result.json.url).toContain("linked-worker")
     }
     for (const call of await hosts.calls()) {
@@ -714,51 +664,45 @@ describe("vitehub deploy", () => {
   })
 
   it("keeps a temporary Cloudflare deploy independent of a previously linked account", async () => {
-    const root = await builtProject("cloudflare", {
-      ".vitehub/link.json": JSON.stringify({ account: { id: "old-account" }, host: "cloudflare", project: { name: "old-worker" }, schemaVersion: 1, verified: true, linkedAt: "" }),
+    const { hosts, root } = await setupTarget("cloudflare", undefined, {
+      ".vitehub/link.json": v1Link("cloudflare", { account: { id: "old-account" }, project: { name: "old-worker" } }),
     })
-    const hosts = await fakeHosts()
-    const result = await deploy(["--no-build", "--yes", "--temporary"], root, hosts.env)
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+    const result = await deployOk([...noBuildYes, "--temporary"], root, hosts.env)
     expect((await hosts.calls())[0]!.accountId).toBeUndefined()
     expect((await hosts.calls())[0]!.argv).not.toContain("--name")
     expect(result.stderr).not.toContain("the link wins")
   })
 
   it("exits 2 with a rerun without a terminal and without --yes", async () => {
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await deploy(["--no-build"], await builtProject("cloudflare"), hosts.env)
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv)
+    const result = await deploy(["--no-build"], root, hosts.env)
     expect(result.exitCode).toBe(2)
     expect(result.json.rerun).toBe("vitehub deploy --no-build --yes --json")
     expect(await hosts.calls()).toEqual([])
   })
 
   it("runs the build script with the package manager, unless --no-build", async () => {
-    const root = await builtProject("cloudflare")
-    const hosts = await fakeHosts(cloudflareEnv)
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv)
     const spawned: string[][] = []
     const spawn: ViteHubCliSpawn = async (command, args, options) => {
       spawned.push([command, ...args, options?.cwd ?? ""])
       return { exitCode: 0 }
     }
-    expect((await deploy(["--yes"], root, hosts.env, { spawn })).exitCode).toBe(0)
+    await deployOk(["--yes"], root, hosts.env, { spawn })
     expect(spawned).toEqual([["pnpm", "run", "build", root]])
 
-    const failing: ViteHubCliSpawn = async () => ({ exitCode: 2 })
-    const failed = await deploy(["--yes"], root, hosts.env, { spawn: failing })
+    const failed = await deploy(["--yes"], root, hosts.env, { spawn: async () => ({ exitCode: 2 }) })
     expect(failed.exitCode).toBe(1)
     expect(failed.json.error).toMatchObject({ code: "SETUP_DEPLOY_BUILD_FAILED", fix: "Fix the build error above and run the command again." })
   })
 
   it.each(["vercel", "netlify", "node"])("builds for the linked Cloudflare host when the config names %s", async (preset) => {
-    const root = await builtProject("cloudflare", {
-      ".vitehub/link.json": JSON.stringify({ host: "cloudflare", linkedAt: "", project: { name: "my-app" }, schemaVersion: 1, verified: true }),
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv, {
+      ".vitehub/link.json": v1Link("cloudflare", { project: { name: "my-app" } }),
       "vite.config.ts": `import { vitehub } from "vite-hub"\nexport default { plugins: [vitehub({ host: "${preset}" })] }\n`,
     })
-    const hosts = await fakeHosts(cloudflareEnv)
     const builds = recordBuilds()
-    const result = await deploy(["--yes"], root, hosts.env, { spawn: builds.spawn })
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+    const result = await deployOk(["--yes"], root, hosts.env, { spawn: builds.spawn })
     expect(result.loadConfig).not.toHaveBeenCalled()
     expect(builds.hosts).toEqual([["cloudflare", "cli"]])
     expect((await hosts.calls()).map(call => call.name)).toEqual(["wrangler"])
@@ -778,17 +722,17 @@ describe("vitehub deploy", () => {
 
   it("needs a build output for the host", async () => {
     const unbuilt = await createProject({ "package.json": JSON.stringify({ name: "my-app" }), "vite.config.ts": "import { vitehub } from \"vite-hub\"\nexport default { plugins: [vitehub({ host: \"cloudflare\" })] }\n" })
-    expect((await deploy(["--no-build", "--yes"], unbuilt, (await fakeHosts(cloudflareEnv)).env)).json.error?.code).toBe("SETUP_DEPLOY_OUTPUT_MISSING")
+    expect((await deploy(noBuildYes, unbuilt, (await fakeHosts(cloudflareEnv)).env)).json.error?.code).toBe("SETUP_DEPLOY_OUTPUT_MISSING")
 
-    const mismatch = await builtProject("cloudflare", { ".output/deployment.json": JSON.stringify({ host: "node" }) })
-    const result = await deploy(["--no-build", "--yes"], mismatch, (await fakeHosts(cloudflareEnv)).env)
+    const { hosts, root: mismatch } = await setupTarget("cloudflare", cloudflareEnv, { ".output/deployment.json": JSON.stringify({ host: "node" }) })
+    const result = await deploy(noBuildYes, mismatch, hosts.env)
     expect(result.exitCode).toBe(3)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_MISMATCH")
   })
 
   it("has no upload for a Node server", async () => {
     const root = await createProject({ "package.json": JSON.stringify({ name: "my-app" }), "vite.config.ts": "import { vitehub } from \"vite-hub\"\nexport default { plugins: [vitehub()] }\n" })
-    const result = await deploy(["--no-build", "--yes"], root, {})
+    const result = await deploy(noBuildYes, root, {})
     expect(result.exitCode).toBe(3)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_UNSUPPORTED")
     expect(result.json.error?.fix).toContain("docker build -t <name> .output")
@@ -804,7 +748,7 @@ const target = "cloudflare" as const
 export default { plugins: [vitehub({ host: target })] }
 `,
     })
-    const result = await deploy(["--no-build", "--yes"], root, {})
+    const result = await deploy(noBuildYes, root, {})
     expect(result.exitCode).toBe(3)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_UNSUPPORTED")
     expect(result.json.error?.fix).toContain("--host")
@@ -813,8 +757,8 @@ export default { plugins: [vitehub({ host: target })] }
   })
 
   it("prints the URL", async () => {
-    const root = await builtProject("cloudflare")
-    const result = await runSetup(["deploy", "--no-build", "--yes"], root, (await fakeHosts(cloudflareEnv)).env)
+    const { hosts, root } = await setupTarget("cloudflare", cloudflareEnv)
+    const result = await runSetup(["deploy", ...noBuildYes], root, hosts.env)
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.stdout).toBe("Deployed my-app to cloudflare: https://my-app.example.workers.dev\nVersion: version-1\n")
     expect(existsSync(join(root, ".vitehub/link.json"))).toBe(true)
