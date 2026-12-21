@@ -1,6 +1,6 @@
 ---
 title: Blob hosts
-description: Set up host output, development access, Cloudflare R2, S3-compatible storage, and MinIO.
+description: Set up host output, development access, Cloudflare R2, AWS S3, S3-compatible storage, and MinIO.
 navigation.title: Hosts
 navigation.order: 6
 icon: i-lucide-cloud-cog
@@ -115,11 +115,35 @@ For HTTP fallback, install the same `@aws-sdk/*` packages listed under [S3-compa
 
 ## S3-compatible object storage
 
-Use `driver: 's3'` for production S3-compatible storage that has no driver of its own in ViteHub.
+Use `driver: 's3'` for AWS S3 and for S3-compatible providers that have no driver of their own in ViteHub. Install the AWS SDK peer packages unless you use a Cloudflare `binding` or a Vercel `roleArn`. AWS IAM roles still need these packages.
 
-```bash [Terminal]
+```bash pm [commands/install-s3]
 pnpm add @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
 ```
+
+### Same route, different store config
+
+Keep the same route when you switch stores. This example writes a text file. Use a test bucket and protect the route before you deploy it.
+
+```ts [server/api/files.post.ts]
+import { defineEventHandler, HTTPError, readRawBody } from 'vite-hub/server'
+import { blob } from 'vite-hub/blob'
+
+export default defineEventHandler(async (event) => {
+  const text = await readRawBody(event)
+  if (!text) {
+    throw new HTTPError({ status: 400, message: 'Send a text body.' })
+  }
+
+  const [error, object] = await blob.put('hello.txt', text, { contentType: 'text/plain' })
+  if (error) throw error
+  return { pathname: object.pathname, size: object.size }
+})
+```
+
+#### AWS S3
+
+Create the bucket first. Set `bucket` and `region`, and leave `endpoint` and `forcePathStyle` out. The AWS SDK can read `region` from `AWS_REGION` or `AWS_DEFAULT_REGION` at runtime. Stores with a `binding` or `roleArn` require an explicit `region`. Add `publicBaseUrl` only when a CDN or custom domain serves the bucket.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -130,9 +154,7 @@ export default defineNuxtConfig({
     blob: {
       driver: 's3',
       bucket: 'app-assets',
-      endpoint: process.env.S3_ENDPOINT,
-      region: process.env.S3_REGION,
-      publicBaseUrl: 'https://assets.example.com',
+      region: 'eu-west-1',
     },
   },
 })
@@ -150,9 +172,7 @@ export default defineConfig({
       blob: {
         driver: 's3',
         bucket: 'app-assets',
-        endpoint: process.env.S3_ENDPOINT,
-        region: process.env.S3_REGION,
-        publicBaseUrl: 'https://assets.example.com',
+        region: 'eu-west-1',
       },
     }),
   ],
@@ -161,9 +181,73 @@ export default defineConfig({
 :::
 ::
 
-Keep S3 credentials in Server Env or the S3 SDK credential chain. Put `bucket`, `endpoint`, `region`, and `publicBaseUrl` in config. Without `credentials`, the SDK reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` at runtime. With `credentials` set from `process.env`, ViteHub writes only the variable names into the build output and reads the values at runtime. A literal credential fails the build with `BLOB_C0019`. Read [Credentials](/docs/blob/configure#credentials).
+Conditional writes (`overwrite: false` and `ifMatch`) work with `driver: 's3'` only on AWS S3, where `endpoint` is unset or points to an `amazonaws.com` or `amazonaws.com.cn` host.
 
-With an R2 binding or R2 HTTP credentials, use Cloudflare R2 instead. To test S3 behavior locally or in Docker Compose, use MinIO.
+#### S3-compatible endpoint (local MinIO)
+
+To test your AWS configuration locally, create the `vitehub-blob` bucket in MinIO. Keep `driver: 's3'` and set `endpoint`, `region`, and `forcePathStyle: true`. For an app that uses MinIO directly, use `driver: 'minio'`. Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the runtime environment to match your MinIO user and password.
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    blob: {
+      driver: 's3',
+      bucket: 'vitehub-blob',
+      endpoint: 'http://localhost:9000',
+      region: 'us-east-1',
+      forcePathStyle: true,
+    },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      blob: {
+        driver: 's3',
+        bucket: 'vitehub-blob',
+        endpoint: 'http://localhost:9000',
+        region: 'us-east-1',
+        forcePathStyle: true,
+      },
+    }),
+  ],
+})
+```
+:::
+::
+
+For a third-party S3-compatible endpoint, ViteHub sets `blob.capabilities.createOnly` and `blob.capabilities.ifMatch` to `false`, and conditional `put()` calls return `BLOB_OPERATION_UNSUPPORTED`.
+
+#### When to pick native R2 or MinIO instead
+
+| Target | Recommended config | Why |
+| --- | --- | --- |
+| AWS S3 | `driver: 's3'` without `endpoint` | Supports conditional writes. Use the AWS SDK credential chain, a Cloudflare binding, or a Vercel OIDC role. |
+| Other S3-compatible services | `driver: 's3'` with `endpoint` (and `forcePathStyle: true` if required) | Use the same S3 client across services. ViteHub disables conditional writes. |
+| Cloudflare R2 | `driver: 'cloudflare'` | The Worker binding supports conditional writes without S3 keys. Development stays local unless you set `remote: true`. |
+| Local or Docker Compose MinIO | `driver: 'minio'` | Uses MinIO environment variables and path-style requests by default. See [MinIO object storage](#minio-object-storage). |
+
+### S3 credentials and development access
+
+Never put literal keys in config. Leave `credentials` out so the AWS SDK reads runtime credentials from `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN` for temporary credentials, shared AWS profiles, or an IAM role.
+
+When you use custom variable names, pass `credentials` from `process.env` (including optional `credentials.sessionToken` for temporary tokens). ViteHub writes only the variable names into the build output and reads the values when the store starts, from the Cloudflare Worker env first and then `process.env`. Top-level keys fail with `BLOB_C0023`. A literal credential fails `vite dev` and the build with `BLOB_C0019`, and a missing runtime variable fails with `BLOB_RUNTIME_ENV_MISSING`. Read [Credentials](/docs/blob/configure#credentials).
+
+For AWS S3 without stored keys on Cloudflare Workers (`binding`) or Vercel (`roleArn`), read [S3 and GCS without a stored key](/docs/blob/configure#s3-and-gcs-without-a-stored-key). These stores can run without the AWS SDK packages.
+
+> [!WARNING]
+> An explicit `driver: 's3'` store connects directly to the configured bucket or endpoint during `vite dev` and `nuxt dev`. Pointing it at a remote AWS bucket in development reads and writes real data. Use a dev bucket, local MinIO, or `fs` locally, or omit `driver` and infer S3 from `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_BUCKET` so development stays on local `fs` unless `remote: true` is set.
 
 ## MinIO object storage
 

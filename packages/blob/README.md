@@ -289,7 +289,7 @@ The `fs` driver, the `cloudflare` driver, the files-sdk drivers, and the `vercel
 
 ## S3-compatible storage
 
-Use `driver: "s3"` for production S3-compatible object storage. Use `driver: "minio"` for local or Docker Compose object storage, and use `driver: "cloudflare"` for Cloudflare R2.
+Use `driver: "s3"` for AWS S3 and for production S3-compatible object storage. Use `driver: "minio"` for local or Docker Compose object storage, and use `driver: "cloudflare"` for Cloudflare R2. See [Blob hosts](https://vitehub.dev/docs/blob/hosts#s3-compatible-object-storage) for AWS S3, custom S3-compatible endpoints, Cloudflare R2, and MinIO config comparisons.
 
 ```sh
 pnpm add @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
