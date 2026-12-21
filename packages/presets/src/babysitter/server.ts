@@ -557,7 +557,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
 
   /**
    * Failed checks that ran on an older base get one retest on the current base before a model pass,
-   * when those checks passed on the base tip. It does not wait for the head's other checks: they run on
+   * when the base tip has no failing check. It does not wait for the head's other checks: they run on
    * the same old base. Two retests per PR every six hours, so a retest that lands on a base that is
    * still broken gets one more after the base is fixed.
    */

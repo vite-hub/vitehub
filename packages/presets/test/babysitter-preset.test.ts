@@ -3321,7 +3321,6 @@ describe("Babysitter preset runtime", () => {
     ], {
       "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
       [`repos/acme/app/compare/${testedBase}...main`]: comparison,
-      "repos/acme/app/commits/main/check-runs": { name: "fast checks", status: "completed", conclusion: "success" },
     });
     const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
     try {
@@ -3357,7 +3356,6 @@ describe("Babysitter preset runtime", () => {
       headCheckRuns(f, runs, {
         "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), status: "in_progress", run_attempt: 1, run_started_at: new Date().toISOString(), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
         [`repos/acme/app/compare/${testedBase}...main`]: { ahead_by: baseAhead, behind_by: 0 },
-        "repos/acme/app/commits/main/check-runs": { name: runs.find(run => run.conclusion === "failure")?.name, status: "completed", conclusion: "success" },
       });
       await registerRepair(f);
       const startCheckout = vi.fn(() => { throw new DOMException("Stop before starting the worker", "AbortError"); });
