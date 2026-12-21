@@ -67,6 +67,11 @@ async function startFakeServices(): Promise<FakeServices> {
     request.on("end", () => {
       response.setHeader("content-type", "application/json")
       const path = request.url ?? "/"
+      if (path === "/browser") {
+        response.setHeader("content-type", "text/html; charset=utf-8")
+        response.end("<!doctype html><main>Nuxt primitives</main>")
+        return
+      }
       if (path.startsWith("/api/v1/")) {
         response.end(JSON.stringify({ authorization: request.headers.authorization ?? null, full_name: "acme/web", path }))
         return
@@ -412,8 +417,8 @@ export const ops: PrimitiveRow[] = [
       `,
     },
     prepare: context => setServerEnv(context, { BROWSER_SANDBOX: "false" }),
-    async probe({ fetch, origin }) {
-      await retry(3, async () => expectJson(await fetch(`/api/primitives/browser?url=${encodeURIComponent(`${origin}/`)}`), { rendered: true }))
+    async probe({ fetch }) {
+      await retry(3, async () => expectJson(await fetch(`/api/primitives/browser?url=${encodeURIComponent(`${fake.origin}/browser`)}`), { rendered: true }))
     },
   },
   {
