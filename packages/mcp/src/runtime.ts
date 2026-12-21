@@ -129,11 +129,9 @@ function issuesText(name: string, issues: Parameters<typeof issueLines>[0]): str
 
 const inputJsonSchemas = new WeakMap<McpToolInput, Record<string, unknown>>()
 const outputJsonSchemas = new WeakMap<McpToolInput, Record<string, unknown>>()
-const emptyObjectSchema: Record<string, unknown> = { type: "object" }
+const emptyObjectSchema = { type: "object" }
 
-const unlistedToolHandler: McpTool["handler"] = () => {
-  throw new Error("Listed MCP tools cannot be called directly.")
-}
+const unlistedToolHandler: McpTool["handler"] = async () => toolError("Listed MCP tools cannot be called directly.")
 
 function toolJsonSchema(schema: McpToolInput, direction: "input" | "output"): Record<string, unknown> {
   const cache = direction === "input" ? inputJsonSchemas : outputJsonSchemas
