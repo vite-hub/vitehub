@@ -1,29 +1,17 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { createClient } from "@libsql/client"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { isRealtimeDocumentConflict } from "@vite-hub/realtime"
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
 import { contentDocument, contentLiveSession, contentLiveTarget, contentRealtime, installContentLive } from "../src/realtime.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
+import { historyWorkspace } from "./history-workspace.ts"
 
 import type { RealtimeAuthorizeContext, RealtimeDocumentContext } from "@vite-hub/realtime"
 
-const history = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
-const sessionsTable = await readFile(new URL("./fixtures/sessions.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 const liveKey = Symbol.for("vitehub.content.live")
 
 afterEach(async () => {
@@ -31,21 +19,8 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function migrate(database: ReturnType<typeof drizzle>, migration: string) {
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-}
-
 async function setup(options: { live?: "auto" | false, table?: boolean } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-live-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client })
-  await migrate(database, history)
-  if (options.table !== false) await migrate(database, sessionsTable)
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const workspace = `live-${++workspaces}`
-  registerWorkspace(workspace, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace }) })
+  const workspace = await historyWorkspace(cleanup, { sessions: options.table !== false })
   const content = defineContent({
     workspace,
     collections: {

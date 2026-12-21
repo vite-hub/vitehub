@@ -1,9 +1,8 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
+import type { drizzle } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgresProxy } from "drizzle-orm/pg-proxy"
 import { getTableConfig } from "drizzle-orm/sqlite-core"
 import { afterEach, describe, expect, it } from "vitest"
@@ -21,9 +20,8 @@ import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { contentSessionsSchema } from "../src/database.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { contentSessionTimeouts, defineContent } from "../src/index.ts"
+import { historyWorkspace } from "./history-workspace.ts"
 
-const history = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
-const sessionsTable = await readFile(new URL("./fixtures/sessions.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
 let workspaces = 0
 
@@ -31,21 +29,12 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function migrate(database: ReturnType<typeof drizzle>, migration: string) {
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-}
-
 async function setup(options: { table?: boolean, lease?: boolean } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-sessions-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client })
-  await migrate(database, history)
-  if (options.table !== false) await migrate(database, sessionsTable)
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const workspace = `sessions-${++workspaces}`
-  registerWorkspace(workspace, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace }) })
+  let database!: ReturnType<typeof drizzle>
+  const workspace = await historyWorkspace(cleanup, {
+    database: (db) => { database = db },
+    sessions: options.table !== false,
+  })
   const content = defineContent({
     workspace,
     collections: {

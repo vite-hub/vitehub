@@ -1,29 +1,21 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createClient } from "@libsql/client"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { parseDocumentFile, renderDocumentFile } from "../src/documents.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 import { contentConsoleSection } from "../src/vite.ts"
+import { historyWorkspace as createHistoryWorkspace } from "./history-workspace.ts"
 
 import type { AnyContentCollection, ContentAuthorizeContext, ContentDocument, ContentDocumentStatus, ContentFormat, ContentSingleton } from "../src/index.ts"
 
-const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -36,16 +28,8 @@ async function temporaryRoot(): Promise<string> {
   return root
 }
 
-async function historyWorkspace(): Promise<string> {
-  const root = await temporaryRoot()
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client: client })
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const name = `single-${++workspaces}`
-  registerWorkspace(name, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: name }) })
-  return name
+function historyWorkspace(): Promise<string> {
+  return createHistoryWorkspace(cleanup)
 }
 
 const settingsFields = {

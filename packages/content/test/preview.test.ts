@@ -1,31 +1,19 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { createClient } from "@libsql/client"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { H3, redirect } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import sqliteFullTextSearch from "comark-content/plugins/sqlite-full-text-search"
 
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 import { defineCollectionHandler } from "@vite-hub/source/server"
-
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { shouldBypassCache } from "@vite-hub/internal/runtime/cache-bypass"
 
 import { contentDraftTag } from "../src/client.ts"
 import { documents } from "../src/collections.ts"
 import { sqlite } from "../src/sqlite.ts"
 import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContent, defineContentChangesHandler, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
+import { historyWorkspace as createHistoryWorkspace } from "./history-workspace.ts"
 
-const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 const key = Buffer.alloc(32, 7).toString("base64")
 
 afterEach(async () => {
@@ -35,17 +23,8 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function historyWorkspace() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-preview-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client: client })
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const name = `preview-${++workspaces}`
-  registerWorkspace(name, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: name }) })
-  return name
+function historyWorkspace() {
+  return createHistoryWorkspace(cleanup)
 }
 
 async function setup() {

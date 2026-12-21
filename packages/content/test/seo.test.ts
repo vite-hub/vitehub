@@ -1,46 +1,26 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { createClient } from "@libsql/client"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { H3 } from "h3"
 import { afterEach, describe, expect, expectTypeOf, it } from "vitest"
 import { z } from "zod"
 
 import { setServedBlobRoute } from "@vite-hub/blob/served"
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { image } from "../../blob/src/reference.ts"
 import { contentHead as clientContentHead } from "../src/client.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { contentHead, contentSource, defineContent, defineContentMarkdownHandler, defineContentRobotsHandler, defineContentSitemapHandler, renderContentSitemap, seo } from "../src/index.ts"
+import { historyWorkspace as createHistoryWorkspace } from "./history-workspace.ts"
 
 import type { ContentSeo, DefineContentSeoOptions } from "../src/index.ts"
 
-const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 
 afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function historyWorkspace(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-seo-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client: client })
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const name = `seo-${++workspaces}`
-  registerWorkspace(name, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: name }) })
-  return name
+function historyWorkspace(): Promise<string> {
+  return createHistoryWorkspace(cleanup)
 }
 
 async function validate(schema: { "~standard": { validate: (value: unknown) => unknown } }, value: unknown): Promise<any> {
