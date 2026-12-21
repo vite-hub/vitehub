@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import ConsoleDocumentPreview from "../src/console/runtime/components/console-document-preview.vue"
 
 import type { ConsoleDocumentPreview as PreviewToken, ConsoleDocumentsClient } from "../src/console/runtime/client/documents"
-import type { ConsolePreviewDocument } from "../src/console/runtime/client/preview"
+import type { ConsoleBlockTarget, ConsolePreviewDocument } from "../src/console/runtime/client/preview"
 
 const document: { body: { innerHTML: string }, querySelector(selector: string): unknown } = Reflect.get(globalThis, "document")
 interface SubmittedForm { target: string, isConnected: boolean, querySelector(selector: string): { value: string } | null }
@@ -52,7 +52,7 @@ function setup(tokens: Array<Promise<PreviewToken>>, view: "draft" | "published"
   const preview = vi.fn<(collection: string, id: string) => Promise<PreviewToken>>()
   for (const token of tokens) preview.mockReturnValueOnce(token)
   const client = { preview } as unknown as ConsoleDocumentsClient
-  const state = reactive({ view, reloads: 0, document: post("First") })
+  const state = reactive<{ view: "draft" | "published", reloads: number, document: ConsolePreviewDocument, block?: ConsoleBlockTarget }>({ view, reloads: 0, document: post("First") })
   const Host = defineComponent(() => () => h(ConsoleDocumentPreview, {
     client,
     collection: { name: "posts", kind: "documents" },
@@ -61,6 +61,7 @@ function setup(tokens: Array<Promise<PreviewToken>>, view: "draft" | "published"
     document: state.document,
     textFields,
     local: false,
+    block: state.block,
     reloads: state.reloads,
     overlay: false,
     view: state.view,
@@ -262,3 +263,64 @@ describe("Console document preview renders", () => {
     expect(heading.textContent).toBe("Title: First")
   })
 })
+
+interface PageElement { textContent: string | null, click(): void, dispatchEvent(event: unknown): boolean, scrollIntoView(options?: object): void }
+interface PageDocument { querySelector(selector: string): PageElement | null, defaultView: unknown }
+
+async function openPage(wrapper: ReturnType<typeof setup>["wrapper"], html: string): Promise<PageDocument> {
+  const element = wrapper.get("iframe").element
+  const page = new (Reflect.get(globalThis, "DOMParser") as new () => { parseFromString(html: string, type: string): unknown })()
+    .parseFromString(`<!doctype html><html><head></head><body>${html}</body></html>`, "text/html") as PageDocument
+  const origin: string = Reflect.get(Reflect.get(globalThis, "location"), "origin")
+  Object.defineProperty(page, "location", { configurable: true, value: { pathname: "/blog/hello", search: "" } })
+  Object.defineProperty(element, "contentWindow", { configurable: true, value: { location: { href: `${origin}/blog/hello`, origin } } })
+  Object.defineProperty(element, "contentDocument", { configurable: true, value: page })
+  element.dispatchEvent(new Event("load"))
+  await flushPromises()
+  return page
+}
+
+describe("Console document preview links body blocks", () => {
+  const html = '<p data-source-path="0">Intro</p><ul data-source-path="1"><li data-source-path="1.0">One</li></ul><p data-content-field="posts:hello#title">Title</p>'
+  const rects = () => vi.spyOn(Reflect.get(globalThis, "Element").prototype, "getClientRects").mockReturnValue([{}] as never)
+
+  it("shows the block of a source path, and falls back to its text on a page without marks", async () => {
+    rects()
+    const { wrapper, state } = setup([Promise.resolve(tokenOf("one"))])
+    await flushPromises()
+    const page = await openPage(wrapper, html)
+    const item = page.querySelector("li")!
+    const scroll = vi.spyOn(item, "scrollIntoView").mockImplementation(() => {})
+    state.block = { path: "1.0", text: ["One"] }
+    await flushPromises()
+    expect(scroll).toHaveBeenCalledWith({ block: "center" })
+
+    const unmarked = setup([Promise.resolve(tokenOf("two"))])
+    await flushPromises()
+    const plain = await openPage(unmarked.wrapper, '<p data-content-field="posts:hello#title">Title</p>')
+    const title = plain.querySelector("p")!
+    const fallback = vi.spyOn(title, "scrollIntoView").mockImplementation(() => {})
+    unmarked.state.block = { path: "4", text: ["Title"] }
+    await flushPromises()
+    expect(fallback).toHaveBeenCalledWith({ block: "center" })
+  })
+
+  it("tells the editor which block the pointer is over, and which block a click lands on", async () => {
+    const { wrapper } = setup([Promise.resolve(tokenOf("one"))])
+    await flushPromises()
+    const page = await openPage(wrapper, html)
+    const host = wrapper.findComponent(ConsoleDocumentPreview)
+    const PointerEvent = Reflect.get(globalThis, "MouseEvent") as new (type: string, init: object) => unknown
+    const item = page.querySelector("li")!
+    item.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }))
+    expect(host.emitted("hoverBlock")?.at(-1)).toEqual(["1.0"])
+    item.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }))
+    expect(host.emitted("hoverBlock")?.at(-1)).toEqual([])
+    item.click()
+    expect(host.emitted("focusBlock")).toEqual([["1.0"]])
+    page.querySelector("[data-content-field]")!.click()
+    expect(host.emitted("focusBlock")).toHaveLength(1)
+    expect(host.emitted("select")).toEqual([["title"]])
+  })
+})
+
