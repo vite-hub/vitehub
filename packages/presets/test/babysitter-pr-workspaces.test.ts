@@ -46,11 +46,11 @@ async function fixture() {
   vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
   const github = createGitHubHost({ credentials: () => ({ token: "test-token" }) });
   const workspaces = createPullRequestWorkspaces({ root: join(root, "data", "pr-workspaces") });
-  const pass = async (head: string, work: (entry: PullRequestWorkspaceEntry, push: (target: string) => Promise<string>) => Promise<Partial<PullRequestWorkspaceRecord> | void>, record = true) => {
+  const pass = async (head: string, work: (entry: PullRequestWorkspaceEntry, push: (target: string) => Promise<string>) => Promise<Partial<PullRequestWorkspaceRecord> | void>, record = true, baseSha?: string) => {
     const entry = await workspaces.acquire("acme/app", 12);
     try {
       const plan = workspaceDecision(entry.previous, head, entry.existed);
-      const { result, left } = await github.withPullRequestCheckout({ repository: "acme/app", number: 12, headSha: head, headRepository: "contributor/app", headRef: "fix" }, async (prepared) => {
+      const { result, left } = await github.withPullRequestCheckout({ repository: "acme/app", number: 12, baseSha, headSha: head, headRepository: "contributor/app", headRef: "fix" }, async (prepared) => {
         const result = await prepared.prepareWorkspace(entry.work, { reuse: plan.reuse, reason: plan.reason });
         expect(await git(entry.work, "rev-parse", "HEAD")).toBe(head);
         return { result, left: await work(entry, target => prepared.push(target)) };
@@ -75,7 +75,7 @@ async function fixture() {
     await git(source, "push", "--force", fork, "HEAD:refs/heads/fix");
     return await git(source, "rev-parse", "HEAD");
   };
-  return { root, fork, workspaces, pass, install, foreignPush, head: await git(source, "rev-parse", "HEAD") };
+  return { root, base, source, fork, workspaces, pass, install, foreignPush, head: await git(source, "rev-parse", "HEAD") };
 }
 
 describe("Babysitter PR workspaces", () => {
@@ -100,6 +100,19 @@ describe("Babysitter PR workspaces", () => {
     expect(existsSync(join(second.entry.checkout, ".git", "clone-marker"))).toBe(true);
     const third = await f.pass(pushed, async () => {});
     expect([third.reused, third.reason]).toEqual([true, "warm"]);
+  });
+
+  it("includes the new review base in a warm checkout of an unchanged fork head", async () => {
+    const f = await fixture();
+    await f.pass(f.head, async () => {});
+    await git(f.source, "checkout", "main");
+    await git(f.source, "commit", "--allow-empty", "-m", "advance base");
+    await git(f.source, "push", f.base, "main");
+    const base = await git(f.source, "rev-parse", "HEAD");
+    const next = await f.pass(f.head, async (entry) => {
+      expect(await git(entry.work, "diff", "--name-only", `${base}...${f.head}`)).toBe("file");
+    }, true, base);
+    expect(next.reused).toBe(true);
   });
 
   it("resets the workspace on a head that someone else pushed but keeps the package store", async () => {

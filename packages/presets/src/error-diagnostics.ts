@@ -691,8 +691,8 @@ export const presetsErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass headRef, the branch name of the pull request head, together with headRepository to withPullRequestCheckout().",
     },
     PRESETS_PULL_REQUEST_HEAD_SHA_INVALID: {
-      why: "A pull request headSha must be a full Git commit SHA.",
-      fix: "Pass the 40-character head commit SHA of the pull request as headSha.",
+      why: "Pull request headSha and baseSha must be full Git commit SHAs.",
+      fix: "Pass a 40-character commit SHA for headSha and, if supplied, baseSha.",
     },
     PRESETS_PULL_REQUEST_PUSH_TARGET_MISSING: {
       why: "Pull request source repository and branch are required to push.",

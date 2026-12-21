@@ -10,7 +10,7 @@ import { invariant } from "@vite-hub/internal/invariant";
 import * as v from "valibot";
 import { join, resolve } from "node:path";
 import { forgeBranchRules, forgeErrorStatus, forgeMerge, MergeBlockedError, RateLimitedError, repoRef, retargetPullRequest, type ThreadRef } from "@vite-hub/forge";
-import type { GitHubConflictResolution } from "../github/index.ts";
+import type { GitHubConflictResolution, GitHubHost } from "../github/index.ts";
 import { isGitHubDependencyConflictError, prepareGitHubRepairBase, assertGitHubDependenciesCurrent, createGitHubInstallSlots, githubWorkspaceInstallError, isGitHubWorkspaceInstallError, hasCurrentGitHubDependencies, installGitHubPullRequestWorkspace, isGitHubLockfileDefect, readGitHubDependencyStatus } from "../github/index.ts";
 import { resolvePublicUrl } from "@vite-hub/runtime";
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context";
@@ -24,7 +24,6 @@ import {
   createGitHubPullRequestRun,
   createGitHubPullRequestOperations,
 } from "../github/index.ts";
-import type { GitHubHost } from "../github/index.ts";
 import { PullRequestInbox, normalizePullRequest, type Claim, type ClaimCandidate, type Snapshot } from "./inbox/store.ts";
 import { matchesBabysitterPullRequestFilter } from "./pull-request-filter.ts";
 import { snapshotPrompt, snapshotTurn, assertPromptFits } from "./inbox/snapshot-prompt.ts";
@@ -2513,9 +2512,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           workspaceRun.head = pullRequest.headRefOid;
           workspaceRun.base = pullRequest.baseRefOid;
           workspaceRun.baseBranch = pullRequest.baseRefName;
+          const review = repositoryReview(presetOptions.codeReview, repository);
           await github.withPullRequestCheckout(
             {
               baseRef: pullRequest.baseRefName,
+              baseSha: review ? pullRequest.baseRefOid : undefined,
               headRef: pullRequest.headRefName,
               headRepository: pullRequest.headRepository?.nameWithOwner,
               headSha: pullRequest.headRefOid,
@@ -2927,7 +2928,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 return [name, withoutForgeAccess(channel)];
               }));
               const baseCapabilities = workerSettings.capabilities;
-              const review = repositoryReview(presetOptions.codeReview, repository);
               const repair = repairCapability(operations, merge.mode === "auto" && !counterparts.isBranch(pullRequest.headRefName), presetOptions.mentionAllowlist, async (context) => {
                 if (!workerSettings.sandbox) return;
                 const session = activeProviderSandbox(context);
