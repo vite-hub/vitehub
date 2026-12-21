@@ -1,19 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import * as v from "valibot"
 
 import { chatgptIssuer, chatgptResource, verifyChatGPTIdentity } from "../src/internal/chatgpt-identity.ts"
 import { codeChallenge, randomToken } from "../src/internal/oauth-crypto.ts"
-import { createChatGPTFake } from "./chatgpt-fake.ts"
-
-const fakes: Awaited<ReturnType<typeof createChatGPTFake>>[] = []
-afterEach(async () => {
-  await Promise.all(fakes.splice(0).map(fake => fake.close()))
-})
+import { openChatGPTFake } from "./support/runtime.ts"
 
 async function identityAttempt(claims: Record<string, unknown> = {}, wrongKey = false) {
   const now = Date.now()
-  const fake = await createChatGPTFake(() => now)
-  fakes.push(fake)
+  const fake = await openChatGPTFake(() => now)
   fake.state.idClaims = claims
   fake.state.signWithWrongKey = wrongKey
   const nonce = randomToken()
