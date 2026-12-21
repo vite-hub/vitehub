@@ -17,7 +17,7 @@ icon: i-lucide-code-2
 | `useRealtimeTiptap` from `vite-hub/realtime/vue` | Connect a Vue TipTap editor, fields, presence, saves, and resets. |
 | `connectRealtimeRoom` from `vite-hub/realtime/client` | Join one room for [presence without an editor](/docs/realtime/presence#presence-without-an-editor), in any framework. |
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module, for a script on [another site](/docs/realtime/presence#from-another-site) that has no bundler. |
-| `useRealtime` from `vite-hub/realtime` | Get a room with `useRealtime(name).room(id)`. Its `refresh()`, `request()`, `notify()`, `people()`, `connections()`, and `close()` return `[error, data]` ([Requests to a browser](/docs/realtime/presence#requests-to-a-browser), [Notices to every browser](/docs/realtime/presence#notices-to-every-browser)). `capabilities` tells what the room driver supports. |
+| `useRealtime` from `vite-hub/realtime` | Get a room with `useRealtime(name).room(id)`. Its `refresh()`, `request()`, `notify()`, `people()`, `connections()`, `connectedUsers()`, and `close()` return `[error, data]` ([Requests to a browser](/docs/realtime/presence#requests-to-a-browser), [Notices to every browser](/docs/realtime/presence#notices-to-every-browser)). `capabilities` tells what the room driver supports. |
 | `isRealtimeAvailable` from `vite-hub/realtime/server` | Check if this build has a room driver ([Builds without Realtime](/docs/realtime/configure#builds-without-realtime)). |
 | `workspaceDocument` from `vite-hub/realtime/server` | The Workspace document adapter, to wrap or combine. |
 | `blobDocument` from `vite-hub/realtime/server` | A document adapter that stores each document as one Blob file ([Blob documents](#blob-documents)). |
