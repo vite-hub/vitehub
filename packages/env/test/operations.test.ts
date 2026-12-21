@@ -7,6 +7,7 @@ import { createRuntimeRegistry } from "../src/core/resolve.ts"
 import { envOperations } from "../src/operations.ts"
 import { defineEnvProvider } from "../src/provider.ts"
 import { inspectServerEnv } from "../src/server.ts"
+import { stubEnv } from "./support/env.ts"
 
 const canary = "canary-7f3a9c-do-not-return"
 
@@ -57,13 +58,8 @@ describe("env.inspect", () => {
   })
 
   it("names the host that the app runs on", async () => {
-    vi.stubEnv("VITEHUB_HOST", "cloudflare")
-    try {
-      expect(await call({})).toMatchObject({ ok: true, output: { host: "cloudflare" } })
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    stubEnv("VITEHUB_HOST", "cloudflare")
+    expect(await call({})).toMatchObject({ ok: true, output: { host: "cloudflare" } })
   })
 
   it("answers only to a call whose access includes the env section", async () => {
