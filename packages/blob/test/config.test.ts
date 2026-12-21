@@ -10,102 +10,30 @@ import {
 import { resolveBlobViteConfig } from "../src/vite-config.ts"
 
 describe("blob config", () => {
-  it("defaults to fs locally", () => {
-    expect(normalizeBlobOptions(undefined)).toEqual({
-      store: {
-        base: ".vitehub/data/blob",
-        driver: "fs",
-      },
-    })
-  })
-
-  it("defaults the fs base from BLOB_FS_BASE", () => {
-    expect(normalizeBlobOptions(undefined, {
-      env: { BLOB_FS_BASE: "/data/blob" },
-    })).toEqual({
-      store: {
-        base: "/data/blob",
-        driver: "fs",
-      },
-    })
-  })
-
-  it("keeps an explicit fs base over BLOB_FS_BASE", () => {
-    expect(normalizeBlobOptions({
-      base: ".data/assets",
-      driver: "fs",
+  it.each([
+    ["defaults to fs locally", undefined, undefined, { base: ".vitehub/data/blob", driver: "fs" }],
+    ["defaults the fs base from BLOB_FS_BASE", undefined, { env: { BLOB_FS_BASE: "/data/blob" } }, { base: "/data/blob", driver: "fs" }],
+    ["keeps an explicit fs base over BLOB_FS_BASE", { base: ".data/assets", driver: "fs" as const }, { env: { BLOB_FS_BASE: "/data/blob" } }, { base: ".data/assets", driver: "fs" }],
+    ["keeps the urlBaseUrl of an fs store for its signed links", { driver: "fs" as const, urlBaseUrl: " https://app.example " }, undefined, { base: ".vitehub/data/blob", driver: "fs", urlBaseUrl: "https://app.example" }],
+    ["defaults Cloudflare hosting to an R2 binding", {}, { env: { BLOB_BUCKET_NAME: "assets" }, hosting: "cloudflare" }, { binding: "BLOB", bucketName: "assets", driver: "cloudflare" }],
+    ["preserves implicit Cloudflare binding overrides", { binding: "FILES", bucketName: "custom-assets" }, { hosting: "cloudflare" }, { binding: "FILES", bucketName: "custom-assets", driver: "cloudflare" }],
+    ["preserves Cloudflare R2 HTTP options and masks env credentials", { defaultUrlExpiresIn: 600, driver: "cloudflare" as const, publicBaseUrl: "https://assets.example" }, {
+      env: { CLOUDFLARE_ACCOUNT_ID: "account", CLOUDFLARE_R2_ACCESS_KEY_ID: "access-key", CLOUDFLARE_R2_SECRET_ACCESS_KEY: "secret-key", R2_BUCKET_NAME: "runtime-assets" },
+    }, { accountId: "********", accessKeyId: "********", binding: "BLOB", bucketName: "runtime-assets", defaultUrlExpiresIn: 600, driver: "cloudflare", publicBaseUrl: "https://assets.example", secretAccessKey: "********" }],
+    ["prefers Cloudflare hosting over Vercel env auto-resolution", {}, { env: { BLOB_READ_WRITE_TOKEN: "secret-token" }, hosting: "cloudflare" }, { binding: "BLOB", bucketName: undefined, driver: "cloudflare" }],
+    ["defaults Vercel hosting to a masked runtime token", {}, { hosting: "vercel" }, { access: "private", driver: "vercel", token: "********" }],
+    ["preserves explicit Vercel Blob runtime options", { access: "private" as const, allowOverwrite: false, downloadTimeout: "5s" as const, driver: "vercel" as const }, undefined, { access: "private", allowOverwrite: false, downloadTimeout: "5s", driver: "vercel", token: "********" }],
+    ["normalizes explicit Netlify Blobs stores", { consistency: "strong" as const, driver: "netlify-blobs" as const, name: "assets" }, undefined, { consistency: "strong", driver: "netlify-blobs", name: "assets" }],
+    ["resolves MinIO config from Docker-friendly env", { driver: "minio" as const }, {
+      env: { BLOB_BUCKET_NAME: "assets", MINIO_ENDPOINT: "http://minio:9000", MINIO_ROOT_PASSWORD: "password", MINIO_ROOT_USER: "minio" },
+    }, { accessKeyId: "********", bucket: "assets", driver: "minio", endpoint: "http://minio:9000", forcePathStyle: true, region: "us-east-1", secretAccessKey: "********" }],
+    ["keeps explicit MinIO config over env defaults", {
+      accessKeyId: "configured-user", bucket: "configured-assets", driver: "minio" as const, endpoint: "http://configured-minio:9000", forcePathStyle: false, region: "eu-west-1", secretAccessKey: "configured-password",
     }, {
-      env: { BLOB_FS_BASE: "/data/blob" },
-    })).toEqual({
-      store: {
-        base: ".data/assets",
-        driver: "fs",
-      },
-    })
-  })
-
-  it("keeps the urlBaseUrl of an fs store for its signed links", () => {
-    expect(normalizeBlobOptions({ driver: "fs", urlBaseUrl: " https://app.example " })).toEqual({
-      store: {
-        base: ".vitehub/data/blob",
-        driver: "fs",
-        urlBaseUrl: "https://app.example",
-      },
-    })
-  })
-
-  it("defaults Cloudflare hosting to an R2 binding", () => {
-    expect(normalizeBlobOptions({}, {
-      env: { BLOB_BUCKET_NAME: "assets" },
-      hosting: "cloudflare",
-    })).toEqual({
-      store: {
-        binding: "BLOB",
-        bucketName: "assets",
-        driver: "cloudflare",
-      },
-    })
-  })
-
-  it("preserves implicit Cloudflare binding overrides", () => {
-    expect(normalizeBlobOptions({
-      binding: "FILES",
-      bucketName: "custom-assets",
-    }, {
-      hosting: "cloudflare",
-    })).toEqual({
-      store: {
-        binding: "FILES",
-        bucketName: "custom-assets",
-        driver: "cloudflare",
-      },
-    })
-  })
-
-  it("preserves Cloudflare R2 HTTP options and masks env credentials", () => {
-    expect(normalizeBlobOptions({
-      defaultUrlExpiresIn: 600,
-      driver: "cloudflare",
-      publicBaseUrl: "https://assets.example",
-    }, {
-      env: {
-        CLOUDFLARE_ACCOUNT_ID: "account",
-        CLOUDFLARE_R2_ACCESS_KEY_ID: "access-key",
-        CLOUDFLARE_R2_SECRET_ACCESS_KEY: "secret-key",
-        R2_BUCKET_NAME: "runtime-assets",
-      },
-    })).toEqual({
-      store: {
-        accountId: "********",
-        accessKeyId: "********",
-        binding: "BLOB",
-        bucketName: "runtime-assets",
-        defaultUrlExpiresIn: 600,
-        driver: "cloudflare",
-        publicBaseUrl: "https://assets.example",
-        secretAccessKey: "********",
-      },
-    })
+      env: { BLOB_BUCKET_NAME: "env-assets", MINIO_ENDPOINT: "http://env-minio:9000", MINIO_ROOT_PASSWORD: "env-password", MINIO_ROOT_USER: "env-user", UPLOADS_MINIO_PASSWORD: "configured-password", UPLOADS_MINIO_USER: "configured-user" },
+    }, { accessKeyId: "********", bucket: "configured-assets", driver: "minio", endpoint: "http://configured-minio:9000", forcePathStyle: false, region: "eu-west-1", secretAccessKey: "********", secretEnv: { accessKeyId: "UPLOADS_MINIO_USER", secretAccessKey: "UPLOADS_MINIO_PASSWORD" } }],
+  ])("%s", (_label, options, context, store) => {
+    expect(normalizeBlobOptions(options, context)).toEqual({ store })
   })
 
   it("resolves the R2 jurisdiction from config, then from env", () => {
@@ -126,48 +54,6 @@ describe("blob config", () => {
       .toThrow(expect.objectContaining({ code: "BLOB_C0014" }))
     expect(() => normalizeBlobOptions({ bucketName: "assets", driver: "cloudflare" }, { env: { R2_JURISDICTION: "mars" } }))
       .toThrow(expect.objectContaining({ code: "BLOB_C0014" }))
-  })
-
-  it("prefers Cloudflare hosting over Vercel env auto-resolution", () => {
-    expect(normalizeBlobOptions({}, {
-      env: { BLOB_READ_WRITE_TOKEN: "secret-token" },
-      hosting: "cloudflare",
-    })).toEqual({
-      store: {
-        binding: "BLOB",
-        bucketName: undefined,
-        driver: "cloudflare",
-      },
-    })
-  })
-
-  it("defaults Vercel hosting to a masked runtime token", () => {
-    expect(normalizeBlobOptions({}, {
-      hosting: "vercel",
-    })).toEqual({
-      store: {
-        access: "private",
-        driver: "vercel",
-        token: "********",
-      },
-    })
-  })
-
-  it("preserves explicit Vercel Blob runtime options", () => {
-    expect(normalizeBlobOptions({
-      access: "private",
-      allowOverwrite: false,
-      downloadTimeout: "5s",
-      driver: "vercel",
-    })).toEqual({
-      store: {
-        access: "private",
-        allowOverwrite: false,
-        downloadTimeout: "5s",
-        driver: "vercel",
-        token: "********",
-      },
-    })
   })
 
   it.each([
@@ -237,73 +123,6 @@ describe("blob config", () => {
   ])("rejects a Cloudflare-only key when inference selects another driver: %j", (input) => {
     expect(() => normalizeBlobOptions({ bucketName: "assets" }, input))
       .toThrow(expect.objectContaining({ code: "BLOB_UNKNOWN_STORE_OPTION", message: expect.stringContaining("bucketName") }))
-  })
-
-  it("normalizes explicit Netlify Blobs stores", () => {
-    expect(normalizeBlobOptions({
-      consistency: "strong",
-      driver: "netlify-blobs",
-      name: "assets",
-    })).toEqual({
-      store: {
-        consistency: "strong",
-        driver: "netlify-blobs",
-        name: "assets",
-      },
-    })
-  })
-
-  it("resolves MinIO config from Docker-friendly env", () => {
-    expect(normalizeBlobOptions({ driver: "minio" }, {
-      env: {
-        BLOB_BUCKET_NAME: "assets",
-        MINIO_ENDPOINT: "http://minio:9000",
-        MINIO_ROOT_PASSWORD: "password",
-        MINIO_ROOT_USER: "minio",
-      },
-    })).toEqual({
-      store: {
-        accessKeyId: "********",
-        bucket: "assets",
-        driver: "minio",
-        endpoint: "http://minio:9000",
-        forcePathStyle: true,
-        region: "us-east-1",
-        secretAccessKey: "********",
-      },
-    })
-  })
-
-  it("keeps explicit MinIO config over env defaults", () => {
-    expect(normalizeBlobOptions({
-      accessKeyId: "configured-user",
-      bucket: "configured-assets",
-      driver: "minio",
-      endpoint: "http://configured-minio:9000",
-      forcePathStyle: false,
-      region: "eu-west-1",
-      secretAccessKey: "configured-password",
-    }, {
-      env: {
-        BLOB_BUCKET_NAME: "env-assets",
-        MINIO_ENDPOINT: "http://env-minio:9000",
-        MINIO_ROOT_PASSWORD: "env-password",
-        MINIO_ROOT_USER: "env-user",
-        UPLOADS_MINIO_PASSWORD: "configured-password",
-        UPLOADS_MINIO_USER: "configured-user",
-      },
-    })).toEqual({
-      store: {
-        accessKeyId: "********",
-        bucket: "configured-assets",
-        driver: "minio",
-        endpoint: "http://configured-minio:9000",
-        forcePathStyle: false,
-        region: "eu-west-1",
-        secretAccessKey: "********",
-        secretEnv: { accessKeyId: "UPLOADS_MINIO_USER", secretAccessKey: "UPLOADS_MINIO_PASSWORD" },
-      },
-    })
   })
 
   it.each([
@@ -417,102 +236,57 @@ describe("blob config", () => {
 
   it("normalizes opt-in serving defaults", () => {
     expect(normalizeBlobOptions({ serve: { access: "public" } })).toEqual({
-      serve: {
-        access: "public",
-        route: "/_vitehub/blob",
-        store: "default",
-      },
-      store: {
-        base: ".vitehub/data/blob",
-        driver: "fs",
-      },
+      serve: { access: "public", route: "/_vitehub/blob", store: "default" },
+      store: { base: ".vitehub/data/blob", driver: "fs" },
     })
   })
 
   it("normalizes configured serving options without changing store config", () => {
-    expect(normalizeBlobOptions({
-      driver: "fs",
-      base: ".data/assets",
-      serve: {
-        headers: {
-          "Cache-Control": "public, max-age=300",
-          "X-Content-Type-Options": "nosniff",
-        },
-        access: "public",
-        publicBaseUrl: "https://assets.example",
-        route: "assets",
-        store: "default",
-      },
-    })).toEqual({
-      serve: {
-        headers: {
-          "Cache-Control": "public, max-age=300",
-          "X-Content-Type-Options": "nosniff",
-        },
-        access: "public",
-        publicBaseUrl: "https://assets.example",
-        route: "assets",
-        store: "default",
-      },
-      store: {
-        base: ".data/assets",
-        driver: "fs",
-      },
+    const serve = {
+      access: "public" as const,
+      headers: { "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" },
+      publicBaseUrl: "https://assets.example",
+      route: "assets",
+      store: "default",
+    }
+    expect(normalizeBlobOptions({ base: ".data/assets", driver: "fs", serve })).toEqual({
+      serve,
+      store: { base: ".data/assets", driver: "fs" },
     })
   })
 
-  it("rejects invalid serving config", () => {
-    expect(() => normalizeBlobOptions({ serve: "yes" } as never)).toThrow("`blob.serve` must be a plain object that says who may read the files. Received \"yes\".")
+  it.each([
+    ["invalid serving config", { serve: "yes" }, '`blob.serve` must be a plain object that says who may read the files. Received "yes".'],
+    ["serve authorize that is not a boolean", { driver: "fs", serve: { authorize: () => true } }, "`blob.serve.authorize` must be a boolean."],
+    ["inherited names when serving from a single Blob store", { driver: "fs", serve: { access: "public", store: "constructor" } }, '`blob.serve.store` must reference a configured Blob store: "constructor".'],
+    ["serving from an unknown named Blob store", { serve: { access: "public", store: "media" }, stores: { assets: { base: ".data/assets", driver: "fs" }, default: { base: ".vitehub/data/blob", driver: "fs" } } }, '`blob.serve.store` must reference a configured Blob store: "media".'],
+    ["named stores without a default store", { stores: { assets: { base: ".data/assets", driver: "fs" } } }, "`blob.stores.default` is required when using named Blob stores."],
+  ])("rejects %s", (_label, input, message) => {
+    expect(() => normalizeBlobOptions(input as never)).toThrow(message)
   })
 
   it("keeps serve authorization when it is enabled", () => {
     expect(normalizeBlobOptions({ driver: "fs", serve: { authorize: true, route: "/photos" } })?.serve).toEqual({
-      authorize: true,
-      route: "/photos",
-      store: "default",
+      authorize: true, route: "/photos", store: "default",
     })
   })
 
   it("keeps anonymous serve authorization only with authorize", () => {
     expect(normalizeBlobOptions({ driver: "fs", serve: { anonymous: true, authorize: true, route: "/f" } })?.serve).toEqual({
-      anonymous: true,
-      authorize: true,
-      route: "/f",
-      store: "default",
+      anonymous: true, authorize: true, route: "/f", store: "default",
     })
     expect(() => normalizeBlobOptions({ driver: "fs", serve: { anonymous: true, access: "public" } } as never)).toThrow("`blob.serve.anonymous` requires `blob.serve.authorize: true`.")
     expect(() => normalizeBlobOptions({ driver: "fs", serve: { anonymous: "yes", authorize: true } } as never)).toThrow("`blob.serve.anonymous` must be a boolean.")
   })
 
-  it("rejects a serve authorize value that is not a boolean", () => {
-    expect(() => normalizeBlobOptions({
-      driver: "fs",
-      serve: { authorize: () => true },
-    } as never)).toThrow("`blob.serve.authorize` must be a boolean.")
-  })
-
   it("rejects invalid serving headers", () => {
-    expect(() => normalizeBlobOptions({
-      serve: { access: "public", headers: ["Cache-Control"] },
-    } as never)).toThrow("`blob.serve.headers` must be a plain object.")
-
-    expect(() => normalizeBlobOptions({
-      serve: { access: "public", headers: { "Cache-Control": 300 } },
-    } as never)).toThrow("`blob.serve.headers` values must be strings.")
-
-    expect(() => normalizeBlobOptions({
-      serve: { access: "public", headers: { "Invalid Header": "value" } },
-    } as never)).toThrow("`blob.serve.headers` contains an invalid HTTP header: \"Invalid Header\".")
-  })
-
-  it("rejects inherited names when serving from a single Blob store", () => {
-    expect(() => normalizeBlobOptions({
-      driver: "fs",
-      serve: {
-        access: "public",
-        store: "constructor",
-      },
-    })).toThrow("`blob.serve.store` must reference a configured Blob store: \"constructor\".")
+    for (const [headers, message] of [
+      [["Cache-Control"], "`blob.serve.headers` must be a plain object."],
+      [{ "Cache-Control": 300 }, "`blob.serve.headers` values must be strings."],
+      [{ "Invalid Header": "value" }, '`blob.serve.headers` contains an invalid HTTP header: "Invalid Header".'],
+    ] as const) {
+      expect(() => normalizeBlobOptions({ serve: { access: "public", headers } } as never)).toThrow(message)
+    }
   })
 
   it("gives each named fs store without base its own folder", () => {
@@ -560,86 +334,19 @@ describe("blob config", () => {
   })
 
   it("normalizes serving from a configured named Blob store", () => {
-    expect(normalizeBlobOptions({
-      serve: {
-        access: "public",
-        store: "assets",
-      },
-      stores: {
-        assets: {
-          base: ".data/assets",
-          driver: "fs",
-        },
-        default: {
-          base: ".vitehub/data/blob",
-          driver: "fs",
-        },
-      },
-    })).toEqual({
-      serve: {
-        access: "public",
-        route: "/_vitehub/blob",
-        store: "assets",
-      },
-      store: {
-        base: ".vitehub/data/blob",
-        driver: "fs",
-      },
-      stores: {
-        assets: {
-          base: ".data/assets",
-          driver: "fs",
-        },
-        default: {
-          base: ".vitehub/data/blob",
-          driver: "fs",
-        },
-      },
+    const stores = { assets: { base: ".data/assets", driver: "fs" as const }, default: { base: ".vitehub/data/blob", driver: "fs" as const } }
+    expect(normalizeBlobOptions({ serve: { access: "public", store: "assets" }, stores })).toEqual({
+      serve: { access: "public", route: "/_vitehub/blob", store: "assets" },
+      store: stores.default,
+      stores,
     })
-  })
-
-  it("rejects serving from an unknown named Blob store", () => {
-    expect(() => normalizeBlobOptions({
-      serve: {
-        access: "public",
-        store: "media",
-      },
-      stores: {
-        assets: {
-          base: ".data/assets",
-          driver: "fs",
-        },
-        default: {
-          base: ".vitehub/data/blob",
-          driver: "fs",
-        },
-      },
-    })).toThrow("`blob.serve.store` must reference a configured Blob store: \"media\".")
-  })
-
-  it("rejects named stores without a default store", () => {
-    expect(() => normalizeBlobOptions({
-      stores: {
-        assets: {
-          base: ".data/assets",
-          driver: "fs",
-        },
-      },
-    })).toThrow("`blob.stores.default` is required when using named Blob stores.")
   })
 
   it("ignores named stores inherited from an untrusted prototype", () => {
-    const options = Object.create({
-      stores: {
-        default: { base: ".inherited", driver: "fs" },
-      },
-    })
+    const options = Object.create({ stores: { default: { base: ".inherited", driver: "fs" } } })
 
     expect(normalizeBlobOptions(options, { env: {}, hosting: "" })).toEqual({
-      store: {
-        base: ".vitehub/data/blob",
-        driver: "fs",
-      },
+      store: { base: ".vitehub/data/blob", driver: "fs" },
     })
   })
 
@@ -658,111 +365,49 @@ describe("blob config", () => {
 
   it("infers Vercel Blob from BLOB_STORE_ID", () => {
     expect(normalizeBlobOptions({}, { env: { BLOB_STORE_ID: "store_1" } })?.store).toEqual({
-      access: "private",
-      driver: "vercel",
-      token: "********",
+      access: "private", driver: "vercel", token: "********",
     })
   })
 
-  it("rehydrates MinIO credentials at runtime", () => {
-    expect(resolveRuntimeMinioBlobStore({
-      accessKeyId: "********",
-      bucket: "assets",
-      driver: "minio",
-      endpoint: "http://minio:9000",
-      forcePathStyle: true,
-      region: "us-east-1",
-      secretAccessKey: "********",
-    }, {
-      MINIO_ROOT_PASSWORD: "password",
-      MINIO_ROOT_USER: "minio",
-    })).toEqual({
-      accessKeyId: "minio",
-      bucket: "assets",
-      driver: "minio",
-      endpoint: "http://minio:9000",
-      forcePathStyle: true,
-      region: "us-east-1",
-      secretAccessKey: "password",
-    })
-  })
+  const maskedMinio = {
+    accessKeyId: "********",
+    bucket: "assets",
+    driver: "minio" as const,
+    endpoint: "http://minio:9000",
+    forcePathStyle: true,
+    region: "us-east-1",
+    secretAccessKey: "********",
+  }
 
-  it("rehydrates MinIO credentials from Files SDK env names", () => {
-    expect(resolveRuntimeMinioBlobStore({
-      accessKeyId: "********",
-      bucket: "assets",
-      driver: "minio",
-      endpoint: "http://minio:9000",
-      forcePathStyle: true,
-      region: "us-east-1",
-      secretAccessKey: "********",
-    }, {
-      MINIO_ACCESS_KEY_ID: "minio",
-      MINIO_SECRET_ACCESS_KEY: "password",
-    })).toMatchObject({
+  it.each([
+    ["Docker env", { MINIO_ROOT_PASSWORD: "password", MINIO_ROOT_USER: "minio" }],
+    ["Files SDK env names", { MINIO_ACCESS_KEY_ID: "minio", MINIO_SECRET_ACCESS_KEY: "password" }],
+  ])("rehydrates MinIO credentials from %s", (_label, env) => {
+    expect(resolveRuntimeMinioBlobStore(maskedMinio, env)).toEqual({
+      ...maskedMinio,
       accessKeyId: "minio",
       secretAccessKey: "password",
     })
   })
 
   it("throws when MinIO runtime credentials are missing", () => {
-    expect(() => resolveRuntimeMinioBlobStore({
-      accessKeyId: "********",
-      bucket: "assets",
-      driver: "minio",
-      endpoint: "http://minio:9000",
-      forcePathStyle: true,
-      region: "us-east-1",
-      secretAccessKey: "********",
-    }, {})).toThrow("Missing runtime environment variable `MINIO_ACCESS_KEY_ID`, `MINIO_ACCESS_KEY`, `MINIO_ROOT_USER`, or `AWS_ACCESS_KEY_ID` for MinIO Blob.")
+    expect(() => resolveRuntimeMinioBlobStore(maskedMinio, {}))
+      .toThrow("Missing runtime environment variable `MINIO_ACCESS_KEY_ID`, `MINIO_ACCESS_KEY`, `MINIO_ROOT_USER`, or `AWS_ACCESS_KEY_ID` for MinIO Blob.")
   })
 
-  it("warns when Vercel explicitly uses fs", () => {
-    const logger = {
-      error: vi.fn(),
-    }
+  const vercelFallbackWarning = "Vercel hosting requires Vercel Blob-backed storage. Connect a Blob store to the project (`BLOB_STORE_ID`) or set `BLOB_READ_WRITE_TOKEN`."
 
-    warnVercelBlobFallback({ logger }, {
-      store: {
-        base: ".vitehub/data/blob",
-        driver: "fs",
-      },
-    }, "vercel")
-
-    expect(logger.error).toHaveBeenCalledWith(
-      "Vercel hosting requires Vercel Blob-backed storage. Connect a Blob store to the project (`BLOB_STORE_ID`) or set `BLOB_READ_WRITE_TOKEN`.",
-    )
-  })
-
-  it("warns when a named Vercel store uses fs", () => {
-    const logger = {
-      error: vi.fn(),
-    }
-
-    warnVercelBlobFallback({ logger }, normalizeBlobOptions({
-      stores: {
-        assets: {
-          base: ".data/assets",
-          driver: "fs",
-        },
-        default: {
-          driver: "vercel",
-        },
-      },
-    }), "vercel")
-
-    expect(logger.error).toHaveBeenCalledWith(
-      "Vercel hosting requires Vercel Blob-backed storage. Connect a Blob store to the project (`BLOB_STORE_ID`) or set `BLOB_READ_WRITE_TOKEN`.",
-    )
+  it.each([
+    ["Vercel explicitly uses fs", { store: { base: ".vitehub/data/blob", driver: "fs" as const } }],
+    ["a named Vercel store uses fs", normalizeBlobOptions({ stores: { assets: { base: ".data/assets", driver: "fs" }, default: { driver: "vercel" } } })],
+  ])("warns when %s", (_label, config) => {
+    const logger = { error: vi.fn() }
+    warnVercelBlobFallback({ logger }, config, "vercel")
+    expect(logger.error).toHaveBeenCalledWith(vercelFallbackWarning)
   })
 
   it("does not require a logger for the Vercel fs fallback warning", () => {
-    expect(() => warnVercelBlobFallback({}, {
-      store: {
-        base: ".vitehub/data/blob",
-        driver: "fs",
-      },
-    }, "vercel")).not.toThrow()
+    expect(() => warnVercelBlobFallback({}, { store: { base: ".vitehub/data/blob", driver: "fs" } }, "vercel")).not.toThrow()
   })
 
   it("preserves every first-class provider driver", () => {
