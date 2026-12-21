@@ -973,6 +973,30 @@ describe("tool schema caching", () => {
     return await response.json() as Answer
   }
 
+  it("stops serving static entries when public access is revoked", async () => {
+    const tool: McpToolDefinition = { access: "public", description: "Info.", handler: () => "info" }
+    const prompt: McpPromptDefinition<undefined> = { access: "public", handler: () => "brief" }
+    const resource: McpResourceDefinition = { access: "public", uri: "docs://info", handler: () => "docs" }
+    const handler = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      publicRoute: "/mcp",
+      tools: { tool },
+      prompts: { prompt },
+      resources: { resource },
+    })
+    const requests = () => Promise.all([
+      callRpc(handler, "tools/call", { name: "tool" }),
+      callRpc(handler, "prompts/get", { name: "prompt" }),
+      callRpc(handler, "resources/read", { uri: resource.uri }),
+    ])
+    for (const response of await requests()) expect(response.result).toBeDefined()
+    tool.access = undefined
+    prompt.access = undefined
+    resource.access = undefined
+    for (const response of await requests()) expect.soft(response.error).toBeDefined()
+  })
+
   it("converts schemas once when resolveTools reuses tool definitions or shared schema objects", async () => {
     const input = spiedValibotSchema(v.object({ query: v.string() }))
     const output = spiedValibotSchema(v.object({ count: v.number() }))
@@ -1091,6 +1115,12 @@ describe("tool schema caching", () => {
       securitySchemes: [{ type: "noauth" }, { type: "oauth2", scopes: ["items:read"] }],
       inputSchema: expect.objectContaining({ properties: { a: { type: "string" } }, type: "object" }),
     })])
+
+    mutable._meta!.version = 3
+    const updated = await callRpc(optionalHandler, "tools/list")
+    expect(updated.result.tools[0]).toMatchObject({
+      _meta: { version: 3, securitySchemes: [{ type: "noauth" }, { type: "oauth2", scopes: ["items:read"] }] },
+    })
 
     mutable.title = "V2"
     mutable.description = "Second version."

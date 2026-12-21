@@ -490,7 +490,10 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
       && cached._meta === definition._meta
       && cached.access === definition.access
       && cached.scopes === definition.scopes
+      && Boolean(cached.tool.scopes) === Boolean(definition.scopes?.length)
     ) {
+      const schemes = cached.tool.securitySchemes
+      if (schemes && definition._meta) return { ...cached.tool, _meta: { ...definition._meta, securitySchemes: schemes } }
       return cached.tool
     }
     const tool = listedTool(name, definition, options.verify ? securitySchemes(definition, optional) : undefined)
@@ -508,12 +511,10 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
     })
     return tool
   }
+  const isPublic = (entry: { definition: { access?: "public" } }) => entry.definition.access === "public"
   const staticTools = Object.entries(options.tools).map(([name, definition]) => ({ definition, name }))
-  const publicStaticTools = staticTools.filter(entry => entry.definition.access === "public")
   const prompts = Object.entries(options.prompts ?? {}).map(([name, definition]) => ({ definition, listed: listedPrompt(name, definition) }))
-  const publicPrompts = prompts.filter(entry => entry.definition.access === "public")
   const resources = Object.entries(options.resources ?? {}).map(([name, definition]) => ({ definition, name }))
-  const publicResources = resources.filter(entry => entry.definition.access === "public")
   const declaredScopes = [...new Set(staticTools.flatMap(tool => tool.definition.scopes ?? []))]
   const hooks = options.hooks
   const resolveTools = hooks?.resolveTools?.bind(hooks)
@@ -576,13 +577,13 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
           }
         }
       : async (method) => {
-          const selected = filterPublicTools ? publicStaticTools : staticTools
+          const selected = filterPublicTools ? staticTools.filter(isPublic) : staticTools
           return method === "tools/list"
             ? selected.map(({ name, definition }) => cachedListedTool(name, definition))
             : selected.map(({ name, definition }) => toCallableTool(name, definition, scope))
         }
-    const visiblePrompts = onlyPublic ? publicPrompts : prompts
-    const visibleResources = onlyPublic ? publicResources : resources
+    const visiblePrompts = onlyPublic ? prompts.filter(isPublic) : prompts
+    const visibleResources = onlyPublic ? resources.filter(isPublic) : resources
     return serveMcp(request, {
       instructions,
       ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
