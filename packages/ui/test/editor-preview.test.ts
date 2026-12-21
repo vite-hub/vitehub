@@ -4,7 +4,7 @@ import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import type { Editor } from "@tiptap/vue-3";
 import { h } from "vue";
 import { describe, expect, it, vi } from "vitest";
-import { EditorPreview, sourceBlock, sourceElement, sourcePathAt, sourcePathOfText, type EditorPreviewExposed } from "../src/editor-preview.ts";
+import { EditorPreview, focusSourceBlock, markSourceBlock, sourceBlock, sourceElement, sourcePathAt, sourcePathOfText, type EditorPreviewExposed } from "../src/editor-preview.ts";
 import { mountTest } from "./support/dom.ts";
 import { editorGlobal } from "./support/stubs.ts";
 
@@ -57,6 +57,27 @@ describe("source paths", () => {
     expect(sourceElement(root, "2.0")?.tagName).toBe("BLOCKQUOTE");
     expect(sourceElement(root, "3", "Last paragraph.")?.textContent).toBe("Last paragraph.");
     expect(sourceElement(root, "3")).toBeUndefined();
+  });
+});
+
+describe("source link helpers", () => {
+  it("outlines one block of an editor from its path, and clears it", async () => {
+    await mounted();
+    markSourceBlock(editor, "1");
+    expect(block(1).hasAttribute("data-source-hovered")).toBe(true);
+    markSourceBlock(editor, "2.0");
+    expect(block(1).hasAttribute("data-source-hovered")).toBe(false);
+    expect(editor.view.dom.querySelector("blockquote > p")!.hasAttribute("data-source-hovered")).toBe(true);
+    markSourceBlock(editor, undefined);
+    expect(editor.view.dom.querySelector("[data-source-hovered]")).toBeNull();
+  });
+
+  it("puts the caret in the block of a path, and ignores a path with no block", async () => {
+    await mounted();
+    focusSourceBlock(editor, "2.0");
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("2.0");
+    focusSourceBlock(editor, "9");
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("2.0");
   });
 });
 
