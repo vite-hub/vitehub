@@ -5,7 +5,7 @@ import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { safeAgentTelemetryMetadata } from "../internal/agent-telemetry.ts"
 import { codexLaunchArgsEnv } from "../internal/provider-profiles.ts"
 import { codexLaunchArgs } from "../internal/codex-launch-args.ts"
-import { isRuntimeObject } from "../internal/runtime-type.ts"
+import { isRuntimeObject, isRuntimeRecord } from "../internal/runtime-type.ts"
 import { capabilityInvocationStartSymbol, defineCapability, promptRunInput } from "../capability-runtime.ts"
 import { resolveAgentUsageRecord, streamAgentOutputToEvents, toAgentRunResult, toAgentStreamEvent } from "../agent-output.ts"
 import { messageChannelTitleSupportContextKey } from "../channels.ts"
@@ -925,51 +925,31 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<StreamEvent> {
     && typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === "function"
 }
 
-function isStreamTextResult(value: unknown): value is { fullStream?: AsyncIterable<unknown>, stream?: AsyncIterable<unknown>, textStream?: AsyncIterable<string>, toUIMessageStream?: ToUIMessageStream } {
-  return !!value && typeof value === "object"
+interface StreamTextResult {
+  fullStream?: AsyncIterable<unknown>
+  stream?: AsyncIterable<unknown>
+  textStream?: AsyncIterable<string>
+  toUIMessageStream?: ToUIMessageStream
+}
+
+function isStreamTextResult(value: unknown): value is StreamTextResult {
+  return isRuntimeRecord(value)
     && (
-      isAsyncIterable((value as { stream?: unknown }).stream)
-      || isAsyncIterable((value as { fullStream?: unknown }).fullStream)
-      || isAsyncIterable((value as { textStream?: unknown }).textStream)
-      || typeof (value as { toUIMessageStream?: unknown }).toUIMessageStream === "function"
+      isAsyncIterable(value.stream)
+      || isAsyncIterable(value.fullStream)
+      || isAsyncIterable(value.textStream)
+      || typeof value.toUIMessageStream === "function"
     )
 }
 
-function cloneStreamTextResult<T extends { fullStream?: AsyncIterable<unknown>, stream?: AsyncIterable<unknown>, textStream?: AsyncIterable<string>, toUIMessageStream?: ToUIMessageStream }>(
-  result: T,
-  streams: { fullStream?: AsyncIterable<unknown>, stream?: AsyncIterable<unknown>, textStream?: AsyncIterable<string>, toUIMessageStream?: ToUIMessageStream },
-): T {
-  const clone = Object.create(Object.getPrototypeOf(result))
-  Object.defineProperties(clone, Object.getOwnPropertyDescriptors(result))
-  if (streams.fullStream) {
-    Object.defineProperty(clone, "fullStream", {
+function cloneStreamTextResult<T extends StreamTextResult>(result: T, streams: StreamTextResult): T {
+  const clone = Object.create(Object.getPrototypeOf(result), Object.getOwnPropertyDescriptors(result))
+  for (const key of ["fullStream", "stream", "textStream", "toUIMessageStream"] as const) {
+    if (!streams[key]) continue
+    Object.defineProperty(clone, key, {
       configurable: true,
       enumerable: true,
-      value: streams.fullStream,
-      writable: true,
-    })
-  }
-  if (streams.stream) {
-    Object.defineProperty(clone, "stream", {
-      configurable: true,
-      enumerable: true,
-      value: streams.stream,
-      writable: true,
-    })
-  }
-  if (streams.textStream) {
-    Object.defineProperty(clone, "textStream", {
-      configurable: true,
-      enumerable: true,
-      value: streams.textStream,
-      writable: true,
-    })
-  }
-  if (streams.toUIMessageStream) {
-    Object.defineProperty(clone, "toUIMessageStream", {
-      configurable: true,
-      enumerable: true,
-      value: streams.toUIMessageStream,
+      value: streams[key],
       writable: true,
     })
   }

@@ -6,7 +6,7 @@ import { normalizeAgentDriver } from "../internal/agent-driver.ts"
 import { progressSummaryOutputContextKey } from "../internal/agent-output-events.ts"
 import { loadAiSdk } from "../internal/ai-sdk-runtime.ts"
 import { markAuxiliaryMessageChannelInstructionContext } from "../internal/channels.ts"
-import { isAsyncIterable, toReadableAsyncIterableStream } from "../internal/stream-result.ts"
+import { cloneWithPropertyDescriptors, isAsyncIterable, toReadableAsyncIterableStream } from "../internal/stream-result.ts"
 import { getMessageText } from "../messages.ts"
 import { normalizeUiMessageStreamChunk } from "../stream-output.ts"
 import { traceAgentEvent } from "../trace.ts"
@@ -333,21 +333,6 @@ async function generateProgressSummary(
   return cleanSummary(result.text, maxLength)
 }
 
-function cloneResult<T extends object>(result: T, overrides: Record<string, PropertyDescriptor>): T {
-  const clone = Object.create(Object.getPrototypeOf(result))
-  const descriptors = Object.getOwnPropertyDescriptors(result)
-  for (const key of Object.keys(overrides)) delete descriptors[key]
-  Object.defineProperties(clone, descriptors)
-  for (const [key, descriptor] of Object.entries(overrides)) {
-    Object.defineProperty(clone, key, {
-      configurable: true,
-      enumerable: true,
-      ...descriptor,
-    })
-  }
-  return clone
-}
-
 function isProgressSummaryStream(value: unknown): value is AsyncIterable<unknown> | ReadableStream<unknown> {
   return isAsyncIterable(value) || value instanceof ReadableStream
 }
@@ -360,6 +345,8 @@ function progressSummaryStreamOverrides(
   wrap: (stream: AsyncIterable<unknown> | ReadableStream<unknown>) => AsyncIterable<unknown> & ReadableStream<unknown>,
 ): Record<string, PropertyDescriptor> {
   const descriptor = (key: "fullStream" | "stream"): PropertyDescriptor => ({
+    configurable: true,
+    enumerable: true,
     get() {
       const stream = result[key]
       if (!isProgressSummaryStream(stream)) return stream
@@ -652,11 +639,13 @@ export function progressSummary<TRuntimeConfig extends AgentRuntimeConfig = Agen
           }
           const toUIMessageStream = result.toUIMessageStream?.bind(result)
           const toUIMessageStreamResponse = result.toUIMessageStreamResponse && toUIMessageStream
-          return cloneResult(result, {
+          return cloneWithPropertyDescriptors(result, {
             ...progressSummaryStreamOverrides(result, wrap),
             ...(toUIMessageStream
               ? {
                   toUIMessageStream: {
+                    configurable: true,
+                    enumerable: true,
                     value: (...args: unknown[]) =>
                       wrap(toUIMessageStream(...args)),
                     writable: true,
@@ -666,6 +655,8 @@ export function progressSummary<TRuntimeConfig extends AgentRuntimeConfig = Agen
             ...(toUIMessageStreamResponse
               ? {
                   toUIMessageStreamResponse: {
+                    configurable: true,
+                    enumerable: true,
                     value: (...args: unknown[]) => toAgentUiMessageStreamResponse({
                       ...(isRuntimeRecord(args[0]) ? args[0] : {}),
                       // SAFETY: wrap always returns the readable async-iterable stream required by the response helper.
