@@ -1,6 +1,4 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { realpath } from "node:fs/promises"
 
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest"
 
@@ -10,21 +8,16 @@ import { failed, sandboxErrors } from "../src/errors.ts"
 import { useSandbox } from "../src/index.ts"
 import { setSandboxDriver } from "../src/internal/state.ts"
 import * as drivers from "../src/capabilities.ts"
+import { deferred } from "./support/fs.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 import type { CommandResult } from "../src/index.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   setSandboxDriver(undefined)
-  await Promise.all(roots.splice(0).map(async root => await rm(root, { force: true, recursive: true })))
 })
 
-async function root() {
-  const path = await mkdtemp(join(tmpdir(), "vitehub-use-sandbox-"))
-  roots.push(path)
-  return path
-}
+const root = () => tempRoot("vitehub-use-sandbox-")
 
 describe("useSandbox", () => {
   it("runs a command and returns a tuple with exitCode", async () => {
@@ -92,26 +85,24 @@ describe("useSandbox", () => {
   })
 
   it("reports pending while the driver is still opening", async () => {
-    let enter = () => {}
-    let release = () => {}
-    const entered = new Promise<void>(resolve => { enter = resolve })
-    const released = new Promise<void>(resolve => { release = resolve })
+    const entered = deferred()
+    const released = deferred()
     const sandbox = useSandbox(undefined, {
       driver: { kind: "vercel", async create() {
-        enter()
-        await released
+        entered.resolve()
+        await released.promise
         throw new Error("open failed")
       } },
     })
-    const opening = sandbox.open()
-    try {
-      await entered
-      expect((await sandbox.status())[1]?.state).toBe("pending")
-    }
-    finally {
-      release()
+    onTestFinished(async () => {
+      released.resolve()
       await sandbox.close()
-    }
+    })
+    const opening = sandbox.open()
+    await entered.promise
+    expect((await sandbox.status())[1]?.state).toBe("pending")
+    released.resolve()
+    await sandbox.close()
     expect((await opening)[0]?.code).toBe("SANDBOX_OPEN_FAILED")
   })
 
