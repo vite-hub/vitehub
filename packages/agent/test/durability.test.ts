@@ -1,6 +1,7 @@
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { localSqliteFilePath } from "@vite-hub/internal/runtime/sqlite-wasm"
 import { collectDurability } from "@vite-hub/runtime/durability"
 import { describe, expect, it } from "vitest"
 
@@ -39,6 +40,17 @@ describe("agentInvocationsDurability", () => {
     expect(agentInvocationsDurability({ store: "file" }, context())).toMatchObject([{ store: "sqlite", scope: "host", reason: expect.stringContaining(".vitehub/data/agent-invocations.sqlite") }])
     expect(agentInvocationsDurability({ store: "file" }, context({ VITEHUB_AGENT_INVOCATIONS_DATABASE_URL: "libsql://journal.turso.io" }))).toMatchObject([{ scope: "shared" }])
     expect(agentInvocationsDurability({ store: "file", url: "remote" }, context())).toMatchObject([{ scope: "shared" }])
+  })
+
+  it.each([
+    "file:journal.sqlite?mode=memory#foo",
+    "file:journal&mode=memory",
+    "file:journal.sqlite#?mode=memory",
+  ])("reports the storage SQLite WASM opens for journal %s", async (url) => {
+    const env = { VITEHUB_AGENT_INVOCATIONS_DATABASE_URL: url }
+    const opened = await resolveDefaultAgentInvocationsLocation({ env, projectRoot: process.cwd() })
+    const [report] = agentInvocationsDurability({ store: "file" }, context(env))
+    expect(report?.scope).toBe(localSqliteFilePath(opened.url) ? "host" : "process")
   })
 
   it("reports the file that the journal opens next to a file Agent State", async () => {
