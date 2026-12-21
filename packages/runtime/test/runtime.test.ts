@@ -1852,6 +1852,22 @@ describe("@vite-hub/runtime", () => {
     expect(firstChild?.spanId).not.toBe(secondChild?.spanId)
   })
 
+  it("keeps logs and child spans correlated when the host supplies all-zero IDs", async () => {
+    const log = createTraceEventLog()
+    const id = "0".repeat(32)
+    const parentId = "0".repeat(16)
+    await log.append({ attributes: { "run.id": parentId }, name: "run.start", trace: { id }, type: "run" })
+    await log.append({ attributes: { "run.id": "child" }, name: "run.start", trace: { id, parentId }, type: "run" })
+
+    const [parent, child] = traceEventsToOpenTelemetrySpans(log.entries())
+    expect(parent?.traceId).toMatch(/^[a-f0-9]{32}$/)
+    expect(parent?.traceId).not.toBe(id)
+    expect(parent?.spanId).toMatch(/^[a-f0-9]{16}$/)
+    expect(parent?.spanId).not.toBe(parentId)
+    expect(child).toMatchObject({ parentSpanId: parent?.spanId, traceId: parent?.traceId })
+    expect(traceEventsToOpenTelemetryLogRecords(log.entries())[0]).toMatchObject({ spanId: parent?.spanId, traceId: parent?.traceId })
+  })
+
   it("maps Trace Events to correlated OpenTelemetry LogRecords", () => {
     const events = [
       { attributes: { "agent.invocation.id": "invocation-1", "agent.run.id": "run-1", prompt: "secret" }, name: "agent.invocation.start", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "host-trace" }, type: "run" as const },
