@@ -2,9 +2,10 @@ import { apiKey } from "@better-auth/api-key"
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { APIError, createAuthMiddleware } from "better-auth/api"
 import { HTTPError } from "h3"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { getAuthForDefinition, handleAuthRequest, requireAuth, resetAuth, withAuth } from "../src/internal/server.ts"
+import type { AuthAccessPolicy } from "../src/index.ts"
+import { createAuthForRequest, getAuthForDefinition, handleAuthRequest, requireAuth, requireCaller, resetAuth, withAuth } from "../src/internal/server.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 import { cookieHeader, memoryTables, serveH3, signUpRequest } from "./support/http.ts"
 
@@ -12,10 +13,13 @@ const origin = "http://localhost:3000"
 
 afterEach(() => {
   resetAuth()
+  vi.unstubAllEnvs()
 })
 
-function createApiKeyAuth() {
+function createApiKeyAuth(extra: { access?: { policy: AuthAccessPolicy } } = {}) {
   return defineFixedAuth({
+    ...extra,
+    databaseHooks: { user: { create: { before: async user => ({ data: { ...user, emailVerified: true } }) } } },
     database: memoryAdapter(memoryTables({ extra: { apikey: [] } })),
     emailAndPassword: { enabled: true },
     plugins: [apiKey({ enableSessionForAPIKeys: true })],
@@ -95,5 +99,56 @@ describe("requireAuth() with the API Key plugin", () => {
     const authorization = await requireAuth(apiRequest(key), definition)
     expect(authorization.user.id).toBe(user.id)
     expect(authorization.session).not.toHaveProperty("region")
+  })
+})
+
+describe("API keys and the access policy", () => {
+  async function signUpWithKey(definition: ReturnType<typeof createApiKeyAuth>, email: string) {
+    const signUp = await handleAuthRequest(definition, signUpRequest(origin, { email, name: email }))
+    const { user } = await signUp.json() as { user: { id: string } }
+    const auth = getAuthForDefinition(definition) as unknown as { api: { createApiKey: (input: { body: { userId: string } }) => Promise<{ key: string }> } }
+    return (await auth.api.createApiKey({ body: { userId: user.id } })).key
+  }
+
+  async function expectRefused(key: string, definition: ReturnType<typeof createApiKeyAuth>) {
+    expect(await rejection(requireAuth(apiRequest(key), definition))).toMatchObject({ status: 401 })
+    const response = await withAuth(() => new Response("ok"), definition)(apiRequest(key))
+    expect((response as Response).status).toBe(401)
+    expect(await rejection(requireCaller(apiRequest(key), definition))).toMatchObject({ status: 401 })
+    expect(await createAuthForRequest(definition, apiRequest(key)).api.getSession({ headers: apiRequest(key).headers })).toBeNull()
+  }
+
+  async function expectAllowed(key: string, definition: ReturnType<typeof createApiKeyAuth>, email: string) {
+    await expect(requireAuth(apiRequest(key), definition)).resolves.toMatchObject({ user: { email } })
+    const response = await withAuth(() => new Response("ok"), definition)(apiRequest(key))
+    expect((response as Response).status).toBe(200)
+    await expect(requireCaller(apiRequest(key), definition)).resolves.toBeDefined()
+  }
+
+  it("refuses the key of a person removed from VITEHUB_MEMBERS", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "ada@example.com,grace@example.com")
+    const definition = createApiKeyAuth({ access: { policy: { allow: () => true, recheck: "0s" } } })
+    const ada = await signUpWithKey(definition, "ada@example.com")
+    const grace = await signUpWithKey(definition, "grace@example.com")
+    await expectAllowed(ada, definition, "ada@example.com")
+
+    vi.stubEnv("VITEHUB_MEMBERS", "grace@example.com")
+    await expectRefused(ada, definition)
+    await expectAllowed(grace, definition, "grace@example.com")
+  })
+
+  it("refuses the key of a person that access.policy refuses", async () => {
+    let refused = ""
+    const definition = createApiKeyAuth({ access: { policy: { allow: ({ user }) => user.email !== refused, recheck: "0s" } } })
+    const ada = await signUpWithKey(definition, "ada@example.com")
+    const grace = await signUpWithKey(definition, "grace@example.com")
+    await expectAllowed(ada, definition, "ada@example.com")
+
+    refused = "ada@example.com"
+    await expectRefused(ada, definition)
+    await expectAllowed(grace, definition, "grace@example.com")
+
+    refused = ""
+    await expectAllowed(ada, definition, "ada@example.com")
   })
 })
