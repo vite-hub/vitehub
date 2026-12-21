@@ -271,6 +271,7 @@ describe("Babysitter PR workspaces", () => {
     const pool = createPullRequestWorkspaces({ root: await tempDir("vitehub-unused-checkout-") });
     const first = await pool.acquire("acme/app", 1);
     expect(existsSync(first.work)).toBe(false);
+    await first.record({ head: "head", ok: false });
     await first.release();
     const next = await pool.acquire("acme/app", 1);
     expect(workspaceDecision(next.previous, "head", next.existed).reason).toBe("cold");

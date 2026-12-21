@@ -109,7 +109,8 @@ const entryPattern = /^[\w.-]+\+[\w.-]+\+\d+$/;
  * head this pass starts from (its own push or an unchanged head). Preparation still resets a dirty tree.
  */
 export function workspaceDecision(previous: PullRequestWorkspaceRecord | undefined, head: string, existed: boolean = previous !== undefined): { reuse: boolean; reason: string } {
-  if (!previous) return { reuse: false, reason: existed ? "missing-metadata" : "cold" };
+  if (!existed) return { reuse: false, reason: "cold" };
+  if (!previous) return { reuse: false, reason: "missing-metadata" };
   if (previous.ok !== true) return { reuse: false, reason: "failed-pass" };
   if (previous.head !== head) return { reuse: false, reason: "foreign-head" };
   return { reuse: true, reason: "warm" };

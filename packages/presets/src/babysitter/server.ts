@@ -2512,7 +2512,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           }
           workspaceEntry = await workspaces?.acquire(repository, number, passSignal);
           const workspacePlan = workspaceEntry && workspaceDecision(workspaceEntry.previous, pullRequest.headRefOid, workspaceEntry.existed);
-          workspaceRun.head = pullRequest.headRefOid;
           workspaceRun.base = pullRequest.baseRefOid;
           workspaceRun.baseBranch = pullRequest.baseRefName;
           await github.withPullRequestCheckout(
@@ -2526,6 +2525,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             },
             async (prepared) => {
               const checkout = prepared.path;
+              workspaceRun.head = pullRequest.headRefOid;
               schedulerEvent("babysitter.checkout.ready", {
                 repository,
                 pull_request: pullRequest.number,
@@ -3317,8 +3317,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             try {
               if (workspaceRun.preparedAt !== undefined && workspaceRun.head) {
                 await workspaceEntry.record({ head: pushedHead ?? workspaceRun.head, base: workspaceRun.base, baseBranch: workspaceRun.baseBranch, snapshot: workspaceRun.snapshot, ok: workspaceRun.ok, resumable: workspaceRun.ok && outcome === "waiting", release, model: workspaceRun.model, session: workspaceRun.thread, outcome });
-              }
-              else if (workspaceEntry.previous) await workspaceEntry.record(workspaceEntry.previous);
+              } else if (workspaceEntry.previous) await workspaceEntry.record(workspaceEntry.previous);
+              else if (workspaceRun.head) await workspaceEntry.record({ head: workspaceRun.head, ok: false });
             } catch (error) {
               schedulerError("babysitter.workspace.record_failed", error, owner);
             } finally {
