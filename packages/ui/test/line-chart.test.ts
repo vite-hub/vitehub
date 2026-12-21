@@ -34,6 +34,17 @@ describe("LineChart", () => {
     expect(chart.find("path[fill]").attributes("d")).toBe(`${solid}L50,100L0,100Z`);
   });
 
+  it("starts the projection between two points without adding a reading, and never across a gap", async () => {
+    const points = [{ x: 0, y: 0 }, { x: 10, y: 10 }];
+    const chart = mount(LineChart, { props: { label: "A", max: 10, series: [{ id: "a", label: "A", area: true, dashedFrom: 5, points }] } });
+    const paths = () => chart.findAll(slot("line")).map(line => line.attributes("d"));
+    expect(paths()).toEqual(["M0.000,100.000L50.000,50.000", "M50.000,50.000L100.000,0.000"]);
+    expect(chart.find("path[fill]").attributes("d")).toBe("M0.000,100.000L50.000,50.000L50,100L0,100Z");
+    expect(chart.find(slot("cursor")).attributes("max")).toBe("1");
+    await chart.setProps({ series: [{ id: "a", label: "A", dashedFrom: 15, points: [...points, { x: 20, y: null }, { x: 30, y: 0 }, { x: 40, y: 10 }] }] });
+    expect(paths()).toEqual(["M0.000,100.000L25.000,0.000", "M75.000,100.000L100.000,0.000"]);
+  });
+
   it("breaks the line at an unknown value and shows a lone point as a dot", () => {
     const chart = mount(LineChart, { props: { ...props, series: [{ id: "a", label: "A", points: [{ x: 0, y: 50 }, { x: 1, y: null }, { x: 2, y: 100 }, { x: 4, y: 0 }] }] } });
     expect(chart.find(slot("line")).attributes("d")).toBe("M0.000,50.000M50.000,0.000L100.000,100.000");
@@ -63,6 +74,15 @@ describe("LineChart", () => {
     expect(cursor.attributes("aria-valuetext")).toBe("Hour 40, All files 90%");
     await cursor.trigger("blur");
     expect(chart.find(slot("tooltip")).exists()).toBe(false);
+  });
+
+  it("keeps the keyboard cursor on the last point when the series gets shorter", async () => {
+    const chart = mount(LineChart, { props });
+    const cursor = chart.find<HTMLInputElement>(slot("cursor"));
+    await cursor.setValue(4);
+    await chart.setProps({ series: [{ id: "a", label: "All files", points: [{ x: 0, y: 100 }, { x: 10, y: 80 }] }] });
+    expect(chart.find(slot("cursor")).attributes("aria-valuetext")).toBe("Hour 10, All files 80%");
+    expect(chart.find(slot("tooltip")).text()).toContain("Hour 10");
   });
 
   it("places bands, lines and dots on the shared axes", () => {

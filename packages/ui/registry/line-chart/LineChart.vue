@@ -41,14 +41,25 @@ function runs(points: readonly LineChartPoint[]) {
 }
 const path = (run: { x: number; y: number }[]) => run.map(({ x, y }, index) => `${index ? "L" : "M"}${x.toFixed(3)},${y.toFixed(3)}`).join("");
 
-const lines = computed(() => props.series.map((series) => {
-  const { points, dashedFrom = Infinity } = series;
+function splitWhereDashedStarts({ points, dashedFrom = Infinity }: LineChartSeries): [LineChartPoint[], LineChartPoint[]] {
   const split = points.findIndex(point => point.x > dashedFrom);
-  const solid = runs(split < 0 ? points : points.slice(0, split));
+  if (split < 0) return [[...points], []];
+  const solid = points.slice(0, split);
+  const dashed = points.slice(split);
+  const from = solid.at(-1);
+  const to = dashed[0]!;
+  if (!from || from.y === null || to.y === null) return [solid, dashed];
+  const cut = { x: dashedFrom, y: from.y + (to.y - from.y) * (dashedFrom - from.x) / (to.x - from.x) };
+  return [from.x === dashedFrom ? solid : [...solid, cut], [cut, ...dashed]];
+}
+
+const lines = computed(() => props.series.map((series) => {
+  const [before, after] = splitWhereDashedStarts(series);
+  const solid = runs(before);
   return {
     series,
     solid: solid.map(path).join(""),
-    dashed: split < 0 ? "" : runs(points.slice(Math.max(0, split - 1))).map(path).join(""),
+    dashed: runs(after).map(path).join(""),
     area: series.area ? solid.map(run => `${path(run)}L${run.at(-1)!.x},100L${run[0]!.x},100Z`).join("") : "",
     dots: solid.flatMap(run => run.length === 1 ? run : []),
   };
@@ -56,8 +67,9 @@ const lines = computed(() => props.series.map((series) => {
 
 const active = ref<number>();
 const rest = computed(() => nearest(left(props.series[0]?.dashedFrom ?? Infinity)));
+const index = computed(() => Math.min(active.value ?? rest.value, xs.value.length - 1));
 const current = computed(() => {
-  const x = xs.value[active.value ?? rest.value];
+  const x = xs.value[index.value];
   if (x === undefined) return;
   const values = props.series.flatMap((series) => {
     const value = series.points.findLast(point => point.x === x)?.y ?? null;
@@ -141,7 +153,7 @@ function step(event: Event) {
         data-slot="line-chart-cursor"
         min="0"
         :max="xs.length - 1"
-        :value="active ?? rest"
+        :value="index"
         :aria-label="label"
         :aria-describedby="description ? `${id}-description` : undefined"
         :aria-valuetext="current.text"
