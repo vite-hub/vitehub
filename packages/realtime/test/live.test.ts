@@ -792,14 +792,14 @@ describe("history checkpoints", () => {
   })
 
   it("re-seeds when an adapter checkpoint returns a serialized conflict", async () => {
+    const memory = createMemoryAdapter({ page: { body: "Start" } })
     const conflict: unknown = JSON.parse(JSON.stringify(new RealtimeDocumentConflict()))
     const checkpoint = vi.fn().mockRejectedValueOnce(conflict)
-    const { client, server } = await startRoom({
-      adapter: memory => ({ ...memory.adapter, checkpoint }),
-      extra: { history: { checkpoint: true } },
-    })
+    const server = createTestServer(liveDefinition({ ...memory.adapter, checkpoint }, { history: { checkpoint: true } }))
+    const client = await server.connect("page")
+    await settle()
 
-    const response = await postDocState(server, "checkpoint", client)
+    const response = await server.post("page", "checkpoint", { state: Y.encodeStateAsUpdate(client.doc) })
 
     expect(checkpoint).toHaveBeenCalledOnce()
     expect(response.status).toBe(409)
@@ -943,17 +943,16 @@ describe("room authorities", () => {
   })
 
   it.each(["instance", "JSON"])("re-seeds when an explicit save conflicts (%s)", async (representation) => {
+    const memory = createMemoryAdapter({ page: { body: "Start" } })
     const conflict = new RealtimeDocumentConflict()
     const error: unknown = representation === "JSON" ? JSON.parse(JSON.stringify(conflict)) : conflict
-    const { client, server } = await startRoom({
-      adapter: memory => {
-        memory.adapter.save.mockRejectedValueOnce(error)
-        return memory.adapter
-      },
-      pace: true,
-    })
+    memory.adapter.save.mockRejectedValueOnce(error)
+    const server = createTestServer(liveDefinition(memory.adapter))
+    const client = await server.connect("page")
+    await settle()
+    await pace()
     client.doc.getMap("fields").set("title", "Mine")
-    const response = await postDocState(server, "save", client)
+    const response = await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })
     expect(response.status).toBe(409)
     await expect(response.json()).resolves.toMatchObject({ data: { code: "REALTIME_SOURCE_CHANGED" } })
     expect(client.controls.at(-1)).toMatchObject({ type: "reset", reason: "source-changed" })
