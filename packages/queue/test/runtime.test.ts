@@ -40,7 +40,29 @@ const vercelFunctionsMock = vi.hoisted(() => ({
   waitUntil: vi.fn(),
 }))
 
-const queueMessage = <Body>(body: Body, id = "1") => ({ ack: vi.fn(), attempts: 1, body, id, retry: vi.fn() })
+const SAMPLE_EMAIL = { email: "ava@example.com" }
+const VERCEL_TOPIC = "topic--77656c636f6d65"
+
+const silenceErrors = () => vi.spyOn(console, "error").mockImplementation(() => {})
+
+const cloudflareBinding = (send = vi.fn(async () => {}), sendBatch = vi.fn(async () => {})) => ({ send, sendBatch })
+
+const welcomeBindingEnv = (send = vi.fn(async () => {}), sendBatch = vi.fn(async () => {})) => ({
+  [getCloudflareQueueBindingName("welcome")]: cloudflareBinding(send, sendBatch),
+})
+
+const createBarrier = (count = 2) => {
+  let arrivals = 0
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  return async () => {
+    arrivals += 1
+    if (arrivals === count) release()
+    await ready
+  }
+}
+
+const queueMessage = <Body>(body: Body, id = "1", attempts = 1) => ({ ack: vi.fn(), attempts, body, id, retry: vi.fn() })
 
 const queueBatch = <Body>(messages: ReturnType<typeof queueMessage<Body>>[], queue = "queue--666f6f") => ({
   ackAll: vi.fn(),
@@ -53,9 +75,13 @@ const runWorkerQueue = (worker: ReturnType<typeof createQueueCloudflareWorker>, 
   return worker.queue(batch, {}, { waitUntil: vi.fn() })
 }
 
+const queuedHandleCallback = () => vi.fn(() => async () => new Response("queued"))
+
 const vercelClient = (client: Parameters<typeof createVercelQueueClient>[0]["client"]) => {
-  return createVercelQueueClient({ client, driver: "vercel", topic: "topic--77656c636f6d65" })
+  return createVercelQueueClient({ client, driver: "vercel", topic: VERCEL_TOPIC })
 }
+
+const vercelClientWithSend = (send: VercelQueueSDK["send"]) => vercelClient({ handleCallback: queuedHandleCallback(), send })
 
 function handleCallbackWithRetry(metadata: unknown = {}, acknowledge?: () => void) {
   vercelQueueMock.handleCallback.mockImplementationOnce((handler, options) => async () => {
@@ -77,6 +103,47 @@ function installCloudflareWelcome() {
 function installVercelDefinition(definition: QueueDefinition) {
   setQueueRuntimeConfig({ driver: "vercel", region: "iad1" }, createVercelQueueRuntimeClient)
   setQueueRuntimeRegistry({ welcome: async () => ({ default: definition }) })
+}
+
+function installVercelWelcome(region?: string) {
+  setQueueRuntimeConfig({ driver: "vercel", ...(region === undefined ? {} : { region }) }, createVercelQueueRuntimeClient)
+  setQueueRuntimeRegistry({ welcome: async () => ({ run: async () => {} }) })
+}
+
+async function deferWelcome(event: Parameters<typeof runWithQueueRuntimeEvent>[0]) {
+  installCloudflareWelcome()
+  await runWithQueueRuntimeEvent(event, async () => {
+    namedQueueHandle("welcome").defer(SAMPLE_EMAIL)
+    await Promise.resolve()
+  })
+}
+
+async function installRealVercelSdk(now: Date) {
+  vi.spyOn(Date, "now").mockReturnValue(now.getTime())
+  const report = silenceErrors()
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }))
+  const sdk = await vi.importActual<typeof import("@vercel/queue")>("@vercel/queue")
+  Object.defineProperty(globalThis, "__vitehubVercelQueue", { configurable: true, value: sdk })
+  process.env.VERCEL_QUEUE_BASE_URL = "https://broker.example.com"
+  process.env.VERCEL_QUEUE_TOKEN = "test-token"
+  return { fetch, report }
+}
+
+function vercelCallbackRequest(now: Date, deliveryCount: number, expiresIn: number) {
+  return new Request("https://example.com", {
+    body: "{}",
+    headers: {
+      "ce-type": "com.vercel.queue.v2beta",
+      "ce-vqsconsumergroup": "welcome",
+      "ce-vqsdeliverycount": String(deliveryCount),
+      "ce-vqsexpiresat": new Date(now.getTime() + expiresIn * 1000).toISOString(),
+      "ce-vqsmessageid": "message-1",
+      "ce-vqsqueuename": "welcome",
+      "ce-vqsreceipthandle": "receipt-1",
+      "content-type": "application/json",
+    },
+    method: "POST",
+  })
 }
 
 it("identifies a missing generated Queue Definition", () => {
@@ -138,7 +205,7 @@ describe("cloudflare queue runtime", () => {
 
   it("selects an explicit Queue client without generated runtime state", async () => {
     const cloudflareSend = vi.fn(async () => {})
-    const cloudflare = await createQueueClient({ binding: { send: cloudflareSend, sendBatch: vi.fn(async () => {}) }, driver: "cloudflare" })
+    const cloudflare = await createQueueClient({ binding: cloudflareBinding(cloudflareSend), driver: "cloudflare" })
     expect(await cloudflare.send("cloudflare")).toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
     expect(cloudflareSend).toHaveBeenCalledWith(expect.objectContaining({ payload: "cloudflare" }), {})
 
@@ -189,12 +256,8 @@ describe("cloudflare queue runtime", () => {
   })
 
   it("rejects region for single and batch sends while forwarding supported options", async () => {
-    const send = vi.fn(async () => {})
-    const sendBatch = vi.fn(async () => {})
-    const client = createCloudflareQueueClient({
-      binding: { send, sendBatch },
-      driver: "cloudflare",
-    })
+    const binding = cloudflareBinding()
+    const client = createCloudflareQueueClient({ binding, driver: "cloudflare" })
 
     const unsupportedRegion = [{
       code: "QUEUE_OPERATION_UNSUPPORTED",
@@ -205,20 +268,20 @@ describe("cloudflare queue runtime", () => {
     const unsupportedKey = [{ code: "QUEUE_OPERATION_UNSUPPORTED", why: expect.stringContaining("`idempotency`") }, undefined]
     await expect(client.sendBatch([{ payload: {} }], { idempotencyKey: "once" } as never)).resolves.toMatchObject(unsupportedKey)
     await expect(client.sendBatch([{ payload: {}, idempotencyKey: "once" } as never])).resolves.toMatchObject(unsupportedKey)
-    expect(send).not.toHaveBeenCalled()
-    expect(sendBatch).not.toHaveBeenCalled()
+    expect(binding.send).not.toHaveBeenCalled()
+    expect(binding.sendBatch).not.toHaveBeenCalled()
 
     expect((await client.send({ id: 3 }, { contentType: "json", delay: "1s" }))[0]).toBeUndefined()
     expect(await client.sendBatch([{ payload: { id: 4 }, contentType: "json" }], { delay: "2s" })).toEqual([undefined, [{ messageId: expect.any(String), status: "queued" }]])
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ payload: { id: 3 } }), { contentType: "json", delaySeconds: 1 })
-    expect(sendBatch).toHaveBeenCalledWith([{ body: expect.objectContaining({ payload: { id: 4 } }), contentType: "json", delaySeconds: 2 }])
+    expect(binding.send).toHaveBeenCalledWith(expect.objectContaining({ payload: { id: 3 } }), { contentType: "json", delaySeconds: 1 })
+    expect(binding.sendBatch).toHaveBeenCalledWith([{ body: expect.objectContaining({ payload: { id: 4 } }), contentType: "json", delaySeconds: 2 }])
   })
 
   it.each(["clear", "append"])("keeps batch receipts tied to sent messages when callers %s the input", async (mutation) => {
     let acceptBatch = () => {}
     const sendBatch = vi.fn(() => new Promise<void>((resolve) => { acceptBatch = resolve }))
     const client = createCloudflareQueueClient({
-      binding: { send: vi.fn(async () => {}), sendBatch },
+      binding: cloudflareBinding(undefined, sendBatch),
       driver: "cloudflare",
     })
     const items = [{ payload: "one" }, { payload: "two" }]
@@ -248,7 +311,7 @@ describe("cloudflare queue runtime", () => {
   })
 
   it("points direct Node scripts at generated provider output when no registry is loaded", async () => {
-    await expect(namedQueueHandle("welcome").send({ email: "ava@example.com" })).rejects.toMatchObject({
+    await expect(namedQueueHandle("welcome").send(SAMPLE_EMAIL)).rejects.toMatchObject({
       code: "QUEUE_DEFINITION_NOT_FOUND",
       fix: expect.stringContaining("The generated server output loads the Queue Definitions"),
     })
@@ -266,16 +329,16 @@ describe("cloudflare queue runtime", () => {
     setQueueRuntimeConfig(false)
     setQueueRuntimeRegistry({ welcome: async () => ({ default: { run: handler } }) })
 
-    await expect(namedQueueHandle("welcome").send({ email: "ava@example.com" })).rejects.toMatchObject({ code: "QUEUE_DISABLED" })
+    await expect(namedQueueHandle("welcome").send(SAMPLE_EMAIL)).rejects.toMatchObject({ code: "QUEUE_DISABLED" })
     setQueueRuntimeRegistry(undefined)
-    await expect(namedQueueHandle("welcome").send({ email: "ava@example.com" })).rejects.toMatchObject({ code: "QUEUE_DISABLED" })
+    await expect(namedQueueHandle("welcome").send(SAMPLE_EMAIL)).rejects.toMatchObject({ code: "QUEUE_DISABLED" })
     expect(handler).not.toHaveBeenCalled()
   })
 
   it("acks successful messages and retries failed ones", async () => {
-    const report = vi.spyOn(console, "error").mockImplementation(() => {})
-    const ack = vi.fn()
-    const retry = vi.fn()
+    const report = silenceErrors()
+    const ok = queueMessage("ok", "1")
+    const fail = queueMessage("fail", "2")
     const batchHandler = createCloudflareQueueBatchHandler({
       onMessage: async (message) => {
         if (message.body === "fail") {
@@ -284,37 +347,35 @@ describe("cloudflare queue runtime", () => {
       },
     })
 
-    await batchHandler(queueBatch([
-      { ack, attempts: 1, body: "ok", id: "1", retry },
-      { ack, attempts: 1, body: "fail", id: "2", retry },
-    ]))
+    await batchHandler(queueBatch([ok, fail]))
 
-    expect(ack).toHaveBeenCalledTimes(1)
-    expect(retry).toHaveBeenCalledTimes(1)
+    expect(ok.ack).toHaveBeenCalledTimes(1)
+    expect(ok.retry).not.toHaveBeenCalled()
+    expect(fail.ack).not.toHaveBeenCalled()
+    expect(fail.retry).toHaveBeenCalledTimes(1)
     expect(report).toHaveBeenCalledTimes(1)
   })
 
   it.each([
     [200, false], [200, true], [503, false], [503, true],
   ] as const)("releases a Cloudflare handler's HTTP %s body when cancellation rejects=%s", async (status, rejects) => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
+    silenceErrors()
     const cancel = vi.fn(() => rejects ? Promise.reject(new Error("cleanup failed")) : Promise.resolve())
     const response = new Response(new ReadableStream({ cancel }), { status })
-    const ack = vi.fn()
-    const retry = vi.fn()
+    const message = queueMessage("payload")
     const handler = createCloudflareQueueBatchHandler({ onMessage: async () => response })
 
-    await handler(queueBatch([{ ack, attempts: 1, body: "payload", id: "1", retry }]))
+    await handler(queueBatch([message]))
 
     expect(cancel).toHaveBeenCalledTimes(1)
-    expect(ack).toHaveBeenCalledTimes(status === 200 ? 1 : 0)
-    expect(retry).toHaveBeenCalledTimes(status === 503 ? 1 : 0)
+    expect(message.ack).toHaveBeenCalledTimes(status === 200 ? 1 : 0)
+    expect(message.retry).toHaveBeenCalledTimes(status === 503 ? 1 : 0)
   })
 
   it("honors explicit Cloudflare delivery directives", async () => {
-    const report = vi.spyOn(console, "error").mockImplementation(() => {})
-    const first = { ack: vi.fn(), retry: vi.fn() }
-    const second = { ack: vi.fn(), retry: vi.fn() }
+    const report = silenceErrors()
+    const first = queueMessage("default", "1", 2)
+    const second = queueMessage("override", "2", 2)
     const onError = vi.fn((_error: unknown, message: { body: string }) => message.body === "override" ? "retry" as const : "ack" as const)
     const batchHandler = createCloudflareQueueBatchHandler<string>({
       onError,
@@ -323,10 +384,7 @@ describe("cloudflare queue runtime", () => {
       },
     })
 
-    await batchHandler(queueBatch([
-      { ...first, attempts: 2, body: "default", id: "1" },
-      { ...second, attempts: 2, body: "override", id: "2" },
-    ], "queue--696d6167652d657870697279"))
+    await batchHandler(queueBatch([first, second], "queue--696d6167652d657870697279"))
 
     expect(first.ack).toHaveBeenCalledTimes(1)
     expect(first.retry).not.toHaveBeenCalled()
@@ -347,7 +405,7 @@ describe("cloudflare queue runtime", () => {
     [{ retry: { delay: "30s" } }, false, "retry"],
     [{ retry: { delay: "30s" } }, true, "retry"],
   ] as const)("preserves the message receiver for action %j with non-retryable error %s", async (action, nonRetryable, expected) => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
+    silenceErrors()
     const message = queueMessage("fail")
     const batchHandler = createCloudflareQueueBatchHandler({
       onError: () => action,
@@ -373,18 +431,18 @@ describe("cloudflare queue runtime", () => {
   })
 
   it("falls back to retry when the Cloudflare onError hook throws", async () => {
-    const report = vi.spyOn(console, "error").mockImplementation(() => {})
-    const retry = vi.fn()
+    const report = silenceErrors()
+    const message = queueMessage("fail")
     const onError = vi.fn(() => { throw new Error("error hook failed") })
     const batchHandler = createCloudflareQueueBatchHandler({
       onError,
       onMessage: async () => { throw new Error("handler failed") },
     })
 
-    await expect(batchHandler(queueBatch([{ ack: vi.fn(), attempts: 1, body: "fail", id: "1", retry }]))).resolves.toBeUndefined()
+    await expect(batchHandler(queueBatch([message]))).resolves.toBeUndefined()
 
     expect(onError).toHaveBeenCalledOnce()
-    expect(retry).toHaveBeenCalledOnce()
+    expect(message.retry).toHaveBeenCalledOnce()
     expect(report).toHaveBeenCalledTimes(2)
   })
 
@@ -395,17 +453,16 @@ describe("cloudflare queue runtime", () => {
     [{ delay: "10s", maxDelay: "1500ms" }, 1, 1],
     [{ delay: "10s", maxDelay: "500ms" }, 1, 0],
   ] as const)("retries a Cloudflare message with retries %j after attempt %s in %s seconds", async (retries, attempts, delaySeconds) => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    const message = { ack: vi.fn(), attempts, body: "fail", id: "1", retry: vi.fn() }
+    silenceErrors()
+    const message = queueMessage("fail", "1", attempts)
     const batchHandler = createCloudflareQueueBatchHandler({ onMessage: async () => { throw new Error("handler failed") }, retries })
     await batchHandler(queueBatch([message]))
     expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds })
   })
 
   it("acknowledges non-retryable Cloudflare errors when the onError hook throws", async () => {
-    const report = vi.spyOn(console, "error").mockImplementation(() => {})
-    const ack = vi.fn()
-    const retry = vi.fn()
+    const report = silenceErrors()
+    const message = queueMessage("fail")
     const onError = vi.fn(() => { throw new Error("error hook failed") })
     const batchHandler = createCloudflareQueueBatchHandler({
       onError,
@@ -414,11 +471,11 @@ describe("cloudflare queue runtime", () => {
       },
     })
 
-    await expect(batchHandler(queueBatch([{ ack, attempts: 1, body: "fail", id: "1", retry }]))).resolves.toBeUndefined()
+    await expect(batchHandler(queueBatch([message]))).resolves.toBeUndefined()
 
     expect(onError).toHaveBeenCalledOnce()
-    expect(ack).toHaveBeenCalledOnce()
-    expect(retry).not.toHaveBeenCalled()
+    expect(message.ack).toHaveBeenCalledOnce()
+    expect(message.retry).not.toHaveBeenCalled()
     expect(report).toHaveBeenCalledTimes(2)
   })
 
@@ -427,8 +484,7 @@ describe("cloudflare queue runtime", () => {
     ["callable", Object.assign(() => undefined, { retry: { delay: "30s" } })],
     ["array", Object.assign([], { retry: { delay: "30s" } })],
   ].flatMap(([kind, action]) => [false, true].map(nonRetryable => ({ kind, action, nonRetryable }))))("ignores $kind Cloudflare retry directives with non-retryable error $nonRetryable", async ({ action, nonRetryable }) => {
-    const ack = vi.fn()
-    const retry = vi.fn()
+    const message = queueMessage("fail")
     const onError = vi.fn(() => action)
     const batchHandler = createCloudflareQueueBatchHandler({
       onError,
@@ -439,24 +495,21 @@ describe("cloudflare queue runtime", () => {
       },
     })
 
-    await batchHandler(queueBatch([{ ack, attempts: 1, body: "fail", id: "1", retry }]))
+    await batchHandler(queueBatch([message]))
 
-    expect(ack).toHaveBeenCalledTimes(nonRetryable ? 1 : 0)
-    expect(retry).toHaveBeenCalledTimes(nonRetryable ? 0 : 1)
-    if (nonRetryable) expect(ack).toHaveBeenCalledWith()
-    else expect(retry).toHaveBeenCalledWith({ delaySeconds: 10 })
+    expect(message.ack).toHaveBeenCalledTimes(nonRetryable ? 1 : 0)
+    expect(message.retry).toHaveBeenCalledTimes(nonRetryable ? 0 : 1)
+    if (nonRetryable) expect(message.ack).toHaveBeenCalledWith()
+    else expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 10 })
   })
 
   it("maps Cloudflare send failures without exposing provider payloads", async () => {
     const cause = new Error("Bearer secret-token failed at https://queue.example/private")
-    const binding = {
-      send: vi.fn().mockRejectedValue(cause),
-      sendBatch: vi.fn().mockRejectedValue(cause),
-    }
+    const binding = cloudflareBinding(vi.fn().mockRejectedValue(cause), vi.fn().mockRejectedValue(cause))
     const client = createCloudflareQueueClient({ binding, driver: "cloudflare" })
 
-    const [sendError] = await client.send({ email: "ava@example.com" })
-    const [batchError] = await client.sendBatch([{ payload: { email: "ava@example.com" } }])
+    const [sendError] = await client.send(SAMPLE_EMAIL)
+    const [batchError] = await client.sendBatch([{ payload: SAMPLE_EMAIL }])
 
     expect(sendError).toMatchObject({
       cause,
@@ -474,7 +527,7 @@ describe("cloudflare queue runtime", () => {
   it("redacts unsafe queue identifiers from definition lookup failures", async () => {
     const name = "https://user:secret-token@queue.example/private"
 
-    const error = await namedQueueHandle(name).send({ email: "ava@example.com" }).catch(error => error)
+    const error = await namedQueueHandle(name).send(SAMPLE_EMAIL).catch(error => error)
 
     expect(error).toMatchObject({
       code: "QUEUE_DEFINITION_NOT_FOUND",
@@ -483,23 +536,16 @@ describe("cloudflare queue runtime", () => {
     expect(JSON.stringify(error)).not.toMatch(/secret-token|queue\.example|private|user:/)
   })
 
-  it("rejects inherited Queue Definition markers", async () => {
+  it.each([
+    ["markers", (handler: () => Promise<void>) => ({ default: { run: handler } })],
+    ["handlers", (handler: () => Promise<void>) => ({ run: handler })],
+  ])("rejects inherited Queue Definition %s", async (_kind, proto) => {
     const handler = vi.fn(async () => {})
     setQueueRuntimeRegistry({
-      inherited: async () => Object.create({ default: { run: handler } }),
+      inherited: async () => Object.create(proto(handler)),
     })
 
-    await expect(namedQueueHandle("inherited").send({ email: "ava@example.com" })).rejects.toMatchObject({ code: "QUEUE_DEFINITION_NOT_FOUND" })
-    expect(handler).not.toHaveBeenCalled()
-  })
-
-  it("rejects inherited Queue Definition handlers", async () => {
-    const handler = vi.fn(async () => {})
-    setQueueRuntimeRegistry({
-      inherited: async () => Object.create({ run: handler }),
-    })
-
-    await expect(namedQueueHandle("inherited").send({ email: "ava@example.com" })).rejects.toMatchObject({ code: "QUEUE_DEFINITION_NOT_FOUND" })
+    await expect(namedQueueHandle("inherited").send(SAMPLE_EMAIL)).rejects.toMatchObject({ code: "QUEUE_DEFINITION_NOT_FOUND" })
     expect(handler).not.toHaveBeenCalled()
   })
 
@@ -508,7 +554,7 @@ describe("cloudflare queue runtime", () => {
     const name = "https://user:secret-token@queue.example/private"
     setQueueRuntimeRegistry({ [name]: async () => Promise.reject(cause) })
 
-    const error = await namedQueueHandle(name).send({ email: "ava@example.com" }).catch(error => error)
+    const error = await namedQueueHandle(name).send(SAMPLE_EMAIL).catch(error => error)
 
     expect(error).toMatchObject({
       cause,
@@ -521,7 +567,7 @@ describe("cloudflare queue runtime", () => {
   it("defaults omitted queue config to the Cloudflare provider", async () => {
     const send = vi.fn(async () => {})
     const worker = createQueueCloudflareWorker({
-      app: async () => Response.json((await namedQueueHandle("welcome").send({ email: "ava@example.com" }))[1]),
+      app: async () => Response.json((await namedQueueHandle("welcome").send(SAMPLE_EMAIL))[1]),
       registry: {
         welcome: async () => ({
           default: {
@@ -531,12 +577,7 @@ describe("cloudflare queue runtime", () => {
       },
     })
 
-    const response = await worker.fetch(new Request("https://example.com/"), {
-      [getCloudflareQueueBindingName("welcome")]: {
-        send,
-        sendBatch: vi.fn(async () => {}),
-      },
-    }, { waitUntil: vi.fn() })
+    const response = await worker.fetch(new Request("https://example.com/"), welcomeBindingEnv(send), { waitUntil: vi.fn() })
 
     expect(await response.json()).toEqual(expect.objectContaining({
       status: "queued",
@@ -554,7 +595,7 @@ describe("cloudflare queue runtime", () => {
     })
 
     const binding = getCloudflareQueueBindingName("welcome")
-    await expect(namedQueueHandle("welcome").send({ email: "ava@example.com" })).rejects.toMatchObject({
+    await expect(namedQueueHandle("welcome").send(SAMPLE_EMAIL)).rejects.toMatchObject({
       code: "QUEUE_BINDING_NOT_FOUND",
       fix: expect.stringContaining("generated binding"),
       why: `The Cloudflare queue binding "${binding}" is not in the Worker env.`,
@@ -562,17 +603,11 @@ describe("cloudflare queue runtime", () => {
   })
 
   it("isolates overlapping Cloudflare fetch environments", async () => {
-    let arrivals = 0
-    let release!: () => void
-    const bothStarted = new Promise<void>(resolve => {
-      release = resolve
-    })
+    const waitBoth = createBarrier()
     const worker = createQueueCloudflareWorker({
       app: async () => {
         const before = getActiveCloudflareEnv()?.REQUEST_ID
-        arrivals += 1
-        if (arrivals === 2) release()
-        await bothStarted
+        await waitBoth()
         return Response.json({ after: getActiveCloudflareEnv()?.REQUEST_ID, before })
       },
     })
@@ -587,11 +622,7 @@ describe("cloudflare queue runtime", () => {
   })
 
   it("isolates overlapping Cloudflare consumer environments", async () => {
-    let arrivals = 0
-    let release!: () => void
-    const bothStarted = new Promise<void>(resolve => {
-      release = resolve
-    })
+    const waitBoth = createBarrier()
     const observed = new Map<string, unknown[]>()
     const worker = createQueueCloudflareWorker({
       registry: {
@@ -601,9 +632,7 @@ describe("cloudflare queue runtime", () => {
               const requestId = String(payload && typeof payload === "object" && "requestId" in payload ? payload.requestId : "")
               const values = [getActiveCloudflareEnv()?.REQUEST_ID]
               observed.set(requestId, values)
-              arrivals += 1
-              if (arrivals === 2) release()
-              await bothStarted
+              await waitBoth()
               values.push(getActiveCloudflareEnv()?.REQUEST_ID)
             },
           },
@@ -666,15 +695,15 @@ describe("cloudflare queue runtime", () => {
     ["a generated mapping", { definitions: { "preview-queue--77656c636f6d65": "welcome" } }, "preview-queue--77656c636f6d65", "welcome", "welcome"],
     ["a non-ASCII name", { queue: { namePrefix: "preview-", driver: "cloudflare" as const } }, "preview-queue--636166c3a9", "café", "preview-queue--636166c3a9"],
   ])("identifies the queue in delivery reports of %s", async (_case, options, physicalName, definitionName, reportedName) => {
-    const report = vi.spyOn(console, "error").mockImplementation(() => {})
+    const report = silenceErrors()
     const handler = vi.fn(async () => { throw new Error("SMTP down") })
     const worker = createQueueCloudflareWorker({ ...options, registry: { [definitionName]: async () => ({ default: { run: handler } }) } })
-    const retry = vi.fn()
+    const message = queueMessage({})
 
-    await runWorkerQueue(worker, queueBatch([{ ack: vi.fn(), attempts: 1, body: {}, id: "1", retry }], physicalName))
+    await runWorkerQueue(worker, queueBatch([message], physicalName))
 
     expect(handler).toHaveBeenCalledOnce()
-    expect(retry).toHaveBeenCalledOnce()
+    expect(message.retry).toHaveBeenCalledOnce()
     expect(report.mock.calls[0]?.[1]).toMatchObject({ queue: reportedName })
   })
 
@@ -692,23 +721,8 @@ describe("cloudflare queue runtime", () => {
   it("uses nested Cloudflare waitUntil for deferred dispatch", async () => {
     const send = vi.fn(async () => {})
     const waitUntil = vi.fn()
-    const sendBatch = vi.fn(async () => {})
 
-    installCloudflareWelcome()
-
-    await runWithQueueRuntimeEvent({
-      context: {
-        cloudflare: {
-          context: { waitUntil },
-          env: {
-            [getCloudflareQueueBindingName("welcome")]: { send, sendBatch },
-          },
-        },
-      },
-    }, async () => {
-      namedQueueHandle("welcome").defer({ email: "ava@example.com" })
-      await Promise.resolve()
-    })
+    await deferWelcome({ context: { cloudflare: { context: { waitUntil }, env: welcomeBindingEnv(send) } } })
 
     expect(waitUntil).toHaveBeenCalledTimes(1)
     await waitUntil.mock.calls[0]?.[0]
@@ -717,8 +731,6 @@ describe("cloudflare queue runtime", () => {
   })
 
   it("binds Cloudflare waitUntil to the original owner", async () => {
-    const send = vi.fn(async () => {})
-    const sendBatch = vi.fn(async () => {})
     const owner = {
       calls: 0,
       waitUntil(this: { calls: number }, promise: Promise<unknown>) {
@@ -727,49 +739,16 @@ describe("cloudflare queue runtime", () => {
       },
     }
 
-    installCloudflareWelcome()
-
-    await runWithQueueRuntimeEvent({
-      req: {
-        runtime: {
-          cloudflare: {
-            context: owner,
-            env: {
-              [getCloudflareQueueBindingName("welcome")]: { send, sendBatch },
-            },
-          },
-        },
-      },
-    }, async () => {
-      namedQueueHandle("welcome").defer({ email: "ava@example.com" })
-      await Promise.resolve()
-    })
+    await deferWelcome({ req: { runtime: { cloudflare: { context: owner, env: welcomeBindingEnv() } } } })
 
     expect(owner.calls).toBe(1)
   })
 
   it("uses request waitUntil for deferred Cloudflare queue dispatch", async () => {
     const send = vi.fn(async () => {})
-    const sendBatch = vi.fn(async () => {})
     const waitUntil = vi.fn()
 
-    installCloudflareWelcome()
-
-    await runWithQueueRuntimeEvent({
-      req: {
-        runtime: {
-          cloudflare: {
-            env: {
-              [getCloudflareQueueBindingName("welcome")]: { send, sendBatch },
-            },
-          },
-        },
-        waitUntil,
-      },
-    }, async () => {
-      namedQueueHandle("welcome").defer({ email: "ava@example.com" })
-      await Promise.resolve()
-    })
+    await deferWelcome({ req: { runtime: { cloudflare: { env: welcomeBindingEnv(send) } }, waitUntil } })
 
     expect(waitUntil).toHaveBeenCalledTimes(1)
     await waitUntil.mock.calls[0]?.[0]
@@ -780,21 +759,7 @@ describe("cloudflare queue runtime", () => {
     const send = vi.fn(async () => {})
     const waitUntil = vi.fn()
 
-    installCloudflareWelcome()
-
-    await runWithQueueRuntimeEvent({
-      req: {
-        runtime: {
-          cloudflare: {
-            context: { waitUntil },
-            env: { [getCloudflareQueueBindingName("welcome")]: { send, sendBatch: vi.fn() } },
-          },
-        },
-      },
-    }, async () => {
-      namedQueueHandle("welcome").defer({ email: "ava@example.com" })
-      await Promise.resolve()
-    })
+    await deferWelcome({ req: { runtime: { cloudflare: { context: { waitUntil }, env: welcomeBindingEnv(send) } } } })
 
     expect(waitUntil).toHaveBeenCalledTimes(1)
     await waitUntil.mock.calls[0]?.[0]
@@ -805,8 +770,7 @@ describe("cloudflare queue runtime", () => {
     const send = vi.fn(async () => {})
     installCloudflareWelcome()
 
-    const env = { [getCloudflareQueueBindingName("welcome")]: { send, sendBatch: vi.fn() } }
-    await runWithQueueRequestEvent({ env }, async () => {
+    await runWithQueueRequestEvent({ env: welcomeBindingEnv(send) }, async () => {
       expect((await namedQueueHandle("welcome").send({ email: "first@example.com" }))[0]).toBeUndefined()
 
       await expect(runWithQueueRequestEvent({ env: undefined }, () => namedQueueHandle("welcome").send({ email: "second@example.com" }))).rejects.toMatchObject({
@@ -818,14 +782,14 @@ describe("cloudflare queue runtime", () => {
 
   describe("job.retry on Cloudflare", () => {
     const deliver = async (definition: QueueDefinition, attempts = 1) => {
-      const message = { ack: vi.fn(), attempts, body: "x", id: "1", retry: vi.fn() }
+      const message = queueMessage("x", "1", attempts)
       const worker = createQueueCloudflareWorker({ registry: { welcome: async () => ({ default: definition }) } })
       await runWorkerQueue(worker, queueBatch([message], "welcome"))
       return message
     }
 
     it.each([["90s", 90], ["5m", 300], ["1200ms", 2]] as const)("retries the message after delay %j in %s seconds, with no error", async (delay, delaySeconds) => {
-      const report = vi.spyOn(console, "error").mockImplementation(() => {})
+      const report = silenceErrors()
       const onError = vi.fn()
       const message = await deliver({ onError, run: ({ retry }) => { retry({ delay }); return new Response(null, { status: 500 }) } })
       expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds })
@@ -835,7 +799,7 @@ describe("cloudflare queue runtime", () => {
     })
 
     it("reports exhausted retries and leaves the message to Cloudflare", async () => {
-      const report = vi.spyOn(console, "error").mockImplementation(() => {})
+      const report = silenceErrors()
       const onError = vi.fn()
       const definition: QueueDefinition = { onError, retries: { limit: 1 }, run: ({ retry }) => retry({ delay: "1m" }) }
       const first = await deliver(definition)
@@ -851,14 +815,14 @@ describe("cloudflare queue runtime", () => {
     })
 
     it("honors explicit acknowledgement of exhausted retries", async () => {
-      vi.spyOn(console, "error").mockImplementation(() => {})
+      silenceErrors()
       const message = await deliver({ onError: () => "ack", retries: { limit: 0 }, run: ({ retry }) => retry({ delay: "0s" }) })
       expect(message.ack).toHaveBeenCalledOnce()
       expect(message.retry).not.toHaveBeenCalled()
     })
 
     it("acknowledges a successful handler without serializing its result", async () => {
-      const report = vi.spyOn(console, "error").mockImplementation(() => {})
+      const report = silenceErrors()
       const message = await deliver({ run: () => 1n })
       expect(message.ack).toHaveBeenCalledOnce()
       expect(message.retry).not.toHaveBeenCalled()
@@ -898,11 +862,11 @@ describe("vercel provider", () => {
     await writeFile(tokenFile, "first-token\n")
     vi.stubEnv("VERCEL_OIDC_TOKEN_FILE", tokenFile)
     try {
-      const client = await createVercelQueueClient({ driver: "vercel", region: "iad1", topic: "topic--77656c636f6d65" })
-      await client.send({ email: "ava@example.com" })
+      const client = await createVercelQueueClient({ driver: "vercel", region: "iad1", topic: VERCEL_TOPIC })
+      await client.send(SAMPLE_EMAIL)
       expect(vercelQueueMock.options).toEqual({ region: "iad1", token: "first-token" })
       await writeFile(tokenFile, "second-token\n")
-      await client.send({ email: "ava@example.com" })
+      await client.send(SAMPLE_EMAIL)
       expect(vercelQueueMock.options).toEqual({ region: "iad1", token: "second-token" })
       expect(vercelQueueMock.send).toHaveBeenCalledTimes(2)
     }
@@ -919,14 +883,14 @@ describe("vercel provider", () => {
     const client = await vercelClient({ handleCallback: vi.fn(), send: vi.fn(), sendBatch })
 
     await expect(client.sendBatch([
-      { payload: { email: "ava@example.com" }, retention: undefined },
+      { payload: SAMPLE_EMAIL, retention: undefined },
       { payload: { email: "ben@example.com" }, delay: "4500ms", idempotencyKey: "welcome-ben", retention: "60.5s" },
     ], { delay: "1m", retention: "60.5s" })).resolves.toEqual([undefined, [
       { messageId: "message-0", status: "queued" },
       { messageId: undefined, status: "accepted" },
     ]])
-    expect(sendBatch).toHaveBeenCalledExactlyOnceWith("topic--77656c636f6d65", [
-      { delaySeconds: 60, idempotencyKey: expect.stringMatching(/^queue_/), payload: { email: "ava@example.com" }, retentionSeconds: 61 },
+    expect(sendBatch).toHaveBeenCalledExactlyOnceWith(VERCEL_TOPIC, [
+      { delaySeconds: 60, idempotencyKey: expect.stringMatching(/^queue_/), payload: SAMPLE_EMAIL, retentionSeconds: 61 },
       { delaySeconds: 5, idempotencyKey: "welcome-ben", payload: { email: "ben@example.com" }, retentionSeconds: 61 },
     ])
   })
@@ -1043,7 +1007,7 @@ describe("vercel provider", () => {
 
     const client = await vercelClient(new QueueClient())
 
-    await expect(client.send({ email: "ava@example.com" })).resolves.toEqual([undefined, {
+    await expect(client.send(SAMPLE_EMAIL)).resolves.toEqual([undefined, {
       messageId: "class",
       status: "queued",
     }])
@@ -1052,23 +1016,20 @@ describe("vercel provider", () => {
   it("uses provider region as the default send region", async () => {
     const send = vi.fn(async () => ({ messageId: "message-1" }))
     const client = await createVercelQueueClient({
-      client: {
-        handleCallback: vi.fn(() => async () => new Response("queued")),
-        send,
-      },
+      client: { handleCallback: queuedHandleCallback(), send },
       driver: "vercel",
       region: "fra1",
-      topic: "topic--77656c636f6d65",
+      topic: VERCEL_TOPIC,
     })
 
-    await client.send({ email: "ava@example.com" })
-    await client.send({ email: "ava@example.com" }, { region: "iad1" })
+    await client.send(SAMPLE_EMAIL)
+    await client.send(SAMPLE_EMAIL, { region: "iad1" })
 
-    expect(send).toHaveBeenNthCalledWith(1, "topic--77656c636f6d65", { email: "ava@example.com" }, expect.objectContaining({
+    expect(send).toHaveBeenNthCalledWith(1, VERCEL_TOPIC, SAMPLE_EMAIL, expect.objectContaining({
       idempotencyKey: expect.any(String),
       region: "fra1",
     }))
-    expect(send).toHaveBeenNthCalledWith(2, "topic--77656c636f6d65", { email: "ava@example.com" }, expect.objectContaining({
+    expect(send).toHaveBeenNthCalledWith(2, VERCEL_TOPIC, SAMPLE_EMAIL, expect.objectContaining({
       idempotencyKey: expect.any(String),
       region: "iad1",
     }))
@@ -1076,12 +1037,9 @@ describe("vercel provider", () => {
 
   it("maps Vercel send failures without exposing provider payloads", async () => {
     const cause = new Error("Bearer secret-token failed at https://queue.example/private")
-    const client = await vercelClient({
-      handleCallback: vi.fn(() => async () => new Response("queued")),
-      send: vi.fn().mockRejectedValue(cause),
-    })
+    const client = await vercelClientWithSend(vi.fn().mockRejectedValue(cause))
 
-    const [error] = await client.send({ email: "ava@example.com" })
+    const [error] = await client.send(SAMPLE_EMAIL)
 
     expect(error).toMatchObject({
       cause,
@@ -1092,25 +1050,18 @@ describe("vercel provider", () => {
   })
 
   it("accepts a deferred Vercel send response without a message id", async () => {
-    const response = { messageId: null }
-    const client = await vercelClient({
-      handleCallback: vi.fn(() => async () => new Response("queued")),
-      send: vi.fn().mockResolvedValue(response),
-    })
+    const client = await vercelClientWithSend(vi.fn().mockResolvedValue({ messageId: null }))
 
-    await expect(client.send({ email: "ava@example.com" })).resolves.toEqual([undefined, {
+    await expect(client.send(SAMPLE_EMAIL)).resolves.toEqual([undefined, {
       messageId: undefined,
       status: "queued",
     }])
   })
 
   it("rejects a Vercel send response without a message id property", async () => {
-    const client = await vercelClient({
-      handleCallback: vi.fn(() => async () => new Response("queued")),
-      send: vi.fn().mockResolvedValue({}),
-    })
+    const client = await vercelClientWithSend(vi.fn().mockResolvedValue({}))
 
-    const [error] = await client.send({ email: "ava@example.com" })
+    const [error] = await client.send(SAMPLE_EMAIL)
 
     expect(error).toMatchObject({
       code: "QUEUE_PROVIDER_INVALID_RESPONSE",
@@ -1121,12 +1072,9 @@ describe("vercel provider", () => {
     [null, null],
     [{ messageId: "" }, { messageId: "" }],
   ])("maps malformed Vercel send responses without exposing provider payloads", async (response, cause) => {
-    const client = await vercelClient({
-      handleCallback: vi.fn(() => async () => new Response("queued")),
-      send: vi.fn().mockResolvedValue(response),
-    })
+    const client = await vercelClientWithSend(vi.fn().mockResolvedValue(response))
 
-    const [error] = await client.send({ email: "ava@example.com" })
+    const [error] = await client.send(SAMPLE_EMAIL)
 
     expect(error).toMatchObject({
       cause,
@@ -1147,7 +1095,7 @@ describe("vercel provider", () => {
       value: Object.create(inherited),
     })
 
-    await expect(createVercelQueueClient({ driver: "vercel", region: "iad1", topic: "topic--77656c636f6d65" })).rejects.toMatchObject({
+    await expect(createVercelQueueClient({ driver: "vercel", region: "iad1", topic: VERCEL_TOPIC })).rejects.toMatchObject({
       code: "QUEUE_VERCEL_SDK_INVALID",
     })
   })
@@ -1163,7 +1111,7 @@ describe("vercel provider", () => {
 
     const error = await createVercelQueueClient({
       driver: "vercel",
-      topic: "topic--77656c636f6d65",
+      topic: VERCEL_TOPIC,
     }).catch(error => error)
 
     expect(error).toMatchObject({
@@ -1174,7 +1122,7 @@ describe("vercel provider", () => {
   })
 
   it.each([302, 400, 500])("retries a Vercel handler that returns HTTP %s", async (status) => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
+    silenceErrors()
     const retry = vi.fn(() => ({ afterSeconds: 30 }))
     const acknowledge = vi.fn()
     const definition = {
@@ -1206,7 +1154,7 @@ describe("vercel provider", () => {
   it.each([
     [200, false], [200, true], [503, false], [503, true],
   ] as const)("releases a Vercel handler's HTTP %s body when cancellation rejects=%s", async (status, rejects) => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
+    silenceErrors()
     const cancel = vi.fn(() => rejects ? Promise.reject(new Error("cleanup failed")) : Promise.resolve())
     const response = new Response(new ReadableStream({ cancel }), { status })
     const retry = vi.fn(() => ({ afterSeconds: 30 }))
@@ -1224,7 +1172,7 @@ describe("vercel provider", () => {
   })
 
   it("retries after the retries delay when the Vercel retry callback returns undefined", async () => {
-    const report = vi.spyOn(console, "error").mockImplementation(() => {})
+    const report = silenceErrors()
     const retry = vi.fn(() => undefined)
     const definition = {
       run: async () => {
@@ -1253,7 +1201,7 @@ describe("vercel provider", () => {
   })
 
   it("acknowledges a Vercel delivery once retries.limit is exhausted", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {})
+    silenceErrors()
     const definition = { run: async () => { throw new Error("SMTP down") }, retries: { limit: 3 } }
     handleCallbackWithRetry({ deliveryCount: 4, messageId: "message-1" })
     installVercelDefinition(definition)
@@ -1270,32 +1218,12 @@ describe("vercel provider", () => {
     { deliveryCount: 2, expiresIn: 7200, limit: 0, retrySeconds: undefined },
   ])("bounds Vercel SDK leases and redeliveries (%j)", async ({ deliveryCount, expiresIn, limit, retrySeconds }) => {
     const now = new Date("2026-01-01T00:00:00Z")
-    vi.spyOn(Date, "now").mockReturnValue(now.getTime())
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }))
-    const sdk = await vi.importActual<typeof import("@vercel/queue")>("@vercel/queue")
-    Object.defineProperty(globalThis, "__vitehubVercelQueue", { configurable: true, value: sdk })
-    process.env.VERCEL_QUEUE_BASE_URL = "https://broker.example.com"
-    process.env.VERCEL_QUEUE_TOKEN = "test-token"
+    const { fetch } = await installRealVercelSdk(now)
     const handler = vi.fn(async () => { throw new Error("SMTP down") })
     const definition = { run: handler, retries: { delay: "2h", limit } } satisfies QueueDefinition
     installVercelDefinition(definition)
 
-    const request = new Request("https://example.com", {
-      body: "{}",
-      headers: {
-        "ce-type": "com.vercel.queue.v2beta",
-        "ce-vqsconsumergroup": "welcome",
-        "ce-vqsdeliverycount": String(deliveryCount),
-        "ce-vqsexpiresat": new Date(now.getTime() + expiresIn * 1000).toISOString(),
-        "ce-vqsmessageid": "message-1",
-        "ce-vqsqueuename": "welcome",
-        "ce-vqsreceipthandle": "receipt-1",
-        "content-type": "application/json",
-      },
-      method: "POST",
-    })
-    const result = await handleHostedVercelQueueCallback(request, "welcome", definition)
+    const result = await handleHostedVercelQueueCallback(vercelCallbackRequest(now, deliveryCount, expiresIn), "welcome", definition)
 
     expect(result.status).toBe(200)
     expect(handler).toHaveBeenCalledTimes(deliveryCount > limit + 1 ? 0 : 1)
@@ -1311,13 +1239,7 @@ describe("vercel provider", () => {
     { deliveryCount: 4, expiresIn: 7200, limit: 3, retrySeconds: undefined },
   ])("redelivers a Vercel job after job.retry with no error (%j)", async ({ deliveryCount, expiresIn, limit, retrySeconds }) => {
     const now = new Date("2026-01-01T00:00:00Z")
-    vi.spyOn(Date, "now").mockReturnValue(now.getTime())
-    const report = vi.spyOn(console, "error").mockImplementation(() => {})
-    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }))
-    const sdk = await vi.importActual<typeof import("@vercel/queue")>("@vercel/queue")
-    Object.defineProperty(globalThis, "__vitehubVercelQueue", { configurable: true, value: sdk })
-    process.env.VERCEL_QUEUE_BASE_URL = "https://broker.example.com"
-    process.env.VERCEL_QUEUE_TOKEN = "test-token"
+    const { fetch, report } = await installRealVercelSdk(now)
     const callbackRetry = vi.fn(() => undefined)
     const definition = {
       callbackOptions: { retry: callbackRetry },
@@ -1326,21 +1248,7 @@ describe("vercel provider", () => {
     } satisfies QueueDefinition
     installVercelDefinition(definition)
 
-    const request = new Request("https://example.com", {
-      body: "{}",
-      headers: {
-        "ce-type": "com.vercel.queue.v2beta",
-        "ce-vqsconsumergroup": "welcome",
-        "ce-vqsdeliverycount": String(deliveryCount),
-        "ce-vqsexpiresat": new Date(now.getTime() + expiresIn * 1000).toISOString(),
-        "ce-vqsmessageid": "message-1",
-        "ce-vqsqueuename": "welcome",
-        "ce-vqsreceipthandle": "receipt-1",
-        "content-type": "application/json",
-      },
-      method: "POST",
-    })
-    const result = await handleHostedVercelQueueCallback(request, "welcome", definition)
+    const result = await handleHostedVercelQueueCallback(vercelCallbackRequest(now, deliveryCount, expiresIn), "welcome", definition)
 
     expect(result.status).toBe(200)
     expect(definition.run).toHaveBeenCalledOnce()
@@ -1360,7 +1268,7 @@ describe("vercel provider", () => {
     process.env.VERCEL_QUEUE_BASE_URL = "http://127.0.0.1:4100/queues"
     process.env.VERCEL_QUEUE_TOKEN = "local-token"
 
-    await createVercelQueueClient({ driver: "vercel", topic: "topic--77656c636f6d65" })
+    await createVercelQueueClient({ driver: "vercel", topic: VERCEL_TOPIC })
 
     expect(vercelQueueMock.options).toEqual({ deploymentId: null, region: "iad1", resolveBaseUrl: expect.any(Function), token: "local-token" })
     expect(vercelQueueMock.options?.resolveBaseUrl?.().href).toBe("http://127.0.0.1:4100/queues")
@@ -1371,7 +1279,7 @@ describe("vercel provider", () => {
     process.env.VERCEL_QUEUE_BASE_URL = "http://127.0.0.1:4100"
     process.env.VERCEL_REGION = "fra1"
 
-    await createVercelQueueClient({ driver: "vercel", topic: "topic--77656c636f6d65" })
+    await createVercelQueueClient({ driver: "vercel", topic: VERCEL_TOPIC })
 
     expect(vercelQueueMock.options).toEqual({ region: "fra1" })
   })
@@ -1384,33 +1292,26 @@ describe("vercel provider", () => {
     process.env.VERCEL_QUEUE_BASE_URL = baseUrl
     if (token) process.env.VERCEL_QUEUE_TOKEN = token
 
-    await expect(createVercelQueueClient({ driver: "vercel", topic: "topic--77656c636f6d65" })).rejects.toMatchObject({
+    await expect(createVercelQueueClient({ driver: "vercel", topic: VERCEL_TOPIC })).rejects.toMatchObject({
       code: "QUEUE_VERCEL_LOCAL_BROKER_INVALID",
     })
   })
 
   it("infers the sdk region from Nitro request headers", async () => {
     await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "fra1::iad1::request" } } }, async () => {
-      const client = await createVercelQueueClient({
-        driver: "vercel",
-        topic: "topic--77656c636f6d65",
-      })
-
-      await client.send({ email: "ava@example.com" })
+      const client = await createVercelQueueClient({ driver: "vercel", topic: VERCEL_TOPIC })
+      await client.send(SAMPLE_EMAIL)
     })
 
     expect(vercelQueueMock.options).toEqual({ region: "fra1" })
   })
 
   it("does not cache regions inferred from Vercel requests", async () => {
-    setQueueRuntimeConfig({ driver: "vercel" }, createVercelQueueRuntimeClient)
-    setQueueRuntimeRegistry({
-      welcome: async () => ({ run: async () => {} }),
-    })
+    installVercelWelcome()
 
-    await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "fra1::request" } } }, () => namedQueueHandle("welcome").send({ email: "ava@example.com" }))
+    await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "fra1::request" } } }, () => namedQueueHandle("welcome").send(SAMPLE_EMAIL))
     expect(vercelQueueMock.options).toEqual({ region: "fra1" })
-    await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "iad1::request" } } }, () => namedQueueHandle("welcome").send({ email: "ava@example.com" }))
+    await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "iad1::request" } } }, () => namedQueueHandle("welcome").send(SAMPLE_EMAIL))
     expect(vercelQueueMock.options).toEqual({ region: "iad1" })
   })
 
@@ -1419,25 +1320,23 @@ describe("vercel provider", () => {
     { explicit: undefined, queue: "fra1", runtime: "iad1", expected: "fra1" },
     { explicit: undefined, queue: undefined, runtime: "iad1", expected: "iad1" },
   ])("shares globally selected region $expected across request contexts", async ({ explicit, queue, runtime, expected }) => {
-    if (queue) process.env.QUEUE_REGION = queue;
-    process.env.VERCEL_REGION = runtime;
-    setQueueRuntimeConfig({ driver: "vercel", region: explicit }, createVercelQueueRuntimeClient);
-    setQueueRuntimeRegistry({ welcome: async () => ({ run: async () => {} }) });
-    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "ams1" } }) }, () => loadQueueClient("welcome"));
-    const second = await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "hnd1::request" } } }, () => loadQueueClient("welcome"));
-    expect(first).toBe(second);
-    expect(vercelQueueMock.options).toEqual({ region: expected });
-  });
+    if (queue) process.env.QUEUE_REGION = queue
+    process.env.VERCEL_REGION = runtime
+    installVercelWelcome(explicit)
+    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "ams1" } }) }, () => loadQueueClient("welcome"))
+    const second = await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "hnd1::request" } } }, () => loadQueueClient("welcome"))
+    expect(first).toBe(second)
+    expect(vercelQueueMock.options).toEqual({ region: expected })
+  })
 
   it("prefers the queue-region header while keeping request-selected clients separate", async () => {
-    setQueueRuntimeConfig({ driver: "vercel" }, createVercelQueueRuntimeClient);
-    setQueueRuntimeRegistry({ welcome: async () => ({ run: async () => {} }) });
-    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "fra1", "x-vercel-id": "iad1::request" } }) }, () => loadQueueClient("welcome"));
-    expect(vercelQueueMock.options).toEqual({ region: "fra1" });
-    const second = await runWithQueueRuntimeEvent({ req: { headers: new Headers({ "ce-vqsregion": "hnd1" }) } }, () => loadQueueClient("welcome"));
-    expect(first).not.toBe(second);
-    expect(vercelQueueMock.options).toEqual({ region: "hnd1" });
-  });
+    installVercelWelcome()
+    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "fra1", "x-vercel-id": "iad1::request" } }) }, () => loadQueueClient("welcome"))
+    expect(vercelQueueMock.options).toEqual({ region: "fra1" })
+    const second = await runWithQueueRuntimeEvent({ req: { headers: new Headers({ "ce-vqsregion": "hnd1" }) } }, () => loadQueueClient("welcome"))
+    expect(first).not.toBe(second)
+    expect(vercelQueueMock.options).toEqual({ region: "hnd1" })
+  })
 
   it("uses Vercel waitUntil for deferred dispatch", async () => {
     process.env.VERCEL_REGION = "iad1"
@@ -1450,7 +1349,7 @@ describe("vercel provider", () => {
       }),
     })
 
-    runWithQueueRuntimeEvent({ waitUntil: hostedVercelWaitUntil }, () => namedQueueHandle("welcome-email").defer({ email: "ava@example.com" }))
+    runWithQueueRuntimeEvent({ waitUntil: hostedVercelWaitUntil }, () => namedQueueHandle("welcome-email").defer(SAMPLE_EMAIL))
 
     expect(vercelFunctionsMock.waitUntil).toHaveBeenCalledTimes(1)
     await vercelFunctionsMock.waitUntil.mock.calls[0]?.[0]
