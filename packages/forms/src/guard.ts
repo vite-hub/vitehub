@@ -73,7 +73,8 @@ async function readBody(request: Request, kind: BodyKind, text: string): Promise
   for (const [key, value] of form.entries()) {
     if (typeof value !== "string") return undefined
     const previous = body[key]
-    body[key] = previous === undefined ? value : Array.isArray(previous) ? [...previous, value] : [previous, value]
+    if (Array.isArray(previous)) previous.push(value)
+    else body[key] = previous === undefined ? value : [previous, value]
   }
   return body
 }
