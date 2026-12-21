@@ -1,10 +1,10 @@
 import { realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import { openTrustedHost } from "./support/sandbox.ts";
 import { tempRoot } from "./support/temp-root.ts";
 import { resolveSandbox } from "../src/internal/resolve.ts";
 import { failureMessage } from "../src/internal/session.ts";
@@ -41,10 +41,7 @@ describe("SandboxSession", () => {
   })
 
   it("provides one binary-safe file contract", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
-
-    onTestFinished(() => session.close());
+    const session = await openTrustedHost();
     await session.fs.mkdir("workspace/nested", { recursive: true });
     await session.fs.writeFile("workspace/nested/data.bin", new Uint8Array([0, 1, 127, 255]));
 
@@ -68,10 +65,7 @@ describe("SandboxSession", () => {
   });
 
   it("executes with explicit cwd, environment, timeout, and cancellation", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
-
-    onTestFinished(() => session.close());
+    const session = await openTrustedHost();
     await expect(
       session.exec(
         process.execPath,
@@ -100,12 +94,9 @@ describe("SandboxSession", () => {
   });
 
   it("uses an authoritative workspace as the public and default cwd", async () => {
-    const workspace = await tempRoot("vitehub-sandbox-workspace-", tmpdir());
+    const workspace = await tempRoot("vitehub-sandbox-workspace-");
     await writeFile(join(workspace, "package.json"), "{}");
-    const sandbox = await resolveSandbox({ cwd: workspace, runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
-
-    onTestFinished(() => session.close());
+    const session = await openTrustedHost({ cwd: workspace });
     expect(await realpath(session.cwd)).toBe(await realpath(workspace));
     await expect(session.exec("test", ["-f", "package.json"])).resolves.toMatchObject({
       code: 0,
@@ -140,10 +131,7 @@ describe("SandboxSession", () => {
   });
 
   it("streams stdin to spawned processes", async () => {
-    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
-    const session = await sandbox.open();
-
-    onTestFinished(() => session.close());
+    const session = await openTrustedHost();
     const child = await session.spawn!(process.execPath, [
       "-e",
       "let text = ''; process.stdin.on('data', chunk => text += chunk); process.stdin.on('end', () => process.stdout.write(text.toUpperCase()))",
@@ -161,7 +149,7 @@ describe("SandboxSession", () => {
 
   it("rolls back newly initialized state when initialization fails", async () => {
     let seeds = 0;
-    const stateRoot = await tempRoot("vitehub-sandbox-state-", tmpdir());
+    const stateRoot = await tempRoot("vitehub-sandbox-state-");
     const sandbox = await resolveSandbox(
       {
         home: {
