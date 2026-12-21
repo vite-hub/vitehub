@@ -187,7 +187,7 @@ function pnpmPatchPaths(manifest: PackageManifest) {
 }
 
 async function parsePnpmWorkspacePatchPaths(source: string) {
-  const { parse: parseYaml } = await import('yaml')
+  const { parse: parseYaml } = await import('tinyaml/yaml')
   const workspace: unknown = parseYaml(source)
   const patchedDependencies = isPlainObject(workspace) ? Reflect.get(workspace, 'patchedDependencies') : undefined
   if (!isPlainObject(patchedDependencies)) return []

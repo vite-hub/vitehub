@@ -173,9 +173,9 @@
     "pathe": "catalog:unjs",
     "picomatch": "catalog:workspace",
     "semver": "^7.8.6",
+    "tinyaml": "catalog:runtime",
     "unimport": "catalog:unjs",
-    "valibot": "catalog:runtime",
-    "yaml": "catalog:tooling"
+    "valibot": "catalog:runtime"
   },
   "devDependencies": {
     "@cloudflare/sandbox": "catalog:sandbox",
