@@ -1,28 +1,19 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
 import { afterEach, expect, it, vi } from "vitest"
 
-import { createDriver } from "../src/drivers/fs.ts"
-import { createBlobStorage } from "../src/storage.ts"
+import { fsStorage } from "./support/storage.ts"
 
 const emitted: { name: string, data: unknown }[] = []
-const directories: string[] = []
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
   installHubEventEmitter(undefined)
   emitted.length = 0
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
 })
 
 async function storage(store = "default") {
   installHubEventEmitter({ listens: () => true, emit: async (name, data) => { emitted.push({ name, data }) }, stage: async () => ({ statements: [] }) })
-  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-events-"))
-  directories.push(base)
-  return createBlobStorage(createDriver({ base, driver: "fs" }), store, { images: false })
+  return (await fsStorage("vitehub-blob-events-", { images: false }, store)).storage
 }
 
 it.each(["default", "reports"])("identifies an object written to the %s store", async (store) => {

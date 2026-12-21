@@ -1804,6 +1804,9 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     await writeFile(join(migrationsDir, d1MigrationNamesFile), JSON.stringify({ "20261001000000_early": "0000_init.sql", "20261109120000_init": "0000_init.sql" }))
     expect(() => listD1Migrations(migrationsDir)).toThrow("gives two migrations the Wrangler name 0000_init.sql")
 
+    await writeFile(join(migrationsDir, "0000_init.sql"), "SELECT 1;")
+    expect(() => listD1Migrations(migrationsDir)).toThrow("has the Wrangler name of the migration folder 20261001000000_early")
+
     await writeFile(join(migrationsDir, d1MigrationNamesFile), '{\n<<<<<<< HEAD\n  "20261001000000_early": "0001_early.sql"\n=======\n  "20261002000000_other": "0001_other.sql"\n>>>>>>> branch\n}\n')
     expect(() => listD1Migrations(migrationsDir)).toThrow(`${join(migrationsDir, d1MigrationNamesFile)} is not valid JSON. Fix the JSON.`)
   })
