@@ -1,11 +1,9 @@
 import { spawn } from "node:child_process"
 import { existsSync, readdirSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
-import { createServer } from "node:net"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 
-import { isPlainObject } from "@vite-hub/internal/object"
 import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
 import type { Duration } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
@@ -176,32 +174,6 @@ function isString(value: unknown): value is string {
   }
 }
 
-function isNumber(value: unknown): value is number {
-  try {
-    return Number(value) === value
-  }
-  catch {
-    return false
-  }
-}
-
-async function openPort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const server = createServer()
-    server.unref()
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address()
-      const port = isPlainObject(address) && isNumber(address.port) ? address.port : undefined
-      server.close((error) => {
-        if (error) reject(error)
-        else if (port === undefined) reject(browserErrorDiagnostics.BROWSER_R0005({ message: "Failed to reserve a local browser port." }))
-        else resolve(port)
-      })
-    })
-  })
-}
-
 function chromiumRefusesSandboxAsRoot(): boolean {
   return process.getuid?.() === 0
 }
@@ -226,18 +198,16 @@ function exitError(child: ChildProcess, output: string) {
   return browserErrorDiagnostics.BROWSER_R0006({ message: `Chromium exited before its CDP endpoint was ready (${child.exitCode ?? child.signalCode}).` })
 }
 
-async function waitForEndpoint(port: number, child: ChildProcess, timeout: number): Promise<string> {
+async function waitForEndpoint(profile: string, child: ChildProcess, timeout: number): Promise<string> {
   const startupOutput = readStartupStderr(child)
   let rejectSpawn!: (error: unknown) => void
   let timer: ReturnType<typeof setTimeout> | undefined
   const spawnError = new Promise<never>((_resolve, reject) => { rejectSpawn = reject })
   const onError = (error: Error) => rejectSpawn(error)
-  const controller = new AbortController()
   child.once("error", onError)
   try {
     const timedOut = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
-        controller.abort()
         reject(browserProviderError("local", "start Chromium"))
       }, timeout)
     })
@@ -249,13 +219,13 @@ async function waitForEndpoint(port: number, child: ChildProcess, timeout: numbe
           throw browserProviderError("local", "start Chromium", { cause: exitError(child, startupOutput.text()) })
         }
         try {
-          const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
-            signal: controller.signal,
-          })
-          if (response.ok) {
-            const value: unknown = await response.json()
-            if (isPlainObject(value) && isString(value.webSocketDebuggerUrl)) return value.webSocketDebuggerUrl
+          const activePort = await readFile(join(profile, "DevToolsActivePort"), "utf8")
+          const [portText, path] = activePort.split(/\r?\n/)
+          const port = Number(portText)
+          if (!Number.isInteger(port) || port < 1 || port > 65535) {
+            throw browserErrorDiagnostics.BROWSER_R0005({ message: "Chromium reported an invalid debugging port." })
           }
+          if (path && /^\/devtools\/browser\/[a-zA-Z0-9-]+$/.test(path)) return `ws://127.0.0.1:${port}${path}`
         }
         catch (error) {
           lastError = error
@@ -266,7 +236,6 @@ async function waitForEndpoint(port: number, child: ChildProcess, timeout: numbe
     })()])
   }
   finally {
-    controller.abort()
     if (timer) clearTimeout(timer)
     child.off("error", onError)
     startupOutput.stop()
@@ -352,7 +321,6 @@ export function localBrowserWithEgress(options: LocalBrowserOptions, egress: Egr
       let proxy: EgressProxy | undefined
       try {
         const network = openOptions.network === "public" ? proxiedNetwork((proxy = await startEgressProxy(egress)).url) : []
-        const port = await openPort()
         profile = await mkdtemp(join(tmpdir(), "vitehub-browser-"))
         child = spawn(executablePath, [
           "--headless=new",
@@ -363,7 +331,7 @@ export function localBrowserWithEgress(options: LocalBrowserOptions, egress: Egr
           "--no-first-run",
           "--password-store=basic",
           "--use-mock-keychain",
-          `--remote-debugging-port=${port}`,
+          "--remote-debugging-port=0",
           `--user-data-dir=${profile}`,
           ...(options.sandbox === false || chromiumRefusesSandboxAsRoot() ? ["--no-sandbox"] : []),
           "about:blank",
@@ -373,7 +341,7 @@ export function localBrowserWithEgress(options: LocalBrowserOptions, egress: Egr
           env: { ...process.env, ...options.env },
           stdio: ["ignore", "ignore", "pipe"],
         })
-        const endpoint = await waitForEndpoint(port, child, startupTimeout)
+        const endpoint = await waitForEndpoint(profile, child, startupTimeout)
         const connection: CDPBrowserConnection = { endpoint, kind: "cdp", ...(proxy ? { onNetworkBlocked: proxy.onBlocked } : {}) }
         const id = `local:${child.pid ?? "unknown"}`
         if (paths.length) await confirmLocalExtensions(connection, { driver, sessionId: id }, paths, startupTimeout)

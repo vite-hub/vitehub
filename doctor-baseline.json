@@ -2912,37 +2912,7 @@
       "code": "DOC0045",
       "ruleId": "doctor/inline/missing-suppression-reason",
       "file": "packages/vite-hub/test/console-usage.test.ts",
-      "fingerprint": "1725ffd696ca1217358941b28c350025aa84f91bc06e3df313fc53b137473dcf"
-    },
-    {
-      "code": "DOC0045",
-      "ruleId": "doctor/inline/missing-suppression-reason",
-      "file": "packages/vite-hub/test/console-usage.test.ts",
-      "fingerprint": "5292511a7901c516f2f39ecea77a4e0e79200aa8c40f140de56d353e57f2b118"
-    },
-    {
-      "code": "DOC0045",
-      "ruleId": "doctor/inline/missing-suppression-reason",
-      "file": "packages/vite-hub/test/console-usage.test.ts",
-      "fingerprint": "9ae651121a349d8b05e8d7daa69bf9f0bb98543bca67da38f29310ec42831ac3"
-    },
-    {
-      "code": "DOC0045",
-      "ruleId": "doctor/inline/missing-suppression-reason",
-      "file": "packages/vite-hub/test/console-usage.test.ts",
-      "fingerprint": "a227cb0d7e5917ea8ba98588e422e9ab24c001e43957b952eea5d185a5f01cff"
-    },
-    {
-      "code": "DOC0045",
-      "ruleId": "doctor/inline/missing-suppression-reason",
-      "file": "packages/vite-hub/test/console-usage.test.ts",
       "fingerprint": "b25090ffe0ba483a97fe1a5613b98a97d1b4cf4a11515d5c3247cf34ab7a5c47"
-    },
-    {
-      "code": "DOC0045",
-      "ruleId": "doctor/inline/missing-suppression-reason",
-      "file": "packages/vite-hub/test/console-usage.test.ts",
-      "fingerprint": "fc2f41e623782a435fb67a3e3160bacd164f723de8a60c2f8a9b41198210b1e2"
     },
     {
       "code": "DOC0045",
@@ -5359,20 +5329,8 @@
     {
       "code": "TS0015",
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/blob/src/runtime/operations.ts",
-      "fingerprint": "e334a87ceb47cfb39dd723e5dd180a77cb8b6d5f2669e36f8199fa08e83ea7a5"
-    },
-    {
-      "code": "TS0015",
-      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
       "file": "packages/blob/src/runtime/storage.ts",
       "fingerprint": "043edb375b24e720555c8fe108a11c07431916065c2c7e020fe120fa0efbaeb2"
-    },
-    {
-      "code": "TS0015",
-      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/blob/src/storage.ts",
-      "fingerprint": "63eba8cfbaa026bce772795febef2377b8fcde9c50b052df05c8304a149a7c5e"
     },
     {
       "code": "TS0015",
@@ -9205,6 +9163,12 @@
     {
       "code": "TS0019",
       "ruleId": "typescript/evidence/no-never-under-safety",
+      "file": "packages/vite-hub/src/agent-plugins.ts",
+      "fingerprint": "edbcc7be5324d4c1b37c6fdca9fefa0c9500e770779a76034c41f3e21685aaf2"
+    },
+    {
+      "code": "TS0019",
+      "ruleId": "typescript/evidence/no-never-under-safety",
       "file": "packages/vite-hub/src/nuxt.ts",
       "fingerprint": "dd646f8a8dc331a7a14cafa4ba9ac9ff6ea8b4b45024f419bb182e54cf40ef84"
     },
@@ -10269,6 +10233,12 @@
       "ruleId": "typescript/evidence/no-restated-union",
       "file": "packages/mcp/src/eval/cases.ts",
       "fingerprint": "639fd92ac9caeb406909e8127450031d239d1af9b9640fcf56344d343eb1a1c1"
+    },
+    {
+      "code": "TS0036",
+      "ruleId": "typescript/evidence/no-restated-union",
+      "file": "packages/presets/src/babysitter/code-review.ts",
+      "fingerprint": "e6bc87137e159a6be60891286d31c829d21add4f330c29336499d21c0a0a39c7"
     },
     {
       "code": "TS0036",
@@ -23563,6 +23533,12 @@
     {
       "code": "VHUB0001",
       "ruleId": "vitehub/no-internal-imports",
+      "file": "packages/agent/src/pack.ts",
+      "fingerprint": "f71edb1cac5b70da77586aacbc35947cf3860bede39b959d15c783a4f0ad63ad"
+    },
+    {
+      "code": "VHUB0001",
+      "ruleId": "vitehub/no-internal-imports",
       "file": "packages/agent/src/provider-agent.ts",
       "fingerprint": "26957c4687b7a94fe1e90a540b76a79e4bc910f0eb31c713ec38bdb0da2bc979"
     },
@@ -25005,12 +24981,6 @@
       "ruleId": "vitehub/no-internal-imports",
       "file": "packages/browser/src/drivers/cdp.ts",
       "fingerprint": "d9f2417d202bee6a632c5496016ee8d55d60be1c77e865cc47b2f7b202cf848c"
-    },
-    {
-      "code": "VHUB0001",
-      "ruleId": "vitehub/no-internal-imports",
-      "file": "packages/browser/src/drivers/local.ts",
-      "fingerprint": "9f8a6c340bd83723f344884e47ce5732332d04bdd05354d7613ddc8259a24d6c"
     },
     {
       "code": "VHUB0001",
@@ -28695,6 +28665,12 @@
       "ruleId": "vitehub/no-internal-imports",
       "file": "packages/content/src/collection-history.ts",
       "fingerprint": "1c6144087fdb72d0e875221730a5273b13f08cce9098433214039eba21f202ff"
+    },
+    {
+      "code": "VHUB0001",
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "packages/content/src/collection-revisions.ts",
+      "fingerprint": "39250df9e3052c8b3b9bec35b4e40d591e4674e12c3ad52b6fee3950b5b11ea1"
     },
     {
       "code": "VHUB0001",
@@ -33764,7 +33740,19 @@
       "code": "VHUB0001",
       "ruleId": "vitehub/no-internal-imports",
       "file": "packages/vite-hub/src/agent-plugins.ts",
+      "fingerprint": "08e3ca881139a41d1b46dc9f4241791bfeff93561fa33f85f647cf3255e8118a"
+    },
+    {
+      "code": "VHUB0001",
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "packages/vite-hub/src/agent-plugins.ts",
       "fingerprint": "16addfb7936367846c080b9703e7fa2b726803c5b8973725d7ee040f85ea5817"
+    },
+    {
+      "code": "VHUB0001",
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "packages/vite-hub/src/agent-plugins.ts",
+      "fingerprint": "9970783fdd173227a9a8bd96ecd772cdff06d039be62ce9046bbb749dcff29b1"
     },
     {
       "code": "VHUB0001",
@@ -40262,6 +40250,12 @@
       "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "packages/content/src/realtime.ts",
+      "fingerprint": "2d018245552184bf5aa9f93c39db9d4228ceb312ecd4f26f44f53dcc9fa1fd39"
+    },
+    {
+      "code": "VHUB0036",
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "packages/content/src/realtime.ts",
       "fingerprint": "8742f040abe115e7aac4985854580c5a58306d7cc9c03e67d9d0e21bcff0650b"
     },
     {
@@ -40713,6 +40707,18 @@
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "packages/docs/runtime/app/components/DocsFileIcon.vue",
       "fingerprint": "c6850f43c9802bc70513b7121d384b85b01e6e509f9c9ba6ab084bc242d3c409"
+    },
+    {
+      "code": "VHUB0036",
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "packages/docs/runtime/app/components/DocsFooterLinks.vue",
+      "fingerprint": "2a35d0a161d0575321ba154a6625f6446740a67be8f9f72aba5a1d8da24896b1"
+    },
+    {
+      "code": "VHUB0036",
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "packages/docs/runtime/app/components/DocsFooterLinks.vue",
+      "fingerprint": "acbb37059b68413d247f03542b43698a521cb7435b9c348fa3826ccb358a3b2a"
     },
     {
       "code": "VHUB0036",
@@ -43088,6 +43094,12 @@
       "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "packages/vite-hub/src/agent-plugins.ts",
+      "fingerprint": "3ca0b5b35172e11fb7ac27f180e1489dd33955f3c2834fbfd83be0e2bc2c8d10"
+    },
+    {
+      "code": "VHUB0036",
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "packages/vite-hub/src/agent-plugins.ts",
       "fingerprint": "a58e7dd16e2550d3f4e916524903dc194aa2f6259bd65216ad44f94f3ea58047"
     },
     {
@@ -43263,6 +43275,12 @@
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "packages/vite-hub/src/agent/mcp.ts",
       "fingerprint": "c4a0cc50d002130c1a0c9fd889412b54069be1da4cb0dcc3e6185544bb20124e"
+    },
+    {
+      "code": "VHUB0036",
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "packages/vite-hub/src/agent/pack.ts",
+      "fingerprint": "addbf12cb01e7626b975763456ef7c31c5bdd11c031e19c689d74809533085eb"
     },
     {
       "code": "VHUB0036",
@@ -43939,6 +43957,12 @@
     {
       "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "packages/vite-hub/src/console/runtime/components/console-comark-component.vue",
+      "fingerprint": "9ea4a891928e8dc1539d58e0627fd58159852141be2ad21a72c28982de127994"
+    },
+    {
+      "code": "VHUB0036",
+      "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "packages/vite-hub/src/console/runtime/components/console-comment-thread.vue",
       "fingerprint": "2dd90f99bb3620124b9f71f7d5b10f92d04abf8ebba6f7d7112242ccea862455"
     },
@@ -44019,6 +44043,12 @@
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "packages/vite-hub/src/console/runtime/components/console-document-pill.vue",
       "fingerprint": "e5c211a2cc46c3ad07cc77d63c3b2cba1d8050010fac36b5813332a9e536c627"
+    },
+    {
+      "code": "VHUB0036",
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "packages/vite-hub/src/console/runtime/components/console-document-preview.vue",
+      "fingerprint": "627c83ef45c4994d66d54e130be9a8cc8e20679e2e86443f9843e35a18481671"
     },
     {
       "code": "VHUB0036",
@@ -44115,6 +44145,12 @@
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "packages/vite-hub/src/console/runtime/components/console-markdown-editor.vue",
       "fingerprint": "0e75a85f8edf43eb94bb9a8c60bb17bcdb4046e47514279dd0f8a7791049419c"
+    },
+    {
+      "code": "VHUB0036",
+      "ruleId": "vitehub/prefer-vite-hub-imports",
+      "file": "packages/vite-hub/src/console/runtime/components/console-markdown-editor.vue",
+      "fingerprint": "171a11b6211412fd45aabbaf3b0d2fb5f69e6ca87e62090ea90222292d7bc131"
     },
     {
       "code": "VHUB0036",
@@ -46857,6 +46893,12 @@
       "ruleId": "vue/template/prefer-same-name-prop-shorthand",
       "file": "packages/docs/runtime/app/components/DocsAsideFooter.vue",
       "fingerprint": "9f73f12e6de13941303f013d4546f5e60fb37d25a0e1f70803bc334f6af50040"
+    },
+    {
+      "code": "VUE0023",
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "packages/docs/runtime/app/components/DocsAsideFooter.vue",
+      "fingerprint": "a21f25f02679043c568637ea7388d39773c86d38b240bfb53f5ce2d65348c895"
     },
     {
       "code": "VUE0023",

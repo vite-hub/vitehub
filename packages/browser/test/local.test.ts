@@ -39,20 +39,37 @@ describe("localBrowser", () => {
     await expect(provider.open({ idleTimeout: "2m" })).rejects.toThrow("configure an idle timeout for a local Chromium")
   })
 
-  it("applies startupTimeout while the Chromium endpoint is unresponsive", async () => {
+  async function fakeChromium(ready: boolean) {
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
     tempDirectories.push(root)
-    const executablePath = join(root, "unresponsive-browser")
+    const executablePath = join(root, "chromium")
     await writeFile(executablePath, [
       "#!/usr/bin/env node",
-      'import { createServer } from "node:http"',
-      'const argument = process.argv.find(value => value.startsWith("--remote-debugging-port="))',
-      'const port = Number(argument?.slice("--remote-debugging-port=".length))',
-      'createServer(() => {}).listen(port, "127.0.0.1")',
+      'import { writeFileSync } from "node:fs"',
+      'import { join } from "node:path"',
+      'if (!process.argv.includes("--remote-debugging-port=0")) process.exit(1)',
+      'const profile = process.argv.find(value => value.startsWith("--user-data-dir=")).slice("--user-data-dir=".length)',
+      ready ? 'writeFileSync(join(profile, "DevToolsActivePort"), "45678\\n/devtools/browser/test")' : "",
+      "setInterval(() => {}, 1000)",
       "",
     ].join("\n"))
     await chmod(executablePath, 0o755)
-    const provider = localBrowser({ executablePath, startupTimeout: "100ms" })
+    return executablePath
+  }
+
+  it("lets Chromium bind its own debugging port and reads it from the fresh profile", async () => {
+    const provider = localBrowser({ executablePath: await fakeChromium(true) })
+    const session = await provider.open()
+    try {
+      expect(session.connection.endpoint).toBe("ws://127.0.0.1:45678/devtools/browser/test")
+    }
+    finally {
+      await session.close()
+    }
+  })
+
+  it("applies startupTimeout while Chromium has not published its endpoint", async () => {
+    const provider = localBrowser({ executablePath: await fakeChromium(false), startupTimeout: "100ms" })
 
     const startedAt = Date.now()
     await expect(provider.open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
