@@ -1,18 +1,10 @@
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
-import { afterEach, describe, expect, it } from "vitest";
-import { createDatabaseEnvStore, listDatabaseEnvNamespaces } from "../src/database.ts";
-
-const cleanup: Array<() => void> = [];
-afterEach(() => {
-  for (const close of cleanup.splice(0)) close();
-});
+import { describe, expect, it } from "vitest";
+import { listDatabaseEnvNamespaces } from "../src/database.ts";
+import { createTestEnvStore, openTestDb } from "./support/database.ts";
 
 function setup() {
-  const client = createClient({ url: ":memory:" });
-  cleanup.push(() => client.close());
-  const db = drizzle({ client });
-  const store = (namespace: string) => createDatabaseEnvStore({ db, encryptionKeys: [new Uint8Array(32).fill(4)], namespace });
+  const { db } = openTestDb();
+  const store = (namespace: string) => createTestEnvStore({ db, encryptionKey: new Uint8Array(32).fill(4), namespace }).store;
   return { db, store };
 }
 
