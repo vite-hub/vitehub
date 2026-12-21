@@ -2,6 +2,8 @@
 
 Start a Nuxt website with an editor on the same development server.
 
+![Northping](./screenshot.png)
+
 ```sh
 pnpm dev
 ```
