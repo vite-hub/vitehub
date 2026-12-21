@@ -25,14 +25,13 @@ export interface AgentInvocationUsage {
   totalTokens?: number
 }
 
-export interface AgentUsageTotal {
+interface AgentUsageTotalFields {
   cacheWriteTokensAvailable: boolean
   cacheWriteTokens: number
   cachedInputTokensAvailable: boolean
   cachedInputTokens: number
   costAvailable: boolean
   costEstimated: boolean
-  cost: AgentUsageDecimal
   inputTokensAvailable: boolean
   inputTokens: number
   invocations: number
@@ -43,6 +42,10 @@ export interface AgentUsageTotal {
   reasoningTokens: number
   totalTokensAvailable: boolean
   totalTokens: number
+}
+
+export interface AgentUsageTotal extends AgentUsageTotalFields {
+  cost: AgentUsageDecimal
 }
 
 export interface AgentUsageDecimal {
@@ -50,26 +53,10 @@ export interface AgentUsageDecimal {
   units: bigint
 }
 
-export interface AgentUsageTotals {
-  cacheWriteTokensAvailable: boolean
-  cacheWriteTokens: number
-  cachedInputTokensAvailable: boolean
-  cachedInputTokens: number
-  costAvailable: boolean
-  costEstimated: boolean
+export interface AgentUsageTotals extends AgentUsageTotalFields {
   costUsd: string
   averageCostUsd?: string
-  inputTokensAvailable: boolean
-  inputTokens: number
   invocationsAvailable: boolean
-  invocations: number
-  pricedInvocations: number
-  outputTokensAvailable: boolean
-  outputTokens: number
-  reasoningTokensAvailable: boolean
-  reasoningTokens: number
-  totalTokensAvailable: boolean
-  totalTokens: number
 }
 
 export type AgentUsageWindowName = "24h" | "7d" | "14d" | "30d" | "90d"
