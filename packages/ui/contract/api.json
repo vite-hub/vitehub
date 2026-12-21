@@ -5898,7 +5898,8 @@
         "tab"
       ],
       "dataSlots": [
-        "page-pill"
+        "page-pill",
+        "page-pill-tab"
       ],
       "rootDataSlots": [
         "page-pill"

@@ -101,7 +101,11 @@ describe("@vite-hub/ui package contract", () => {
     const surfaces = stylesheet.replace(/\[data-slot=["']?agent-session-bubble["']?\]\[data-folded\]\s*\[data-slot=["']?agent-session-bubble-text["']?\]\s*\{[^}]*\}/g, "");
     expect(surfaces).not.toMatch(/mask-image|linear-gradient/);
     const blurred = [...surfaces.matchAll(/([^{}]+)\{[^{}]*backdrop-filter:/g)].map(match => match[1]);
-    expect(blurred).toEqual([":is([data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content])"]);
+    expect(blurred).toEqual([
+      ":is([data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content])",
+      "[data-slot=page-pill]",
+      "[data-slot=page-pill-tab]",
+    ]);
   });
 
   it("ships minified scoped surface stylesheets smaller than the full bundle", () => {

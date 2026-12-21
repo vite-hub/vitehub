@@ -23,7 +23,7 @@ In Nuxt a button with `to` uses Nuxt Link. In Vue it uses an anchor unless you p
 
 ## Floating page pill
 
-Import [`PagePill`](https://vitehub.dev/docs/ui/page-pill) from `@vite-hub/ui`. Put the main buttons in the default slot and use `<template v-if="design" #tab>` for contextual actions such as Undo, Redo and Reset. Both rows use the same dark colors as the Drop toolbar.
+Import [`PagePill`](https://vitehub.dev/docs/ui/page-pill) from `@vite-hub/ui`. Put the main buttons in the default slot and use `<template v-if="design" #tab>` for contextual actions such as Undo, Redo and Reset. Both rows keep the dark colors of the Drop toolbar in light and dark mode.
 
 ## Sidebar footer
 

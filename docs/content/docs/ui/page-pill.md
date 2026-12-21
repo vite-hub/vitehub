@@ -6,7 +6,7 @@ navigation.group: Parts
 icon: i-lucide-panel-bottom
 ---
 
-Use `PagePill` to keep tools within reach while the page scrolls. Select **Enlarge** to change the heading size. **Design** shows or hides the second row, where you can undo, redo or reset the change.
+Use `PagePill` to keep tools within reach while the page scrolls. Select **Enlarge** to change the heading size. **Design** shows or hides the tab, where you can undo, redo or reset the change.
 
 ::example{name="PagePillExample" height=14}
 ::
@@ -17,20 +17,28 @@ Follow [Installation](/docs/ui/installation). The Nuxt module registers `PagePil
 
 ## Usage
 
-Put the main buttons in the default slot. Use `v-if` on `#tab` to attach a second row to the bar. The app owns the active tool and its actions.
+Put the main buttons in the default slot. Use `v-if` on `#tab` to attach a compact tab to the bar. This example uses Nuxt Icon for the SVGs. The app owns the active tool and its actions.
 
 ```vue
 <PagePill label="Editor tools">
-  <button type="button" :aria-pressed="design" @click="design = !design">Design</button>
+  <button type="button" :aria-pressed="design" @click="design = !design">
+    <Icon name="i-lucide-pen-tool" /> Design
+  </button>
   <template v-if="design" #tab>
-    <button type="button" @click="undo">Undo</button>
-    <button type="button" @click="redo">Redo</button>
-    <button type="button" @click="reset">Reset</button>
+    <button type="button" aria-label="Undo" title="Undo" @click="undo">
+      <Icon name="i-lucide-undo-2" />
+    </button>
+    <button type="button" aria-label="Redo" title="Redo" @click="redo">
+      <Icon name="i-lucide-redo-2" />
+    </button>
+    <button type="button" aria-label="Reset" title="Reset" @click="reset">
+      <Icon name="i-lucide-rotate-ccw" />
+    </button>
   </template>
 </PagePill>
 ```
 
-The pill starts at the bottom center. Drag the mark to another edge or press it to collapse the bar. The browser remembers both choices for each label. Both rows use the dark colors of the Drop review toolbar in light and dark themes. Page styles do not reach the buttons inside the shadow root.
+The bar floats at the bottom center. The bar and tab keep the dark surface of the Drop viewer in both themes. To place the bar in an existing dock, set `position: relative` and `inset: auto` on `PagePill`.
 
 ## Accessibility
 

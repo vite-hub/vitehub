@@ -1,0 +1,93 @@
+@layer components {
+  [data-slot="page-pill"] {
+    position: fixed;
+    inset-inline: 0;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    z-index: 40;
+    margin-inline: auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: calc(100% - 16px);
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid rgb(255 255 255 / 12%);
+    border-radius: 12px;
+    background: rgb(17 17 17 / 92%);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+    backdrop-filter: blur(8px);
+    color-scheme: dark;
+    color: #d4d4d4;
+    font: 500 12px/1 ui-sans-serif, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+
+    & button {
+      display: inline-flex;
+      flex: none;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      min-width: 28px;
+      height: 28px;
+      gap: 4px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      white-space: nowrap;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background-color 150ms ease-out, color 150ms ease-out, scale 150ms ease-out;
+    }
+
+    & button[aria-label]:has(> :is(svg, .iconify, [data-slot="icon"]):only-child) { padding: 0; }
+    & button > :is(svg, .iconify, [data-slot="icon"]) { width: 15px; height: 15px; }
+    & button:disabled { opacity: 0.5; cursor: default; }
+    & button:focus-visible {
+      outline: 1px solid rgb(255 255 255 / 45%);
+      outline-offset: -1px;
+      background: rgb(255 255 255 / 8%);
+      color: #fafafa;
+    }
+    @media (hover: hover) {
+      & button:where(:enabled:hover) { background: rgb(255 255 255 / 8%); color: #fafafa; }
+    }
+    & button:is([aria-pressed="true"], [aria-expanded="true"]) { background: #fafafa; color: #0a0a0a; }
+    & button:focus-visible:is([aria-pressed="true"], [aria-expanded="true"]) { outline-offset: 1px; }
+    @media (prefers-reduced-motion: no-preference) {
+      & button:enabled:active { scale: 0.96; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      & button { transition: none; }
+    }
+  }
+
+  [data-slot="page-pill-tab"] {
+    position: absolute;
+    bottom: calc(100% + 1px);
+    left: 50%;
+    translate: -50% 0;
+    display: flex;
+    width: max-content;
+    max-width: calc(100vw - 16px);
+    overflow: auto;
+    padding-inline: 1px;
+    border: inherit;
+    border-bottom: 0;
+    border-radius: 8px 8px 0 0;
+    background: inherit;
+    backdrop-filter: inherit;
+
+    & button { min-width: 22px; height: 20px; border-radius: 5px; }
+    & button > :is(svg, .iconify, [data-slot="icon"]) { width: 12px; height: 12px; }
+  }
+
+  @media (pointer: coarse) {
+    [data-slot="page-pill"] button { min-width: 44px; height: 44px; }
+  }
+}
