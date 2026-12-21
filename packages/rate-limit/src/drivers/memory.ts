@@ -1,6 +1,6 @@
 import type { RateLimitDriver, RateLimitDriverInput, RateLimitDriverResult } from "../types.ts"
 import { memoryRateLimitCapabilities } from "../capabilities.ts"
-import { rateLimitAlgorithmsOf, retryAfterSeconds } from "../internal/algorithms.ts"
+import { assertWindowTimestamp, rateLimitAlgorithmsOf, retryAfterSeconds, slidingWindowRetryAt } from "../internal/algorithms.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
 interface Hit {
@@ -39,12 +39,7 @@ function entryKey(input: RateLimitDriverInput): string {
   return JSON.stringify([input.algorithm, input.name ?? "default", input.windowMs, input.key])
 }
 
-function assertTimestamp(resetAt: number): number {
-  if (!Number.isFinite(resetAt) || resetAt <= 0 || resetAt > 8.64e15) {
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_R0045({ message: "[vitehub] Memory Rate Limit window end must be a positive timestamp at most 8640000000000000 milliseconds." })
-  }
-  return resetAt
-}
+const assertTimestamp = (resetAt: number) => assertWindowTimestamp(resetAt, "Memory")
 
 function replaceHits(entry: MemoryEntry, hits: Hit[]): void {
   entry.hits = hits
@@ -113,15 +108,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
     expireHits(entry, timestamp - input.windowMs)
     const used = entry.count
     if (used + input.cost > input.limit) {
-      let freed = 0
-      let retryAt = timestamp + input.windowMs
-      for (const hit of entry.hits) {
-        freed += hit.cost
-        if (used - freed + input.cost <= input.limit) {
-          retryAt = hit.at + input.windowMs
-          break
-        }
-      }
+      const retryAt = slidingWindowRetryAt(entry.hits, used, input.cost, input.limit, input.windowMs, timestamp + input.windowMs)
       entry.resetAt = assertTimestamp(entry.hits[0]!.at + input.windowMs)
       return { allowed: false, remaining: Math.max(0, input.limit - used), resetAt: entry.resetAt, retryAfter: retryAfterSeconds(retryAt - timestamp), used }
     }
