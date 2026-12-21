@@ -13,7 +13,6 @@ import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createFakeGitHub, textSha } from "../../workspace/test/fake-github.ts"
-import { contentSessionsSchema } from "../src/database.ts"
 import { documents } from "../src/collections.ts"
 import { defineContent, defineContentHandler } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
@@ -27,6 +26,20 @@ let fake: FakeGitHub
 let workspaces = 0
 
 const page = (title: string, body = "Body\n") => `---\ntitle: ${title}\n---\n${body}`
+const ada = { user: { id: "ada" } } as never
+const branchesWith = (prefix: string) => fake.branchNames().filter(name => name.startsWith(prefix))
+const writeHistory = (workspace: string) => openWorkspaceFiles(workspace as never, { mode: "write" }).history
+
+function onMain(changes: Record<string, string | null>) {
+  const head = fake.commit("main", changes)
+  vi.advanceTimersByTime(6_000)
+  return head
+}
+
+function mergePr(number = 1, method?: "merge" | "squash" | "rebase", advance = 6_000) {
+  fake.mergePullRequest(number, method)
+  vi.advanceTimersByTime(advance)
+}
 
 beforeEach(() => {
   fake = createFakeGitHub()
@@ -112,13 +125,12 @@ describe("Content on the GitHub store", () => {
   it("lists ordinary Git edits in dashboard recency but not in activity", async () => {
     const { content } = await setup({ authorize: () => true })
     const actions = createContentConsoleActions({ default: content })
-    const context = { user: { id: "ada" } }
     const date = "2026-10-20T08:00:00.000Z"
     fake.commit("main", { "content/posts/a.md": page("Edited in Git") }, { author: { date, name: "Ada" } })
     fake.commit("main", { "README.md": "# Edited readme\n" })
 
-    expect(await actions.get({ collection: "posts", id: "a" }, context)).toMatchObject({ updatedAt: date })
-    const overview = await actions.overview({}, context)
+    expect(await actions.get({ collection: "posts", id: "a" }, ada)).toMatchObject({ updatedAt: date })
+    const overview = await actions.overview({}, ada)
     expect(overview.activity).toEqual([])
     expect(overview.collections[0]?.recent).toEqual([{ id: "a", title: "Edited in Git", updatedAt: date }])
   })
@@ -177,8 +189,7 @@ describe("Content on the GitHub store", () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     const { posts, workspace } = await setup()
     await posts.save("b", { data: { title: "B" }, body: "Draft\n" })
-    fake.commit("main", { "content/posts/a.md": page("Updated A") })
-    vi.advanceTimersByTime(6_000)
+    onMain({ "content/posts/a.md": page("Updated A") })
     cleanup.push(registerWorkspacePlugin(workspace, {
       id: "save-after-sync",
       hooks: { "write:after": async ({ ref, path }) => {
@@ -233,7 +244,7 @@ describe("Content on the GitHub store", () => {
   it("denies writes outside the collections at the repository root", async () => {
     const { workspace, posts } = await setup()
     await posts.save("b", { data: { title: "B" }, body: "" })
-    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
+    const history = writeHistory(workspace)
     const head = (await history.head({ ref: "draft" }))!.id
     await expect(history.commit({ ref: "draft", ifHead: head, changes: { put: { "package.json": { content: "{\"name\":\"x\"}" } } } }))
       .rejects.toThrow("does not allow writeFile for package.json")
@@ -294,11 +305,6 @@ describe("Content on the GitHub store", () => {
   })
 
   describe("with changes made directly on the published branch", () => {
-    function onMain(changes: Record<string, string>) {
-      fake.commit("main", changes)
-      vi.advanceTimersByTime(6_000)
-    }
-
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["Date"] })
     })
@@ -466,8 +472,7 @@ describe("Content on the GitHub store", () => {
         vi.advanceTimersByTime(6_000)
       }
       else {
-        const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
-        await history.commit({ ref: "draft", ifHead: fake.head("vitehub/content")!, changes: { put: { "content/posts/d.md": page("D") } } })
+        await writeHistory(workspace).commit({ ref: "draft", ifHead: fake.head("vitehub/content")!, changes: { put: { "content/posts/d.md": page("D") } } })
       }
       expect(await posts.status("a")).toMatchObject({ state: "published" })
       if (writer === "workspace") await posts.save("e", { data: { title: "E" }, body: "" })
@@ -480,8 +485,7 @@ describe("Content on the GitHub store", () => {
       const { posts, content, workspace } = await setup()
       await posts.save("a", { data: { title: "A draft" }, body: "" })
       onMain({ "content/posts/a.md": page("A main") })
-      const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
-      await history.commit({ ref: "draft", ifHead: fake.head("vitehub/content")!, changes: { put: { "content/posts/b.md": page("B") } } })
+      await writeHistory(workspace).commit({ ref: "draft", ifHead: fake.head("vitehub/content")!, changes: { put: { "content/posts/b.md": page("B") } } })
       const main = fake.head("main")
       await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { ref: "published", documents: [{ id: "a" }] } })
       expect(fake.head("main")).toBe(main)
@@ -549,8 +553,7 @@ describe("Content on the GitHub store", () => {
       const { posts, content } = await setup()
       const input = { data: { title: "A draft" }, body: "" }
       const draft = await posts.save("a", input)
-      fake.commit("main", { "content/posts/a.md": null })
-      vi.advanceTimersByTime(6_000)
+      onMain({ "content/posts/a.md": null })
       await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
       expect(await posts.get("a", { ref: "published" })).toBeNull()
       await posts.save("a", input, { ifDigest: draft.digest, ifPublishedDigest: null })
@@ -588,12 +591,18 @@ describe("Content on the GitHub store", () => {
   describe("with publish: pr", () => {
     const merges = () => fake.requests.filter(request => request.method === "POST" && request.path.endsWith("/merges"))
 
+    async function setupPr(options: Parameters<typeof setup>[0] = {}, draft: { body?: string, id?: string, title?: string } | false = {}) {
+      const ctx = await setup({ publish: "pr", ...options })
+      if (draft !== false) await ctx.posts.save(draft.id ?? "b", { data: { title: draft.title ?? "B" }, body: draft.body ?? "" })
+      return ctx
+    }
+
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["Date"] })
     })
 
     it("opens a pull request instead of committing to the published branch", async () => {
-      const { posts, content } = await setup({ publish: "pr" })
+      const { posts, content } = await setupPr({}, false)
       const published = vi.fn()
       content.onChange("published", published)
       await posts.save("b", { data: { title: "B" }, body: "New\n" })
@@ -614,63 +623,57 @@ describe("Content on the GitHub store", () => {
 
     it("drops the tags of the merged document when the merge reaches the instance, not when the pull request opens", async () => {
       const invalidate = vi.fn()
-      const { posts, content } = await setup({ publish: "pr", invalidate })
+      const { posts, content } = await setupPr({ invalidate }, false)
       await content.list("posts")
       await posts.save("b", { data: { title: "B" }, body: "New\n" })
       await content.publish()
       await content.list("posts")
       expect(invalidate).not.toHaveBeenCalled()
-      fake.mergePullRequest(1)
-      vi.advanceTimersByTime(60_000)
+      mergePr(1, undefined, 60_000)
       await content.list("posts")
       expect(invalidate).toHaveBeenCalledTimes(1)
       expect(invalidate).toHaveBeenCalledWith(["content:posts", "content:posts:b"])
     })
 
     it("retries failed preparation after an abandoned reservation expires", async () => {
-      const { posts, content } = await setup({ publish: "pr", database: false })
-      await posts.save("b", { data: { title: "B" }, body: "" })
-      vi.useFakeTimers({ toFake: ["Date"] })
+      const { content } = await setupPr({ database: false })
       let preparingFails = true
       fake.respond(request => preparingFails && request.operation === "UpdateRefs"
         ? Response.json({ message: "Unavailable" }, { status: 503 }) : undefined)
       await expect(content.publish({ collection: "posts", ids: ["b"] })).rejects.toThrow()
-      expect(fake.branchNames().filter(name => name.startsWith("vitehub/reservations/"))).toHaveLength(1)
+      expect(branchesWith("vitehub/reservations/")).toHaveLength(1)
       await expect(content.publish({ collection: "posts", ids: ["b"] })).rejects.toMatchObject({ code: "CONTENT_R0017" })
       vi.advanceTimersByTime(5 * 60_000 + 1)
       preparingFails = false
       const result = await content.publish({ collection: "posts", ids: ["b"] })
       expect(result.pullRequest?.number).toBe(1)
-      expect(fake.branchNames().filter(name => name.startsWith("vitehub/reservations/"))).toEqual([])
+      expect(branchesWith("vitehub/reservations/")).toEqual([])
     })
 
     it("keeps an ambiguous PR creation reserved until GitHub reports its result", async () => {
-      const { posts, content } = await setup({ publish: "pr", database: false })
-      await posts.save("b", { data: { title: "B" }, body: "" })
-      vi.useFakeTimers({ toFake: ["Date"] })
+      const { content } = await setupPr({ database: false })
       let openingFails = true
       fake.respond(request => openingFails && request.method === "POST" && request.path.endsWith("/pulls")
         ? Response.json({ message: "Unknown outcome" }, { status: 503 }) : undefined)
       await expect(content.publish({ collection: "posts", ids: ["b"] })).rejects.toThrow("503")
-      const [branch] = fake.branchNames().filter(name => name.startsWith("vitehub/publish/"))
+      const [branch] = branchesWith("vitehub/publish/")
       expect(branch).toBeDefined()
       openingFails = false
       vi.advanceTimersByTime(5 * 60_000 + 1)
       await expect(content.publish({ collection: "posts", ids: ["b"] })).rejects.toMatchObject({ code: "CONTENT_R0017" })
       fake.openPull(branch!, "main", "Late publish")
-      const fresh = await setup({ publish: "pr", database: false, seed: false })
+      const fresh = await setupPr({ database: false, seed: false }, false)
       expect((await fresh.posts.status("b"))?.pullRequest?.number).toBe(1)
       await expect(fresh.content.publish({ collection: "posts", ids: ["b"] })).rejects.toMatchObject({ code: "CONTENT_R0017" })
       expect(fake.pulls).toHaveLength(1)
     })
 
     it.each(["staging", "published"])("stops treating a retargeted pull request as a pending publish (base: %s)", async (base) => {
-      const { posts, content } = await setup({ publish: "pr", database: false })
-      await posts.save("b", { data: { title: "B" }, body: "" })
+      const { content } = await setupPr({ database: false })
       await content.publish({ collection: "posts", ids: ["b"] })
       fake.setBranch(base, fake.head("main")!, fake.tree("main"))
       fake.pulls[0]!.base = base
-      const fresh = await setup({ publish: "pr", database: false, seed: false })
+      const fresh = await setupPr({ database: false, seed: false }, false)
       expect((await fresh.posts.status()).find(document => document.id === "b")?.pullRequest).toBeUndefined()
       const result = await fresh.content.publish({ collection: "posts", ids: ["b"] })
       expect(result.pullRequest?.number).toBe(2)
@@ -678,8 +681,7 @@ describe("Content on the GitHub store", () => {
     })
 
     it.each([false, true])("publishes disjoint documents from one draft in the same second (concurrent: %s)", async (concurrent) => {
-      const { posts, content } = await setup({ publish: "pr" })
-      await posts.save("b", { data: { title: "B" }, body: "" })
+      const { posts, content } = await setupPr()
       await posts.save("c", { data: { title: "C" }, body: "" })
       const publish = (id: string) => content.publish({ collection: "posts", ids: [id] })
       const results = concurrent ? await Promise.all([publish("b"), publish("c")]) : [await publish("b"), await publish("c")]
@@ -688,11 +690,10 @@ describe("Content on the GitHub store", () => {
     })
 
     it.each(["same", "partial", "none"])("coordinates separate runtimes (overlap: %s)", async (overlap) => {
-      const first = await setup({ publish: "pr", database: false })
-      await first.posts.save("b", { data: { title: "B" }, body: "" })
+      const first = await setupPr({ database: false })
       await first.posts.save("c", { data: { title: "C" }, body: "" })
       await first.posts.save("d", { data: { title: "D" }, body: "" })
-      const second = await setup({ publish: "pr", database: false, seed: false })
+      const second = await setupPr({ database: false, seed: false }, false)
       await Promise.all([first.posts.status(), second.posts.status()])
       const results = await Promise.allSettled([
         first.content.publish({ collection: "posts", ids: overlap === "partial" ? ["b", "c"] : ["b"] }),
@@ -700,7 +701,7 @@ describe("Content on the GitHub store", () => {
       ])
       expect(results.filter(result => result.status === "fulfilled")).toHaveLength(overlap === "none" ? 2 : 1)
       expect(fake.pulls).toHaveLength(overlap === "none" ? 2 : 1)
-      expect(fake.branchNames().filter(name => name.startsWith("vitehub/reservations/"))).toEqual([])
+      expect(branchesWith("vitehub/reservations/")).toEqual([])
       if (overlap !== "none") {
         const loser = results[0]!.status === "fulfilled" ? second : first
         await expect(loser.content.publish({ collection: "posts", ids: [overlap === "partial" ? "c" : "b"] })).rejects.toMatchObject({ code: "CONTENT_R0017" })
@@ -709,69 +710,57 @@ describe("Content on the GitHub store", () => {
     })
 
     it("checks Content validation before a direct history merge publishes a draft", async () => {
-      const { posts, workspace } = await setup({ publish: "pr" })
+      const { posts, workspace } = await setupPr({}, false)
       await posts.save("b", { data: { title: 123 as never }, body: "" })
       const main = fake.head("main")
-      await expect(openWorkspaceFiles(workspace, { mode: "write" }).history.merge!({ from: "draft", into: "published" })).rejects.toThrow()
+      await expect(writeHistory(workspace).merge!({ from: "draft", into: "published" })).rejects.toThrow()
       expect(fake.head("main")).toBe(main)
-      expect(fake.branchNames().filter(name => name.startsWith("vitehub/merge/"))).toEqual([])
+      expect(branchesWith("vitehub/merge/")).toEqual([])
     })
 
     it("returns the pull request from the Console publish action", async () => {
-      const { posts, workspace } = await setup({ publish: "pr" })
+      const { content, posts } = await setupPr({ authorize: () => true }, false)
       const saved = await posts.save("b", { data: { title: "B" }, body: "" })
-      const editor = defineContent({
-        store: { repo: "onmax/repo", workspace, publish: "pr" },
-        collections: { posts: documents({ path: "content/posts/**/*.md", fields: { title: z.string() } }) },
-        authorize: () => true,
-        logger: false,
-      })
-      cleanup.push(() => editor.dispose())
-      const result = await createContentConsoleActions({ default: editor }).publish({ collection: "posts", expect: [{ id: "b", digest: saved.digest }] }, { user: { id: "ada" } } as never)
+      const result = await createContentConsoleActions({ default: content }).publish({ collection: "posts", expect: [{ id: "b", digest: saved.digest }] }, ada)
       expect(result).toMatchObject({ documents: [{ id: "b", change: "add" }], pullRequest: { number: 1, url: "https://github.com/onmax/repo/pull/1" } })
     })
 
     it("shows the pull request on the documents until the published branch has their bytes", async () => {
-      const { posts, content } = await setup({ publish: "pr" })
-      await posts.save("b", { data: { title: "B" }, body: "" })
+      const { posts, content } = await setupPr()
       await posts.save("a", { data: { title: "A edited" }, body: "" })
       await content.publish({ collection: "posts", ids: ["b"] })
       vi.advanceTimersByTime(6_000)
       const pr = { number: 1, url: "https://github.com/onmax/repo/pull/1" }
       expect(await posts.status("b")).toMatchObject({ state: "draft", pullRequest: pr })
       expect((await posts.status("a"))?.pullRequest).toBeUndefined()
-      fake.mergePullRequest(1)
-      vi.advanceTimersByTime(6_000)
+      mergePr(1)
       expect(await posts.status("b")).toMatchObject({ state: "published" })
       expect((await posts.status("b"))?.pullRequest).toBeUndefined()
       expect(await posts.get("b")).toMatchObject({ data: { title: "B" } })
     })
 
     it("applies the conflict rules of commit mode and opens nothing", async () => {
-      const { posts, content } = await setup({ publish: "pr" })
+      const { posts, content } = await setupPr({}, false)
       const a = (await posts.raw("a"))!
       await posts.save("a", { data: { title: "A draft" }, body: "" }, { ifDigest: a.digest })
       vi.advanceTimersByTime(6_000)
-      fake.commit("main", { "content/posts/a.md": page("A main") })
-      vi.advanceTimersByTime(6_000)
+      onMain({ "content/posts/a.md": page("A main") })
       await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { ref: "published", documents: [{ id: "a" }] } })
       expect(fake.pulls).toHaveLength(0)
       expect([...fake.commits.values()].length).toBeGreaterThan(0)
     })
 
     it("fails when GitHub refuses the pull request, and leaves no publish branch behind", async () => {
-      const { posts, content } = await setup({ publish: "pr" })
-      await posts.save("b", { data: { title: "B" }, body: "" })
+      const { posts, content } = await setupPr()
       fake.respond(request => request.path.endsWith("/pulls") && request.method === "POST" ? Response.json({ message: "Validation Failed: nope" }, { status: 422 }) : undefined)
       await expect(content.publish()).rejects.toThrow("422")
       expect(fake.pulls).toHaveLength(0)
-      expect(fake.branchNames().filter(name => name.startsWith("vitehub/publish/"))).toEqual([])
+      expect(branchesWith("vitehub/publish/")).toEqual([])
       expect(await posts.status("b")).toMatchObject({ state: "draft" })
     })
 
     it("refuses to publish a document that an open pull request already publishes", async () => {
-      const { posts, content } = await setup({ publish: "pr" })
-      await posts.save("b", { data: { title: "B" }, body: "" })
+      const { posts, content } = await setupPr()
       await content.publish()
       vi.advanceTimersByTime(6_000)
       await expect(content.publish()).rejects.toMatchObject({
@@ -784,8 +773,7 @@ describe("Content on the GitHub store", () => {
     })
 
     it("finds the pending documents of a pull request whose branch has no Content trailer", async () => {
-      const { posts, content } = await setup({ publish: "pr" })
-      await posts.save("b", { data: { title: "B" }, body: "" })
+      const { posts, content } = await setupPr()
       await content.publish()
       fake.commits.get(fake.head(fake.pulls[0]!.head)!)!.message = "Publish by hand"
       vi.advanceTimersByTime(6_000)
@@ -794,8 +782,7 @@ describe("Content on the GitHub store", () => {
     })
 
     it("keeps all pending documents after another commit is added to the publish branch", async () => {
-      const { posts, content } = await setup({ publish: "pr" })
-      await posts.save("b", { data: { title: "B" }, body: "" })
+      const { posts, content } = await setupPr()
       await content.publish()
       fake.commit(fake.pulls[0]!.head, { "README.md": "Updated on GitHub" })
       vi.advanceTimersByTime(6_000)
@@ -805,8 +792,7 @@ describe("Content on the GitHub store", () => {
     })
 
     it("writes the pull request title on one line and the message in code", async () => {
-      const { posts, content } = await setup({ publish: "pr" })
-      await posts.save("b", { data: { title: "B" }, body: "" })
+      const { content } = await setupPr()
       const message = `Ping @octocat about #12\n${"x".repeat(300)}\n\`\`\`rm\`\`\``
       await content.publish({ message })
       const [pull] = fake.pulls
@@ -819,13 +805,16 @@ describe("Content on the GitHub store", () => {
     })
 
     describe.each(["merge", "squash", "rebase"] as const)("after a %s merge of its own pull request", (method) => {
+      async function openPr(title = "B1") {
+        const ctx = await setupPr({}, { title })
+        await ctx.content.publish()
+        return ctx
+      }
+
       it("keeps the edit made while the pull request was open, and publishes it", async () => {
-        const { posts, content } = await setup({ publish: "pr" })
-        await posts.save("b", { data: { title: "B1" }, body: "" })
-        await content.publish()
+        const { posts, content } = await openPr()
         await posts.save("b", { data: { title: "B2" }, body: "" })
-        fake.mergePullRequest(1, method)
-        vi.advanceTimersByTime(6_000)
+        mergePr(1, method)
         await posts.save("c", { data: { title: "C" }, body: "" })
         expect((await posts.raw("b", { ref: "draft" }))!.text).toContain("B2")
         const head = fake.commits.get(fake.head("vitehub/content")!)!
@@ -840,18 +829,14 @@ describe("Content on the GitHub store", () => {
       })
 
       it("recognizes its pending publish across unrelated draft syncs", async () => {
-        const { posts, content } = await setup({ publish: "pr" })
-        await posts.save("b", { data: { title: "B1" }, body: "" })
-        await content.publish()
+        const { posts, content } = await openPr()
         await posts.save("b", { data: { title: "B2" }, body: "" })
         for (const title of ["A2", "A3"]) {
-          fake.commit("main", { "content/posts/a.md": page(title) })
-          vi.advanceTimersByTime(6_000)
+          onMain({ "content/posts/a.md": page(title) })
           await posts.save("c", { data: { title }, body: "" })
           expect((await posts.raw("a", { ref: "draft" }))!.text).toContain(title)
         }
-        fake.mergePullRequest(1, method)
-        vi.advanceTimersByTime(6_000)
+        mergePr(1, method)
         await expect(content.publish()).resolves.toMatchObject({
           pullRequest: { number: 2 },
           documents: expect.arrayContaining([{ collection: "posts", id: "b", change: "update" }]),
@@ -860,33 +845,26 @@ describe("Content on the GitHub store", () => {
       })
 
       it("recognizes its own publish after more than one page of later draft revisions", async () => {
-        const { posts, content } = await setup({ publish: "pr" })
-        await posts.save("b", { data: { title: "B0" }, body: "" })
-        await content.publish()
+        const { posts, content } = await openPr("B0")
         for (let i = 1; i <= 35; i++) await posts.save("b", { data: { title: `B${i}` }, body: "" })
-        fake.mergePullRequest(1, method)
-        vi.advanceTimersByTime(6_000)
+        mergePr(1, method)
         await posts.save("c", { data: { title: "C" }, body: "" })
         await expect(content.publish()).resolves.toMatchObject({ pullRequest: { number: 2 } })
       })
 
       it("recognizes its own deletion when the draft recreated the document", async () => {
-        const { posts, content } = await setup({ publish: "pr" })
+        const { posts, content } = await setupPr({}, false)
         await posts.remove("a")
         await content.publish()
         await posts.save("a", { data: { title: "Recreated" }, body: "" })
-        fake.mergePullRequest(1, method)
-        vi.advanceTimersByTime(6_000)
+        mergePr(1, method)
         await posts.save("c", { data: { title: "C" }, body: "" })
         await expect(content.publish()).resolves.toMatchObject({ pullRequest: { number: 2 }, documents: expect.arrayContaining([{ collection: "posts", id: "a", change: "add" }]) })
       })
 
       it("shows the merged publish in the published history of the document", async () => {
-        const { posts, content } = await setup({ publish: "pr" })
-        await posts.save("b", { data: { title: "B1" }, body: "" })
-        await content.publish()
-        fake.mergePullRequest(1, method)
-        vi.advanceTimersByTime(6_000)
+        const { content } = await openPr()
+        mergePr(1, method)
         const { revisions } = await content.revisions("posts", "b", { ref: "published" })
         expect(revisions).toHaveLength(1)
         expect(fake.commits.get(revisions[0]!.id)!.tree.some(entry => entry.path === "content/posts/b.md")).toBe(true)
@@ -894,27 +872,23 @@ describe("Content on the GitHub store", () => {
     })
 
     it.each([false, true])("keeps an independent historical published state conflicting (deletion: %s)", async (deletion) => {
-      const { posts, content } = await setup({ publish: "pr" })
+      const { posts, content } = await setupPr({}, false)
       fake.commit("main", { "content/posts/a.md": deletion ? null : page("Old") })
       fake.commit("main", { "content/posts/a.md": page("Base") })
       await posts.save("a", { data: { title: "Draft" }, body: "" })
-      fake.commit("main", { "content/posts/a.md": deletion ? null : page("Old") })
-      vi.advanceTimersByTime(6_000)
+      onMain({ "content/posts/a.md": deletion ? null : page("Old") })
       await posts.save("b", { data: { title: "B" }, body: "" })
       await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { ref: "published", documents: [{ id: "a" }] } })
       expect(fake.pulls).toHaveLength(0)
     })
 
     it("does not treat inherited history before a document sync as its own publish", async () => {
-      const { posts, content } = await setup({ publish: "pr" })
-      await posts.save("b", { data: { title: "B" }, body: "" })
-      fake.commit("main", { "content/posts/a.md": page("A2") })
-      vi.advanceTimersByTime(6_000)
+      const { posts, content } = await setupPr()
+      onMain({ "content/posts/a.md": page("A2") })
       await posts.save("c", { data: { title: "C" }, body: "" })
       expect((await posts.raw("a", { ref: "draft" }))!.text).toContain("A2")
       await posts.save("a", { data: { title: "Draft" }, body: "" })
-      fake.commit("main", { "content/posts/a.md": page("A") })
-      vi.advanceTimersByTime(6_000)
+      onMain({ "content/posts/a.md": page("A") })
       await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { documents: [{ id: "a" }] } })
       expect(fake.pulls).toHaveLength(0)
     })
@@ -925,8 +899,7 @@ describe("Content on the GitHub store", () => {
       await posts.save("a", { data: { title: "A draft" }, body: "" }, { ifDigest: a.digest })
       await posts.save("b", { data: { title: "B" }, body: "" })
       vi.advanceTimersByTime(6_000)
-      const main = fake.commit("main", { "content/posts/a.md": page("A main"), "content/posts/d.md": page("D") })
-      vi.advanceTimersByTime(6_000)
+      const main = onMain({ "content/posts/a.md": page("A main"), "content/posts/d.md": page("D") })
       await posts.save("c", { data: { title: "C" }, body: "" })
       const tree = new Map(fake.tree("vitehub/content").map(entry => [entry.path, entry.sha]))
       expect(tree.get("content/posts/d.md")).toBe(textSha(page("D")))
@@ -946,8 +919,7 @@ describe("Content on the GitHub store", () => {
       await posts.save("b", { data: { title: "B" }, body: "" })
       const draft = fake.head("vitehub/content")!
       vi.advanceTimersByTime(6_000)
-      const added = fake.commit("main", { "content/posts/c.md": page("C"), "content/posts/a.md": page("A2") })
-      vi.advanceTimersByTime(6_000)
+      const added = onMain({ "content/posts/c.md": page("C"), "content/posts/a.md": page("A2") })
       expect((await posts.list({ ref: "draft" })).items.map(item => item.id)).toEqual(["a", "b"])
       await posts.status()
       expect(merges()).toHaveLength(0)
@@ -968,8 +940,7 @@ describe("Content on the GitHub store", () => {
       const { posts } = await setup()
       await posts.save("b", { data: { title: "B" }, body: "" })
       vi.advanceTimersByTime(6_000)
-      fake.commit("main", { "content/posts/c.md": page("C") })
-      vi.advanceTimersByTime(6_000)
+      onMain({ "content/posts/c.md": page("C") })
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
       fake.respond(request => request.method === "POST" && request.path.endsWith("/merges") ? Response.json({ message: "Resource not accessible" }, { status: 403 }) : undefined)
       await expect(posts.save("b", { data: { title: "B2" }, body: "" })).resolves.toMatchObject({ data: { title: "B2" } })
@@ -1005,7 +976,7 @@ describe("Content on the GitHub store", () => {
     await expect(content.resolve("/intro")).resolves.toBeNull()
     await expect(content.resolve("/intro", { ref: "draft" })).resolves.toEqual({ collection: "posts", id: "docs/pages/intro" })
 
-    const history = openWorkspaceFiles(workspace as never, { mode: "write" }).history
+    const history = writeHistory(workspace)
     const draft = (await history.head({ ref: "draft" }))!.id
     await expect(history.commit({ ref: "draft", ifHead: draft, changes: { put: { "packages/core/src/notes.md": { content: "x" } } } })).rejects.toThrow("does not allow writeFile")
     await expect(history.commit({ ref: "draft", ifHead: draft, changes: { put: { "README.md": { content: "x" } } } })).rejects.toThrow("does not allow writeFile")
@@ -1031,43 +1002,39 @@ describe("Content on the GitHub store", () => {
 describe("Content reads on the GitHub store", () => {
   const shapes = () => fake.requests.map(request => `${request.method} ${request.path.replace(/^\/repos\/onmax\/repo/, "").replace(/[0-9a-f]{40}/g, ":sha")}`)
 
-  async function longHistory() {
+  function numberedPosts(count = 30): Record<string, string> {
     const files: Record<string, string> = { "README.md": "# Docs\n" }
-    for (let index = 0; index < 30; index++) files[`content/posts/p${index}.md`] = page(`P${index}`)
-    const setup = await setupWith(files)
-    for (let index = 0; index < 60; index++) fake.commit("main", { [`content/posts/p${index % 30}.md`]: page(`P${index % 30}`, `Edit ${index}\n`) })
-    await setup.posts.save("new", { data: { title: "New" }, body: "Draft\n" })
-    return setup
+    for (let index = 0; index < count; index++) files[`content/posts/p${index}.md`] = page(`P${index}`)
+    return files
   }
 
-  async function setupWith(files: Record<string, string>) {
-    return await setup({ files, publish: "pr", authorize: () => true })
+  async function longHistory() {
+    const ctx = await setup({ files: numberedPosts(), publish: "pr", authorize: () => true })
+    for (let index = 0; index < 60; index++) fake.commit("main", { [`content/posts/p${index % 30}.md`]: page(`P${index % 30}`, `Edit ${index}\n`) })
+    await ctx.posts.save("new", { data: { title: "New" }, body: "Draft\n" })
+    return ctx
   }
+
+  const freshConsole = async () => createContentConsoleActions({
+    default: (await setup({ publish: "pr", database: false, seed: false, authorize: () => true })).content,
+  })
 
   it("reads the Console overview with a few requests, not one per commit or per document", async () => {
     const { content } = await longHistory()
-    const workspace = `github-${process.pid}-${++workspaces}`
-    registerWorkspace(workspace, {
-      store: { driver: "github", repo: "onmax/repo", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } },
-      rules: { "**": { write: false } },
-    })
-    const fresh = defineContent({ store: { repo: "onmax/repo", workspace, publish: "pr" }, collections: { posts: documents({ path: ["content/posts/**/*.md"], fields: { title: z.string() } }) }, logger: false, authorize: () => true })
-    cleanup.push(() => fresh.dispose())
+    const actions = await freshConsole()
     fake.requests.length = 0
-    const overview = await createContentConsoleActions({ default: fresh }).overview({}, { user: { id: "ada" } } as never)
+    const overview = await actions.overview({}, ada)
     expect(overview.collections[0]).toMatchObject({ name: "posts", states: { draft: 1, published: 30, changed: 0, deleted: 0 }, changes: [{ id: "new", state: "draft", title: "New" }] })
     expect(overview.activity.map(entry => entry.action)).toEqual(["save"])
     const requests = shapes()
     expect(requests.filter(shape => shape.startsWith("GET /git/blobs/"))).toEqual([])
     expect(requests.filter(shape => shape === "GET /commits/:sha")).toEqual([])
     expect(requests.length).toBeLessThanOrEqual(10)
-    expect(await createContentConsoleActions({ default: content }).overview({}, { user: { id: "ada" } } as never)).toEqual(overview)
+    expect(await createContentConsoleActions({ default: content }).overview({}, ada)).toEqual(overview)
   })
 
   it("lists the Console pages with one file history request, not a tree per commit", async () => {
-    const files: Record<string, string> = { "README.md": "# Docs\n" }
-    for (let index = 0; index < 30; index++) files[`content/posts/p${index}.md`] = page(`P${index}`)
-    const { posts } = await setupWith(files)
+    const { posts } = await setup({ files: numberedPosts(), publish: "pr", authorize: () => true })
     for (let index = 0; index < 30; index++) {
       fake.commit("main", { [`content/posts/p${index}.md`]: page(`P${index}`, `Edit ${index}\n`) }, { author: { date: new Date(Date.UTC(2026, 9, 20, 8, index)).toISOString(), name: "Ada" } })
     }
@@ -1078,15 +1045,9 @@ describe("Content reads on the GitHub store", () => {
     }
     await posts.save("p1", { data: { title: "P1, draft" }, body: "Draft\n" })
     fake.commit("vitehub/content", { "README.md": "# Draft readme\n" })
-    const workspace = `github-${process.pid}-${++workspaces}`
-    registerWorkspace(workspace, {
-      store: { driver: "github", repo: "onmax/repo", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } },
-      rules: { "**": { write: false } },
-    })
-    const fresh = defineContent({ store: { repo: "onmax/repo", workspace, publish: "pr" }, collections: { posts: documents({ path: ["content/posts/**/*.md"], fields: { title: z.string() } }) }, logger: false, authorize: () => true })
-    cleanup.push(() => fresh.dispose())
+    const actions = await freshConsole()
     fake.requests.length = 0
-    const listed = await createContentConsoleActions({ default: fresh }).list({ collection: "posts", limit: 50, sort: { field: "title", direction: "asc" } }, { user: { id: "ada" } } as never)
+    const listed = await actions.list({ collection: "posts", limit: 50, sort: { field: "title", direction: "asc" } }, ada)
     expect(listed.items).toHaveLength(30)
     for (const item of listed.items) {
       const index = Number(item.id.slice(1))
