@@ -27,12 +27,26 @@ const privatePayload = {
   payload: { visibility: "private" },
 }
 
+const Wasm = (globalThis as typeof globalThis & {
+  WebAssembly: {
+    Memory: new (descriptor: { initial: number, maximum: number, shared: boolean }) => { buffer: ArrayBufferLike }
+    Module: {
+      new (bytes: Uint8Array): object
+      exports(module: object): readonly unknown[]
+    }
+  }
+}).WebAssembly
+
+function viteContext<T extends Record<string, unknown>>(extra?: T) {
+  return createExecutionContext({ memo: vi.fn(), runtime: "vite", waitUntil: vi.fn(), ...extra })
+}
+
 async function appendRunEvents(
   log: ReturnType<typeof createTraceEventLog>,
   trace: { id: string, parentId?: string },
-  events: { attributes?: Record<string, unknown>, name: string, timestamp: string }[],
+  events: { attributes?: Record<string, unknown>, name: string, timestamp?: string, type?: "error" | "run" }[],
 ) {
-  for (const event of events) await log.append({ ...event, trace, type: "run" })
+  for (const event of events) await log.append({ type: "run", ...event, trace })
 }
 
 function appendPublic(log: ReturnType<typeof createTraceEventLog>, value: unknown) {
@@ -41,6 +55,12 @@ function appendPublic(log: ReturnType<typeof createTraceEventLog>, value: unknow
     payload: { value, visibility: "public" },
     type: "lifecycle",
   })
+}
+
+async function appendPublicEntry(value: unknown) {
+  const log = createTraceEventLog()
+  await appendPublic(log, value)
+  return log.entries()[0]
 }
 
 describe("@vite-hub/runtime", () => {
@@ -314,12 +334,7 @@ describe("@vite-hub/runtime", () => {
 
   it("registers, finds, and resolves capability handles", () => {
     const db = defineCapability("db", { query: vi.fn() }, { name: "primary" })
-    const context = createExecutionContext({
-      capabilities: { db },
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
+    const context = viteContext({ capabilities: { db } })
 
     expect(hasCapability(context, "db")).toBe(true)
     expect(getCapability(context, "db")).toBe(db)
@@ -329,12 +344,7 @@ describe("@vite-hub/runtime", () => {
   it("preserves structural handles supplied by an external host", () => {
     const implementation = { query: vi.fn() }
     const handle = { kind: "db", value: implementation }
-    const context = createExecutionContext({
-      capabilities: { db: handle },
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
+    const context = viteContext({ capabilities: { db: handle } })
 
     expect(getCapability(context, "db")).toBe(handle)
     expect(getCapability(context, "db").value).toBe(implementation)
@@ -343,24 +353,14 @@ describe("@vite-hub/runtime", () => {
   it("does not invoke accessor capability fields", () => {
     const readKind = vi.fn(() => "spoofed")
     const raw = Object.defineProperty({ value: "unexpected" }, "kind", { enumerable: true, get: readKind })
-    const context = createExecutionContext({
-      capabilities: { raw },
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
+    const context = viteContext({ capabilities: { raw } })
 
     expect(getCapability(context, "raw").value).toBe(raw)
     expect(readKind).not.toHaveBeenCalled()
   })
 
   it("wraps raw capability values as handles", () => {
-    const context = createExecutionContext({
-      capabilities: { queue: { send: vi.fn() } },
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
+    const context = viteContext({ capabilities: { queue: { send: vi.fn() } } })
 
     expect(getCapability(context, "queue")).toMatchObject({
       kind: "queue",
@@ -372,12 +372,7 @@ describe("@vite-hub/runtime", () => {
   it("does not treat inherited capability fields as a handle", () => {
     const raw = Object.create({ kind: "spoofed", value: "unexpected" }) as { ready: boolean }
     raw.ready = true
-    const context = createExecutionContext({
-      capabilities: { raw },
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
+    const context = viteContext({ capabilities: { raw } })
 
     expect(getCapability(context, "raw")).toEqual({
       kind: "raw",
@@ -389,12 +384,7 @@ describe("@vite-hub/runtime", () => {
   it("preserves external structural handles without a proxy detector", () => {
     const implementation = { query: vi.fn() }
     const handle = { kind: "db", value: implementation }
-    const context = createExecutionContext({
-      capabilities: { db: handle },
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
+    const context = viteContext({ capabilities: { db: handle } })
     const processObject = globalThis.process
     const detector = Object.getOwnPropertyDescriptor(processObject, "getBuiltinModule")
     Object.defineProperty(processObject, "getBuiltinModule", { configurable: true, value: undefined })
@@ -409,13 +399,8 @@ describe("@vite-hub/runtime", () => {
 
   it("resolves only capabilities registered as own properties", () => {
     const inherited = { inherited: defineCapability("inherited", {}) }
-    const context = createExecutionContext({
-      capabilities: Object.setPrototypeOf({
-        explicit: defineCapability("explicit", {}),
-      }, inherited),
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
+    const context = viteContext({
+      capabilities: Object.setPrototypeOf({ explicit: defineCapability("explicit", {}) }, inherited),
     })
 
     for (const name of ["constructor", "toString", "__proto__", "inherited"]) {
@@ -428,24 +413,14 @@ describe("@vite-hub/runtime", () => {
 
   it("supports explicit capability names that also occur on Object.prototype", () => {
     const capability = defineCapability("constructor", {})
-    const context = createExecutionContext({
-      capabilities: { constructor: capability },
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
+    const context = viteContext({ capabilities: { constructor: capability } })
 
     expect(hasCapability(context, "constructor")).toBe(true)
     expect(getCapability(context, "constructor")).toBe(capability)
   })
 
   it("resolves static, function, and object values against an execution context", async () => {
-    const context = createExecutionContext({
-      memo: vi.fn(),
-      runtime: "vite",
-      runtimeConfig: { region: "local" },
-      waitUntil: vi.fn(),
-    })
+    const context = viteContext({ runtimeConfig: { region: "local" } })
 
     await expect(resolveRuntimeValue("static", context)).resolves.toBe("static")
     await expect(resolveRuntimeValue(ctx => ctx.runtimeConfig.region, context)).resolves.toBe("local")
@@ -579,8 +554,7 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("gives runtime capability lookup failures a stable ViteHub code", () => {
-    const context = createExecutionContext({ memo: vi.fn(), runtime: "vite", waitUntil: vi.fn() })
-    expect(() => getCapability(context, "kv")).toThrow(expect.objectContaining({
+    expect(() => getCapability(viteContext(), "kv")).toThrow(expect.objectContaining({
       code: "CAPABILITY_NOT_FOUND",
       details: { capability: "kv" },
       name: "ViteHubError",
@@ -599,11 +573,7 @@ describe("@vite-hub/runtime", () => {
   it("exposes trace and lifecycle hook contracts", async () => {
     const trace = vi.fn()
     const hooks: RunLifecycleHooks = { trace }
-    const context = createExecutionContext({
-      memo: vi.fn(),
-      runtime: "vite",
-      waitUntil: vi.fn(),
-    })
+    const context = viteContext()
 
     await hooks.trace?.({ name: "agent.run", type: "run" }, context)
 
@@ -836,17 +806,11 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("rejects cross-realm shared buffer payloads", async () => {
-    const log = createTraceEventLog()
-    await appendPublic(log, runInNewContext("new SharedArrayBuffer(1)"))
-    expect(log.entries()[0]?.payload).toEqual({ visibility: "private" })
+    expect((await appendPublicEntry(runInNewContext("new SharedArrayBuffer(1)")))?.payload).toEqual({ visibility: "private" })
   })
 
   it("keeps a cross-realm typed array public payload", async () => {
-    const log = createTraceEventLog()
-    const value = runInNewContext("new Uint8Array([1, 2, 3])")
-    await appendPublic(log, value)
-
-    const entry = log.entries()[0]
+    const entry = await appendPublicEntry(runInNewContext("new Uint8Array([1, 2, 3])"))
     expect(entry?.payload?.visibility).toBe("public")
     if (!entry || !entry.payload || entry.payload.visibility !== "public") throw new Error("Expected a public typed-array payload.")
     expect(entry.payload.value).toBeInstanceOf(Uint8Array)
@@ -854,11 +818,7 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("keeps a cross-realm typed-array subclass named Buffer public", async () => {
-    const log = createTraceEventLog()
-    const value = runInNewContext("class Buffer extends Uint8Array {}; new Buffer([1, 2, 3])")
-    await appendPublic(log, value)
-
-    const entry = log.entries()[0]
+    const entry = await appendPublicEntry(runInNewContext("class Buffer extends Uint8Array {}; new Buffer([1, 2, 3])"))
     expect(entry?.payload?.visibility).toBe("public")
     if (!entry || !entry.payload || entry.payload.visibility !== "public") throw new Error("Expected a public typed-array payload.")
     expect(Array.from(entry.payload.value as Uint8Array)).toEqual([1, 2, 3])
@@ -866,10 +826,7 @@ describe("@vite-hub/runtime", () => {
 
 
   it("preserves public Blob payload snapshots", async () => {
-    const log = createTraceEventLog()
-    await appendPublic(log, new Blob(["public bytes"], { type: "text/plain" }))
-
-    const entry = log.entries()[0]
+    const entry = await appendPublicEntry(new Blob(["public bytes"], { type: "text/plain" }))
     expect(entry?.payload?.visibility).toBe("public")
     if (entry?.payload?.visibility !== "public") throw new Error("Expected a public Blob payload.")
     expect(entry.payload.value).toBeInstanceOf(Blob)
@@ -879,10 +836,7 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("preserves public File payload snapshots", async () => {
-    const log = createTraceEventLog()
-    await appendPublic(log, new File(["public bytes"], "report.txt", { lastModified: 1_768_435_200_000, type: "text/plain" }))
-
-    const entry = log.entries()[0]
+    const entry = await appendPublicEntry(new File(["public bytes"], "report.txt", { lastModified: 1_768_435_200_000, type: "text/plain" }))
     expect(entry?.payload?.visibility).toBe("public")
     if (entry?.payload?.visibility !== "public") throw new Error("Expected a public File payload.")
     expect(entry.payload.value).toBeInstanceOf(File)
@@ -902,33 +856,24 @@ describe("@vite-hub/runtime", () => {
     for (const key of ["lastModified", "name", "size", "type"]) {
       Object.defineProperty(value, key, { configurable: true, get: getter })
     }
-    const log = createTraceEventLog()
-    await appendPublic(log, value)
+    const entry = await appendPublicEntry(value)
 
     expect(getter).not.toHaveBeenCalled()
-    expect(log.entries()[0]).toMatchObject({
-      payload: { visibility: "public" },
-    })
+    expect(entry).toMatchObject({ payload: { visibility: "public" } })
   })
 
   it("rejects custom symbol fields on Blob payloads", async () => {
-    const hidden = Symbol("hidden")
     const value = new Blob(["public bytes"])
-    Object.defineProperty(value, hidden, { enumerable: true, value: "must not disappear" })
-    const log = createTraceEventLog()
-    await appendPublic(log, value)
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
+    Object.defineProperty(value, Symbol("hidden"), { enumerable: true, value: "must not disappear" })
+    expect(await appendPublicEntry(value)).toMatchObject(privatePayload)
   })
 
   it("falls back to private without invoking nested public payload accessors", async () => {
     const getter = vi.fn(() => "must not be read")
-    const value = { nested: Object.defineProperty({}, "secret", { enumerable: true, get: getter }) }
-    const log = createTraceEventLog()
-    await appendPublic(log, value)
+    const entry = await appendPublicEntry({ nested: Object.defineProperty({}, "secret", { enumerable: true, get: getter }) })
 
     expect(getter).not.toHaveBeenCalled()
-    expect(log.entries()[0]).toMatchObject(privatePayload)
+    expect(entry).toMatchObject(privatePayload)
   })
 
   it("falls back to private without invoking structured clone accessors", async () => {
@@ -940,9 +885,7 @@ describe("@vite-hub/runtime", () => {
     const error = Object.defineProperty(new Error("failed"), "cause", { get: getter })
     const log = createTraceEventLog()
 
-    for (const value of [crossRealmMap, error]) {
-      await appendPublic(log, value)
-    }
+    for (const value of [crossRealmMap, error]) await appendPublic(log, value)
 
     expect(getter).not.toHaveBeenCalled()
     expect(log.entries()).toEqual([
@@ -951,43 +894,31 @@ describe("@vite-hub/runtime", () => {
     ])
   })
 
-  it("falls back to private when structured cloning erases a Buffer identity", async () => {
-    const log = createTraceEventLog()
-    await appendPublic(log, Buffer.from([1, 2]))
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
-  })
-
-  it("falls back to private for CryptoKey payloads unsupported by telemetry", async () => {
-    const key = await crypto.subtle.generateKey({ length: 128, name: "AES-GCM" }, true, ["encrypt"])
-    const log = createTraceEventLog()
-    await appendPublic(log, { key })
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
-  })
-
-  it("falls back to private for WebAssembly.Module payloads unsupported by telemetry", async () => {
-    const WebAssemblyModule = (globalThis as typeof globalThis & {
-      WebAssembly: { Module: new (bytes: Uint8Array) => object }
-    }).WebAssembly.Module
-    const log = createTraceEventLog()
-    await appendPublic(log, { module: new WebAssemblyModule(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)) })
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
+  it.each<[string, () => Promise<unknown> | unknown]>([
+    ["structured cloning erases a Buffer identity", () => Buffer.from([1, 2])],
+    ["CryptoKey payloads unsupported by telemetry", async () => ({ key: await crypto.subtle.generateKey({ length: 128, name: "AES-GCM" }, true, ["encrypt"]) })],
+    ["WebAssembly.Module payloads unsupported by telemetry", () => ({ module: new Wasm.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)) })],
+    ["a public payload value cannot be snapshotted", () => () => "must not leak"],
+    ["a public payload has symbol-keyed fields", () => ({ nested: { [Symbol("hidden")]: "must not disappear", visible: "kept" } })],
+    ["cloning drops enumerable built-in fields", () => ({ error: Object.assign(new Error("failed"), { code: "must-not-disappear" }) })],
+    ["cloning resets RegExp state", () => {
+      const pattern = /trace/gu
+      pattern.lastIndex = 3
+      return pattern
+    }],
+    ["cloning drops AggregateError children", () => new AggregateError([new Error("nested")], "failed")],
+    ["cloning loses cross-realm RegExp state", () => runInNewContext('(() => { const value = /trace/gu; value.lastIndex = 3; return value })()')],
+    ["cloning loses cross-realm AggregateError children", () => runInNewContext('new AggregateError([new Error("nested")], "failed")')],
+  ])("falls back to private when %s", async (_label, makeValue) => {
+    const entry = await appendPublicEntry(await makeValue())
+    expect(entry).toMatchObject(privatePayload)
+    expect(entry?.attributes).not.toHaveProperty("vitehub.payload.value")
   })
 
   it("falls back to private for WebAssembly.Module payloads from another realm", async () => {
-    const WebAssemblyModule = (globalThis as typeof globalThis & {
-      WebAssembly: {
-        Module: {
-          new (bytes: Uint8Array): object
-          exports(module: object): readonly unknown[]
-        }
-      }
-    }).WebAssembly.Module
     const module = runInNewContext("new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))")
-    expect(module).not.toBeInstanceOf(WebAssemblyModule)
-    expect(WebAssemblyModule.exports(module)).toEqual([])
+    expect(module).not.toBeInstanceOf(Wasm.Module)
+    expect(Wasm.Module.exports(module)).toEqual([])
 
     const log = createTraceEventLog()
     await log.append({
@@ -1009,73 +940,19 @@ describe("@vite-hub/runtime", () => {
     })
     const returned = await appendPublic(log, { files: ["before.txt"] })
 
-    returned.payload = { value: { files: ["returned-secret.txt"] }, visibility: "public" }
-    const returnedValue = returned.attributes!["vitehub.payload.value"] as { files: string[] }
-    returnedValue.files.push("returned-secret.txt")
-    observed!.payload = { value: { files: ["observed-secret.txt"] }, visibility: "public" }
-    const observedValue = observed!.attributes!["vitehub.payload.value"] as { files: string[] }
-    observedValue.files.push("observed-secret.txt")
-    const listed = log.entries()
-    listed[0]!.payload = { value: { files: ["listed-secret.txt"] }, visibility: "public" }
-    const listedValue = listed[0]!.attributes!["vitehub.payload.value"] as { files: string[] }
-    listedValue.files.push("listed-secret.txt")
+    for (const [target, secret] of [
+      [returned, "returned-secret.txt"],
+      [observed!, "observed-secret.txt"],
+      [log.entries()[0]!, "listed-secret.txt"],
+    ] as const) {
+      target.payload = { value: { files: [secret] }, visibility: "public" }
+      ;(target.attributes!["vitehub.payload.value"] as { files: string[] }).files.push(secret)
+    }
 
     expect(log.entries()[0]).toMatchObject({
       attributes: { "vitehub.payload.value": { files: ["before.txt"] } },
       payload: { value: { files: ["before.txt"] }, visibility: "public" },
     })
-  })
-
-  it("falls back to private when a public payload value cannot be snapshotted", async () => {
-    const log = createTraceEventLog()
-    await appendPublic(log, () => "must not leak")
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
-    expect(log.entries()[0]?.attributes).not.toHaveProperty("vitehub.payload.value")
-  })
-
-  it("falls back to private when a public payload has symbol-keyed fields", async () => {
-    const hidden = Symbol("hidden")
-    const log = createTraceEventLog()
-    await appendPublic(log, { nested: { [hidden]: "must not disappear", visible: "kept" } })
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
-    expect(log.entries()[0]?.attributes).not.toHaveProperty("vitehub.payload.value")
-  })
-
-  it("falls back to private when cloning drops enumerable built-in fields", async () => {
-    const error = Object.assign(new Error("failed"), { code: "must-not-disappear" })
-    const log = createTraceEventLog()
-    await appendPublic(log, { error })
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
-    expect(log.entries()[0]?.attributes).not.toHaveProperty("vitehub.payload.value")
-  })
-
-  it("falls back to private when cloning resets RegExp state", async () => {
-    const pattern = /trace/gu
-    pattern.lastIndex = 3
-    const log = createTraceEventLog()
-    await appendPublic(log, pattern)
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
-  })
-
-  it("falls back to private when cloning drops AggregateError children", async () => {
-    const log = createTraceEventLog()
-    await appendPublic(log, new AggregateError([new Error("nested")], "failed"))
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
-  })
-
-  it.each([
-    ["RegExp state", runInNewContext('(() => { const value = /trace/gu; value.lastIndex = 3; return value })()')],
-    ["AggregateError children", runInNewContext('new AggregateError([new Error("nested")], "failed")')],
-  ])("falls back to private when cloning loses cross-realm %s", async (_label, value) => {
-    const log = createTraceEventLog()
-    await appendPublic(log, value)
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
   })
 
   it("accepts unsupported values in ordinary trace attributes", async () => {
@@ -1124,14 +1001,22 @@ describe("@vite-hub/runtime", () => {
     ])
   })
 
-  it("falls back to private when a public payload contains shared memory", async () => {
+  it.each([
+    ["shared memory", "bytes", () => {
+      const bytes = new Uint8Array(new SharedArrayBuffer(1))
+      return { bytes, value: { bytes } }
+    }],
+    ["shared WebAssembly memory", "memory", () => {
+      const memory = new Wasm.Memory({ initial: 1, maximum: 1, shared: true })
+      return { bytes: new Uint8Array(memory.buffer), value: memory }
+    }],
+  ])("falls back to private when a public payload contains %s", async (_label, forbidden, create) => {
     const log = createTraceEventLog()
-    const buffer = new SharedArrayBuffer(1)
-    const bytes = new Uint8Array(buffer)
+    const { bytes, value } = create()
     bytes[0] = 1
     await log.append({
       name: "custom.event",
-      payload: { value: { bytes }, visibility: "public" },
+      payload: { value, visibility: "public" },
       timestamp: "2026-01-01T00:00:00.000Z",
       trace: { id: "run-1" },
       type: "lifecycle",
@@ -1140,52 +1025,13 @@ describe("@vite-hub/runtime", () => {
     bytes[0] = 2
 
     expect(log.entries()[0]).toMatchObject(privatePayload)
-    expect(traceEventsToOpenTelemetryLogRecords(log.entries())[0]?.attributes).toMatchObject({
-      "vitehub.payload.visibility": "private",
-    })
-    expect(traceEventsToOpenTelemetrySpans(log.entries())[0]?.events?.[0]?.attributes).toMatchObject({
-      "vitehub.payload.visibility": "private",
-    })
-    expect(JSON.stringify(log.entries())).not.toContain("bytes")
-  })
-
-  it("falls back to private when a public payload contains shared WebAssembly memory", async () => {
-    const log = createTraceEventLog()
-    const WebAssemblyMemory = (globalThis as typeof globalThis & {
-      WebAssembly: {
-        Memory: new (descriptor: { initial: number, maximum: number, shared: boolean }) => { buffer: ArrayBufferLike }
-      }
-    }).WebAssembly.Memory
-    const memory = new WebAssemblyMemory({ initial: 1, maximum: 1, shared: true })
-    const bytes = new Uint8Array(memory.buffer)
-    bytes[0] = 1
-    await log.append({
-      name: "custom.event",
-      payload: { value: memory, visibility: "public" },
-      timestamp: "2026-01-01T00:00:00.000Z",
-      trace: { id: "run-1" },
-      type: "lifecycle",
-    })
-
-    bytes[0] = 2
-
-    expect(log.entries()[0]).toMatchObject(privatePayload)
-    expect(traceEventsToOpenTelemetryLogRecords(log.entries())[0]?.attributes).toMatchObject({
-      "vitehub.payload.visibility": "private",
-    })
-    expect(traceEventsToOpenTelemetrySpans(log.entries())[0]?.events?.[0]?.attributes).toMatchObject({
-      "vitehub.payload.visibility": "private",
-    })
-    expect(JSON.stringify(log.entries())).not.toContain("memory")
+    expect(traceEventsToOpenTelemetryLogRecords(log.entries())[0]?.attributes).toMatchObject({ "vitehub.payload.visibility": "private" })
+    expect(traceEventsToOpenTelemetrySpans(log.entries())[0]?.events?.[0]?.attributes).toMatchObject({ "vitehub.payload.visibility": "private" })
+    expect(JSON.stringify(log.entries())).not.toContain(forbidden)
   })
 
   it("preserves public payloads while rejecting shared memory when the constructor is hidden", async () => {
-    const WebAssemblyMemory = (globalThis as typeof globalThis & {
-      WebAssembly: {
-        Memory: new (descriptor: { initial: number, maximum: number, shared: boolean }) => { buffer: ArrayBufferLike }
-      }
-    }).WebAssembly.Memory
-    const memory = new WebAssemblyMemory({ initial: 1, maximum: 1, shared: true })
+    const memory = new Wasm.Memory({ initial: 1, maximum: 1, shared: true })
     vi.stubGlobal("SharedArrayBuffer", undefined)
     try {
       vi.resetModules()
@@ -1542,44 +1388,25 @@ describe("@vite-hub/runtime", () => {
 
   it("derives yielded stream errors as failed runs even when finish follows", async () => {
     const log = createTraceEventLog()
-    await log.append({
-      name: "agent.invocation.start",
-      timestamp: "2026-01-01T00:00:00.000Z",
-      trace: { id: "run-1" },
-      type: "run",
-    })
-    await log.append({
-      attributes: { "error.message": "stream failed" },
-      name: "agent.stream.error",
-      timestamp: "2026-01-01T00:00:00.010Z",
-      trace: { id: "run-1" },
-      type: "error",
-    })
-    await log.append({
-      name: "agent.invocation.finish",
-      timestamp: "2026-01-01T00:00:00.020Z",
-      trace: { id: "run-1" },
-      type: "run",
-    })
+    await appendRunEvents(log, { id: "run-1" }, [
+      { name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z" },
+      { attributes: { "error.message": "stream failed" }, name: "agent.stream.error", timestamp: "2026-01-01T00:00:00.010Z", type: "error" },
+      { name: "agent.invocation.finish", timestamp: "2026-01-01T00:00:00.020Z" },
+    ])
 
     expect(deriveTraceRuns(log.entries())).toEqual([
-      expect.objectContaining({
-        durationMs: 20,
-        endTime: "2026-01-01T00:00:00.020Z",
-        id: "run-1",
-        status: "failed",
-      }),
+      expect.objectContaining({ durationMs: 20, endTime: "2026-01-01T00:00:00.020Z", id: "run-1", status: "failed" }),
     ])
-    expect(traceEventsToOpenTelemetrySpans(log.entries())[0]).toMatchObject({
-      status: { code: "ERROR" },
-    })
+    expect(traceEventsToOpenTelemetrySpans(log.entries())[0]).toMatchObject({ status: { code: "ERROR" } })
   })
 
   it("uses the terminal invocation event after contained lifecycle errors", async () => {
     const log = createTraceEventLog()
-    await log.append({ name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-1" }, type: "run" })
-    await log.append({ name: "agent.invocation.error", timestamp: "2026-01-01T00:00:00.010Z", trace: { id: "run-1" }, type: "error" })
-    await log.append({ name: "agent.invocation.finish", timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "run-1" }, type: "run" })
+    await appendRunEvents(log, { id: "run-1" }, [
+      { name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z" },
+      { name: "agent.invocation.error", timestamp: "2026-01-01T00:00:00.010Z", type: "error" },
+      { name: "agent.invocation.finish", timestamp: "2026-01-01T00:00:00.020Z" },
+    ])
 
     expect(deriveTraceRuns(log.entries())).toEqual([expect.objectContaining({ status: "completed" })])
     expect(traceEventsToOpenTelemetrySpans(log.entries())[0]).toMatchObject({ status: { code: "OK" } })
@@ -1587,47 +1414,37 @@ describe("@vite-hub/runtime", () => {
 
   it("derives cancelled Agent Invocations as terminal cancelled runs", async () => {
     const log = createTraceEventLog()
-    await log.append({ name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-1" }, type: "run" })
-    await log.append({ name: "agent.invocation.cancelled", timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "run-1" }, type: "run" })
+    await appendRunEvents(log, { id: "run-1" }, [
+      { name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z" },
+      { name: "agent.invocation.cancelled", timestamp: "2026-01-01T00:00:00.020Z" },
+    ])
 
     expect(deriveTraceRuns(log.entries())).toEqual([
-      expect.objectContaining({
-        durationMs: 20,
-        endTime: "2026-01-01T00:00:00.020Z",
-        status: "cancelled",
-      }),
+      expect.objectContaining({ durationMs: 20, endTime: "2026-01-01T00:00:00.020Z", status: "cancelled" }),
     ])
   })
 
   it("keeps stream failure evidence ahead of later cancellation", async () => {
     const log = createTraceEventLog()
-    await log.append({ name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-1" }, type: "run" })
-    await log.append({ attributes: { "error.recoverable": false }, name: "agent.stream.error", timestamp: "2026-01-01T00:00:00.010Z", trace: { id: "run-1" }, type: "error" })
-    await log.append({ name: "agent.invocation.cancelled", timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "run-1" }, type: "run" })
-
-    expect(deriveTraceRuns(log.entries())).toEqual([
-      expect.objectContaining({ status: "failed" }),
+    await appendRunEvents(log, { id: "run-1" }, [
+      { name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z" },
+      { attributes: { "error.recoverable": false }, name: "agent.stream.error", timestamp: "2026-01-01T00:00:00.010Z", type: "error" },
+      { name: "agent.invocation.cancelled", timestamp: "2026-01-01T00:00:00.020Z" },
     ])
+
+    expect(deriveTraceRuns(log.entries())).toEqual([expect.objectContaining({ status: "failed" })])
   })
 
   it("keeps runs successful after recoverable stream warnings", async () => {
     const log = createTraceEventLog()
-    await log.append({ name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-1" }, type: "run" })
-    await log.append({
-      attributes: { "error.message": "provider restarted", "error.recoverable": true },
-      name: "agent.stream.error",
-      timestamp: "2026-01-01T00:00:00.010Z",
-      trace: { id: "run-1" },
-      type: "error",
-    })
-    await log.append({ name: "agent.invocation.finish", timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "run-1" }, type: "run" })
-
-    expect(deriveTraceRuns(log.entries())).toEqual([
-      expect.objectContaining({ status: "completed" }),
+    await appendRunEvents(log, { id: "run-1" }, [
+      { name: "agent.invocation.start", timestamp: "2026-01-01T00:00:00.000Z" },
+      { attributes: { "error.message": "provider restarted", "error.recoverable": true }, name: "agent.stream.error", timestamp: "2026-01-01T00:00:00.010Z", type: "error" },
+      { name: "agent.invocation.finish", timestamp: "2026-01-01T00:00:00.020Z" },
     ])
-    expect(traceEventsToOpenTelemetrySpans(log.entries())[0]).toMatchObject({
-      status: { code: "OK" },
-    })
+
+    expect(deriveTraceRuns(log.entries())).toEqual([expect.objectContaining({ status: "completed" })])
+    expect(traceEventsToOpenTelemetrySpans(log.entries())[0]).toMatchObject({ status: { code: "OK" } })
   })
 
   it("prefers Agent Invocation run ids over shared trace ids", async () => {
@@ -1947,30 +1764,17 @@ describe("@vite-hub/runtime", () => {
     expect(span?.endTime).toBe(new Date(1_000).toISOString())
   })
 
-  it("preserves fatal stream evidence before a later finish under truncation", () => {
+  it.each([
+    ["a later finish", "agent.invocation.finish", "run" as const],
+    ["a contained lifecycle error", "agent.invocation.error", "error" as const],
+  ])("preserves fatal stream evidence before %s under truncation", (_label, terminalName, terminalType) => {
     const events = Array.from({ length: 2_000 }, (_, index) => ({
       attributes: { "agent.run.id": "run-1", ...(index === 1_000 ? { "error.message": "provider failed" } : {}) },
-      name: index === 1_000 ? "agent.stream.error" : index === 1_500 ? "agent.invocation.finish" : "agent.message",
+      name: index === 1_000 ? "agent.stream.error" : index === 1_500 ? terminalName : "agent.message",
       sequence: index + 1,
       timestamp: new Date(index).toISOString(),
       trace: { id: "run-1" },
-      type: index === 1_000 ? "error" as const : "run" as const,
-    }))
-
-    expect(traceEventsToOpenTelemetrySpans(events)[0]).toMatchObject({
-      endTime: new Date(1_500).toISOString(),
-      status: { code: "ERROR", message: "provider failed" },
-    })
-  })
-
-  it("preserves fatal stream evidence before a contained lifecycle error under truncation", () => {
-    const events = Array.from({ length: 2_000 }, (_, index) => ({
-      attributes: { "agent.run.id": "run-1", ...(index === 1_000 ? { "error.message": "provider failed" } : {}) },
-      name: index === 1_000 ? "agent.stream.error" : index === 1_500 ? "agent.invocation.error" : "agent.message",
-      sequence: index + 1,
-      timestamp: new Date(index).toISOString(),
-      trace: { id: "run-1" },
-      type: index === 1_000 || index === 1_500 ? "error" as const : "run" as const,
+      type: index === 1_000 ? "error" as const : index === 1_500 ? terminalType : "run" as const,
     }))
 
     expect(traceEventsToOpenTelemetrySpans(events)[0]).toMatchObject({
