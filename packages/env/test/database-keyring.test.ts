@@ -1,27 +1,17 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
+import { describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { SQLiteDialect } from "drizzle-orm/sqlite-core";
 import type { SQL } from "drizzle-orm";
 import { createDatabaseEnvStore } from "../src/database.ts";
 import type { EnvDatabase } from "../src/database.ts";
 import { importSealKey, sealKeyId, sealWithKey } from "../src/seal.ts";
+import { openTestDb } from "./support/database.ts";
 
 const keyA = new Uint8Array(32).fill(1);
 const keyB = new Uint8Array(32).fill(2);
 const keyC = new Uint8Array(32).fill(3);
 const dialect = new SQLiteDialect();
-const cleanup: Array<() => void> = [];
-afterEach(() => {
-  for (const close of cleanup.splice(0)) close();
-});
-
-function database() {
-  const client = createClient({ url: ":memory:" });
-  cleanup.push(() => client.close());
-  return drizzle({ client });
-}
+const database = () => openTestDb().db;
 
 async function payload(db: ReturnType<typeof database>, key: string): Promise<string> {
   const [row] = (await db.all(sql`SELECT payload FROM vitehub_env_secrets WHERE key = ${key}`)) as Array<{ payload: string }>;

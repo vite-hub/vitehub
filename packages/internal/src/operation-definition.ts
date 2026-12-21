@@ -179,7 +179,7 @@ export function operationErrorOf(error: unknown): unknown {
 }
 
 function text(value: unknown): string | undefined {
-  return String(value) === value && value ? value : undefined
+  return typeof value === "string" && value ? value : undefined
 }
 
 /** The whocalls failure of anything an operation throws, always with an HTTP status. */
