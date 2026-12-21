@@ -592,6 +592,12 @@ export function viteHubGeneratedCodeDir(owner: ViteHubGeneratedOwner = "app"): s
   return owner === "app" ? ".vitehub" : `.vitehub/${owner}`
 }
 
+/** Nuxt can load a production configuration for tests while its dev server is still running. */
+export function viteHubNitroCodeDir(config: object): string {
+  const owner = viteHubGeneratedOwner(config)
+  return owner === "app" && Reflect.get(config, "vitehubNuxtBuild") === true ? ".vitehub/nuxt-build" : viteHubGeneratedCodeDir(owner)
+}
+
 /** The absolute generated-code folder of an owner. See {@link viteHubGeneratedCodeDir}. */
 export function viteHubGeneratedCodeRoot(projectRoot: string, owner: ViteHubGeneratedOwner = "app"): string {
   return resolve(projectRoot, viteHubGeneratedCodeDir(owner))

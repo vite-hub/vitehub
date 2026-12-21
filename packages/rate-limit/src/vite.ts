@@ -11,7 +11,7 @@ import {
   shouldSkipViteProviderBuild,
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
-import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NITRO_SCAN_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NITRO_SCAN_DIRS, viteHubNitroCodeDir } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
@@ -44,7 +44,9 @@ export { inspectRateLimitDefinitions, type RateLimitInspectionOptions, rateLimit
 
 const packageName = "@vite-hub/rate-limit"
 const pluginName = "@vite-hub/rate-limit/vite"
-const generatedNitroPlugin = ".vitehub/nitro/rate-limit/plugin.ts"
+function generatedNitroPlugin(config: object) {
+  return `${viteHubNitroCodeDir(config)}/nitro/rate-limit/plugin.ts`
+}
 const mergeNoExternal = createNoExternalAddition(packageName)
 
 interface InternalRateLimitOptions extends RateLimitOptions {
@@ -98,7 +100,7 @@ function mergeNitroConfig(
   const providerOutput = useProviderOutputCatalog(config)
   const nitro = cloneNitroConfig(value)
   const kit = createNitroServerKit(nitro)
-  kit.addPlugin(resolve(projectRoot, generatedNitroPlugin), "start")
+  kit.addPlugin(resolve(projectRoot, generatedNitroPlugin(config)), "start")
   const baseNitro = kit.config
   if (nitroCloudflare && countsInCloudflare(driver)) addRateLimitDurableObject(baseNitro, durableObjectModule)
   if (!nitroCloudflare || driver !== "cloudflare-binding" || declarations.length === 0) {
@@ -272,7 +274,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
     const cloudflare = countsInCloudflare(driver) || (driver === "kv" && targetsCloudflare(config, resolvedNitroOptions ?? ("nitro" in config ? config.nitro : undefined)))
     if (cloudflare && namespace) runtimeConfig.namespace = namespace
     await writeRateLimitManifest(root, declarations, effectiveDriver(driver, config))
-    await writeFileIfChanged(resolve(root, generatedNitroPlugin), renderRuntimeInstaller(runtimeConfig, kvImport))
+    await writeFileIfChanged(resolve(root, generatedNitroPlugin(config)), renderRuntimeInstaller(runtimeConfig, kvImport))
   }
 
   return {

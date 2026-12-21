@@ -3106,11 +3106,34 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await expect(runNitroConfigHook(nitroOptions(nuxt))).rejects.toMatchObject({ code: "RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED" })
   })
 
+  it("keeps the dev server installers intact when tests load Nuxt in build mode", async () => {
+    const root = resolve(tmp, "vitehub-nuxt/.vitehub")
+    const load = async (dev: boolean) => {
+      const rateLimit = hubRateLimit()
+      mocks.vitehub.mockReturnValue([rateLimit, hubBlob({ driver: "fs" })])
+      const { nuxt, runNitroConfigHook } = await setUpNuxt({ console: false, env: false, host: "cloudflare" }, dev)
+      const config = nitroOptions(nuxt)
+      await runNitroConfigHook(config)
+      if (dev) await resolveConfig({ ...nuxt.options.vite, configFile: false, plugins: [rateLimit], root: nuxt.options.rootDir }, "serve")
+      return config
+    }
+    await load(true)
+    const paths = ["rate-limit/plugin.ts", "blob/plugin.ts", "blob/middleware.ts", "blob/runtime.mjs"]
+    const readDev = () => Promise.all(paths.map(file => readFile(resolve(root, "nitro", file), "utf8")))
+    const before = await readDev()
+    expect(before[0]).toContain('"driver":"memory"')
+    const build = await load(false)
+    const installer = resolve(root, "nuxt-build/nitro/rate-limit/plugin.ts")
+    expect(build).toHaveProperty("plugins", expect.arrayContaining([installer, resolve(root, "nuxt-build/nitro/blob/plugin.ts")]))
+    await expect(readFile(installer, "utf8")).resolves.toContain('"driver":"durable-object"')
+    expect(await readDev()).toEqual(before)
+  })
+
   it("refreshes the Rate Limit installer and manifest on a Cloudflare Nitro-only rebuild", async () => {
     const root = `${tmp}/vitehub-nuxt`
     const definition = resolve(root, "custom-server/rate-limit.ts")
     const extra = resolve(root, "extra-server/api/uploads.post.ts")
-    const installer = resolve(root, ".vitehub/nitro/rate-limit/plugin.ts")
+    const installer = resolve(root, ".vitehub/nuxt-build/nitro/rate-limit/plugin.ts")
     const manifest = resolve(root, ".vitehub/rate-limit/manifest.json")
     const policy = (window: string) => `import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "uploads", { limit: 25, window: "${window}" })\n`
     await mkdir(resolve(definition, ".."), { recursive: true })
