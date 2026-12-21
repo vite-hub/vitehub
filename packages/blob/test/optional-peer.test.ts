@@ -8,6 +8,15 @@ import isBuffer from "../src/internal/vercel-is-buffer.ts"
 import retry from "../src/internal/vercel-retry.ts"
 import throttle from "../src/internal/vercel-throttle.ts"
 
+type PackageManifest = {
+  exports: Record<string, string | { types: string, default: string }>
+  peerDependencies: Record<string, string>
+  peerDependenciesMeta: Record<string, { optional?: boolean }>
+}
+
+const readPackageText = (path: string) => readFile(new URL(path, import.meta.url), "utf8")
+const readPackageManifest = async (): Promise<PackageManifest> => JSON.parse(await readPackageText("../package.json"))
+
 async function readLocalClosure(entry: URL, seen = new Set<string>()): Promise<string[]> {
   if (seen.has(entry.href)) return []
   seen.add(entry.href)
@@ -35,10 +44,7 @@ describe("optional peer imports", () => {
     expect(getFilesSdkPeerInstall("azure")).toBe("@azure/identity @azure/storage-blob")
     expect(getFilesSdkPeerInstall("cloudflare")).toContain("@aws-sdk/client-s3")
 
-    const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as {
-      peerDependencies: Record<string, string>
-      peerDependenciesMeta: Record<string, { optional?: boolean }>
-    }
+    const manifest = await readPackageManifest()
     const providerPeers = new Set(Object.values(filesSdkDriverPeers).flat())
     for (const peer of providerPeers) {
       expect(manifest.peerDependencies).toHaveProperty(peer)
@@ -59,14 +65,14 @@ describe("optional peer imports", () => {
   })
 
   it("uses caller-owned imports so package builds can bundle each selected peer", async () => {
-    const source = await readFile(new URL("../src/internal/optional-peer.ts", import.meta.url), "utf8")
+    const source = await readPackageText("../src/internal/optional-peer.ts")
 
     expect(source).toContain("return await load()")
     expect(source).not.toContain("node:module")
   })
 
   it("routes runtime stores through provider-specific driver entries", async () => {
-    const source = await readFile(new URL("../src/runtime/storage.ts", import.meta.url), "utf8")
+    const source = await readPackageText("../src/runtime/storage.ts")
 
     const dedicatedProviders = Object.keys(filesSdkDriverPeers)
       .filter(provider => !["cloudflare", "netlify-blobs", "vercel"].includes(provider))
@@ -166,68 +172,6 @@ describe("optional peer imports", () => {
   })
 
   it("throttles Vercel callbacks with a leading call and the latest trailing call", () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(1_000)
-    onTestFinished(() => {
-      vi.useRealTimers()
-    })
-    const calls: string[] = []
-    const throttled = throttle((value: string) => calls.push(value), 100)
-
-    throttled("first")
-    throttled("stale")
-    throttled("latest")
-    expect(calls).toEqual(["first"])
-
-    vi.advanceTimersByTime(100)
-    expect(calls).toEqual(["first", "latest"])
-  })
-
-  it("ships the patched Vercel Blob runtime through the public driver", async () => {
-    const built = await readFile(new URL("../dist/drivers/vercel.js", import.meta.url), "utf8")
-
-    expect(built).not.toContain('from "files-sdk/vercel-blob"')
-    expect(built).toContain("vercel-bundled")
-  })
-
-  it("keeps the bundled Vercel Blob driver statically reachable for selected Vercel outputs", async () => {
-    const built = await readFile(new URL("../dist/drivers/vercel-bundled.js", import.meta.url), "utf8")
-    const closure = (await readLocalClosure(new URL("../dist/drivers/vercel-bundled.js", import.meta.url))).join("\n")
-
-    expect(closure).not.toContain('from "files-sdk"')
-    expect(closure).not.toContain('from "files-sdk/vercel-blob"')
-    expect(closure).not.toContain('from "@vercel/blob"')
-    expect(closure).not.toContain('from "undici"')
-    expect(closure).not.toContain('from "stream"')
-    expect(built).not.toContain('from "node:module"')
-    expect(closure).toContain("globalThis.fetch")
-    expect(closure).toContain("vercel-storage.com")
-  })
-
-  it("keeps the Netlify driver closure free of Node module loading", async () => {
-    const closure = (await readLocalClosure(new URL(import.meta.resolve("@vite-hub/blob/drivers/netlify-blobs")))).join("\n")
-
-    expect(closure).not.toContain('from "node:module"')
-    expect(closure).not.toContain('from "@vite-hub/netlify-blobs-runtime"')
-    expect(closure).not.toContain("getEnvironment2().get")
-  })
-
-  it("preserves Vercel retry behavior without a CommonJS runtime", async () => {
-    const attempts: number[] = []
-    await expect(retry((_, attempt) => {
-      attempts.push(attempt)
-      if (attempt === 1) throw new Error("retry")
-      return "done"
-    }, { minTimeout: 0, randomize: false, retries: 1 })).resolves.toBe("done")
-    expect(attempts).toEqual([1, 2])
-
-    const error = new Error("stop")
-    await expect(retry((bail) => {
-      bail(error)
-    }, { minTimeout: 0, retries: 2 })).rejects.toBe(error)
-  })
-
-  it("throttles Vercel callbacks with a leading call and the latest trailing call", () => {
     expect(() => Reflect.apply(throttle, undefined, [null, 100])).toThrowError(
       "Expected the first argument to be a `function`, got `object`.",
     )
@@ -249,8 +193,37 @@ describe("optional peer imports", () => {
     expect(calls).toEqual(["first", "latest"])
   })
 
+  it("ships the patched Vercel Blob runtime through the public driver", async () => {
+    const built = await readPackageText("../dist/drivers/vercel.js")
+
+    expect(built).not.toContain('from "files-sdk/vercel-blob"')
+    expect(built).toContain("vercel-bundled")
+  })
+
+  it("keeps the bundled Vercel Blob driver statically reachable for selected Vercel outputs", async () => {
+    const built = await readPackageText("../dist/drivers/vercel-bundled.js")
+    const closure = (await readLocalClosure(new URL("../dist/drivers/vercel-bundled.js", import.meta.url))).join("\n")
+
+    expect(closure).not.toContain('from "files-sdk"')
+    expect(closure).not.toContain('from "files-sdk/vercel-blob"')
+    expect(closure).not.toContain('from "@vercel/blob"')
+    expect(closure).not.toContain('from "undici"')
+    expect(closure).not.toContain('from "stream"')
+    expect(built).not.toContain('from "node:module"')
+    expect(closure).toContain("globalThis.fetch")
+    expect(closure).toContain("vercel-storage.com")
+  })
+
+  it("keeps the Netlify driver closure free of Node module loading", async () => {
+    const closure = (await readLocalClosure(new URL(import.meta.resolve("@vite-hub/blob/drivers/netlify-blobs")))).join("\n")
+
+    expect(closure).not.toContain('from "node:module"')
+    expect(closure).not.toContain('from "@vite-hub/netlify-blobs-runtime"')
+    expect(closure).not.toContain("getEnvironment2().get")
+  })
+
   it("keeps the Cloudflare-native R2 driver free of HTTP fallback peers", async () => {
-    const built = await readFile(new URL("../dist/drivers/cloudflare-native.js", import.meta.url), "utf8")
+    const built = await readPackageText("../dist/drivers/cloudflare-native.js")
 
     expect(built).not.toContain("files-sdk")
     expect(built).not.toContain("@aws-sdk/")
@@ -259,34 +232,22 @@ describe("optional peer imports", () => {
 
 describe("package exports", () => {
   it("keeps generic Files SDK entries private to provider-specific drivers", async () => {
-    const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as {
-      exports: Record<string, string>
-    }
+    const manifest = await readPackageManifest()
 
     expect(manifest.exports).not.toHaveProperty("./drivers/files")
     expect(manifest.exports).not.toHaveProperty("./drivers/files-sdk")
   })
 
   it("keeps the bundled Vercel runtime internal", async () => {
-    const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as {
-      exports: Record<string, string>
-    }
+    const manifest = await readPackageManifest()
 
     expect(manifest.exports).toHaveProperty("./drivers/vercel")
     expect(manifest.exports).not.toHaveProperty("./drivers/vercel-bundled")
   })
 
   it("routes provider-specific Files SDK exports through their bundled runtimes", async () => {
-    const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as {
-      exports: Record<string, string | { types: string, default: string }>
-    }
-    const providers = [
-      "azure",
-      "fs",
-      "gcs",
-      "minio",
-      "s3",
-    ]
+    const manifest = await readPackageManifest()
+    const providers = ["azure", "fs", "gcs", "minio", "s3"]
 
     for (const provider of providers) {
       expect(manifest.exports[`./drivers/${provider}`]).toEqual({
