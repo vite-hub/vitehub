@@ -581,8 +581,11 @@ export interface ContentCollectionsOptions {
   invalidate?: ContentInvalidate
   /** The base content that a tenant runtime reads in collections with `tenants: "override"`. */
   base?: ContentBaseReader
-  /** Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. */
-  parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema) => Promise<MarkdownDocument["nodes"]>
+  /**
+   * Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. With `marked`, each block of
+   * the nodes has its source path.
+   */
+  parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema, marked: boolean) => Promise<MarkdownDocument["nodes"]>
 }
 
 export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime, "documentSchedules"> {
@@ -1463,7 +1466,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
         if (posted) {
           const { document, text } = posted
-          return withNodes ? await addNodes(document, () => text) : document
+          return withNodes ? await addNodes(document, () => text, true) : document
         }
       }
       const digest = opened.files.get(target.path)
@@ -1472,7 +1475,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const parsed = await parseEntry(opened, entry)
       if (!listable(opened, parsed)) return null
       const document = documentOf(target.id, entry, parsed, opened.revision, updatedAt, sourceLocale)
-      return withNodes ? await addNodes(document, () => readText(opened, entry.path)) : document
+      return withNodes ? await addNodes(document, () => readText(opened, entry.path), true) : document
     }
 
     async function list(options: ContentListOptions = {}): Promise<ContentPage> {
@@ -1537,10 +1540,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return await withLocales(source && fallbackOf(source, locale), opened)
     }
 
-    async function addNodes(document: IndexedDocument, text: () => string | Promise<string>): Promise<IndexedDocument> {
+    async function addNodes(document: IndexedDocument, text: () => string | Promise<string>, marked = false): Promise<IndexedDocument> {
       if (!parseMarkdown || format !== "markdown") return document
       const { path, digest } = document
-      document.nodes = await memoize(parsedNodes, `${digest}:${path}`, async () => await parseMarkdown(name, path, await text(), comarkSchema))
+      document.nodes = await memoize(parsedNodes, `${digest}:${path}${marked ? ":marked" : ""}`, async () => await parseMarkdown(name, path, await text(), comarkSchema, marked))
       return document
     }
 

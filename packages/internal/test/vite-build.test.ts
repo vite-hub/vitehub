@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 import { describe, expect, it } from "vitest"
 import { mergeConfig, resolveConfig } from "vite"
+
+import { stubProcessEnv, tempDir, tempProject, writeFiles } from "./support/temp.ts"
 
 import {
   createNativePackageLoading,
@@ -77,76 +78,58 @@ describe("Vite provider builds", () => {
 
   it("inlines ViteHub packages when the Nitro dev runner is not Node", () => {
     const loading = createNativePackageLoading()
-    const previous = process.env.NITRO_DEV_RUNNER
-    try {
-      process.env.NITRO_DEV_RUNNER = "miniflare"
-      expect(loading.configureEnvironment("nitro", { command: "serve" })).toBe(false)
-      expect(loading.load("/app/node_modules/@vite-hub/agent/dist/server/registry.js", "nitro")).toBeUndefined()
-      process.env.NITRO_DEV_RUNNER = "node-process"
-      expect(loading.configureEnvironment("nitro", { command: "serve" })).toBe(true)
+    stubProcessEnv({ NITRO_DEV_RUNNER: "miniflare" })
+    expect(loading.configureEnvironment("nitro", { command: "serve" })).toBe(false)
+    expect(loading.load("/app/node_modules/@vite-hub/agent/dist/server/registry.js", "nitro")).toBeUndefined()
+    process.env.NITRO_DEV_RUNNER = "node-process"
+    expect(loading.configureEnvironment("nitro", { command: "serve" })).toBe(true)
 
-      const instance = { options: { devServer: { runner: "miniflare" } } }
-      loading.nitro.setup(instance)
-      expect(loading.configureEnvironment("nitro", { command: "serve" })).toBe(false)
-      process.env.NITRO_DEV_RUNNER = "miniflare"
-      instance.options.devServer.runner = "node-worker"
-      expect(loading.configureEnvironment("nitro", { command: "serve" })).toBe(true)
-    }
-    finally {
-      if (previous === undefined) delete process.env.NITRO_DEV_RUNNER
-      else process.env.NITRO_DEV_RUNNER = previous
-    }
+    const instance = { options: { devServer: { runner: "miniflare" } } }
+    loading.nitro.setup(instance)
+    expect(loading.configureEnvironment("nitro", { command: "serve" })).toBe(false)
+    process.env.NITRO_DEV_RUNNER = "miniflare"
+    instance.options.devServer.runner = "node-worker"
+    expect(loading.configureEnvironment("nitro", { command: "serve" })).toBe(true)
   })
 
   it("lets Node load the installed files of native packages that generated code imports by path", async () => {
     const loading = createNativePackageLoading()
     loading.nitro.setup({ options: { devServer: { runner: "node-worker" } } })
     loading.configureEnvironment("nitro", { command: "serve" })
-    const root = await mkdtemp(join(tmpdir(), "vitehub-native-module-"))
-    try {
-      const dist = join(root, "node_modules/@vite-hub/agent/dist")
-      await mkdir(join(dist, "server"), { recursive: true })
-      const registry = join(dist, "server/registry.js")
-      await writeFile(registry, "export const registry = {}\n")
-      const withDefault = join(dist, "index.js")
-      await writeFile(withDefault, "const agent = {}\nexport { agent as default }\n")
-      const linked = join(root, "packages/agent/dist/server/registry.js")
-      await mkdir(join(root, "packages/agent/dist/server"), { recursive: true })
-      await writeFile(linked, "export const registry = {}\n")
+    const root = await tempProject("vitehub-native-module-", {
+      "node_modules/@vite-hub/agent/dist/server/registry.js": "export const registry = {}\n",
+      "node_modules/@vite-hub/agent/dist/index.js": "const agent = {}\nexport { agent as default }\n",
+      "packages/agent/dist/server/registry.js": "export const registry = {}\n",
+    })
+    const registry = join(root, "node_modules/@vite-hub/agent/dist/server/registry.js")
+    const withDefault = join(root, "node_modules/@vite-hub/agent/dist/index.js")
+    const linked = join(root, "packages/agent/dist/server/registry.js")
 
-      const native = loading.load(registry, "nitro")
-      const url = pathToFileURL(registry).href
-      expect(native).toBe(`export * from ${JSON.stringify(`data:text/javascript,${encodeURIComponent(`export * from ${JSON.stringify(url)}`)}`)}\n`)
-      const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
-        const viaDataUrl = await import(${native!.slice("export * from ".length).trim()})
-        const direct = await import(${JSON.stringify(url)})
-        process.stdout.write(String(viaDataUrl.registry === direct.registry))
-      `])
-      expect(stdout).toBe("true")
-      expect(loading.load(withDefault, "nitro")).toContain("export { default } from")
+    const native = loading.load(registry, "nitro")
+    const url = pathToFileURL(registry).href
+    expect(native).toBe(`export * from ${JSON.stringify(`data:text/javascript,${encodeURIComponent(`export * from ${JSON.stringify(url)}`)}`)}\n`)
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
+      const viaDataUrl = await import(${native!.slice("export * from ".length).trim()})
+      const direct = await import(${JSON.stringify(url)})
+      process.stdout.write(String(viaDataUrl.registry === direct.registry))
+    `])
+    expect(stdout).toBe("true")
+    expect(loading.load(withDefault, "nitro")).toContain("export { default } from")
 
-      expect(loading.load(registry, "ssr")).toBeUndefined()
-      expect(loading.load(registry, undefined)).toBeUndefined()
-      expect(loading.load(linked, "nitro")).toBeUndefined()
-      expect(loading.load(join(root, "node_modules/@vite-hub/blob/dist/index.js"), "nitro")).toBeUndefined()
-      loading.configureEnvironment("nitro", { command: "build" })
-      expect(loading.load(registry, "nitro")).toBeUndefined()
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(loading.load(registry, "ssr")).toBeUndefined()
+    expect(loading.load(registry, undefined)).toBeUndefined()
+    expect(loading.load(linked, "nitro")).toBeUndefined()
+    expect(loading.load(join(root, "node_modules/@vite-hub/blob/dist/index.js"), "nitro")).toBeUndefined()
+    loading.configureEnvironment("nitro", { command: "build" })
+    expect(loading.load(registry, "nitro")).toBeUndefined()
   })
 
   it("re-exports a default only when the native package file exports one", async () => {
     const loading = createNativePackageLoading()
     loading.nitro.setup({ options: { devServer: { runner: "node-worker" } } })
     loading.configureEnvironment("nitro", { command: "serve" })
-    const root = await mkdtemp(join(tmpdir(), "vitehub-native-module-"))
-    try {
-      const dist = join(root, "node_modules/@vite-hub/agent/dist")
-      await mkdir(dist, { recursive: true })
-      const channels = join(dist, "channels.js")
-      await writeFile(channels, [
+    const root = await tempProject("vitehub-native-module-", {
+      "node_modules/@vite-hub/agent/dist/channels.js": [
         "/**",
         " * @example",
         " * export default defineChannel({ adapter: webhook() })",
@@ -154,78 +137,67 @@ describe("Vite provider builds", () => {
         "const example = \"export { channel as default }\"",
         "export const channel = { example }",
         "",
-      ].join("\n"))
-      const agent = join(dist, "agent.js")
-      await writeFile(agent, ["const agent = {}", "export {", "  agent,", "  agent as default", "}", ""].join("\n"))
+      ].join("\n"),
+      "node_modules/@vite-hub/agent/dist/agent.js": ["const agent = {}", "export {", "  agent,", "  agent as default", "}", ""].join("\n"),
+    })
+    const channels = join(root, "node_modules/@vite-hub/agent/dist/channels.js")
+    const agent = join(root, "node_modules/@vite-hub/agent/dist/agent.js")
 
-      const shims = await Promise.all([channels, agent].map(async (file) => {
-        const shim = join(root, `${basename(file, ".js")}.mjs`)
-        await writeFile(shim, loading.load(file, "nitro")!)
-        return pathToFileURL(shim).href
-      }))
-      const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
-        for (const shim of ${JSON.stringify(shims)}) process.stdout.write(Object.keys(await import(shim)).join(",") + ";")
-      `])
-      expect(stdout).toBe("channel;agent,default;")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const shims = await Promise.all([channels, agent].map(async (file) => {
+      const shim = join(root, `${basename(file, ".js")}.mjs`)
+      await writeFile(shim, loading.load(file, "nitro")!)
+      return pathToFileURL(shim).href
+    }))
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
+      for (const shim of ${JSON.stringify(shims)}) process.stdout.write(Object.keys(await import(shim)).join(",") + ";")
+    `])
+    expect(stdout).toBe("channel;agent,default;")
   })
 
   it("shares only grant chunks in Node SSR dev and leaves other modules to Vite", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-native-ssr-"))
-    try {
-      const entry = join(root, "dist", "index.js")
-      const linked = join(root, "dist", "vitehub-grants-123abc.js")
-      await mkdir(join(root, "dist"))
-      await writeFile(linked, "export const registry = {}\n")
-      const ssr = createNativePackageLoading([pathToFileURL(entry).href])
-      ssr.configureEnvironment("ssr", { command: "serve" })
-      expect(ssr.load(linked, "ssr")).toContain("export * from \"data:text/javascript,")
-      expect(ssr.load(entry, "ssr")).toBeUndefined()
-      expect(ssr.load(join(root, "other", "dist", "vitehub-grants-123abc.js"), "ssr")).toBeUndefined()
-      expect(ssr.load(linked, "client")).toBeUndefined()
-      ssr.configureEnvironment("ssr", { command: "serve", isSsrTargetWebworker: true })
-      expect(ssr.load(linked, "ssr")).toBeUndefined()
-      ssr.configureEnvironment("ssr", { command: "serve" }, { resolve: { conditions: ["workerd"] } })
-      expect(ssr.load(linked, "ssr")).toBeUndefined()
-      ssr.configureEnvironment("ssr", { command: "build" })
-      expect(ssr.load(linked, "ssr")).toBeUndefined()
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempProject("vitehub-native-ssr-", {
+      "dist/vitehub-grants-123abc.js": "export const registry = {}\n",
+    })
+    const entry = join(root, "dist", "index.js")
+    const linked = join(root, "dist", "vitehub-grants-123abc.js")
+    const ssr = createNativePackageLoading([pathToFileURL(entry).href])
+    ssr.configureEnvironment("ssr", { command: "serve" })
+    expect(ssr.load(linked, "ssr")).toContain("export * from \"data:text/javascript,")
+    expect(ssr.load(entry, "ssr")).toBeUndefined()
+    expect(ssr.load(join(root, "other", "dist", "vitehub-grants-123abc.js"), "ssr")).toBeUndefined()
+    expect(ssr.load(linked, "client")).toBeUndefined()
+    ssr.configureEnvironment("ssr", { command: "serve", isSsrTargetWebworker: true })
+    expect(ssr.load(linked, "ssr")).toBeUndefined()
+    ssr.configureEnvironment("ssr", { command: "serve" }, { resolve: { conditions: ["workerd"] } })
+    expect(ssr.load(linked, "ssr")).toBeUndefined()
+    ssr.configureEnvironment("ssr", { command: "build" })
+    expect(ssr.load(linked, "ssr")).toBeUndefined()
   })
 
   it("renders a Nitro plugin that hands each generated module to its package", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-native-install-"))
-    try {
-      const installer = pathToFileURL(join(root, "installer.mjs")).href
-      await writeFile(new URL(installer), [
+    const root = await tempDir("vitehub-native-install-")
+    const installer = pathToFileURL(join(root, "installer.mjs")).href
+    await writeFiles(root, {
+      "installer.mjs": [
         "export const calls = []",
         "export const installRegistry = module => calls.push([\"registry\", module.name])",
         "export const installKV = module => calls.push([\"kv\", module.name])",
         "export const installServerEnv = module => calls.push([\"env\", module])",
         "",
-      ].join("\n"))
-      await writeFile(join(root, "registry.mjs"), "export const name = \"registry\"\n")
-      await writeFile(join(root, "kv.mjs"), "export const name = \"kv\"\n")
-      const plugin = join(root, "plugin.mjs")
-      await writeFile(plugin, renderNativePackageInstallPlugin([
+      ].join("\n"),
+      "registry.mjs": "export const name = \"registry\"\n",
+      "kv.mjs": "export const name = \"kv\"\n",
+      "plugin.mjs": renderNativePackageInstallPlugin([
         { from: installer, install: "installRegistry", module: "./registry.mjs" },
         { from: installer, install: "installKV", module: "./kv.mjs" },
         { from: installer, install: "installServerEnv" },
-      ]))
+      ]),
+    })
 
-      const loaded = await import(pathToFileURL(plugin).href)
-      const { calls } = await import(installer)
-      expect(calls).toEqual([["registry", "registry"], ["kv", "kv"], ["env", undefined]])
-      expect(loaded.default).toBeTypeOf("function")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const loaded = await import(pathToFileURL(join(root, "plugin.mjs")).href)
+    const { calls } = await import(installer)
+    expect(calls).toEqual([["registry", "registry"], ["kv", "kv"], ["env", undefined]])
+    expect(loaded.default).toBeTypeOf("function")
   })
 
   it("merges a package into existing noExternal values", () => {
@@ -270,101 +242,50 @@ describe("Vite provider builds", () => {
   })
 
   it("continues project discovery above a repository-local temporary directory", async () => {
-    const previousTemporaryDirectories = {
-      TEMP: process.env.TEMP,
-      TMP: process.env.TMP,
-      TMPDIR: process.env.TMPDIR,
-    }
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-project-root-boundary-"))
+    const projectRoot = await tempProject("vitehub-project-root-boundary-", { "package.json": '{"private":true}\n' })
     const temporaryRoot = join(projectRoot, ".tmp")
     const nestedRoot = join(temporaryRoot, "fixture")
-    try {
-      await mkdir(nestedRoot, { recursive: true })
-      await writeFile(join(projectRoot, "package.json"), '{"private":true}\n')
-      process.env.TEMP = temporaryRoot
-      process.env.TMP = temporaryRoot
-      process.env.TMPDIR = temporaryRoot
+    await mkdir(nestedRoot, { recursive: true })
+    stubProcessEnv({ TEMP: temporaryRoot, TMP: temporaryRoot, TMPDIR: temporaryRoot })
 
-      expect(resolveViteHubProjectRoot(nestedRoot)).toBe(projectRoot)
-      expect(resolveViteHubProjectRoot(nestedRoot, { projectRoot })).toBe(projectRoot)
-    }
-    finally {
-      for (const [name, value] of Object.entries(previousTemporaryDirectories)) {
-        if (value === undefined) delete process.env[name]
-        else process.env[name] = value
-      }
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    expect(resolveViteHubProjectRoot(nestedRoot)).toBe(projectRoot)
+    expect(resolveViteHubProjectRoot(nestedRoot, { projectRoot })).toBe(projectRoot)
   })
 
   it("keeps ordinary app packages at their nearest project marker", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-app-project-root-"))
+    const projectRoot = await tempProject("vitehub-app-project-root-", {
+      "package.json": '{"private":true}\n',
+      "app/package.json": '{"private":true}\n',
+    })
     const appRoot = join(projectRoot, "app")
-    try {
-      await mkdir(appRoot)
-      await Promise.all([
-        writeFile(join(projectRoot, "package.json"), '{"private":true}\n'),
-        writeFile(join(appRoot, "package.json"), '{"private":true}\n'),
-      ])
-
-      expect(resolveViteHubProjectRoot(appRoot)).toBe(appRoot)
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    expect(resolveViteHubProjectRoot(appRoot)).toBe(appRoot)
   })
 
   it("prefers a parent with ViteHub directories for app roots", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-app-parent-root-"))
-    const appRoot = join(projectRoot, "app")
-    try {
-      await mkdir(appRoot)
-      await Promise.all([
-        mkdir(join(projectRoot, "server", "agents"), { recursive: true }),
-        writeFile(join(appRoot, "package.json"), '{"private":true}\n'),
-      ])
-
-      expect(resolveViteHubProjectRoot(appRoot)).toBe(projectRoot)
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    const projectRoot = await tempProject("vitehub-app-parent-root-", { "app/package.json": '{"private":true}\n' })
+    await mkdir(join(projectRoot, "server", "agents"), { recursive: true })
+    expect(resolveViteHubProjectRoot(join(projectRoot, "app"))).toBe(projectRoot)
   })
 
   it("prefers a Nuxt project root when app has its own package marker", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-nuxt-app-root-"))
-    const appRoot = join(projectRoot, "app")
-    try {
-      await mkdir(appRoot)
-      await Promise.all([
-        writeFile(join(projectRoot, "package.json"), '{"private":true}\n'),
-        writeFile(join(projectRoot, "nuxt.config.ts"), "export default {}\n"),
-        writeFile(join(appRoot, "package.json"), '{"private":true}\n'),
-      ])
-
-      expect(resolveViteHubProjectRoot(appRoot)).toBe(projectRoot)
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    const projectRoot = await tempProject("vitehub-nuxt-app-root-", {
+      "package.json": '{"private":true}\n',
+      "nuxt.config.ts": "export default {}\n",
+      "app/package.json": '{"private":true}\n',
+    })
+    expect(resolveViteHubProjectRoot(join(projectRoot, "app"))).toBe(projectRoot)
   })
 
   it("resolves generated artifacts at the project root for nested Vite apps", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-generated-root-"))
+    const projectRoot = await tempProject("vitehub-generated-root-", { "package.json": '{"private":true}\n' })
     const appRoot = join(projectRoot, "app")
-    try {
-      await mkdir(appRoot)
-      await writeFile(join(projectRoot, "package.json"), '{"private":true}\n')
+    await mkdir(appRoot)
 
-      expect(resolveViteHubGeneratedRoot({ root: appRoot })).toBe(join(projectRoot, ".vitehub"))
-      expect(resolveViteHubGeneratedRoot({
-        [VITEHUB_GENERATED_ROOT]: join(projectRoot, ".nuxt/vitehub"),
-        root: appRoot,
-      })).toBe(join(projectRoot, ".nuxt/vitehub"))
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    expect(resolveViteHubGeneratedRoot({ root: appRoot })).toBe(join(projectRoot, ".vitehub"))
+    expect(resolveViteHubGeneratedRoot({
+      [VITEHUB_GENERATED_ROOT]: join(projectRoot, ".nuxt/vitehub"),
+      root: appRoot,
+    })).toBe(join(projectRoot, ".nuxt/vitehub"))
   })
 
   it("finds the first Database plugin in Vite configuration order", () => {
