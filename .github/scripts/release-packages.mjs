@@ -700,7 +700,7 @@ function stagedConflictMessage(pkg, options, error) {
 }
 
 async function waitUntilVerified(packages, options, verification) {
-  const attempts = options.attempts || 20
+  const attempts = options.attempts || 30
   verification.deadline ??= Date.now() + (options.verifyTimeoutMs ?? 900_000)
   const { deadline } = verification
   let pending = packages
@@ -762,7 +762,7 @@ export async function publishReleaseArtifacts(options) {
   for (const [index, pkg] of verified.manifest.packages.entries()) {
     const publishArgs = ["publish", `./${pkg.tarball}`, "--access", "public", "--tag", options.tag, "--ignore-scripts", "--no-git-checks", `--registry=${npmRegistry}`]
     if (options.dryRun) {
-      publishArgs.push("--dry-run")
+      publishArgs.push("--dry-run", "--force")
       await command(runtime, "npm", publishArgs, { cwd: verified.artifactRoot })
       continue
     }
