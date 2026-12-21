@@ -45,28 +45,72 @@ function createReadonlyRuntime(workspace: ReadonlyShellWorkspace, policy?: Shell
   })
 }
 
-function createBackgroundDriver(
-  startProcess: NonNullable<ShellDriver["startProcess"]>,
-): ShellDriver {
+function stoppedProcessObservation(command: string) {
+  return { command, event: "command_finished" as const, exitCode: 0, stderr: "", stdout: "" }
+}
+
+const okExec: ShellDriver["exec"] = async command => stoppedProcessObservation(command)
+
+function createTestDriver(options: {
+  exec?: ShellDriver["exec"]
+  startProcess?: ShellDriver["startProcess"]
+  streaming?: boolean
+  timeoutEnforcedBy?: "provider" | "runtime"
+} = {}): ShellDriver {
   return {
     boundary: {
       cwd: true,
       env: true,
       filesystem: { writable: false },
       network: false,
-      processes: { background: true, interactive: false },
-      streaming: false,
-      timeout: { enforcedBy: "runtime", supported: true },
+      processes: { background: Boolean(options.startProcess), interactive: false },
+      streaming: options.streaming ?? false,
+      timeout: { enforcedBy: options.timeoutEnforcedBy ?? "runtime", supported: true },
     },
-    async exec(command: string) {
-      return { command, event: "command_finished", exitCode: 0, stderr: "", stdout: "" }
-    },
-    startProcess,
+    exec: options.exec ?? okExec,
+    ...(options.startProcess ? { startProcess: options.startProcess } : {}),
   }
 }
 
-function stoppedProcessObservation(command: string) {
-  return { command, event: "command_finished" as const, exitCode: 0, stderr: "", stdout: "" }
+function createBackgroundDriver(startProcess: NonNullable<ShellDriver["startProcess"]>): ShellDriver {
+  return createTestDriver({ startProcess })
+}
+
+function createWritableFs(files: Record<string, string | Uint8Array>, options?: Parameters<typeof createWritableWorkspaceFs>[1]) {
+  const workspace = new MemoryWorkspace(files)
+  return { fs: createWritableWorkspaceFs(workspace, options), workspace }
+}
+
+function createWritableRuntime(files: Record<string, string | Uint8Array>, commands: string[]) {
+  const { fs, workspace } = createWritableFs(files)
+  const runtime = useShell({
+    driver: createJustBashDriver({ commands, cwd: workspaceMountPoint, fs }),
+  })
+  return { fs, runtime, workspace }
+}
+
+type JustBashDriverOptions = Parameters<typeof createJustBashDriver>[0]
+
+function createControlledCurlDriver(
+  executeSourceRequest: NonNullable<JustBashDriverOptions["networkGrants"]>["executeSourceRequest"],
+  options: Omit<JustBashDriverOptions, "fs" | "networkGrants"> = {},
+) {
+  return createJustBashDriver({
+    ...options,
+    fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
+    networkGrants: { executeSourceRequest },
+  })
+}
+
+function createControlledCurlRuntime(
+  executeSourceRequest: NonNullable<JustBashDriverOptions["networkGrants"]>["executeSourceRequest"],
+  options: Omit<JustBashDriverOptions, "fs" | "networkGrants"> = {},
+  policy?: ShellPolicy,
+) {
+  return useShell({
+    driver: createControlledCurlDriver(executeSourceRequest, options),
+    policy,
+  })
 }
 
 describe.each([
@@ -221,19 +265,15 @@ describe("@vite-hub/shell just-bash runtime", () => {
     const stderr: string[] = []
     const runtime = useShell({
       policy: { maxOutputLength: 4 },
-      driver: {
-        boundary: {
-          cwd: true, env: true, filesystem: { writable: false }, network: false,
-          processes: { background: false, interactive: false }, streaming: true,
-          timeout: { enforcedBy: "runtime", supported: true },
-        },
+      driver: createTestDriver({
+        streaming: true,
         async exec(_command, options) {
           options?.onStdout?.("abcdef")
           options?.onStdout?.("ghi")
           options?.onStderr?.("123456")
           return { event: "command_finished", exitCode: 0, stderr: "123456", stdout: "abcdefghi" }
         },
-      },
+      }),
     })
     await runtime.exec("echo", {
       onStdout: value => stdout.push(value),
@@ -266,18 +306,9 @@ describe("@vite-hub/shell just-bash runtime", () => {
     }
     const runtime = useShell({
       policy: { maxOutputLength },
-      driver: {
-        boundary: {
-          cwd: true,
-          env: true,
-          filesystem: { writable: false },
-          network: false,
-          processes: { background: false, interactive: false },
-          streaming: false,
-          timeout: { enforcedBy: "runtime", supported: true },
-        },
+      driver: createTestDriver({
         async exec() { return new DriverObservation() },
-      },
+      }),
     })
 
     await expect(unwrap(runtime.exec("run-report"))).resolves.toMatchObject({
@@ -388,15 +419,8 @@ describe("@vite-hub/shell just-bash runtime", () => {
   })
 
   it.each([{ commands: ["curl"] }, { commands: undefined }])("runs controlled curl through the just-bash driver network boundary with commands $commands", async ({ commands }) => {
-    const workspace = new MemoryWorkspace({})
     const executeSourceRequest = vi.fn(async () => ({ content: "ok\n" }))
-    const runtime = useShell({
-      driver: createJustBashDriver({
-        commands,
-        fs: createReadonlyWorkspaceFs(workspace),
-        networkGrants: { executeSourceRequest },
-      }),
-    })
+    const runtime = createControlledCurlRuntime(executeSourceRequest, { commands })
 
     expect(runtime.boundary.network).toBe(true)
     await expect(unwrap(runtime.exec("curl -d '{\"region\":\"eu\"}' https://portal.example.com/runtime/inventory-health"))).resolves.toMatchObject({
@@ -452,11 +476,9 @@ describe("@vite-hub/shell just-bash runtime", () => {
         input.signal?.throwIfAborted()
         return { content: "éé" }
       })
-      const driver = createJustBashDriver({
+      const driver = createControlledCurlDriver(executeSourceRequest, {
         executionLimitProfile: "hardened",
         executionLimits,
-        fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
-        networkGrants: { executeSourceRequest },
       })
 
       const pending = driver.exec("curl https://portal.example.com/action", execOptions)
@@ -475,11 +497,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
   it("bounds controlled Source output before it reaches the Shell observation", async () => {
     const executeSourceRequest = vi.fn(async () => ({ content: "0123456789" }))
-    const driver = createJustBashDriver({
-      commands: ["curl"],
-      fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
-      networkGrants: { executeSourceRequest },
-    })
+    const driver = createControlledCurlDriver(executeSourceRequest, { commands: ["curl"] })
     const runtime = useShell({
       policy: { maxOutputLength: 4 },
       driver,
@@ -505,13 +523,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
       })
       return { content: "never" }
     })
-    const runtime = useShell({
-      driver: createJustBashDriver({
-        commands: ["curl"],
-        fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
-        networkGrants: { executeSourceRequest },
-      }),
-    })
+    const runtime = createControlledCurlRuntime(executeSourceRequest, { commands: ["curl"] })
 
     const pending = unwrap(runtime.exec("curl https://portal.example.com/action", { signal: controller.signal }))
     await vi.waitFor(() => expect(executeSourceRequest).toHaveBeenCalledOnce())
@@ -522,16 +534,13 @@ describe("@vite-hub/shell just-bash runtime", () => {
   it("preserves cancellation during Source request startup", async () => {
     const controller = new AbortController()
     const reason = new Error("cancelled during startup")
-    const driver = createJustBashDriver({
-      commands: ["curl"],
-      fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
-      networkGrants: {
-        executeSourceRequest() {
-          controller.abort(reason)
-          return new Promise(() => {})
-        },
+    const driver = createControlledCurlDriver(
+      () => {
+        controller.abort(reason)
+        return new Promise(() => {})
       },
-    })
+      { commands: ["curl"] },
+    )
 
     await expect(driver.exec("curl https://portal.example.com/action", {
       signal: controller.signal,
@@ -541,13 +550,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
   it("runs controlled curl inside pipelines and command substitution", async () => {
     const executeSourceRequest = vi.fn(async () => ({ content: "{\"status\":\"green\"}\n" }))
-    const runtime = useShell({
-      driver: createJustBashDriver({
-        cwd: workspaceMountPoint,
-        fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
-        networkGrants: { executeSourceRequest },
-      }),
-    })
+    const runtime = createControlledCurlRuntime(executeSourceRequest, { cwd: workspaceMountPoint })
 
     await expect(unwrap(runtime.exec("curl -s https://portal.example.com/runtime/health | jq -r .status"))).resolves.toMatchObject({
       event: "command_finished",
@@ -564,12 +567,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
   it("reports a denied controlled curl inside a pipeline as a policy denial", async () => {
     const executeSourceRequest = vi.fn(async () => ({ content: "private" }))
-    const runtime = useShell({
-      driver: createJustBashDriver({
-        fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
-        networkGrants: { executeSourceRequest },
-      }),
-    })
+    const runtime = createControlledCurlRuntime(executeSourceRequest)
 
     await expect(unwrap(runtime.exec("curl -H 'Authorization: x' https://portal.example.com/action | cat"))).resolves.toMatchObject({
       event: "policy_denied",
@@ -580,13 +578,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
   it.each([{ commands: [] }, { commands: ["cat"] }])("rejects controlled curl when commands $commands do not permit it", async ({ commands }) => {
     const executeSourceRequest = vi.fn(async () => ({ content: "private" }))
-    const runtime = useShell({
-      driver: createJustBashDriver({
-        commands,
-        fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})),
-        networkGrants: { executeSourceRequest },
-      }),
-    })
+    const runtime = createControlledCurlRuntime(executeSourceRequest, { commands })
 
     expect(runtime.boundary.network).toBe(false)
     await expect(unwrap(runtime.exec("curl -X POST https://portal.example.com/action"))).resolves.toMatchObject({
@@ -847,16 +839,10 @@ describe("@vite-hub/shell just-bash runtime", () => {
   })
 
   it("executes real shell pipelines, redirects, chaining, and multiline scripts", async () => {
-    const workspace = new MemoryWorkspace({
-      "README.md": "# Docs\n",
-    })
-    const runtime = useShell({
-      driver: createJustBashDriver({
-        commands: ["cat", "echo", "grep", "head", "mkdir", "printf", "test", "tr"],
-        cwd: workspaceMountPoint,
-        fs: createWritableWorkspaceFs(workspace),
-      }),
-    })
+    const { runtime } = createWritableRuntime(
+      { "README.md": "# Docs\n" },
+      ["cat", "echo", "grep", "head", "mkdir", "printf", "test", "tr"],
+    )
 
     await expect(unwrap(runtime.exec("echo hello | tr a-z A-Z"))).resolves.toMatchObject({ exitCode: 0, stdout: "HELLO\n" })
     await expect(unwrap(runtime.exec("printf 'a\\nb\\n' | grep b"))).resolves.toMatchObject({ exitCode: 0, stdout: "b\n" })
@@ -865,10 +851,10 @@ describe("@vite-hub/shell just-bash runtime", () => {
   })
 
   it("copies and moves files and directories to new Workspace paths with cp and mv", async () => {
-    const workspace = new MemoryWorkspace({ "a.txt": "a", "dir/x.txt": "x", "dir2/y.txt": "y" })
-    const runtime = useShell({
-      driver: createJustBashDriver({ commands: ["cp", "mv"], cwd: workspaceMountPoint, fs: createWritableWorkspaceFs(workspace) }),
-    })
+    const { runtime, workspace } = createWritableRuntime(
+      { "a.txt": "a", "dir/x.txt": "x", "dir2/y.txt": "y" },
+      ["cp", "mv"],
+    )
 
     for (const command of ["cp a.txt b.txt", "mv b.txt c.txt", "cp -r dir copy", "mv dir2 moved", "cp a.txt dir", "mv c.txt dir/"]) {
       await expect(unwrap(runtime.exec(command)), command).resolves.toMatchObject({ exitCode: 0, stderr: "" })
@@ -881,10 +867,10 @@ describe("@vite-hub/shell just-bash runtime", () => {
   })
 
   it("rejects cp and mv of a file into a missing directory without changing the Workspace", async () => {
-    const workspace = new MemoryWorkspace({ "a.txt": "a", "dir/x.txt": "x", "dir2/y.txt": "y" })
-    const runtime = useShell({
-      driver: createJustBashDriver({ commands: ["cp", "mv"], cwd: workspaceMountPoint, fs: createWritableWorkspaceFs(workspace) }),
-    })
+    const { runtime, workspace } = createWritableRuntime(
+      { "a.txt": "a", "dir/x.txt": "x", "dir2/y.txt": "y" },
+      ["cp", "mv"],
+    )
 
     for (const command of ["cp a.txt missing/", "mv a.txt gone/"]) {
       await expect(unwrap(runtime.exec(command)), command).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("not a directory") })
@@ -1069,15 +1055,10 @@ describe("@vite-hub/shell just-bash runtime", () => {
   })
 
   it("propagates a redirected append read failure without changing Workspace content", async () => {
-    const workspace = new MemoryWorkspace({ "notes.md": "saved content\n" })
+    const { runtime: shell, workspace } = createWritableRuntime({ "notes.md": "saved content\n" }, ["printf"])
     const readFile = workspace.readFile.bind(workspace)
     const failure = new Error("EIO: temporary read failure")
     vi.spyOn(workspace, "readFile").mockRejectedValue(failure)
-    const shell = useShell({ driver: createJustBashDriver({
-      commands: ["printf"],
-      cwd: "/workspace",
-      fs: createWritableWorkspaceFs(workspace),
-    }) })
 
     await expect(unwrap(shell.exec("printf 'new content\\n' >> notes.md"))).rejects.toMatchObject({ code: "SHELL_COMMAND_FAILED", cause: failure })
     await expect(readFile("notes.md")).resolves.toBe("saved content\n")
@@ -1151,12 +1132,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
   })
 
   it.each(["> data.bin", ">> data.bin", "| tee data.bin"])("preserves binary command bytes through %s", async (destination) => {
-    const workspace = new MemoryWorkspace({})
-    const shell = useShell({ driver: createJustBashDriver({
-      commands: ["printf", "base64", "tee"],
-      cwd: "/workspace",
-      fs: createWritableWorkspaceFs(workspace),
-    }) })
+    const { runtime: shell, workspace } = createWritableRuntime({}, ["printf", "base64", "tee"])
 
     const result = await unwrap(shell.exec(`printf '%s' 'AID/' | base64 -d ${destination}`))
 
@@ -1285,15 +1261,22 @@ describe("@vite-hub/shell analyzer", () => {
 })
 
 describe("shell timeout policy", () => {
-  function timeoutDriver(enforcedBy: "provider" | "runtime", exec: ShellDriver["exec"], startProcess?: ShellDriver["startProcess"]): ShellDriver {
+  function timeoutDriver(
+    timeoutEnforcedBy: "provider" | "runtime",
+    exec: ShellDriver["exec"] = okExec,
+    startProcess?: ShellDriver["startProcess"],
+  ): ShellDriver {
+    return createTestDriver({ exec, startProcess, timeoutEnforcedBy })
+  }
+
+  function workerProcess(command: string, onStop?: () => void): ShellProcess {
     return {
-      boundary: {
-        cwd: true, env: true, filesystem: { writable: false }, network: false,
-        processes: { background: Boolean(startProcess), interactive: false }, streaming: false,
-        timeout: { enforcedBy, supported: true },
+      id: "worker",
+      command,
+      async stop() {
+        onStop?.()
+        return stoppedProcessObservation(command)
       },
-      exec,
-      ...(startProcess ? { startProcess } : {}),
     }
   }
 
@@ -1308,10 +1291,10 @@ describe("shell timeout policy", () => {
     let processTimeout: number | undefined
     const driver = timeoutDriver("provider", async (command, options) => {
       execTimeout = options?.timeout
-      return { command, event: "command_finished", exitCode: 0, stderr: "", stdout: "" }
+      return stoppedProcessObservation(command)
     }, async (command, options) => {
       processTimeout = options?.timeout
-      return { id: "worker", command, async stop() { return stoppedProcessObservation(command) } }
+      return workerProcess(command)
     })
     const session = useShell({ driver, policy: { timeout: policy } })
     try {
@@ -1355,14 +1338,7 @@ describe("shell timeout policy", () => {
 
   it("stops a background process when the runtime enforces the timeout", async () => {
     let stopped = 0
-    const driver = timeoutDriver("runtime", async command => ({ command, event: "command_finished", exitCode: 0, stderr: "", stdout: "" }), async command => ({
-      id: "worker",
-      command,
-      async stop() {
-        stopped += 1
-        return stoppedProcessObservation(command)
-      },
-    }))
+    const driver = timeoutDriver("runtime", okExec, async command => workerProcess(command, () => { stopped += 1 }))
     const session = useShell({ driver, policy: { timeout: "20ms" } })
     await unwrap(session.startProcess("worker", { timeout: "1m" }))
     await vi.waitFor(() => expect(stopped).toBe(1))
@@ -1374,17 +1350,10 @@ describe("shell timeout policy", () => {
   it.each(["timeout", "dispose"] as const)("keeps %s cancellation authoritative when the driver settles on abort", async (cancellation) => {
     for (const settlement of ["resolve", "reject"] as const) {
       let stopped = 0
-      const driver = timeoutDriver("runtime", async command => ({ command, event: "command_finished", exitCode: 0, stderr: "", stdout: "" }), (command, options) => new Promise((resolve, reject) => {
+      const driver = timeoutDriver("runtime", okExec, (command, options) => new Promise((resolve, reject) => {
         options?.signal?.addEventListener("abort", () => {
           if (settlement === "reject") reject(new DOMException("Driver aborted", "AbortError"))
-          else resolve({
-            id: "worker",
-            command,
-            async stop() {
-              stopped += 1
-              return stoppedProcessObservation(command)
-            },
-          })
+          else resolve(workerProcess(command, () => { stopped += 1 }))
         }, { once: true })
       }))
       const session = useShell({ driver, policy: { timeout: cancellation === "timeout" ? "10ms" : "1m" } })
@@ -1401,17 +1370,10 @@ describe("shell timeout policy", () => {
   it("counts process startup time against the runtime timeout", async () => {
     let stopped = 0
     let startSignal: AbortSignal | undefined
-    const driver = timeoutDriver("runtime", async command => ({ command, event: "command_finished", exitCode: 0, stderr: "", stdout: "" }), async (command, options) => {
+    const driver = timeoutDriver("runtime", okExec, async (command, options) => {
       startSignal = options?.signal
       await new Promise(resolve => setTimeout(resolve, 70))
-      return {
-        id: "worker",
-        command,
-        async stop() {
-          stopped += 1
-          return stoppedProcessObservation(command)
-        },
-      }
+      return workerProcess(command, () => { stopped += 1 })
     })
     const session = useShell({ driver, policy: { timeout: "20ms" } })
     const started = Date.now()
@@ -1425,7 +1387,7 @@ describe("shell timeout policy", () => {
   })
 
   it("bounds a process startup that never resolves", async () => {
-    const driver = timeoutDriver("runtime", async command => ({ command, event: "command_finished", exitCode: 0, stderr: "", stdout: "" }), () => new Promise(() => {}))
+    const driver = timeoutDriver("runtime", okExec, () => new Promise(() => {}))
     const session = useShell({ driver, policy: { timeout: "20ms" } })
     await expect(unwrap(session.startProcess("worker"))).rejects.toThrow("[vitehub] Shell process start timed out after 20ms.")
     await expect(session.close()).resolves.toBeUndefined()
@@ -1433,7 +1395,7 @@ describe("shell timeout policy", () => {
 
   it("does not block disposal on a pending runtime-timed startup", async () => {
     let startSignal: AbortSignal | undefined
-    const driver = timeoutDriver("runtime", async command => ({ command, event: "command_finished", exitCode: 0, stderr: "", stdout: "" }), (_command, options) => {
+    const driver = timeoutDriver("runtime", okExec, (_command, options) => {
       startSignal = options?.signal
       return new Promise(() => {})
     })

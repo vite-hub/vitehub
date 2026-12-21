@@ -34,7 +34,7 @@ import { normalizeAuthBasePath } from "./shared.ts"
 import { optionsKey } from "./options-key.ts"
 import { authCloudflareEnv } from "./request.ts"
 import { validateAuthAccessPolicy, validateAuthAccessRouteRoles, validateAuthComponents } from "./definition.ts"
-import { createAccessPolicyPlugin } from "./access-policy.ts"
+import { createAccessPolicyPlugin, guardApiKeySessions } from "./access-policy.ts"
 import { createDeleteAccount, validateDeleteAccount } from "./delete-account.ts"
 import { assertMembersSessionStore, createMembersGate, readMembers, withMemberScopes } from "./members.ts"
 
@@ -176,7 +176,8 @@ function stripViteHubOptions(
   const lastAdminPlugin = createLastAdminPlugin(declaredPlugins)
   const signUpModePlugin = storage.database && impersonation && signUpMode !== "open" ? createSignUpModePlugin(admins, declaredPlugins) : undefined
   const accountDeletion = deleteAccount ? createDeleteAccount(deleteAccount, definition === definitionForApp ? getAuthApp() : undefined) : undefined
-  const plugins = [
+  const accessPolicyPlugin = policy || membersGate ? createAccessPolicyPlugin({ policy, members: membersGate }) : undefined
+  const plugins = guardApiKeySessions([
     ...declaredPlugins,
     ...(accountDeletion ? [accountDeletion.plugin] : []),
     ...(impersonation ? [createImpersonationPlugin()] : []),
@@ -185,8 +186,8 @@ function stripViteHubOptions(
     ...(firstAdminPlugin ? [firstAdminPlugin] : []),
     ...(lastAdminPlugin ? [lastAdminPlugin] : []),
     ...(signUpModePlugin ? [signUpModePlugin] : []),
-    ...(policy || membersGate ? [createAccessPolicyPlugin({ policy, members: membersGate })] : []),
-  ]
+    ...(accessPolicyPlugin ? [accessPolicyPlugin] : []),
+  ], accessPolicyPlugin)
   const databaseHooks = impersonation ? withImpersonationExpiry(rest.databaseHooks) : rest.databaseHooks
   const eventPlugin = events ? createAuthEventsPlugin(events) : undefined
   const rateLimit = withRateLimitDefaults({ rateLimit: rest.rateLimit, secondaryStorage: storage.secondaryStorage }, authDatabaseName(database) !== undefined)
