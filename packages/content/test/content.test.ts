@@ -55,7 +55,7 @@ function singleItemSource(content: string, path = "guide.md", key = "guide") {
 function versionedSource(
   name: string,
   keys: string[],
-  nextRevision: () => number,
+  nextRevision: () => number | string,
   format: (id: string, key: string) => string = id => `revision ${id}`,
 ) {
   return {
@@ -356,8 +356,8 @@ describe("contentSource", () => {
     const revisions = { first: 0, second: 0 }
     const parsed: string[] = []
     registerSources({
-      first: versionedSource("first", ["one.slow", "two.slow"], () => ++revisions.first, (id, key) => `first-${id}:${key}`),
-      second: versionedSource("second", ["one.slow", "two.slow"], () => ++revisions.second, (id, key) => `second-${id}:${key}`),
+      first: versionedSource("first", ["one.slow", "two.slow"], () => `first-${++revisions.first}`, (id, key) => `${id}:${key}`),
+      second: versionedSource("second", ["one.slow", "two.slow"], () => `second-${++revisions.second}`, (id, key) => `${id}:${key}`),
     })
 
     const content = defineContent({
