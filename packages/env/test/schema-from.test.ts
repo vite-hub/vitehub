@@ -1,16 +1,18 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
-import { createProgram, flattenDiagnosticMessageText, getPreEmitDiagnostics, ModuleKind, ModuleResolutionKind, ScriptTarget } from "typescript"
+import { ModuleKind, ModuleResolutionKind } from "typescript"
 import { build } from "vite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { env } from "../src/core/declarations.ts"
-import { createRuntimeRegistry, resolveEnvEntries, createSourceContext } from "../src/core/resolve.ts"
+import { createRuntimeRegistry } from "../src/core/resolve.ts"
 import { hubEnv } from "../src/vite.ts"
+import { resolvePublicEnv, tempDir, writeFiles } from "./support/env.ts"
+import { typecheckFiles } from "./support/vite.ts"
 
 const execute = promisify(execFile)
 const temporaryRoot = fileURLToPath(new URL("../.vitest-tmp/", import.meta.url))
@@ -121,12 +123,14 @@ const validValues = {
 beforeAll(async () => {
   await mkdir(temporaryRoot, { recursive: true })
   root = await mkdtemp(join(temporaryRoot, "schema-from-"))
-  await writeFile(join(root, "package.json"), JSON.stringify({ name: "schema-from-app", private: true, type: "module" }), "utf8")
-  await writeFile(join(root, "env.schema.ts"), schemaModule, "utf8")
-  await writeFile(join(root, "server.ts"), serverEntry, "utf8")
-  await writeFile(join(root, "consumer.ts"), consumer, "utf8")
-  await writeFile(join(root, "root-consumer.ts"), consumer.replace("#vitehub/env/server", "@vite-hub/env"), "utf8")
-  await writeFile(join(root, "facade-consumer.ts"), consumer.replace("#vitehub/env/server", "vite-hub/env"), "utf8")
+  await writeFiles(root, {
+    "consumer.ts": consumer,
+    "env.schema.ts": schemaModule,
+    "facade-consumer.ts": consumer.replace("#vitehub/env/server", "vite-hub/env"),
+    "package.json": JSON.stringify({ name: "schema-from-app", private: true, type: "module" }),
+    "root-consumer.ts": consumer.replace("#vitehub/env/server", "@vite-hub/env"),
+    "server.ts": serverEntry,
+  })
   await buildServer(root, {
     apiUrl: env({ schema: env.schemaFrom("./env.schema.ts", "apiUrl") }),
     ports: env.list(env.number()),
@@ -216,53 +220,38 @@ describe("env.schemaFrom()", () => {
     expect(generated).toContain(`typeof import("../../env.schema.js")["retries"]`)
     const accessors = await readFile(join(root, ".vitehub", "types", "env-accessors.d.ts"), "utf8")
     expect(accessors).toContain(`typeof import("../../env.schema.js")["retries"]`)
-    const program = createProgram({
-      options: {
-        module: ModuleKind.ESNext,
-        moduleResolution: ModuleResolutionKind.Bundler,
-        noEmit: true,
-        skipLibCheck: false,
-        strict: true,
-        target: ScriptTarget.ES2022,
-      },
-      rootNames: [
-        join(root, "consumer.ts"),
-        join(root, "root-consumer.ts"),
-        join(root, "facade-consumer.ts"),
-        join(root, ".vitehub", "types", "env.d.ts"),
-        join(root, ".vitehub", "types", "env-accessors.d.ts"),
-        join(root, ".vitehub", "env", "server.d.ts"),
-      ],
-    })
-    expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+    expect(typecheckFiles([
+      join(root, "consumer.ts"),
+      join(root, "root-consumer.ts"),
+      join(root, "facade-consumer.ts"),
+      join(root, ".vitehub", "types", "env.d.ts"),
+      join(root, ".vitehub", "types", "env-accessors.d.ts"),
+      join(root, ".vitehub", "env", "server.d.ts"),
+    ], {
+      module: ModuleKind.ESNext,
+      moduleResolution: ModuleResolutionKind.Bundler,
+    })).toEqual([])
   }, 30_000)
 
   it("fails at startup when the export is not a Standard Schema", async () => {
-    const directory = await mkdtemp(join(temporaryRoot, "schema-from-missing-"))
-    try {
-      await writeFile(join(directory, "package.json"), JSON.stringify({ name: "schema-from-missing", private: true, type: "module" }), "utf8")
-      await writeFile(join(directory, "env.schema.ts"), schemaModule, "utf8")
-      await writeFile(join(directory, "server.ts"), `import { useServerEnv } from "#vitehub/env/server"\nconsole.log(typeof useServerEnv)\n`, "utf8")
-      await buildServer(directory, { value: env({ schema: env.schemaFrom("./env.schema.ts", "notASchema") }) })
-      const result = await runServer(directory, { VITEHUB_VALUE: "x" })
-      expect(result.code).toBe(1)
-      expect(result.output).toContain("ENV_DECLARATION_INVALID")
-      expect(result.output).toContain("is not a Standard Schema")
-    }
-    finally {
-      await rm(directory, { force: true, recursive: true })
-    }
+    const directory = await tempDir("schema-from-missing-", temporaryRoot)
+    await writeFiles(directory, {
+      "env.schema.ts": schemaModule,
+      "package.json": JSON.stringify({ name: "schema-from-missing", private: true, type: "module" }),
+      "server.ts": `import { useServerEnv } from "#vitehub/env/server"\nconsole.log(typeof useServerEnv)\n`,
+    })
+    await buildServer(directory, { value: env({ schema: env.schemaFrom("./env.schema.ts", "notASchema") }) })
+    const result = await runServer(directory, { VITEHUB_VALUE: "x" })
+    expect(result.code).toBe(1)
+    expect(result.output).toContain("ENV_DECLARATION_INVALID")
+    expect(result.output).toContain("is not a Standard Schema")
   }, 60_000)
 
   it("rejects env.schemaFrom() outside generated Server Env", async () => {
     expect(() => createRuntimeRegistry({ value: env({ schema: env.schemaFrom("./env.schema.ts", "apiUrl") }) }, { path: "email.options" }))
       .toThrow(expect.objectContaining({ code: "ENV_DECLARATION_INVALID" }))
-    await expect(resolveEnvEntries({ value: env({ schema: env.schemaFrom("./env.schema.ts") }) }, {
-      context: createSourceContext({ env: { VITEHUB_VALUE: "x" }, mode: "build", rootDir: root }),
-      exposure: "build public",
-      section: "env.public",
-      timing: "test",
-    })).rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
+    await expect(resolvePublicEnv({ value: env({ schema: env.schemaFrom("./env.schema.ts") }) }, { VITEHUB_VALUE: "x" }))
+      .rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
   })
 
   it("rejects a type option and invalid references", () => {

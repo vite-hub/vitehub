@@ -208,12 +208,12 @@ describe("vitehub hooks", () => {
     expect(blocked.stderr).toContain("a checkout folder has conflicts, so Git stops this commit")
   })
 
-  it.each(["", "docs site/it's"])("checks the staged checkout files when the working tree is resolved, in project %j", async (project) => {
+  it.each([["", ""], ["docs site/it's", ""], ["", "\uFEFF"]])("checks staged conflicts in project %j with prefix %j after resolving the working tree", async (project, prefix) => {
     const { rootDir } = await repository(project)
     await writeFile(join(rootDir, "vitehub.lock"), JSON.stringify({ version: 1, workspaces: { site: { dir: "content", files: {}, head: "r1", ref: "draft" } } }))
     await mkdir(join(rootDir, "content/posts"), { recursive: true })
     const path = "content/posts/guide with space.md"
-    const conflict = "<<<<<<< local\na\n=======\nb\n>>>>>>> draft r2\n"
+    const conflict = `${prefix}<<<<<<< local\na\n=======\nb\n>>>>>>> draft r2\n`
     await writeFile(join(rootDir, path), conflict)
     await exec("git", ["add", "--", path], { cwd: rootDir })
     await writeFile(join(rootDir, path), "Resolved\n")
