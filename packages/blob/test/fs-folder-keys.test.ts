@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
+import { createGate, fsDriver } from "./support/storage.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
@@ -13,18 +13,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
 
-const tempDirs: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.mocked(rename).mockReset().mockImplementation(fs.rename)
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-async function store() {
-  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-folder-keys-"))
-  tempDirs.push(base)
-  return { base, driver: createDriver({ base, driver: "fs" }) }
-}
+const store = () => fsDriver("vitehub-blob-folder-keys-")
 
 async function text(blob: Blob | null) {
   return blob ? await blob.text() : null
@@ -62,29 +55,25 @@ describe("fs blob driver: a pathname that is also a folder", () => {
   it("recovers when a sibling writer completes an observed promotion", async () => {
     const { base, driver } = await store()
     await driver.put("docs", "parent", { contentType: "text/plain", metadata: { name: "parent" } })
-    let reached!: () => void
-    let release!: () => void
-    const paused = new Promise<void>(resolve => { reached = resolve })
-    const resume = new Promise<void>(resolve => { release = resolve })
+    const gate = createGate()
     let intercepted = false
     vi.mocked(rename).mockImplementation(async (...args) => {
       if (args[0] === join(base, "docs") && !intercepted) {
         intercepted = true
-        reached()
-        await resume
+        gate.reached()
+        await gate.paused
       }
       return fs.rename(...args)
     })
     const first = driver.put("docs/a.txt", "first")
-    const result = Promise.all([first])
-    await paused
+    await gate.started
     try {
       await driver.put("docs/b.txt", "second")
     }
     finally {
-      release()
+      gate.release()
     }
-    await result
+    await first
     expect(await text(await driver.get("docs/a.txt"))).toBe("first")
     expect(await text(await driver.get("docs/b.txt"))).toBe("second")
     expect(await text(await driver.get("docs"))).toBe("parent")
