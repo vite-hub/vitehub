@@ -74,7 +74,7 @@ vi.mock("@vite-hub/sandbox", async (importOriginal) => {
 });
 
 import { type AgentDriverCapacityOptions, agentWithColocatedInstructions, codexDriver, defineAgent, defineCapability, loadAgent } from "@vite-hub/agent";
-import { babysitter, resolveBabysitterLifecycleFilter } from "../src/babysitter.ts";
+import { babysitter, codeReviewInstructions, resolveBabysitterLifecycleFilter } from "../src/babysitter.ts";
 import { BabysitterPlacementCapacityError, type BabysitterPlacement } from "../src/babysitter.ts";
 import { babysitterRepositories, type BabysitterRepositories } from "../src/babysitter/repositories.ts";
 import { boundedMergeReady } from "../src/babysitter/merge-ready.ts";
@@ -2437,6 +2437,10 @@ describe("Babysitter preset runtime", () => {
       expect(() => defineAgent({ extends: babysitter, options: { reviewConvergencePushes } })).toThrow(/reviewConvergencePushes must be a positive integer or false/);
     }
     expect(() => defineAgent({ extends: babysitter, options: { ignoreAssessedBotThreads: "yes" as unknown as boolean } })).toThrow(/ignoreAssessedBotThreads must be a boolean/);
+    for (const codeReview of [true, { maxRounds: 0 }, { maxRounds: 1.5 }, { instructions: " " }, { rounds: 2 }] as unknown as false[]) {
+      expect(() => defineAgent({ extends: babysitter, options: { codeReview } })).toThrow(/codeReview must be false or \{ maxRounds, instructions \}/);
+    }
+    for (const codeReview of [{}, { maxRounds: 2, instructions: "Review it." }]) expect(() => defineAgent({ extends: babysitter, options: { codeReview } })).not.toThrow();
     expect(() => defineAgent({ extends: babysitter, options: { minorReviewRounds: 2, reviewConvergencePushes: 2, ignoreAssessedBotThreads: true } })).not.toThrow();
     for (const dailyPassBudget of [0, 2.5, "16" as unknown as number]) {
       expect(() => defineAgent({ extends: babysitter, options: { dailyPassBudget } })).toThrow(/dailyPassBudget must be a positive integer or false/);
@@ -2554,6 +2558,33 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(f.passes).toHaveLength(2);
       expect(f.passes[1]!.prompt).toContain("<review-convergence>\nThis PR already has 1 review-driven repair pushes.");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("asks each pass to run its own code review only with codeReview, and skips a head that already had one", async () => {
+    const plain = await fixture();
+    try {
+      await plain.reconcile();
+      expect(plain.passes[0]!.prompt).not.toContain("<code-review>");
+    } finally { await plain.runtime.inbox.close(); }
+    const head = "a".repeat(40);
+    const f = await fixture(false, false, {
+      options: { codeReview: { maxRounds: 2 }, deferWhilePending: false },
+      result: { disposition: "park", text: "Reviewed", codeReview: { head, rounds: 1, verdict: "minor", findings: { P0: 0, P1: 0, P2: 1 } } },
+    });
+    try {
+      await f.reconcile();
+      expect(f.passes[0]!.prompt).toContain("<code-review>");
+      expect(f.passes[0]!.prompt).toContain("Start at most 2 reviewer rounds in this pass.");
+      expect(f.passes[0]!.prompt).toContain(`<reviewer-instructions>\n${codeReviewInstructions}\n</reviewer-instructions>`);
+      expect(f.passes[0]!.prompt).not.toContain("already had its code review");
+      await f.runtime.inbox.ingest("person-review", "pull_request_review", {
+        repository: { full_name: "acme/app" }, action: "submitted", pull_request: f.pr(),
+        review: { id: 701, body: "Please rename the helper.", user: { login: "maintainer", type: "User" }, state: "COMMENTED", commit_id: f.pr().head.sha },
+      });
+      await f.reconcile();
+      expect(f.passes).toHaveLength(2);
+      expect(f.passes[1]!.prompt).toContain(`HEAD ${head} already had its code review in an earlier pass, with verdict minor.`);
     } finally { await f.runtime.inbox.close(); }
   });
 
