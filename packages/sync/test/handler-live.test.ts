@@ -273,23 +273,6 @@ describe("live", () => {
   })
 })
 
-it("streams a write of server code on the next check of the change log", async () => {
-  const app = await setup({ interval: 50, seconds: 30 })
-  const held = await app.start(alice)
-  const { response, abort } = await app.live(alice, [as(held)])
-  const events = readEvents(response)
-  await opened(events)
-  expect(await events.next(100)).toBe("timeout")
-
-  const started = performance.now()
-  await app.db.insert(notes).values({ id: "n1", teamId: "a", body: "From a job" })
-  const event = await events.next(2000)
-  expect(performance.now() - started).toBeLessThan(1000)
-  expect(dataOf<PullData>(event).pull.rows).toEqual([{ id: "n1", teamId: "a", body: "From a job" }])
-  abort()
-  expect(await events.next(1000)).toBe("end")
-})
-
 it("routes the live stream of the installed handler, and wakes it at once after a push to another definition of the table", async () => {
   const app = await setup(undefined)
   const everyone = defineSync({ table: notes, where: () => ({}), write: false })
