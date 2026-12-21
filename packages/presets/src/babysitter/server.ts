@@ -5,15 +5,13 @@ import { promisify } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { fileURLToPath } from "node:url";
 import { presetsBuildRevision } from "../internal/build-revision.ts";
-import { isGitHubDependencyConflictError } from "../github/index.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
 import { invariant } from "@vite-hub/internal/invariant";
 import * as v from "valibot";
 import { join, resolve } from "node:path";
 import { forgeBranchRules, forgeErrorStatus, forgeMerge, MergeBlockedError, RateLimitedError, repoRef, retargetPullRequest, type ThreadRef } from "@vite-hub/forge";
-import { prepareGitHubRepairBase } from "../github/index.ts";
 import type { GitHubConflictResolution } from "../github/index.ts";
-import { assertGitHubDependenciesCurrent, createGitHubInstallSlots, githubWorkspaceInstallError, isGitHubWorkspaceInstallError, hasCurrentGitHubDependencies, installGitHubPullRequestWorkspace, isGitHubLockfileDefect, readGitHubDependencyStatus } from "../github/index.ts";
+import { isGitHubDependencyConflictError, prepareGitHubRepairBase, assertGitHubDependenciesCurrent, createGitHubInstallSlots, githubWorkspaceInstallError, isGitHubWorkspaceInstallError, hasCurrentGitHubDependencies, installGitHubPullRequestWorkspace, isGitHubLockfileDefect, readGitHubDependencyStatus } from "../github/index.ts";
 import { resolvePublicUrl } from "@vite-hub/runtime";
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
@@ -45,7 +43,7 @@ import { createProviderHeadReader } from "./checkout-watch.ts";
 import { importSandboxRepairFiles, importSandboxRepairWorkspace, publishSandboxDependencies } from "./box-repair.ts";
 import { readBabysitterFeedback } from "./feedback.ts";
 import { createBabysitterPassResultSchema } from "./result.ts";
-import { codeReviewContext, recordCodeReview } from "./code-review.ts";
+import { codeReviewContext, hostReview, recordCodeReview, repositoryReview } from "./code-review.ts";
 import { repairCapability, repairEnvironment } from "./repair.ts";
 import { changedEvidence } from "./repair-evidence.ts";
 import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, type GitHubRequiredCheckPolicy } from "../github/index.ts";
@@ -2929,6 +2927,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 return [name, withoutForgeAccess(channel)];
               }));
               const baseCapabilities = workerSettings.capabilities;
+              const review = repositoryReview(presetOptions.codeReview, repository);
               const repair = repairCapability(operations, merge.mode === "auto" && !counterparts.isBranch(pullRequest.headRefName), presetOptions.mentionAllowlist, async (context) => {
                 if (!workerSettings.sandbox) return;
                 const session = activeProviderSandbox(context);
@@ -2942,6 +2941,12 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   dependencyRefreshes++;
                   return () => { dependencyRefreshes--; };
                 },
+                reviewCommit: hostReview(review, pullRequest.baseRefOid, abortSignal, async () => {
+                  await assertLease();
+                  const head = await createProviderHeadReader(() => providerDirectory, () => undefined)();
+                  invariant(providerDirectory && head, "the pass prepares the checkout before review");
+                  return { cwd: providerDirectory, head };
+                }),
                 readFeedback: async input => readBabysitterFeedback(await readSnapshotWithLease(), input),
                 readState: async () => {
                   let current = await assertLease();
@@ -2978,15 +2983,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   await assertLease();
                 },
               });
-              const workerCapabilities = typeof baseCapabilities === "function"
-                ? async (context: Parameters<AgentCapabilitiesResolver>[0]) => [
-                  ...(await baseCapabilities(context)).filter(capability => capability.id !== "babysitter.github"),
-                  repair,
-                ]
-                : [
-                  ...(Array.isArray(baseCapabilities) ? baseCapabilities : []).filter(capability => capability.id !== "babysitter.github"),
-                  repair,
-                ];
+              const workerCapabilities = async (context: Parameters<AgentCapabilitiesResolver>[0]) => {
+                const capabilities = typeof baseCapabilities === "function" ? await baseCapabilities(context) : baseCapabilities ?? [];
+                return [...capabilities.filter(capability => capability.id !== "babysitter.github"), repair];
+              };
               const workerChannel = withoutForgeAccess(github.channel({
                 activity: false,
                 pullRequest: { filter: { ...filter, author: undefined, authorAssociation: undefined, actor: undefined }, when: context => matchesBabysitterPullRequestFilter(context, approvalAdmission ? { ...filter, author: undefined, authorAssociation: undefined } : filter), workspace: false },
@@ -3091,7 +3091,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const inheritedIds = await inheritedBaseFailures(inboxClaim.snapshot, passSignal);
               const attributionContext = inheritedIds.length ? `\n\n<live-base-attribution>\nThe host verified matching CI failures on the live base tip for these current-head check IDs: ${inheritedIds.join(", ")}.\n</live-base-attribution>` : "";
               const titleContext = titleNeedsRepair(pullRequest.title) ? `\n\n<pull-request-title>\nThis PR merges only when its title is a conventional commit: \`type(scope): summary\` with build, chore, ci, docs, feat, fix, perf, refactor, revert, style or test, lowercase after the colon, and \`!\` before the colon for a breaking change. The current title is not one. Rename it with updatePullRequest before you set reviewedHead. Take the type and scope from the diff and keep the meaning of the summary.\n</pull-request-title>` : "";
-              const reviewContext = presetOptions.codeReview ? await codeReviewContext(presetOptions.codeReview, pullRequestInbox, { repository, number, base: pullRequest.baseRefOid, head: pullRequest.headRefOid }) : "";
+              const reviewContext = review ? await codeReviewContext(review, pullRequestInbox, { repository, number, base: pullRequest.baseRefOid, head: pullRequest.headRefOid }) : "";
               const userMessage = `${prompt}${mainRepairContext}${counterpartContext}${resumeContext}\n\n${snapshotContext}${installContext}${conflictContext}${pushContext}${severityContext}${convergenceContext}${attributionContext}${titleContext}${reviewContext}`;
               assertPromptFits((turn?.history ?? "") + userMessage);
               schedulerEvent("babysitter.context.prepared", {
@@ -3168,7 +3168,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               // SAFETY: The configured worker output schema guarantees this shape before runAgent resolves.
               passResult = result.output as BabysitterPassResult;
               if (passResult.automatedReview) inboxClaim.automatedReview = passResult.automatedReview;
-              if (passResult.codeReview) schedulerEvent("babysitter.code_review.reported", { ...owner, head_sha: pullRequest.headRefOid, ...await recordCodeReview(pullRequestInbox, repository, number, passResult.codeReview) });
+              if (review && passResult.codeReview) schedulerEvent("babysitter.code_review.reported", { ...owner, head_sha: pullRequest.headRefOid, ...await recordCodeReview(pullRequestInbox, repository, number, passResult.codeReview) });
               if (passResult?.reviewedHead && passResult.reviewedHead !== pullRequest.headRefOid) schedulerEvent("babysitter.result.stale_assessment", { ...owner, reviewed_head: passResult.reviewedHead, head_sha: pullRequest.headRefOid });
               disposition = passResult.disposition;
               resultText = passResult.text;

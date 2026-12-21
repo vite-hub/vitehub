@@ -177,7 +177,7 @@ export interface BabysitterOptions {
    */
   ignoreAssessedBotThreads: boolean;
   /**
-   * Each pass reviews the commit it leaves with a read-only reviewer subagent that follows
+   * Each selected pass reviews the commit it leaves with a reviewer that follows
    * `codeReviewInstructions` (or `instructions`), fixes the valid P0 and P1 findings, and starts
    * another round for the new commits after a P0 or a large P1 fix, up to `maxRounds` per pass.
    * Findings stay in the pass and its result, not on GitHub. `false` disables it. Defaults to `false`.
@@ -572,7 +572,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "ignoreAssessedBotThreads", expected: "a boolean" });
     }
     if (!validCodeReview(codeReview)) {
-      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "codeReview", expected: "false or { maxRounds, instructions } with a positive integer and a non-empty string" });
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "codeReview", expected: "false or { maxRounds, instructions, repositories, review } with a positive round count, non-empty instructions, owner/repo names and a reviewer function" });
     }
     if (dailyPassBudget !== false && (!Number.isSafeInteger(dailyPassBudget) || dailyPassBudget < 1)) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "dailyPassBudget", expected: "a positive integer or false" });

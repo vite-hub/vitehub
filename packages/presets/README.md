@@ -88,11 +88,18 @@ the approved commit.
 
 ### Host install and repair invariants
 
-Set `codeReview: {}` to have a read-only reviewer subagent check the commit
+Set `codeReview: {}` to ask a reviewer subagent to check the commit
 each pass leaves. The worker fixes valid P0 and P1 findings and keeps the review
 off GitHub. Review is off by default. Set `maxRounds` to change the limit of
 three rounds per pass and `instructions` to replace the exported
 `codeReviewInstructions`.
+
+Set `codeReview.repositories` to a list of owner/repo names to limit review.
+An empty list disables it. By default the subagent can inherit the worker's
+permissions. Set `codeReview.review` to run a reviewer with separate permissions.
+The host supplies the checkout path, base, current head, instructions and abort
+signal. The callback must enforce read-only access and return the review as a
+JSON string. The worker calls `reviewCommit` with no arguments for each round.
 
 `install` defaults to `true` and requires Git and Corepack in the trusted host
 PATH (install Corepack separately on Node 25 and newer). Installers run one at a
