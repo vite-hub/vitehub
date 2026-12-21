@@ -13,7 +13,7 @@
  * - finishProviderRun runs once, from the run's finally block. It releases the
  *   locks only after every deferred cleanup that can still touch the provider
  *   root settles. After a successful turn, teardown errors are recoverable
- *   unless the exit callback failed or is still pending.
+ *   once required exit evidence and Workspace write-back have succeeded.
  * - cleanupRoot runs at most once for a run. Later calls share its promise.
  * - Cleanup that continues after the run returns goes to context.runtime.waitUntil.
  *
@@ -197,24 +197,6 @@ export async function removeProviderRoot(root: string): Promise<void> {
   })
 }
 
-/** Closes the Workspace session. It commits the changes only when the invocation completed without `failed`. */
-export async function closeWorkspace(context: AgentAdapterRunContext, session: WorkspaceSession | undefined, failed: boolean, abortSignal: AbortSignal) {
-  if (!session) return
-  try {
-    if (failed || !context.workspaceDefinition || context.workspaceMode !== "write") return
-    if (workspaceAutoCommitDisabled(context.workspaceDefinition, context.workspaceAutoCommit)) return
-    const diff = await session.diff({ signal: abortSignal })
-    const definition = workspaceDefinitionWithAutoCommitRules(context.workspaceDefinition, context.workspaceAutoCommit)
-    const commit = resolveWorkspaceAutoCommit(definition, diff)
-    if (!commit) return
-    await session.commit({ signal: abortSignal, message: commit.message || "provider-workspace-session" })
-    setAgentWorkspaceDiff(context.context, diff)
-  }
-  finally {
-    await session.close({ signal: abortSignal })
-  }
-}
-
 /** The resources of one Provider Agent Driver run, and the cleanup that is still pending for them. */
 export interface ProviderRunState {
   readonly context: AgentAdapterRunContext
@@ -360,9 +342,7 @@ export async function finalizeDeferredRuntime(state: ProviderRunState, turn?: Tu
 }
 
 /**
- * Releases the run's resources from its finally block. Returns the recoverable
- * error event that the run yields when only cleanup timeouts failed after a
- * completed turn.
+ * Releases resources after the turn. Only teardown failures can be recovered.
  */
 export async function finishProviderRun(state: ProviderRunState): Promise<StreamEvent | undefined> {
   const cleanupErrors: unknown[] = []
@@ -388,8 +368,13 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
         : agentDiagnostics.AGENT_R0723({ message: "[vitehub] Provider Agent Driver deferred runtime cleanup timed out." }))
     })())
   }
-  let exitCallbackPending = false
-  let exitCallbackFailed = false
+  const { context, workspaceSession } = state
+  const { workspaceDefinition, workspaceAutoCommit } = context
+  const onExit = isAuxiliaryAgentAdapterContext(context) ? undefined : state.onProviderExit
+  const writeBack = workspaceSession && context.workspaceMode === "write" && workspaceDefinition
+    && !workspaceAutoCommitDisabled(workspaceDefinition, workspaceAutoCommit)
+  let exitComplete = !onExit
+  let writeBackComplete = !writeBack
   let workspaceFinalization: Promise<void> | undefined
   const finalizeWorkspace = (signal = cleanup.signal) => workspaceFinalization ??= (async () => {
     try {
@@ -405,12 +390,22 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
       cleanupErrors.push(error)
     }
     try {
-      await closeWorkspace(
-        state.context,
-        state.workspaceSession,
-        Boolean(state.caught ?? cleanupErrors[0] ?? !state.completed),
-        signal,
-      )
+      if (writeBack && state.completed && state.caught === undefined && !cleanupErrors.length) {
+        const diff = await workspaceSession.diff({ signal })
+        const definition = workspaceDefinitionWithAutoCommitRules(workspaceDefinition, workspaceAutoCommit)
+        const commit = resolveWorkspaceAutoCommit(definition, diff)
+        if (commit) {
+          await workspaceSession.commit({ signal, message: commit.message || "provider-workspace-session" })
+          setAgentWorkspaceDiff(context.context, diff)
+        }
+        writeBackComplete = true
+      }
+    }
+    catch (error) {
+      cleanupErrors.push(error)
+    }
+    try {
+      await workspaceSession?.close({ signal })
     }
     catch (error) {
       cleanupErrors.push(error)
@@ -457,21 +452,19 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
     }
   })()
   const exitCallbackTask = shutdownTask.then(async () => {
-    if (state.onProviderExit && !isAuxiliaryAgentAdapterContext(state.context) && !runtimeCleanupFailure && !state.deferredRuntimeFailure && !cleanupTimedOut) {
-      exitCallbackPending = true
+    if (onExit && !runtimeCleanupFailure && !state.deferredRuntimeFailure && !cleanupTimedOut) {
       const exitCleanup = createProviderCleanupSignal(undefined)
       try {
         await waitForProviderOperation(
-          Promise.resolve().then(() => state.onProviderExit!({ cwd: state.providerCwd, abortSignal: exitCleanup.signal })),
+          Promise.resolve().then(() => onExit({ cwd: state.providerCwd, abortSignal: exitCleanup.signal })),
           exitCleanup.signal,
         )
+        exitComplete = true
       }
       catch (error) {
-        exitCallbackFailed = true
         cleanupErrors.push(error)
       }
       finally {
-        exitCallbackPending = false
         exitCleanup.dispose()
       }
     }
@@ -602,7 +595,7 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
   else releaseLocks()
   if (cleanupErrors.length) {
     const cleanupError = new AggregateError(state.caught === undefined ? cleanupErrors : [state.caught, ...cleanupErrors], "[vitehub] Provider Agent Driver cleanup failed.")
-    const recoverable = state.completed && state.caught === undefined && !exitCallbackPending && !exitCallbackFailed
+    const recoverable = state.completed && state.caught === undefined && exitComplete && writeBackComplete
     console.warn(cleanupError.message, cleanupError.errors)
     await traceAgentEvent({ ...state.context, run: state.context.runtime.run }, {
       activity: { owner: "vitehub", phase: "teardown" },
