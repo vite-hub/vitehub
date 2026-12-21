@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { Miniflare } from "miniflare"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
+import createDatabaseKVDriver from "../src/runtime/database.ts"
 import { kv } from "../src/runtime/storage.ts"
 
 import type { KVDatabasesLoader } from "../src/runtime/driver.ts"
@@ -55,6 +56,37 @@ describe("database driver on a D1 binding", () => {
     expect(await kv.deleteIfEquals("owner", "b")).toEqual([undefined, false])
     expect(await kv.deleteIfEquals("owner", "a")).toEqual([undefined, true])
     expect(await kv.lock("jobs:report", { ttl: "60s" }).run(() => "done")).toEqual([undefined, { acquired: true, value: "done" }])
+  })
+
+  it("skips unrelated keys and earlier pages when scanning a folder", async () => {
+    const binding = await worker.getD1Database("DB")
+    const namespace = randomUUID()
+    const reads: number[] = []
+    const driver = createDatabaseKVDriver({ driver: "database", database: "default", namespace }, async () => ({
+      dialect: "sqlite",
+      async query(sql, params) {
+        const { meta, results } = await binding.prepare(sql).bind(...params).all()
+        reads.push(meta.rows_read)
+        return results
+      },
+    }))
+    const prefix = "photos:📷*[%]_:"
+    const keys = Array.from({ length: 100 }, (_, i) => prefix + String(i).padStart(2, "0"))
+    const neighbors = ["photos:📷*[%]_;", ...keys.map(key => "a:" + key)]
+    await driver.getKeys("", {})
+    await binding.prepare("insert into vitehub_kv (namespace, key, value) select ?, value, 'x' from json_each(?)")
+      .bind(namespace, JSON.stringify([...keys, ...neighbors])).run()
+
+    const first = await driver.listKeys({ prefix, limit: 98 })
+    expect(first.keys).toEqual(keys.slice(0, 98))
+    expect(reads.at(-1)).toBeLessThan(110)
+    expect(await driver.listKeys({ prefix, cursor: first.cursor, limit: 2 })).toEqual({ keys: keys.slice(98) })
+    expect(reads.at(-1)).toBeLessThan(10)
+    expect(await driver.getKeys(prefix, {})).toEqual(keys)
+    expect(reads.at(-1)).toBeLessThan(110)
+    await driver.clear?.(prefix, {})
+    expect(reads.at(-1)).toBeLessThan(110)
+    expect(await driver.getKeys("", {})).toEqual(neighbors.sort())
   })
 
   it("reads and writes more keys than D1 binds in one statement", async () => {
