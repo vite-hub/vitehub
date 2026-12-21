@@ -291,6 +291,7 @@ export default defineConfig({
           "console-agent-session.vue",
           "console-page-changes.vue",
           "console-session-copy-link.vue",
+          "console-session-filters.ts",
           "console-workspace-browser.vue",
           "console-session-trace-model.ts",
           "console-session-trace.vue",
