@@ -10,16 +10,14 @@ import { defineRealtimeEditor } from "../src/editor.ts"
 import { createRealtimeYDoc, readRealtimeYDoc } from "../src/document.ts"
 import { readRealtimeStatus } from "../src/layout.ts"
 import { defineRealtime } from "../src/definition.ts"
-import { createRealtimeHandler } from "../src/internal/server.ts"
+import { createRealtimeHandler, realtimeRoomKey, resolveRealtimeDefinition } from "../src/internal/server.ts"
 import { useRealtime } from "../src/server.ts"
-import { realtimeRoomKey, resolveRealtimeDefinition } from "../src/internal/server.ts"
 import { FakeSql, appendParagraph, createMemoryAdapter, createStubEditor, createTestServer, paragraphs, registryOf, sendAwareness, settle } from "./harness.ts"
 
 async function reseeded(definition: string, id: string): Promise<boolean | string> {
   const [error, data] = await useRealtime(definition).room(id).refresh()
   return error ? error.code : data.reseeded
 }
-
 
 const serverMocks = vi.hoisted(() => ({
   resolveWorkspaceStoreTarget: vi.fn(),
@@ -49,8 +47,25 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+type TestServer = ReturnType<typeof createTestServer>
+
 async function pace(): Promise<void> {
   await vi.advanceTimersByTimeAsync(60)
+}
+
+async function advanceAndSettle(ms = 2_000): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms)
+  await settle()
+}
+
+async function connectRoom(server: TestServer, id = "page", options?: Parameters<TestServer["connect"]>[1]) {
+  const client = await server.connect(id, options)
+  await settle()
+  return client
+}
+
+function postDocState(server: TestServer, action: "checkpoint" | "save", client: { doc: Y.Doc }, id = "page", headers?: Record<string, string>) {
+  return server.post(id, action, { headers, state: Y.encodeStateAsUpdate(client.doc) })
 }
 
 type LiveFields = Partial<Pick<RealtimeDocumentDefinition, "editor" | "history" | "persistence">>
@@ -59,13 +74,41 @@ function liveDefinition(adapter: RealtimeDocumentDefinition["document"], extra: 
   return { document: adapter, editor: createStubEditor().editor, ...extra, ...access }
 }
 
+async function startRoom(options: {
+  access?: RealtimeDefinitionAccess
+  adapter?: (memory: ReturnType<typeof createMemoryAdapter>) => RealtimeDocumentDefinition["document"]
+  docs?: Parameters<typeof createMemoryAdapter>[0]
+  durable?: FakeSql
+  extra?: LiveFields
+  id?: string
+  memoryOptions?: Parameters<typeof createMemoryAdapter>[1]
+  pace?: boolean
+} = {}) {
+  const memory = createMemoryAdapter(options.docs ?? { page: { body: "Start" } }, options.memoryOptions)
+  const document = options.adapter ? options.adapter(memory) : memory.adapter
+  const server = createTestServer(liveDefinition(document, options.extra, options.access), options.durable ? { durable: options.durable } : undefined)
+  const client = await connectRoom(server, options.id ?? "page")
+  if (options.pace) await pace()
+  return { client, memory, server }
+}
+
+const asUser = (user: string, headers?: Record<string, string>) => ({ headers: { ...headers, "x-user": user } })
+
+function durableEnv(fetch: (request: Request) => Promise<Response>, idFromName = (name: string) => ({ name })) {
+  return { $DurableObject: { get: () => ({ fetch }), idFromName } }
+}
+
+function withCloudflareRuntime(request: Request, cloudflare: Record<string, unknown>): Request {
+  return Object.assign(request, { runtime: { cloudflare } })
+}
+
+function defaultHandler() {
+  return createRealtimeHandler(registryOf(liveDefinition(createMemoryAdapter().adapter)) as never)
+}
+
 describe("custom document adapters", () => {
   it("seeds fields and body from load() and saves both after the idle debounce", async () => {
-    const memory = createMemoryAdapter({ "posts/hello": { body: "Hello", fields: { tags: ["news"], title: "Draft" } } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-
-    const client = await server.connect("posts/hello")
-    await settle()
+    const { client, memory } = await startRoom({ docs: { "posts/hello": { body: "Hello", fields: { tags: ["news"], title: "Draft" } } }, id: "posts/hello" })
 
     expect(client.controls[0]).toMatchObject({ type: "session", access: "write" })
     expect(paragraphs(client.doc)).toEqual(["Hello"])
@@ -80,8 +123,7 @@ describe("custom document adapters", () => {
     })
     await vi.advanceTimersByTimeAsync(1_999)
     expect(memory.adapter.save).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(1)
-    await settle()
+    await advanceAndSettle(1)
 
     expect(memory.adapter.save).toHaveBeenCalledOnce()
     expect(memory.adapter.save.mock.calls[0]!.slice(1)).toEqual([
@@ -94,10 +136,7 @@ describe("custom document adapters", () => {
   })
 
   it("caps continuous editing at maxWait and saves when the last client leaves", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
+    const { client, memory } = await startRoom()
 
     for (let second = 0; second < 9; second++) {
       appendParagraph(client.doc, `Edit ${second}`)
@@ -105,8 +144,7 @@ describe("custom document adapters", () => {
     }
     expect(memory.adapter.save).not.toHaveBeenCalled()
     appendParagraph(client.doc, "Edit 9")
-    await vi.advanceTimersByTimeAsync(1_000)
-    await settle()
+    await advanceAndSettle(1_000)
     expect(memory.adapter.save).toHaveBeenCalledOnce()
     expect(memory.adapter.save.mock.calls[0]![2]).toMatchObject({ reason: "idle" })
 
@@ -120,16 +158,12 @@ describe("custom document adapters", () => {
   })
 
   it("saves only on request when persistence is disabled", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const server = createTestServer(liveDefinition(memory.adapter, { persistence: false }))
-    const client = await server.connect("page")
-    await settle()
-    await pace()
+    const { client, memory, server } = await startRoom({ extra: { persistence: false }, pace: true })
     appendParagraph(client.doc, "Edit")
     await vi.advanceTimersByTimeAsync(30_000)
     expect(memory.adapter.save).not.toHaveBeenCalled()
 
-    const response = await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })
+    const response = await postDocState(server, "save", client)
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toMatchObject({ digest: "v2", document: { body: "Start\n\nEdit" } })
     expect(memory.adapter.save.mock.calls[0]![2]).toMatchObject({ reason: "request" })
@@ -143,13 +177,11 @@ describe("custom document adapters", () => {
     })
     const server = createTestServer(liveDefinition(memory.adapter))
     const first = await server.connect("page")
-    const second = await server.connect("page")
-    await settle()
+    const second = await connectRoom(server)
     await pace()
 
     appendParagraph(first.doc, "draft")
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
 
     for (const client of [first, second]) {
       expect(client.closed).toBeUndefined()
@@ -165,21 +197,22 @@ describe("custom document adapters", () => {
   })
 
   it("syncs fields normalized in place by adapter.save into the live Y.Map", async () => {
-    const memory = createMemoryAdapter({ page: { body: "hello", fields: { meta: { tags: [" a "] }, title: " Initial " } } })
-    memory.adapter.save.mockImplementation(async (_context, document) => {
-      if (typeof document.fields?.title === "string") document.fields.title = document.fields.title.trim()
-      const meta = document.fields?.meta as { tags?: string[] } | undefined
-      if (meta?.tags) meta.tags[0] = meta.tags[0]!.trim()
-      return { digest: "v2", issues: undefined, stored: document }
+    const { client } = await startRoom({
+      adapter: memory => {
+        memory.adapter.save.mockImplementation(async (_context, document) => {
+          if (typeof document.fields?.title === "string") document.fields.title = document.fields.title.trim()
+          const meta = document.fields?.meta as { tags?: string[] } | undefined
+          if (meta?.tags) meta.tags[0] = meta.tags[0]!.trim()
+          return { digest: "v2", issues: undefined, stored: document }
+        })
+        return memory.adapter
+      },
+      docs: { page: { body: "hello", fields: { meta: { tags: [" a "] }, title: " Initial " } } },
+      pace: true,
     })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
-    await pace()
 
     client.doc.getMap("fields").set("title", " Draft ")
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
 
     expect(client.doc.getMap("fields").toJSON()).toEqual({ meta: { tags: ["a"] }, title: "Draft" })
     expect(readRealtimeStatus(client.doc)).toMatchObject({ digest: "v2", error: null })
@@ -187,19 +220,18 @@ describe("custom document adapters", () => {
   })
 
   it("records a failed save in status and retries with backoff", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    memory.adapter.save.mockRejectedValueOnce(new Error("Database unavailable"))
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
-    await pace()
+    const { client, memory } = await startRoom({
+      adapter: m => {
+        m.adapter.save.mockRejectedValueOnce(new Error("Database unavailable"))
+        return m.adapter
+      },
+      pace: true,
+    })
     appendParagraph(client.doc, "Edit")
 
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
     expect(readRealtimeStatus(client.doc).error).toBe("Database unavailable")
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
     expect(memory.adapter.save).toHaveBeenCalledTimes(2)
     expect(readRealtimeStatus(client.doc)).toMatchObject({ digest: "v2", error: null })
     client.close()
@@ -212,13 +244,9 @@ describe("custom document adapters", () => {
     expect(await readRealtimeYDoc(editor, document)).toEqual({ body, fields: { order: 2 } })
     expect(calls).toEqual({ fromMarkdown: 1, toMarkdown: 1 })
 
-    const memory = createMemoryAdapter({ page: { body } })
-    const server = createTestServer({ access: "public", document: memory.adapter, editor })
-    const client = await server.connect("page")
-    await settle()
-    await pace()
+    const { client, memory, server } = await startRoom({ docs: { page: { body } }, extra: { editor }, pace: true })
     client.doc.getMap("fields").set("reviewed", true)
-    const response = await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })
+    const response = await postDocState(server, "save", client)
     expect(response.status).toBe(200)
     expect(memory.adapter.save.mock.calls[0]![1]).toEqual({ body, fields: { reviewed: true } })
     document.destroy()
@@ -249,10 +277,7 @@ describe("editor codec guard", () => {
   it("opens a document the codec cannot keep as read-only and never saves it", async () => {
     const { editor, verify } = createLossyEditor()
     const body = "Intro\n\n::callout\nKeep me\n::\n\nOutro\n"
-    const memory = createMemoryAdapter({ page: { body, fields: { title: "Notes" } } })
-    const server = createTestServer({ access: "public", document: memory.adapter, editor })
-    const client = await server.connect("page")
-    await settle()
+    const { client, memory, server } = await startRoom({ docs: { page: { body, fields: { title: "Notes" } } }, extra: { editor } })
 
     expect(verify).toHaveBeenCalledWith(body, { fields: { title: "Notes" } })
     expect(client.controls[0]).toEqual({ type: "session", access: "read", epoch: expect.any(String), reason: "document" })
@@ -263,15 +288,14 @@ describe("editor codec guard", () => {
       issues: [{ message: "The editor does not know ::callout." }],
     })
 
-    const save = await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })
+    const save = await postDocState(server, "save", client)
     expect(save.status).toBe(409)
     await expect(save.json()).resolves.toMatchObject({ data: { code: "REALTIME_READ_ONLY" } })
 
     await pace()
     client.doc.getMap("fields").set("title", "Changed")
     expect(client.closed).toEqual({ code: 4403, reason: "This realtime document is read-only: the editor cannot save it without loss." })
-    const second = await server.connect("page")
-    await settle()
+    const second = await connectRoom(server)
     await pace()
     appendParagraph(second.doc, "Edit")
     expect(second.closed?.code).toBe(4403)
@@ -294,18 +318,14 @@ describe("editor codec guard", () => {
       },
     })
     const body = "* one\n\nTwo\n"
-    const memory = createMemoryAdapter({ page: { body } })
-    const server = createTestServer({ access: "public", document: memory.adapter, editor })
-    const client = await server.connect("page")
-    await settle()
-    await pace()
+    const { client, memory, server } = await startRoom({ docs: { page: { body } }, extra: { editor }, pace: true })
 
     appendParagraph(client.doc, "Three")
-    expect((await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })).status).toBe(200)
+    expect((await postDocState(server, "save", client)).status).toBe(200)
     expect(memory.adapter.save.mock.calls[0]![1]).toMatchObject({ body: "* one\n\nTwo\n\nThree\n" })
 
     appendParagraph(client.doc, "Four")
-    expect((await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })).status).toBe(200)
+    expect((await postDocState(server, "save", client)).status).toBe(200)
     expect(memory.adapter.save.mock.calls[1]![1]).toMatchObject({ body: "* one\n\nTwo\n\nThree\n\nFour\n" })
     expect(previous).toEqual([body, "* one\n\nTwo\n\nThree\n"])
     client.close()
@@ -313,17 +333,13 @@ describe("editor codec guard", () => {
 
   it("opens writable again after the stored document is fixed", async () => {
     const { editor } = createLossyEditor()
-    const memory = createMemoryAdapter({ page: { body: "Intro\n\n::callout" } })
-    const server = createTestServer({ access: "public", document: memory.adapter, editor })
-    const client = await server.connect("page")
-    await settle()
+    const { client, memory, server } = await startRoom({ docs: { page: { body: "Intro\n\n::callout" } }, extra: { editor } })
     expect(client.controls[0]).toMatchObject({ access: "read", reason: "document" })
 
     memory.write("page", "Intro\n\nOutro")
     await server.post("page", "refresh")
     expect(client.closed?.code).toBe(4409)
-    const fresh = await server.connect("page")
-    await settle()
+    const fresh = await connectRoom(server)
     expect(fresh.controls[0]).toEqual({ type: "session", access: "write", epoch: expect.any(String) })
     expect(readRealtimeStatus(fresh.doc)).toMatchObject({ error: null, issues: [] })
     fresh.close()
@@ -331,10 +347,7 @@ describe("editor codec guard", () => {
 
   it("writes nothing when the room only holds the codec's form of the stored document", async () => {
     const { editor } = createLossyEditor()
-    const memory = createMemoryAdapter({ page: { body: "* item\n\nText\n", fields: { title: "List" } } })
-    const server = createTestServer({ access: "public", document: memory.adapter, editor })
-    const client = await server.connect("page")
-    await settle()
+    const { client, memory } = await startRoom({ docs: { page: { body: "* item\n\nText\n", fields: { title: "List" } } }, extra: { editor } })
     expect(client.controls[0]).toMatchObject({ access: "write" })
     expect(paragraphs(client.doc)).toEqual(["- item", "Text"])
 
@@ -343,14 +356,12 @@ describe("editor codec guard", () => {
     await pace()
     client.doc.getXmlFragment("body").delete(2, 1)
     expect(paragraphs(client.doc)).toEqual(["- item", "Text"])
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
     expect(memory.adapter.save).not.toHaveBeenCalled()
     expect(readRealtimeStatus(client.doc)).toMatchObject({ digest: "v1", error: null })
 
     appendParagraph(client.doc, "More")
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
     expect(memory.adapter.save).toHaveBeenCalledOnce()
     expect(memory.store.get("page")).toMatchObject({ body: "- item\n\nText\n\nMore\n", fields: { title: "List" } })
     expect(readRealtimeStatus(client.doc)).toMatchObject({ digest: "v2", issues: [] })
@@ -358,14 +369,9 @@ describe("editor codec guard", () => {
   })
 
   it("saves output the codec cannot read back and reports an issue", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
-    await pace()
+    const { client, memory } = await startRoom({ pace: true })
     appendParagraph(client.doc, "one\n\ntwo")
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
 
     expect(memory.store.get("page")!.body).toBe("Start\n\none\n\ntwo")
     expect(readRealtimeStatus(client.doc)).toMatchObject({
@@ -386,8 +392,7 @@ describe("editor versions", () => {
     const sql = new FakeSql()
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     const first = createTestServer(liveDefinition(memory.adapter, { editor: versioned("1") }), { durable: sql })
-    const client = await first.connect("page", { editor: "1" })
-    await settle()
+    const client = await connectRoom(first, "page", { editor: "1" })
     const epoch = client.controls[0]!.epoch
     client.close()
     await settle()
@@ -402,8 +407,7 @@ describe("editor versions", () => {
     const upgraded = createTestServer(liveDefinition(memory.adapter, { editor: versioned("2") }), { durable: sql })
     const stale = await upgraded.connect("page", { editor: "2", epoch })
     expect(stale.controls).toEqual([{ type: "reset", epoch: expect.not.stringMatching(epoch), reason: "stale" }])
-    const fresh = await upgraded.connect("page", { editor: "2" })
-    await settle()
+    const fresh = await connectRoom(upgraded, "page", { editor: "2" })
     expect(fresh.controls[0]).toEqual({ type: "session", access: "write", epoch: stale.controls[0]!.epoch })
     expect(paragraphs(fresh.doc)).toEqual(["Start"])
     expect(sql.documents.get(key)).toMatchObject({ digest: "v1", editor_version: "2", epoch: stale.controls[0]!.epoch })
@@ -415,8 +419,7 @@ describe("editor versions", () => {
     const server = createTestServer(liveDefinition(memory.adapter, { editor: versioned("2") }))
     const current = await server.connect("page", { editor: "2", clientId })
     const old = await server.connect("page", { editor: "1", clientId })
-    const unversioned = await server.connect("page")
-    await settle()
+    const unversioned = await connectRoom(server)
 
     expect(current.controls[0]).toMatchObject({ type: "session", access: "write" })
     for (const client of [old, unversioned]) {
@@ -427,8 +430,7 @@ describe("editor versions", () => {
     await pace()
     old.doc.getXmlFragment("body").delete(0, 1)
     appendParagraph(unversioned.doc, "Vandalism")
-    await vi.advanceTimersByTimeAsync(30_000)
-    await settle()
+    await advanceAndSettle(30_000)
     expect(paragraphs(current.doc)).toEqual(["Start"])
     expect(memory.adapter.save).not.toHaveBeenCalled()
     expect(old.closed).toBeUndefined()
@@ -451,12 +453,11 @@ describe("saves that do not fit the schema", () => {
   ])("saves field edits to codec-produced Markdown: %s", async (body) => {
     const memory = createMemoryAdapter({ page: { body } })
     const server = createTestServer({ access: "public", document: memory.adapter, persistence: false })
-    const client = await server.connect("page")
-    await settle()
+    const client = await connectRoom(server)
     await pace()
     client.doc.getMap("fields").set("title", "Updated")
 
-    const save = await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })
+    const save = await postDocState(server, "save", client)
     expect(save.status).toBe(200)
     await expect(save.json()).resolves.toMatchObject({ document: { body, fields: { title: "Updated" } }, error: null, issues: [] })
     expect(memory.adapter.save).toHaveBeenCalledOnce()
@@ -472,14 +473,10 @@ describe("saves that do not fit the schema", () => {
       fromMarkdown: async markdown => ({ ...await base.fromMarkdown(markdown), type: "page" }),
       toMarkdown: vi.fn(base.toMarkdown),
     })
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const server = createTestServer(liveDefinition(memory.adapter, { editor, persistence: false }))
-    const client = await server.connect("page")
-    await settle()
-    await pace()
+    const { client, memory, server } = await startRoom({ extra: { editor, persistence: false }, pace: true })
     client.doc.getMap("fields").set("title", "Updated")
 
-    const save = await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })
+    const save = await postDocState(server, "save", client)
     expect(save.status).toBe(200)
     await expect(save.json()).resolves.toMatchObject({ document: { body: "Start", fields: { title: "Updated" } }, error: null, issues: [] })
     expect(memory.adapter.save).toHaveBeenCalledOnce()
@@ -510,17 +507,15 @@ describe("saves that do not fit the schema", () => {
   ])("refuses to save %s and keeps the room dirty", async (_, element) => {
     const memory = createMemoryAdapter({ page: { body: "Start\n" } })
     const server = createTestServer({ access: "public", document: memory.adapter })
-    const client = await server.connect("page")
-    await settle()
+    const client = await connectRoom(server)
     await pace()
     appendElement(client.doc, element())
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
 
     expect(memory.adapter.save).not.toHaveBeenCalled()
     expect(memory.store.get("page")).toMatchObject({ body: "Start\n", digest: "v1" })
     expect(readRealtimeStatus(client.doc).error).toBe("The room document does not fit the editor schema, so Realtime did not save it. Undo the last change or reload.")
-    const save = await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })
+    const save = await postDocState(server, "save", client)
     expect(save.status).toBe(422)
     await expect(save.json()).resolves.toMatchObject({ data: { code: "REALTIME_INVALID_DOCUMENT" } })
     expect(memory.adapter.save).not.toHaveBeenCalled()
@@ -530,11 +525,8 @@ describe("saves that do not fit the schema", () => {
 
 describe("server-written status", () => {
   it("closes clients that write the status map and keeps the room status", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const honest = await server.connect("page")
-    const forger = await server.connect("page")
-    await settle()
+    const { client: honest, server } = await startRoom()
+    const forger = await connectRoom(server)
     await pace()
 
     forger.doc.getMap("status").set("digest", "forged")
@@ -550,18 +542,14 @@ describe("server-written status", () => {
 
 describe("re-seeding", () => {
   it("resets every client when the stored document changed outside the room, without duplicating content", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Original" } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const ana = await server.connect("page")
-    const ben = await server.connect("page")
-    await settle()
+    const { client: ana, memory, server } = await startRoom({ docs: { page: { body: "Original" } } })
+    const ben = await connectRoom(server)
     const firstEpoch = ana.controls[0]!.epoch
     await pace()
     appendParagraph(ana.doc, "Unsaved by Ana")
     memory.write("page", "Agent rewrite")
 
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
 
     for (const client of [ana, ben]) {
       expect(client.controls.at(-1)).toEqual({ type: "reset", epoch: expect.any(String), reason: "source-changed" })
@@ -576,8 +564,7 @@ describe("re-seeding", () => {
     expect(stale.closed?.code).toBe(4409)
 
     const ana2 = await server.connect("page")
-    const ben2 = await server.connect("page")
-    await settle()
+    const ben2 = await connectRoom(server)
     expect(ana2.controls[0]).toEqual({ type: "session", access: "write", epoch: secondEpoch })
     expect(paragraphs(ana2.doc)).toEqual(["Agent rewrite"])
     expect(paragraphs(ben2.doc)).toEqual(["Agent rewrite"])
@@ -592,10 +579,7 @@ describe("re-seeding", () => {
   })
 
   it("re-seeds a clean room on refresh and reports when nothing changed", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Original" } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
+    const { client, memory, server } = await startRoom({ docs: { page: { body: "Original" } } })
 
     const unchanged = await server.post("page", "refresh")
     await expect(unchanged.json()).resolves.toEqual({ digest: "v1", reseeded: false })
@@ -606,8 +590,7 @@ describe("re-seeding", () => {
     await expect(changed.json()).resolves.toEqual({ digest: expect.stringMatching(/^external-/), reseeded: true })
     expect(client.controls.at(-1)).toMatchObject({ type: "reset", reason: "source-changed" })
 
-    const dirty = await server.connect("page")
-    await settle()
+    const dirty = await connectRoom(server)
     await pace()
     appendParagraph(dirty.doc, "Unsaved")
     memory.write("page", "Outside")
@@ -619,10 +602,7 @@ describe("re-seeding", () => {
   })
 
   it("refreshes the fields of a clean room when the same stored file loads differently", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start", fields: { hero: "weather" } } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
+    const { client, memory, server } = await startRoom({ docs: { page: { body: "Start", fields: { hero: "weather" } } } })
     expect(client.doc.getMap("fields").toJSON()).toEqual({ hero: "weather" })
 
     memory.store.set("page", { ...memory.store.get("page")!, fields: { hero: { pathname: "art/weather.webp" } } })
@@ -637,8 +617,7 @@ describe("re-seeding", () => {
     client.doc.getMap("fields").set("hero", "edited")
     await pace()
     client.doc.getMap("fields").set("hero", { pathname: "art/weather.webp" })
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
     expect(memory.adapter.save).not.toHaveBeenCalled()
 
     memory.store.set("page", { ...memory.store.get("page")!, fields: { hero: { pathname: "art/weather.webp" }, icon: null } })
@@ -649,10 +628,7 @@ describe("re-seeding", () => {
   })
 
   it("keeps a clean room unchanged when its refreshed fields exceed the room quota", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start", fields: { hero: "weather" } } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
+    const { client, memory, server } = await startRoom({ docs: { page: { body: "Start", fields: { hero: "weather" } } } })
 
     memory.store.set("page", { ...memory.store.get("page")!, fields: { hero: "x".repeat(9 * 1024 * 1024) } })
     const refreshed = await server.post("page", "refresh")
@@ -695,8 +671,7 @@ describe("identity and authorization", () => {
         return { id: "ana" }
       },
     }))
-    const socket = await server.connect("page")
-    await settle()
+    const socket = await connectRoom(server)
     expect(events.length).toBeGreaterThanOrEqual(2)
     for (const event of events) expect(event).toBeInstanceOf(H3Event)
     socket.close()
@@ -706,9 +681,8 @@ describe("identity and authorization", () => {
   it("uses identify() for presence and save attribution instead of the app session", async () => {
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     const server = createTestServer(secured(memory))
-    const ana = await server.connect("page", { headers: { "x-user": "ana" } })
-    const ben = await server.connect("page", { headers: { "x-user": "ben" } })
-    await settle()
+    const ana = await server.connect("page", asUser("ana"))
+    const ben = await connectRoom(server, "page", asUser("ben"))
     await pace()
 
     sendAwareness(ana, { user: { color: "#000000", id: "mallory", name: "Mallory" } })
@@ -719,8 +693,7 @@ describe("identity and authorization", () => {
     appendParagraph(ben.doc, "Ben")
     await pace()
     appendParagraph(ana.doc, "Ana")
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
     expect(memory.adapter.save.mock.calls[0]![2]).toMatchObject({
       editors: [{ id: "ben", image: "https://example.com/ben.png", name: "BEN" }, { id: "ana", image: "https://example.com/ana.png", name: "ANA" }],
       user: { id: "ana", name: "ANA" },
@@ -735,25 +708,24 @@ describe("identity and authorization", () => {
     const memory = createMemoryAdapter({ page: { body: "Start" }, secret: { body: "Secret" } })
     const server = createTestServer(secured(memory))
 
-    expect((await server.connect("secret", { headers: { "x-user": "ben" } })).closed).toEqual({ code: 403, reason: "rejected" })
+    expect((await server.connect("secret", asUser("ben"))).closed).toEqual({ code: 403, reason: "rejected" })
     expect((await server.connect("secret")).closed).toEqual({ code: 401, reason: "rejected" })
-    expect((await server.connect("secret", { headers: { "x-user": "ana" } })).closed).toBeUndefined()
-    expect((await server.connect("page", { headers: { origin: "https://evil.example", "x-user": "ana" } })).closed).toEqual({ code: 403, reason: "rejected" })
+    expect((await server.connect("secret", asUser("ana"))).closed).toBeUndefined()
+    expect((await server.connect("page", asUser("ana", { origin: "https://evil.example" }))).closed).toEqual({ code: 403, reason: "rejected" })
 
-    const viewer = await server.connect("page", { headers: { "x-user": "viewer" } })
-    await settle()
+    const viewer = await connectRoom(server, "page", asUser("viewer"))
     expect(viewer.controls[0]).toMatchObject({ type: "session", access: "read" })
     expect(paragraphs(viewer.doc)).toEqual(["Start"])
     await pace()
     appendParagraph(viewer.doc, "Vandalism")
     expect(viewer.closed).toEqual({ code: 4403, reason: "This realtime connection is read-only." })
 
-    const save = await server.post("page", "save", { headers: { "x-user": "viewer" }, state: Y.encodeStateAsUpdate(viewer.doc) })
+    const save = await postDocState(server, "save", viewer, "page", { "x-user": "viewer" })
     expect(save.status).toBe(403)
-    const refresh = await server.post("page", "refresh", { headers: { "x-user": "viewer" } })
+    const refresh = await server.post("page", "refresh", asUser("viewer"))
     expect(refresh.status).toBe(200)
 
-    const editor = await server.connect("page", { headers: { "x-user": "ana" } })
+    const editor = await server.connect("page", asUser("ana"))
     expect(paragraphs(editor.doc)).toEqual(["Start"])
   })
 
@@ -762,8 +734,8 @@ describe("identity and authorization", () => {
     const authorize = vi.fn(({ mode }: RealtimeAuthorizeContext): boolean | undefined => (mode === "write" ? true : undefined))
     const server = createTestServer(secured(memory, { authorize: authorize as (context: RealtimeAuthorizeContext) => boolean }))
 
-    expect((await server.connect("page", { headers: { "x-user": "ana" } })).closed).toEqual({ code: 403, reason: "rejected" })
-    expect((await server.post("page", "refresh", { headers: { "x-user": "ana" } })).status).toBe(403)
+    expect((await server.connect("page", asUser("ana"))).closed).toEqual({ code: 403, reason: "rejected" })
+    expect((await server.post("page", "refresh", asUser("ana"))).status).toBe(403)
     expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ mode: "read" }))
     expect(memory.adapter.load).not.toHaveBeenCalled()
   })
@@ -773,7 +745,7 @@ describe("identity and authorization", () => {
     const server = createTestServer(secured(memory, { authorize: true }))
 
     expect((await server.connect("page")).closed).toEqual({ code: 401, reason: "rejected" })
-    expect((await server.connect("page", { headers: { "x-user": "ana" } })).closed).toBeUndefined()
+    expect((await server.connect("page", asUser("ana"))).closed).toBeUndefined()
   })
 
   it("refuses a rejected upgrade instead of opening a socket without hooks", async () => {
@@ -802,16 +774,16 @@ describe("history checkpoints", () => {
   })
 
   it("saves and records history through the adapter in one room operation", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
     const snapshot = { createdAt: new Date("2026-10-14T00:00:00.000Z"), entries: { page: { digest: "v2", type: "file" as const } }, id: "snapshot-1" }
     const checkpoint = vi.fn(async () => snapshot)
-    const server = createTestServer(liveDefinition({ ...memory.adapter, checkpoint }, { history: { checkpoint: { message: "Publish" } } }))
-    const client = await server.connect("page")
-    await settle()
-    await pace()
+    const { client, server } = await startRoom({
+      adapter: memory => ({ ...memory.adapter, checkpoint }),
+      extra: { history: { checkpoint: { message: "Publish" } } },
+      pace: true,
+    })
     appendParagraph(client.doc, "Edit")
 
-    const response = await server.post("page", "checkpoint", { state: Y.encodeStateAsUpdate(client.doc) })
+    const response = await postDocState(server, "checkpoint", client)
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toMatchObject({ digest: "v2", document: { body: "Start\n\nEdit" }, snapshot: { ...snapshot, createdAt: "2026-10-14T00:00:00.000Z" } })
@@ -820,14 +792,14 @@ describe("history checkpoints", () => {
   })
 
   it("re-seeds when an adapter checkpoint returns a serialized conflict", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
     const conflict: unknown = JSON.parse(JSON.stringify(new RealtimeDocumentConflict()))
     const checkpoint = vi.fn().mockRejectedValueOnce(conflict)
-    const server = createTestServer(liveDefinition({ ...memory.adapter, checkpoint }, { history: { checkpoint: true } }))
-    const client = await server.connect("page")
-    await settle()
+    const { client, server } = await startRoom({
+      adapter: memory => ({ ...memory.adapter, checkpoint }),
+      extra: { history: { checkpoint: true } },
+    })
 
-    const response = await server.post("page", "checkpoint", { state: Y.encodeStateAsUpdate(client.doc) })
+    const response = await postDocState(server, "checkpoint", client)
 
     expect(checkpoint).toHaveBeenCalledOnce()
     expect(response.status).toBe(409)
@@ -864,37 +836,30 @@ describe("history checkpoints", () => {
       },
     })
     const server = createTestServer({ access: "public", document: { workspace: "docs" }, editor: createStubEditor().editor, history: { checkpoint: true } })
-    const client = await server.connect("page.md")
-    await settle()
+    const client = await connectRoom(server, "page.md")
     await pace()
     appendParagraph(client.doc, "Local")
 
-    const response = await server.post("page.md", "checkpoint", { state: Y.encodeStateAsUpdate(client.doc) })
+    const response = await postDocState(server, "checkpoint", client, "page.md")
 
     expect(response.status).toBe(409)
     await expect(response.json()).resolves.toMatchObject({ data: { code: "REALTIME_SOURCE_CHANGED" } })
     expect(rebase).toHaveBeenCalledWith({ takeRemote: ["page.md"] })
     expect(client.controls.at(-1)).toMatchObject({ type: "reset", reason: "source-changed" })
-    const fresh = await server.connect("page.md")
-    await settle()
+    const fresh = await connectRoom(server, "page.md")
     expect(paragraphs(fresh.doc)).toEqual(["Remote"])
   })
 })
 
 describe("room authorities", () => {
   it("keeps memory rooms with unsaved edits and releases them once saved", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
-    await pace()
+    const { client, memory, server } = await startRoom({ pace: true })
     appendParagraph(client.doc, "Edit")
     client.close()
     await settle()
     expect(memory.adapter.save).toHaveBeenCalledOnce()
 
-    const again = await server.connect("page")
-    await settle()
+    const again = await connectRoom(server)
     expect(paragraphs(again.doc)).toEqual(["Start", "Edit"])
     expect(memory.adapter.load).toHaveBeenCalledOnce()
   })
@@ -905,8 +870,7 @@ describe("room authorities", () => {
     memory.adapter.save.mockRejectedValueOnce(new Error("Database unavailable"))
     const definition = liveDefinition(memory.adapter)
     const first = createTestServer(definition, { durable: sql })
-    const client = await first.connect("page")
-    await settle()
+    const client = await connectRoom(first)
     const epoch = client.controls[0]!.epoch
     await pace()
     appendParagraph(client.doc, "Edit")
@@ -917,12 +881,10 @@ describe("room authorities", () => {
     expect(sql.documents.get(key)).toMatchObject({ digest: "v1", dirty: 1, epoch })
 
     const restarted = createTestServer(definition, { durable: sql })
-    const reconnecting = await restarted.connect("page", { doc: client.doc, epoch })
-    await settle()
+    const reconnecting = await connectRoom(restarted, "page", { doc: client.doc, epoch })
     expect(reconnecting.controls[0]).toEqual({ type: "session", access: "write", epoch })
     expect(paragraphs(reconnecting.doc)).toEqual(["Start", "Edit"])
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
     expect(memory.store.get("page")!.body).toBe("Start\n\nEdit")
     expect(sql.documents.get(key)).toMatchObject({ digest: "v2", dirty: 0, epoch })
     reconnecting.close()
@@ -932,8 +894,7 @@ describe("room authorities", () => {
     const later = createTestServer(definition, { durable: sql })
     const stale = await later.connect("page", { doc: reconnecting.doc, epoch })
     expect(stale.controls).toEqual([{ type: "reset", epoch: expect.not.stringMatching(epoch), reason: "stale" }])
-    const fresh = await later.connect("page")
-    await settle()
+    const fresh = await connectRoom(later)
     expect(paragraphs(fresh.doc)).toEqual(["Changed elsewhere"])
   })
 
@@ -943,11 +904,9 @@ describe("room authorities", () => {
     memory.adapter.save.mockRejectedValueOnce(new Error("Database unavailable"))
     const definition = liveDefinition(memory.adapter)
     const first = createTestServer(definition, { durable: sql })
-    const clean = await first.connect("clean")
-    await settle()
+    const clean = await connectRoom(first, "clean")
     clean.close()
-    const dirty = await first.connect("dirty")
-    await settle()
+    const dirty = await connectRoom(first, "dirty")
     await pace()
     appendParagraph(dirty.doc, "Edit")
     dirty.close()
@@ -960,8 +919,7 @@ describe("room authorities", () => {
     for (const id of ["clean", "dirty"]) memory.store.set(id, { ...memory.store.get(id)!, fields: { hero: { pathname: "art/weather.webp" } } })
     const restarted = createTestServer(definition, { durable: sql })
     const reopened = await restarted.connect("clean")
-    const unsaved = await restarted.connect("dirty")
-    await settle()
+    const unsaved = await connectRoom(restarted, "dirty")
     expect(reopened.doc.getMap("fields").toJSON()).toEqual({ hero: { pathname: "art/weather.webp" } })
     expect(persistedBytes()).not.toEqual(persisted)
     expect(unsaved.doc.getMap("fields").toJSON()).toEqual({ hero: "weather" })
@@ -973,10 +931,9 @@ describe("room authorities", () => {
   it("forwards saves and checkpoints to the Durable Object instance that holds the rooms", async () => {
     const fetch = vi.fn(async () => new Response("forwarded"))
     const idFromName = vi.fn((name: string) => ({ name }))
-    const handler = createRealtimeHandler(registryOf(liveDefinition(createMemoryAdapter().adapter)) as never)
+    const handler = defaultHandler()
     for (const search of ["?document=save", "?history=checkpoint"]) {
-      const request = new Request(`https://example.com/_vitehub/realtime/docs/posts/hello${search}`, { method: "POST" })
-      Object.assign(request, { runtime: { cloudflare: { env: { $DurableObject: { get: () => ({ fetch }), idFromName } } } } })
+      const request = withCloudflareRuntime(new Request(`https://example.com/_vitehub/realtime/docs/posts/hello${search}`, { method: "POST" }), { env: durableEnv(fetch, idFromName) })
 
       const response = await handler.fetch(request)
 
@@ -986,16 +943,17 @@ describe("room authorities", () => {
   })
 
   it.each(["instance", "JSON"])("re-seeds when an explicit save conflicts (%s)", async (representation) => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
     const conflict = new RealtimeDocumentConflict()
     const error: unknown = representation === "JSON" ? JSON.parse(JSON.stringify(conflict)) : conflict
-    memory.adapter.save.mockRejectedValueOnce(error)
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
-    await pace()
+    const { client, server } = await startRoom({
+      adapter: memory => {
+        memory.adapter.save.mockRejectedValueOnce(error)
+        return memory.adapter
+      },
+      pace: true,
+    })
     client.doc.getMap("fields").set("title", "Mine")
-    const response = await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })
+    const response = await postDocState(server, "save", client)
     expect(response.status).toBe(409)
     await expect(response.json()).resolves.toMatchObject({ data: { code: "REALTIME_SOURCE_CHANGED" } })
     expect(client.controls.at(-1)).toMatchObject({ type: "reset", reason: "source-changed" })
@@ -1010,8 +968,7 @@ describe("adapter seams for live documents", () => {
     const pick = vi.fn(({ documentId }: { documentId: string }) => documentId.startsWith("notes/") ? notes.editor : posts.editor)
     const server = createTestServer({ access: "public", document: memory.adapter, editor: pick })
     const first = await server.connect("notes/a")
-    const second = await server.connect("posts/b")
-    await settle()
+    const second = await connectRoom(server, "posts/b")
 
     expect(paragraphs(first.doc)).toEqual(["One"])
     expect(paragraphs(second.doc)).toEqual(["Two"])
@@ -1035,15 +992,12 @@ describe("adapter seams for live documents", () => {
       authorize: ({ mode, user }: RealtimeAuthorizeContext) => mode === "read" || user?.id !== "viewer",
     }))
 
-    const ana = await server.connect("page", { headers: { "x-user": "ana" } })
-    await settle()
+    const ana = await connectRoom(server, "page", asUser("ana"))
     expect(hold).toHaveBeenLastCalledWith({ authority: "memory", definition: "docs", documentId: "page" }, { users: [{ id: "ana", name: "ANA" }] })
-    const viewer = await server.connect("page", { headers: { "x-user": "viewer" } })
-    const ben = await server.connect("page", { headers: { "x-user": "ben" } })
-    await settle()
+    const viewer = await server.connect("page", asUser("viewer"))
+    const ben = await connectRoom(server, "page", asUser("ben"))
     expect(hold).toHaveBeenLastCalledWith(expect.anything(), { users: [{ id: "ana", name: "ANA" }, { id: "ben", name: "BEN" }] })
-    await vi.advanceTimersByTimeAsync(60_000)
-    await settle()
+    await advanceAndSettle(60_000)
     expect(hold).toHaveBeenCalledTimes(3)
 
     await pace()
@@ -1063,25 +1017,18 @@ describe("adapter seams for live documents", () => {
   })
 
   it("shows a failed hold in the room status until a later hold succeeds", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
     const hold = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("Ana is editing this page alone.")).mockResolvedValue(undefined)
-    const server = createTestServer(liveDefinition(Object.assign(memory.adapter, { hold })))
-    const client = await server.connect("page")
-    await settle()
+    const { client } = await startRoom({ adapter: memory => Object.assign(memory.adapter, { hold }) })
     expect(readRealtimeStatus(client.doc).error).toBe("Ana is editing this page alone.")
-    await vi.advanceTimersByTimeAsync(60_000)
-    await settle()
+    await advanceAndSettle(60_000)
     expect(readRealtimeStatus(client.doc).error).toBeNull()
     client.close()
   })
 
   it("never holds a room that the codec opened read-only", async () => {
-    const memory = createMemoryAdapter({ page: { body: "Start" } })
     const hold = vi.fn(async () => {})
     const editor = { ...createStubEditor().editor, verify: () => ({ writable: false }) }
-    const server = createTestServer({ access: "public", document: Object.assign(memory.adapter, { hold }), editor })
-    const client = await server.connect("page")
-    await settle()
+    const { client } = await startRoom({ adapter: memory => Object.assign(memory.adapter, { hold }), extra: { editor } })
     expect(client.controls[0]).toMatchObject({ type: "session", access: "read", reason: "document" })
     expect(hold).not.toHaveBeenCalled()
     client.close()
@@ -1089,10 +1036,7 @@ describe("adapter seams for live documents", () => {
 
   it("refreshes an open clean room from the server and leaves a dirty one to its next save", async () => {
     Reflect.get(globalThis, Symbol.for("vitehub.realtime.local-refresh"))?.clear()
-    const memory = createMemoryAdapter({ page: { body: "Original" } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
+    const { client, memory, server } = await startRoom({ docs: { page: { body: "Original" } } })
 
     await expect(reseeded("docs", "missing")).resolves.toBe(false)
     await expect(reseeded("docs", "page")).resolves.toBe(false)
@@ -1100,16 +1044,14 @@ describe("adapter seams for live documents", () => {
     await expect(reseeded("docs", "page")).resolves.toBe(true)
     expect(client.controls.at(-1)).toMatchObject({ type: "reset", reason: "source-changed" })
 
-    const fresh = await server.connect("page")
-    await settle()
+    const fresh = await connectRoom(server)
     expect(paragraphs(fresh.doc)).toEqual(["Agent"])
     await pace()
     appendParagraph(fresh.doc, "Unsaved")
     memory.write("page", "Agent again")
     await expect(reseeded("docs", "page")).resolves.toBe(false)
     expect(fresh.closed).toBeUndefined()
-    await vi.advanceTimersByTimeAsync(2_000)
-    await settle()
+    await advanceAndSettle()
     expect(fresh.controls.at(-1)).toMatchObject({ type: "reset", reason: "source-changed" })
     expect(memory.store.get("page")!.body).toBe("Agent again")
   })
@@ -1117,7 +1059,7 @@ describe("adapter seams for live documents", () => {
   it("asks the Durable Object of a document to refresh, and strips the internal header from client requests", async () => {
     const fetch = vi.fn(async (_request: Request) => Response.json({ reseeded: true }))
     const idFromName = vi.fn((name: string) => ({ name }))
-    await expect(runWithActiveCloudflareEnv({ $DurableObject: { get: () => ({ fetch }), idFromName } }, () => reseeded("content", "posts/2026/hello"))).resolves.toBe(true)
+    await expect(runWithActiveCloudflareEnv(durableEnv(fetch, idFromName), () => reseeded("content", "posts/2026/hello"))).resolves.toBe(true)
     expect(idFromName).toHaveBeenCalledWith("server")
     const sent = fetch.mock.calls[0]![0]
     expect(sent.method).toBe("POST")
@@ -1125,9 +1067,8 @@ describe("adapter seams for live documents", () => {
     expect(sent.headers.get("x-vitehub-realtime-refresh")).toBe("1")
 
     const forward = vi.fn(async (_request: Request) => new Response("forwarded"))
-    const handler = createRealtimeHandler(registryOf(liveDefinition(createMemoryAdapter().adapter)) as never)
-    const request = new Request("https://example.com/_vitehub/realtime/docs/page?document=refresh", { method: "POST", headers: { "x-vitehub-realtime-refresh": "1" } })
-    Object.assign(request, { runtime: { cloudflare: { env: { $DurableObject: { get: () => ({ fetch: forward }), idFromName } } } } })
+    const handler = defaultHandler()
+    const request = withCloudflareRuntime(new Request("https://example.com/_vitehub/realtime/docs/page?document=refresh", { method: "POST", headers: { "x-vitehub-realtime-refresh": "1" } }), { env: durableEnv(forward, idFromName) })
     await handler.fetch(request)
     expect(forward.mock.calls[0]![0].headers.has("x-vitehub-realtime-refresh")).toBe(false)
   })
@@ -1135,7 +1076,7 @@ describe("adapter seams for live documents", () => {
   it("finds the Durable Object binding of the running Worker", async () => {
     const fetch = vi.fn(async (_request: Request) => Response.json({ reseeded: true }))
     const scope = globalThis as { __env__?: Record<string, unknown> }
-    scope.__env__ = { $DurableObject: { get: () => ({ fetch }), idFromName: (name: string) => ({ name }) } }
+    scope.__env__ = durableEnv(fetch)
     try {
       await expect(reseeded("content", "posts/hello")).resolves.toBe(true)
       expect(new URL(fetch.mock.calls[0]![0].url).pathname).toBe("/_vitehub/realtime/content/posts/hello")
@@ -1147,42 +1088,33 @@ describe("adapter seams for live documents", () => {
 
   it("leaves a room it can see to the Durable Object that owns it", async () => {
     Reflect.get(globalThis, Symbol.for("vitehub.realtime.local-refresh"))?.clear()
-    const memory = createMemoryAdapter({ page: { body: "Original" } })
-    const server = createTestServer(liveDefinition(memory.adapter))
-    const client = await server.connect("page")
-    await settle()
+    const { client, memory } = await startRoom({ docs: { page: { body: "Original" } } })
     memory.write("page", "Agent")
     const loads = memory.adapter.load.mock.calls.length
     const fetch = vi.fn(async (_request: Request) => Response.json({ reseeded: true }))
-    await expect(runWithActiveCloudflareEnv({ $DurableObject: { get: () => ({ fetch }), idFromName: (name: string) => ({ name }) } }, () => reseeded("docs", "page"))).resolves.toBe(true)
+    await expect(runWithActiveCloudflareEnv(durableEnv(fetch), () => reseeded("docs", "page"))).resolves.toBe(true)
     expect(fetch).toHaveBeenCalledOnce()
     expect(memory.adapter.load.mock.calls.length).toBe(loads)
     expect(client.controls.some(control => control.type === "reset")).toBe(false)
   })
 
   it("accepts workerd's binding, whose methods are on its class, and rejects methods from an arbitrary prototype", async () => {
-    const fetch = vi.fn(async (_request: Request) => Response.json({ reseeded: true }))
     class DurableObjectNamespace {
-      get(_id: unknown) { return { fetch } }
+      constructor(private readonly fetch: (request: Request) => Promise<Response>) {}
+      get(_id: unknown) { return { fetch: this.fetch } }
       idFromName(name: string) { return { name } }
       get [Symbol.toStringTag]() { return "DurableObjectNamespace" }
     }
-    await expect(runWithActiveCloudflareEnv({ $DurableObject: new DurableObjectNamespace() }, () => reseeded("docs", "page"))).resolves.toBe(true)
+    const fetch = vi.fn(async (_request: Request) => Response.json({ reseeded: true }))
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: new DurableObjectNamespace(fetch) }, () => reseeded("docs", "page"))).resolves.toBe(true)
     expect(fetch).toHaveBeenCalledOnce()
 
     const forward = vi.fn(async (_request: Request) => new Response("forwarded"))
-    class ForwardingNamespace {
-      get(_id: unknown) { return { fetch: forward } }
-      idFromName(name: string) { return { name } }
-      get [Symbol.toStringTag]() { return "DurableObjectNamespace" }
-    }
-    const handler = createRealtimeHandler(registryOf(liveDefinition(createMemoryAdapter().adapter)) as never)
-    const request = new Request("https://example.com/_vitehub/realtime/docs/page?document=refresh", { method: "POST" })
-    Object.assign(request, { runtime: { cloudflare: { env: { $DurableObject: new ForwardingNamespace() } } } })
+    const handler = defaultHandler()
+    const request = withCloudflareRuntime(new Request("https://example.com/_vitehub/realtime/docs/page?document=refresh", { method: "POST" }), { env: { $DurableObject: new DurableObjectNamespace(forward) } })
     expect(await (await handler.fetch(request)).text()).toBe("forwarded")
 
-    const inherited = new Request("https://example.com/_vitehub/realtime/docs/page?document=refresh", { method: "POST" })
-    Object.assign(inherited, { runtime: { cloudflare: { env: { $DurableObject: Object.create({ get: () => ({ fetch: forward }), idFromName: (name: string) => ({ name }) }) } } } })
+    const inherited = withCloudflareRuntime(new Request("https://example.com/_vitehub/realtime/docs/page?document=refresh", { method: "POST" }), { env: { $DurableObject: Object.create({ get: () => ({ fetch: forward }), idFromName: (name: string) => ({ name }) }) } })
     await handler.fetch(inherited)
     expect(forward).toHaveBeenCalledOnce()
   })
@@ -1192,8 +1124,7 @@ describe("adapter seams for live documents", () => {
     const sql = new FakeSql()
     const server = createTestServer(liveDefinition(memory.adapter, {}, { authorize: true, identify: () => null }), { durable: sql })
     const internal = (path: string) => {
-      const request = new Request(`https://vitehub.internal/_vitehub/realtime/docs/${path}?document=refresh`, { method: "POST", headers: { "x-vitehub-realtime-refresh": "1" } })
-      Object.assign(request, { runtime: { cloudflare: { env: {}, context: { storage: { sql: sql.carrier } } } } })
+      const request = withCloudflareRuntime(new Request(`https://vitehub.internal/_vitehub/realtime/docs/${path}?document=refresh`, { method: "POST", headers: { "x-vitehub-realtime-refresh": "1" } }), { env: {}, context: { storage: { sql: sql.carrier } } })
       return server.handler.fetch(request)
     }
     await expect((await internal("page")).json()).resolves.toEqual({ reseeded: false })
