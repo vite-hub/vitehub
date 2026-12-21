@@ -117,7 +117,10 @@ export async function readRoomPeople(definition: string, documentId: string, use
   return [undefined, [...people.values()]]
 }
 
-export type LocalConnections = (definitionName: string, documentId: string, user: string | null | undefined) => Promise<number>
+interface LocalConnections {
+  count(definition: string, documentId: string, user: string | null | undefined): Promise<number>
+  users(definition: string, documentId: string, user: string | null | undefined): (string | null)[]
+}
 
 const localConnectionsKey: unique symbol = Symbol.for("vitehub.realtime.local-connections")
 // SAFETY: Each bundled handler adds its connection counter to this one process slot, so a caller in another bundle reads them.
@@ -143,18 +146,39 @@ export async function countRoomConnections(definition: string, documentId: strin
     }
   }
   let connections = 0
-  let reached = false
-  for (const reference of localConnectionCounters()) {
-    const count = reference.deref()
-    if (!count) {
-      localConnectionCounters().delete(reference)
-      continue
-    }
-    reached = true
-    connections += await count(definition, documentId, user)
-  }
-  if (!reached && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
+  const readers = connectionReaders()
+  if (!readers.length && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
+  for (const reader of readers) connections += await reader.count(definition, documentId, user)
   return [undefined, connections]
+}
+
+function connectionReaders(): LocalConnections[] {
+  const readers: LocalConnections[] = []
+  for (const reference of localConnectionCounters()) {
+    const reader = reference.deref()
+    if (reader) readers.push(reader)
+    else localConnectionCounters().delete(reference)
+  }
+  return readers
+}
+
+export async function readConnectedUsers(definition: string, documentId: string, user: string | null | undefined): Promise<Result<(string | null)[], RealtimeRoomErrorCode>> {
+  const binding = roomsBinding()
+  if (binding) {
+    try {
+      const response = await durableRoomRequest(binding, definition, documentId, "connectedUsers=1", { body: JSON.stringify({ user }) })
+      const reply: unknown = response.ok ? await response.json() : undefined
+      if (reply && typeof reply === "object" && "users" in reply && Array.isArray(reply.users) && reply.users.every(id => typeof id === "string" || id === null)) return [undefined, reply.users]
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ operation: "connectedUsers", status: response.status }), undefined]
+    }
+    catch (error) {
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ cause: error, operation: "connectedUsers" }), undefined]
+    }
+  }
+  const readers = connectionReaders()
+  if (!readers.length && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
+  const users = readers.flatMap(reader => reader.users(definition, documentId, user))
+  return [undefined, [...new Set(users)]]
 }
 
 export type LocalClose = (definitionName: string, documentId: string, user: RealtimeNoticeTarget) => Promise<number>
