@@ -10,6 +10,7 @@ const hourMinutes = 60
 const hourMs = hourMinutes * minuteMs
 const dayMinutes = 24 * hourMinutes
 const dayMs = dayMinutes * minuteMs
+const maxDateMs = 8_640_000_000_000_000
 const maxOccurrenceSearchMs = 8 * 366 * dayMs
 const maxDaysByMonth = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const
 const maxCompiledCronCacheSize = 256
@@ -225,7 +226,7 @@ function nextMatchingLocalDayMs(compiled: CompiledCron, startLocalDayMs: number,
 
   while (true) {
     const baseMs = utcMidnightMs(year, month, day)
-    if (baseMs > maxLocalDayMs) return undefined
+    if (!Number.isFinite(baseMs) || baseMs > maxLocalDayMs) return undefined
     if ((compiled.monthMask & (1 << month)) === 0) {
       let nextMonth = month + 1
       while (nextMonth < 12 && (compiled.monthMask & (1 << nextMonth)) === 0) nextMonth++
@@ -347,7 +348,8 @@ export function nextScheduleOccurrences(schedule: ScheduleCronRecord, from: Date
   const compiled = parseScheduleCron(schedule)
   const timeZone = schedule.timeZone
   const startMs = Math.floor(from.getTime() / minuteMs) * minuteMs + minuteMs
-  const endMs = startMs + maxOccurrenceSearchMs
+  if (startMs > maxDateMs) return []
+  const endMs = Math.min(startMs + maxOccurrenceSearchMs, maxDateMs + minuteMs)
   const results: Date[] = []
 
   if (!timeZone || timeZone === "UTC") {
@@ -371,7 +373,7 @@ export function nextScheduleOccurrences(schedule: ScheduleCronRecord, from: Date
   const getOffset = (utcMs: number): number => {
     let cached = offsetCache.get(utcMs)
     if (cached === undefined) {
-      cached = offsetMinutesAt(utcMs, timeZone)
+      cached = offsetMinutesAt(Math.min(utcMs, maxDateMs), timeZone)
       offsetCache.set(utcMs, cached)
     }
     return cached

@@ -148,6 +148,17 @@ describe("useSchedule(name).nextOccurrences()", () => {
     }
   })
 
+  it("stops at the last representable minute even when the next matching day overflows", () => {
+    const last = new Date(8_640_000_000_000_000)
+    for (const timeZone of ["UTC", "Etc/UTC"]) {
+      const monday = { cron: "0 0 * * 1", id: "monday", timeZone }
+      expect(nextScheduleOccurrences(monday, last, 1)).toEqual([])
+      const before = new Date(last.getTime() - 60_000)
+      expect(nextScheduleOccurrences(monday, before, 1)).toEqual([])
+      expect(nextScheduleOccurrences({ ...monday, cron: "* * * * *" }, before, 2)).toEqual([last])
+    }
+  })
+
   it("handles extreme offsets, OR day-of-month/weekday crons, and historical rollbacks when jumping dates", () => {
     const kiritimati = { cron: "0 0 1 1 *", id: "kiritimati", timeZone: "Pacific/Kiritimati" }
     expect(nextScheduleOccurrences(kiritimati, new Date("2026-01-01T00:00:00Z"), 2).map(date => date.toISOString())).toEqual([
