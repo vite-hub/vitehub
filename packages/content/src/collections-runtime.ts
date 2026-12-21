@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
+import { isPlainRecord } from "@vite-hub/internal/object"
 import { createContentEvents, type ContentEvents } from "./publish-event.ts"
 import { array, defineCollection } from "@vite-hub/source"
 import { ViteHubError } from "@vite-hub/runtime"
@@ -35,7 +36,7 @@ import { createContentTrash } from "./trash.ts"
 import { BoundedCache, memoize } from "./bounded-cache.ts"
 import { overlayRevision, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
 import { isContentSeoField } from "./seo.ts"
-import { contentLive, contentLiveRoom, contentLiveSession } from "./live.ts"
+import { contentLive, contentLiveRoom, contentLiveSession, contentTenantRoom } from "./live.ts"
 import { mergeContentDocument } from "./merge.ts"
 import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./sessions.ts"
 import { publishBranchPrefix } from "./source-access.ts"
@@ -723,6 +724,13 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
 }
 
 const contentWrites = new AsyncLocalStorage<"publish" | "write">()
+
+function isolated<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(isolated) as T
+  if (value instanceof Date) return new Date(value) as T
+  if (isPlainRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, isolated(item)])) as T
+  return value
+}
 
 /** Create the document runtime for every collection and install validation on their Workspace paths. */
 export function createContentCollections(options: ContentCollectionsOptions): ContentCollectionsRuntime {
@@ -1585,7 +1593,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const page = await listed.page({ cursor: options.cursor, limit: options.limit, query, signal: options.signal })
       const facets = page.facets && Object.fromEntries(Object.entries(page.facets).map(([path, values]) => [path.replace(/^data\./, ""), values]))
       const dated = allDates || !opened ? page.items : await withUpdatedAt(opened, page.items, draftItem ?? undefined)
-      const result: ContentPage = { items: dated, nextCursor: page.nextCursor, total: page.total ?? page.items.length, revision: opened?.revision.id ?? null }
+      const result: ContentPage = { items: isolated(dated), nextCursor: page.nextCursor, total: page.total ?? page.items.length, revision: opened?.revision.id ?? null }
       if (facets) result.facets = facets
       return result
     }
@@ -1600,6 +1608,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
 
     async function get(id: string, options: ContentReadOptions = {}): Promise<IndexedDocument | null> {
+      return isolated(await readShared(id, options))
+    }
+
+    async function readShared(id: string, options: ContentReadOptions): Promise<IndexedDocument | null> {
       const locale = localeOf(options.locale)
       const path = pathFor(id, locale)
       const target = framed(options)
@@ -1805,7 +1817,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (!live) return
       if (session !== undefined && session === await contentLiveSession(name, id)) return
       try {
-        await live.refresh(single ? name : contentLiveRoom(name, id))
+        await live.refresh(contentTenantRoom(options.tenant, single ? name : contentLiveRoom(name, id)))
       }
       catch {
         // The room finds the change at its next save.
