@@ -1,5 +1,5 @@
 import { readFile, rm, writeFile } from "node:fs/promises"
-import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { buildDiagnostics } from "../build-diagnostics.ts"
 import { isPlainArray, isPlainRecord } from "../object.ts"
 
 type ProviderJsonPrimitive = boolean | null | number | string
@@ -68,7 +68,7 @@ export function isProviderJsonRecord(value: unknown): value is ProviderJsonRecor
 
 function assertProviderJsonRecord(value: unknown): asserts value is ProviderJsonRecord {
   if (!isProviderJsonRecord(value)) {
-    throw internalErrorDiagnostics.INTERNAL_B0043({ message: "[vitehub] Provider output config must be a JSON object." })
+    throw buildDiagnostics.INTERNAL_B0043({ message: "[vitehub] Provider output config must be a JSON object." })
   }
 }
 

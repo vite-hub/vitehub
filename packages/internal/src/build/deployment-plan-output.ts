@@ -3,7 +3,7 @@ import { basename, dirname, relative, resolve } from "node:path"
 
 import type { DeploymentPlan, ViteHubHost } from "../deployment.ts"
 import type { ViteHubProviderOutputEntry } from "../inspect.ts"
-import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { buildDiagnostics } from "../build-diagnostics.ts"
 
 /**
  * One set of host variables that the deployed app reads, as `deployment.json` lists it: a Server Env declaration, or
@@ -179,7 +179,7 @@ export async function finalizeDeploymentPlanOutput(options: FinalizeDeploymentPl
       await access(entry)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-      throw internalErrorDiagnostics.INTERNAL_B0040({ message: "[vitehub] The " + JSON.stringify(options.plan.host) + " host did not emit its required entry: " + entry + "." })
+      throw buildDiagnostics.INTERNAL_B0040({ message: "[vitehub] The " + JSON.stringify(options.plan.host) + " host did not emit its required entry: " + entry + "." })
     }
   }
   const manifest = {

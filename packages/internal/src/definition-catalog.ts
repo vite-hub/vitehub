@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { basename, dirname, relative, resolve } from "pathe"
 
 import { generatedDirSegments } from "./build/paths.ts"
-import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+import { buildDiagnostics } from "./build-diagnostics.ts"
 import { fileErrorCode, listSourceTreeFiles } from "./source-files.ts"
 
 import type { FeatureDiscovery } from "./features.ts"
@@ -221,7 +221,7 @@ export function registerDefinition<TDefinition extends DiscoveredDefinition>(
 ): void {
   const existing = definitions.get(definition.name)
   if (existing) {
-    throw internalErrorDiagnostics.INTERNAL_C0001({ message: `Duplicate ${sourceLabel} name "${definition.name}":\n  - ${existing.handler}\n  - ${definition.handler}` })
+    throw buildDiagnostics.INTERNAL_C0001({ message: `Duplicate ${sourceLabel} name "${definition.name}":\n  - ${existing.handler}\n  - ${definition.handler}` })
   }
 
   definitions.set(definition.name, definition)
@@ -241,7 +241,7 @@ export function mergeDefinitions<TDefinition extends DiscoveredDefinition>(
     for (const definition of source) {
       const existing = definitions.get(definition.name)
       if (existing && existing.handler !== definition.handler) {
-        throw internalErrorDiagnostics.INTERNAL_C0002({ message: `Duplicate ${feature} name "${definition.name}" from multiple discovery sources:\n  - ${existing.handler} (${existing.source ?? "unknown"})\n  - ${definition.handler} (${definition.source ?? "unknown"})` })
+        throw buildDiagnostics.INTERNAL_C0002({ message: `Duplicate ${feature} name "${definition.name}" from multiple discovery sources:\n  - ${existing.handler} (${existing.source ?? "unknown"})\n  - ${definition.handler} (${definition.source ?? "unknown"})` })
       }
 
       if (!existing) {

@@ -5,7 +5,7 @@ import { expect, it } from "vitest"
 import { finalizeDeploymentPlanOutput } from "../src/build/deployment-plan-output.ts"
 import { createSuffixDefinitionSource, discoverDefinitions, normalizeSuffixDefinitionName } from "../src/definition-catalog.ts"
 import { assertDeploymentService, resolveDeploymentPlan } from "../src/deployment.ts"
-import { internalErrorDiagnostics } from "../src/error-diagnostics.ts"
+import { buildDiagnostics } from "../src/build-diagnostics.ts"
 import { tempDir, writeText } from "./support/temp.ts"
 
 const fixedCodes = [
@@ -33,7 +33,7 @@ function jobSource(source: string, roots: string[]) {
 
 it("gives each developer-facing Internal code a fix and its own docs page", () => {
   for (const code of fixedCodes) {
-    const error = internalErrorDiagnostics[code]({ message: "m" })
+    const error = buildDiagnostics[code]({ message: "m" })
     expect(error.fix, code).toMatch(/\S/)
     expect(error.docs, code).toBe(`https://vitehub.dev/docs/development/diagnostics/${code.toLowerCase()}`)
   }
