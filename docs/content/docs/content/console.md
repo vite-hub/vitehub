@@ -105,6 +105,8 @@ On desktop, **Live** opens beside the editor for a page with a `url` on the app 
 
 When the Console and your app share an origin, click a field marked with [`contentField()`](/docs/content/server-api#field-addresses) in the **Draft** view to select it in the editor. You can also edit text fields in place.
 
+Hover or click a body block in the **Draft** view to outline it in the body editor, and select **Show in Live** on a component block in the editor to scroll to it in the page. The page needs a renderer that keeps the [`data-source-path` marks](/docs/content/preview#preview-frames) of a preview frame. On other pages, **Show in Live** finds the block by its text.
+
 A Console that shows an app on another origin, such as an `account` Console or a Console at `https://console.example.com` for an app at `https://www.example.com`, shows the same side preview. The app lets its own Console, and only that origin, post the draft into the frame. The Console cannot read a page of another origin, so the preview does not select fields, edit text in place, or follow the address of the page. It shows the page and the **Draft** and **Published** views, and a page that does not load in 20 seconds shows an error with **Retry**.
 
 The browser sends the cookies of your app in the frame only when the Console and the app are on the same site, such as `console.example.com` and `www.example.com`. When they are on different sites, the frame has no cookies. A page behind [Site access](/docs/console/site-access) then shows its sign-in page, not the document. Open the page in a new tab in that case. A page that sets `X-Frame-Options` or its own `frame-ancestors` policy without the Console origin does not show in the frame either.

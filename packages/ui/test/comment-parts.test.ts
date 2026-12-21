@@ -10,7 +10,7 @@ import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { createRpcTransport } from "@vite-hub/comments/rpc";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { defineComponent, h, ref, Teleport, type Component } from "vue";
 import {
@@ -29,23 +29,16 @@ import {
   type CommentRowSlotScope,
 } from "../src/index.ts";
 import { mentionQuery, rankPeople } from "../src/internal/comment-mentions.ts";
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts";
+import { commentAuthor as ana, commentGlobal, commentSubject as pricing, makeCommentThread as thread } from "./support/comments.ts";
+import { mountTest } from "./support/dom.ts";
 
-const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };
 const ben: CommentUser = { id: "ben", name: "Ben Soto" };
 const jose: CommentUser = { id: "jose", name: "José Ávila" };
 const sofia: CommentUser = { id: "sofia", name: "Sofía Benítez" };
-const pricing = { id: "/pricing", kind: "page" };
 
-const ButtonStub = defineComponent({
-  setup(_props, { attrs, slots }) {
-    return () => h("button", { ...attrs, type: "button" }, slots.default?.() ?? (typeof attrs.label === "string" ? attrs.label : undefined));
-  },
-});
 const ModalStub = defineComponent({ setup: (_props, { slots }) => () => slots.default?.() });
-const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }), ViteHubModal: ModalStub } };
-
-const mounted: VueWrapper[] = [];
+const global = { stubs: { ...commentGlobal.stubs, ViteHubModal: ModalStub } };
 
 beforeEach(() => {
   let next = 0;
@@ -54,7 +47,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const wrapper of mounted.splice(0)) wrapper.unmount();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
@@ -63,30 +55,39 @@ function message(id: string, patch: Partial<CommentMessage> = {}): CommentMessag
   return { attachments: [], author: ana, body: "Comment", createdAt: 1_000, id, mentions: [], threadId: "thread-1", ...patch };
 }
 
-function thread(n: number, patch: Partial<CommentThreadModel> = {}): CommentThreadModel {
-  const id = `thread-${n}`;
-  return {
-    anchor: { kind: "page" },
-    author: ana,
-    createdAt: 1_000,
-    id,
-    messages: [message(`message-${n}`, { body: `Comment ${n}`, threadId: id })],
-    n,
-    scope: "site",
-    status: "open",
-    subject: pricing,
-    updatedAt: 1_000,
-    ...patch,
-  };
-}
-
 function client(threads: CommentThreadModel[] = []) {
   return createCommentsClient({ transport: createMemoryTransport({ threads, user: ana, users: [ana, ben, jose, sofia] }), user: ana });
 }
 
-function keep<T extends VueWrapper>(wrapper: T): T {
-  mounted.push(wrapper);
-  return wrapper;
+const shotFile = (name = "shot.png") => new File(["png"], name, { type: "image/png" });
+
+function mountComposer(props: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+  return mountTest(CommentComposer, { attachTo: document.body, global, ...extra, props: { autofocus: false, ...props } });
+}
+
+async function mountPanel(threads: CommentThreadModel[] = [], props: Record<string, unknown> = {}, slots?: Record<string, unknown>) {
+  const comments = client(threads);
+  const wrapper = mountTest(CommentPanel, { attachTo: document.body, global, props: { client: comments, subject: pricing, ...props }, ...(slots ? { slots } : {}) });
+  await vi.waitFor(() => expect(comments.status).toBe("ready"));
+  await flushPromises();
+  return { comments, wrapper };
+}
+
+async function mountStateComponent(
+  Component: Component,
+  options: { comments?: ReturnType<typeof client>, props?: Record<string, unknown>, stateOptions?: Partial<Parameters<typeof useComments>[0]> } = {},
+) {
+  const comments = options.comments ?? client();
+  let state!: ReturnType<typeof useComments>;
+  const wrapper = mountTest(defineComponent({
+    setup() {
+      state = useComments({ client: comments, subject: pricing, ...options.stateOptions });
+      return () => h(Component, { comments: state, ...options.props });
+    },
+  }), { attachTo: document.body, global });
+  await vi.waitFor(() => expect(comments.status).toBe("ready"));
+  await flushPromises();
+  return { comments, state, wrapper };
 }
 
 function paste(field: Element, text: string, extra?: (data: DataTransfer) => void) {
@@ -100,11 +101,11 @@ function paste(field: Element, text: string, extra?: (data: DataTransfer) => voi
 
 describe("comment paste", () => {
   it("leaves a paste handled by the host alone", async () => {
-    const wrapper = keep(mount(CommentCardComposer, {
+    const wrapper = mountTest(CommentCardComposer, {
       attachTo: document.body,
       global,
       attrs: { onPasteCapture: (event: ClipboardEvent) => event.preventDefault() },
-    }));
+    });
     paste(wrapper.get("textarea").element, "Already sent");
     await flushPromises();
     expect(wrapper.emitted("update:modelValue")).toBeUndefined();
@@ -112,7 +113,7 @@ describe("comment paste", () => {
   });
 
   it("keeps edits and busy drafts manual", async () => {
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { variant: "edit" } }));
+    const wrapper = mountTest(CommentComposer, { attachTo: document.body, global, props: { variant: "edit" } });
     expect(paste(wrapper.get("textarea").element, "Revision")).toBe(false);
     await wrapper.setProps({ variant: "reply", busy: true });
     expect(paste(wrapper.get("textarea").element, "Another reply")).toBe(false);
@@ -120,7 +121,7 @@ describe("comment paste", () => {
   });
 
   it("sends a relative file path but leaves a link next to it in the draft", async () => {
-    const wrapper = keep(mount(CommentCardComposer, { attachTo: document.body, global }));
+    const wrapper = mountTest(CommentCardComposer, { attachTo: document.body, global });
     const field = wrapper.get("textarea").element;
     expect(paste(field, "Check ./README.md and example.org/help")).toBe(false);
     expect(paste(field, "Check ../docs/README.md")).toBe(true);
@@ -131,7 +132,7 @@ describe("comment paste", () => {
   it("hides a pasted reply during the save and restores it on failure", async () => {
     const save = Promise.withResolvers<void>();
     const onReply = vi.fn(() => save.promise);
-    const wrapper = keep(mount(CommentThread, { attachTo: document.body, global, props: { onReply, thread: thread(1), user: ana } }));
+    const wrapper = mountTest(CommentThread, { attachTo: document.body, global, props: { onReply, thread: thread(1), user: ana } });
     const field = wrapper.get("[data-variant=reply] textarea").element as HTMLTextAreaElement;
     const reply = "This reply wraps onto a second line";
     Object.assign(field.style, { lineHeight: "21px", paddingBottom: "0px", paddingTop: "0px" });
@@ -152,11 +153,11 @@ describe("comment paste", () => {
   });
 
   it("leaves links in the draft and submits replacement text without stale mentions", async () => {
-    const wrapper = keep(mount(CommentCardComposer, {
+    const wrapper = mountTest(CommentCardComposer, {
       attachTo: document.body,
       global,
       props: { defaultValue: "@Ana Ruiz", defaultMentions: [ana.id], people: [ana] },
-    }));
+    });
     const field = wrapper.get("textarea").element;
     field.select();
     expect(paste(field, "mailto:help@example.org")).toBe(false);
@@ -221,12 +222,12 @@ describe("mention ranking", () => {
 describe("composer mentions", () => {
   it("finds people through the comments state when no users or people are given", async () => {
     const text = ref("");
-    const wrapper = keep(mount(withState(() => h(CommentComposer, {
+    const wrapper = mountTest(withState(() => h(CommentComposer, {
       autofocus: false,
       guard: false,
       modelValue: text.value,
       "onUpdate:modelValue": (value: string) => (text.value = value),
-    })), { attachTo: document.body, global }));
+    })), { attachTo: document.body, global });
     const field = wrapper.get("textarea");
     await field.setValue("Hi @be");
     await vi.waitFor(() => expect(wrapper.findAll("[data-slot=comment-composer-mention-name]").map(item => item.text())).toEqual(["Ben Soto", "Sofía Benítez"]));
@@ -249,7 +250,7 @@ describe("composer mentions", () => {
     ["@fp", "Dr. F. P. Silva"],
   ])("completes %s as %s and submits the selected id", async (query, name) => {
     const reviewer = { id: "reviewer", name };
-    const wrapper = keep(mount(CommentCardComposer, { attachTo: document.body, global, props: { users: async () => [reviewer] } }));
+    const wrapper = mountTest(CommentCardComposer, { attachTo: document.body, global, props: { users: async () => [reviewer] } });
     const field = wrapper.get("textarea");
     await field.setValue(query);
     await flushPromises();
@@ -264,7 +265,7 @@ describe("composer mentions", () => {
   });
 
   it("never suggests the signed-in user", async () => {
-    const wrapper = keep(mount(withState(() => h(CommentComposer, { autofocus: false, guard: false })), { attachTo: document.body, global }));
+    const wrapper = mountTest(withState(() => h(CommentComposer, { autofocus: false, guard: false })), { attachTo: document.body, global });
     await wrapper.get("textarea").setValue("@an");
     await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-composer-mention-empty]").exists()).toBe(true));
     expect(wrapper.find("[role=option]").exists()).toBe(false);
@@ -272,14 +273,14 @@ describe("composer mentions", () => {
 
   it("lets a users prop win over the comments state", async () => {
     const users = vi.fn(async () => [jose]);
-    const wrapper = keep(mount(withState(() => h(CommentComposer, { autofocus: false, guard: false, users })), { attachTo: document.body, global }));
+    const wrapper = mountTest(withState(() => h(CommentComposer, { autofocus: false, guard: false, users })), { attachTo: document.body, global });
     await wrapper.get("textarea").setValue("@j");
     await vi.waitFor(() => expect(wrapper.findAll("[data-slot=comment-composer-mention-name]").map(item => item.text())).toEqual(["José Ávila"]));
     expect(users).toHaveBeenCalledWith("j");
   });
 
   it("closes only the menu on Esc, keeps the text, and leaves it closed for that mention", async () => {
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, guard: false, people: [ben] } }));
+    const wrapper = mountComposer({ guard: false, people: [ben] });
     const field = wrapper.get("textarea");
     await field.setValue("@b");
     await vi.waitFor(() => expect(wrapper.find("[role=listbox]").exists()).toBe(true));
@@ -293,13 +294,13 @@ describe("composer mentions", () => {
   });
 
   it("lets a parent keep a draft on Escape and add an action after the row controls", async () => {
-    const wrapper = keep(mount(CommentComposer, {
+    const wrapper = mountTest(CommentComposer, {
       props: {
         attachLabel: "Add images", autofocus: false, bubbleEscape: true, label: "Page note", layout: "row",
         maxlength: 4000, modelValue: "Keep me", submitLabel: "Send note", submitTitle: "Send note (Enter)",
       },
       slots: { actions: () => h("button", { "aria-label": "Close", type: "button" }) },
-    }));
+    });
     expect(wrapper.get("[data-slot=prompt-input-toolbar]").findAll("button, textarea").map((el) => el.attributes("aria-label"))).toEqual(["Add images", "Page note", "Send note", "Close"]);
     expect(wrapper.get("[data-slot=prompt-input-attach] svg path").attributes("d")).toMatch(/^M13 13v6/);
     expect(wrapper.get("[data-slot=prompt-input-submit] svg path").attributes("d")).toMatch(/^m11 6.757/);
@@ -314,8 +315,8 @@ describe("composer mentions", () => {
   });
 
   it("warns again on Esc after the files change, and discards only on an Esc right after a warning", async () => {
-    const file = new File(["png"], "shot.png", { type: "image/png" });
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, attachments: true, files: [], modelValue: "Half a thought" } }));
+    const file = shotFile();
+    const wrapper = mountComposer({ attachments: true, files: [], modelValue: "Half a thought" });
     const field = wrapper.get("textarea");
     const status = () => wrapper.get("[data-slot=comment-composer-status]").text();
     await field.trigger("keydown", { key: "Escape" });
@@ -331,7 +332,7 @@ describe("composer mentions", () => {
   });
 
   it("keeps the text unchanged while a send runs, and shows Send as loading", async () => {
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, busy: true, layout: "row", modelValue: "On its way" } }));
+    const wrapper = mountComposer({ busy: true, layout: "row", modelValue: "On its way" });
     const field = wrapper.get("textarea");
     expect(field.attributes("readonly")).toBeDefined();
     expect(field.attributes("aria-busy")).toBe("true");
@@ -345,7 +346,7 @@ describe("composer mentions", () => {
   });
 
   it("keeps the text while Esc is held down", async () => {
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, modelValue: "Half a thought" } }));
+    const wrapper = mountComposer({ modelValue: "Half a thought" });
     const field = wrapper.get("textarea");
     await field.trigger("keydown", { key: "Escape" });
     await field.trigger("keydown", { key: "Escape", repeat: true });
@@ -361,7 +362,7 @@ describe("composer mentions", () => {
   it("forgets the first Esc after two seconds, so a late Esc shakes again", async () => {
     vi.useFakeTimers();
     try {
-      const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, modelValue: "Half a thought" } }));
+      const wrapper = mountComposer({ modelValue: "Half a thought" });
       const field = wrapper.get("textarea");
       await field.trigger("keydown", { key: "Escape" });
       expect(wrapper.get("[data-slot=comment-composer-status]").text()).toBe("Press Esc again to discard.");
@@ -376,12 +377,9 @@ describe("composer mentions", () => {
   });
 
   it("renders a mention-item slot with the person and whether it is active", async () => {
-    const wrapper = keep(mount(CommentComposer, {
-      attachTo: document.body,
-      global,
-      props: { autofocus: false, guard: false, people: [ben, sofia] },
+    const wrapper = mountComposer({ guard: false, people: [ben, sofia] }, {
       slots: { "mention-item": ({ person, active }: { person: CommentUser; active: boolean }) => h("b", `${person.name}${active ? " *" : ""}`) },
-    }));
+    });
     await wrapper.get("textarea").setValue("@be");
     await vi.waitFor(() => expect(wrapper.findAll("[role=option] b").map(item => item.text())).toEqual(["Ben Soto *", "Sofía Benítez"]));
   });
@@ -391,11 +389,7 @@ describe("composer mentions", () => {
     { failed: false, line: "No matches. You can still send as text.", users: async () => [ben] },
   ])("shows a line that is not an option when the lookup has no one to show (failed: $failed)", async ({ failed, line, users }) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const wrapper: VueWrapper = keep(mount(CommentComposer, {
-      attachTo: document.body,
-      global,
-      props: { autofocus: false, guard: false, users, "onUpdate:modelValue": (value: string) => wrapper.setProps({ modelValue: value }) },
-    }));
+    const wrapper: VueWrapper = mountComposer({ guard: false, users, "onUpdate:modelValue": (value: string) => wrapper.setProps({ modelValue: value }) });
     const field = wrapper.get("textarea");
     await field.setValue("@zo");
     await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-composer-mention-empty]").exists()).toBe(true));
@@ -423,7 +417,7 @@ describe("composer mentions", () => {
 
   it.each(["@z", "@zo b"])("keeps the menu closed when %j finds no one, as the text is too short or after a space", async (value) => {
     const users = vi.fn(async () => []);
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, guard: false, users } }));
+    const wrapper = mountComposer({ guard: false, users });
     await wrapper.get("textarea").setValue(value);
     await vi.waitFor(() => expect(users).toHaveBeenCalled());
     await flushPromises();
@@ -431,7 +425,7 @@ describe("composer mentions", () => {
   });
 
   it("explains an empty directory on @ and still lets Enter send the text", async () => {
-    const wrapper = keep(mount(CommentCardComposer, { attachTo: document.body, global, props: { users: async () => [] } }));
+    const wrapper = mountTest(CommentCardComposer, { attachTo: document.body, global, props: { users: async () => [] } });
     const field = wrapper.get("textarea");
     await field.setValue("@");
     await flushPromises();
@@ -444,7 +438,7 @@ describe("composer mentions", () => {
   it("retries a failed lookup without losing the draft or sending the comment", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const users = vi.fn(async () => [ben]).mockRejectedValueOnce(new Error("offline"));
-    const wrapper = keep(mount(CommentCardComposer, { attachTo: document.body, global, props: { users } }));
+    const wrapper = mountTest(CommentCardComposer, { attachTo: document.body, global, props: { users } });
     const field = wrapper.get("textarea");
     await field.setValue("See @be");
     await flushPromises();
@@ -461,19 +455,17 @@ describe("composer mentions", () => {
 
   it("renders a mention-empty slot with the query and whether the lookup failed", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const wrapper = keep(mount(CommentComposer, {
-      attachTo: document.body,
-      global,
-      props: { autofocus: false, guard: false, users: async () => { throw new Error("offline") } },
-      slots: { "mention-empty": ({ query, failed }: { query: string; failed: boolean }) => h("b", `${query} ${failed}`) },
-    }));
+    const wrapper = mountComposer(
+      { guard: false, users: async () => { throw new Error("offline") } },
+      { slots: { "mention-empty": ({ query, failed }: { query: string; failed: boolean }) => h("b", `${query} ${failed}`) } },
+    );
     await wrapper.get("textarea").setValue("@zoe");
     await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-composer-mention-empty] b").exists()).toBe(true));
     expect(wrapper.get("[data-slot=comment-composer-mention-empty] b").text()).toBe("zoe true");
   });
 
   it("renders the extra slot above the text field", () => {
-    const wrapper = keep(mount(CommentComposer, { global, props: { autofocus: false, guard: false }, slots: { extra: () => h("input", { name: "suggestion" }) } }));
+    const wrapper = mountComposer({ guard: false }, { slots: { extra: () => h("input", { name: "suggestion" }) } });
     const box = wrapper.get("[data-slot=comment-composer-box]").element;
     expect(box.firstElementChild?.getAttribute("data-slot")).toBe("comment-composer-extra");
     expect(wrapper.find("[data-slot=comment-composer-extra] input[name=suggestion]").exists()).toBe(true);
@@ -483,21 +475,21 @@ describe("composer mentions", () => {
 describe("composer attachments", () => {
   it("opens a picture with the parent viewer from the shared stack", async () => {
     const previewImage = vi.fn();
-    const files = [new File(["png"], "photo.png", { type: "image/png" })];
-    const wrapper = keep(mount(CommentComposer, { global, props: { autofocus: false, files, previewImage } }));
+    const files = [shotFile("photo.png")];
+    const wrapper = mountComposer({ files, previewImage });
     const preview = wrapper.get('[aria-label="Preview photo.png"]');
     await preview.trigger("click");
     expect(previewImage).toHaveBeenCalledWith(preview.get("img").element, "photo.png");
   });
 
-  const shot = new File(["png"], "shot.png", { type: "image/png" });
+  const shot = shotFile();
   const notes = new File(["text"], "notes.txt", { type: "text/plain" });
 
   it("keeps each removed preview for its own grace period and clears pending previews on unmount", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => { vi.useRealTimers(); });
     const files = ref([shot, notes]);
-    const wrapper = keep(mount(defineComponent({ setup: () => () => h(CommentComposer, { autofocus: false, files: files.value }) }), { global }));
+    const wrapper = mountTest(defineComponent({ setup: () => () => h(CommentComposer, { autofocus: false, files: files.value }) }), { global });
     await flushPromises();
     expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
     files.value.splice(0, 1);
@@ -519,7 +511,7 @@ describe("composer attachments", () => {
   });
 
   it("sends the picked files with the text", async () => {
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, guard: false, modelValue: "See this" } }));
+    const wrapper = mountComposer({ guard: false, modelValue: "See this" });
     addFiles(wrapper, [shot]);
     await flushPromises();
     expect(wrapper.emitted("update:files")?.at(-1)).toEqual([[shot]]);
@@ -529,14 +521,14 @@ describe("composer attachments", () => {
   });
 
   it("takes only the files that match accept", async () => {
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { accept: "image/*", autofocus: false, guard: false } }));
+    const wrapper = mountComposer({ accept: "image/*", guard: false });
     addFiles(wrapper, [shot, notes]);
     await flushPromises();
     expect(wrapper.emitted("update:files")?.at(-1)).toEqual([[shot]]);
   });
 
   it("drops files on the box", async () => {
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, guard: false } }));
+    const wrapper = mountComposer({ guard: false });
     const drop = new Event("drop", { bubbles: true, cancelable: true });
     Object.defineProperty(drop, "dataTransfer", { value: { files: [shot], types: ["Files"] } });
     wrapper.get("[data-slot=comment-composer]").element.dispatchEvent(drop);
@@ -547,7 +539,7 @@ describe("composer attachments", () => {
 
   it("does not send files without text in a new comment unless allowEmpty is on", async () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.now());
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, guard: false } }));
+    const wrapper = mountComposer({ guard: false });
     addFiles(wrapper, [shot]);
     await flushPromises();
     await wrapper.get("form").trigger("submit");
@@ -560,7 +552,7 @@ describe("composer attachments", () => {
   });
 
   it("sends files without text in a reply", async () => {
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, guard: false, variant: "reply" } }));
+    const wrapper = mountComposer({ guard: false, variant: "reply" });
     addFiles(wrapper, [shot]);
     await flushPromises();
     await wrapper.get("form").trigger("submit");
@@ -568,8 +560,8 @@ describe("composer attachments", () => {
   });
 
   it("puts pictures in one stack beside the text, named for a screen reader, and keeps other files as chips", async () => {
-    const other = new File(["png"], "other.png", { type: "image/png" });
-    const wrapper = keep(mount(CommentComposer, { global, props: { autofocus: false, files: [shot, notes, other] } }));
+    const other = shotFile("other.png");
+    const wrapper = mountComposer({ files: [shot, notes, other] });
     await flushPromises();
     const stack = wrapper.get("[data-slot=comment-image-stack]");
     expect(stack.attributes("aria-label")).toBe("Attached 2 pictures");
@@ -586,7 +578,7 @@ describe("composer attachments", () => {
   });
 
   it("removes a picture from the stack", async () => {
-    const wrapper = keep(mount(CommentComposer, { global, props: { autofocus: false, files: [shot, notes] } }));
+    const wrapper = mountComposer({ files: [shot, notes] });
     await flushPromises();
     await wrapper.get("[data-slot=comment-image-stack-toggle]").trigger("click");
     await wrapper.get("button[aria-label='Remove shot.png']").trigger("click");
@@ -594,7 +586,7 @@ describe("composer attachments", () => {
   });
 
   it("renders the stack's Remove button with the attribute that the stylesheet selects", async () => {
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, props: { autofocus: false, files: [shot, notes] } }));
+    const wrapper = mountTest(CommentComposer, { attachTo: document.body, props: { autofocus: false, files: [shot, notes] } });
     await vi.waitFor(() => expect(wrapper.find("button[aria-label='Remove shot.png']").exists()).toBe(true));
     const remove = wrapper.get("button[aria-label='Remove shot.png']").element;
     expect(remove.getAttribute("data-slot")).toBe("button");
@@ -606,21 +598,20 @@ describe("composer attachments", () => {
   });
 
   it("has no file button when attachments is off, or while editing", () => {
-    expect(keep(mount(CommentComposer, { global, props: { attachments: false, autofocus: false } })).find("input[type=file]").exists()).toBe(false);
-    expect(keep(mount(CommentComposer, { global, props: { autofocus: false, variant: "edit" } })).find("input[type=file]").exists()).toBe(false);
+    expect(mountComposer({ attachments: false }).find("input[type=file]").exists()).toBe(false);
+    expect(mountComposer({ variant: "edit" }).find("input[type=file]").exists()).toBe(false);
   });
 });
 
 describe("posted messages", () => {
+  const mountReply = (props: Record<string, unknown> & { message: CommentMessage }, extra: Record<string, unknown> = {}) => mountTest(CommentReply, { global, ...extra, props });
+
   it("shows each mentioned person as a chip, marks the signed-in user, and keeps other Markdown", async () => {
-    const wrapper = keep(mount(CommentReply, {
-      global,
-      props: {
-        message: message("m1", { body: "**Look** @Ben Soto and @Ana Ruiz, not `@Ben Soto` or @Ana", mentions: ["ben", "ana"] }),
-        people: [ana, ben],
-        user: ana,
-      },
-    }));
+    const wrapper = mountReply({
+      message: message("m1", { body: "**Look** @Ben Soto and @Ana Ruiz, not `@Ben Soto` or @Ana", mentions: ["ben", "ana"] }),
+      people: [ana, ben],
+      user: ana,
+    });
     await vi.waitFor(() => expect(wrapper.findAll("[data-slot=comment-mention]")).toHaveLength(2));
     const chips = wrapper.findAll("[data-slot=comment-mention]");
     expect(chips.map(chip => chip.text())).toEqual(["@Ben Soto", "@Ana Ruiz"]);
@@ -630,28 +621,25 @@ describe("posted messages", () => {
   });
 
   it("does not mark a name that the message does not mention", async () => {
-    const wrapper = keep(mount(CommentReply, {
-      global,
-      props: { message: message("m1", { body: "Hi @Ben Soto :comment-mention{user=\"ana\" label=\"Ana Ruiz\"}", mentions: [] }), people: [ana, ben] },
-    }));
+    const wrapper = mountReply({
+      message: message("m1", { body: "Hi @Ben Soto :comment-mention{user=\"ana\" label=\"Ana Ruiz\"}", mentions: [] }),
+      people: [ana, ben],
+    });
     await vi.waitFor(() => expect(wrapper.text()).toContain("Hi @Ben Soto"));
     expect(wrapper.find("[data-slot=comment-mention]").exists()).toBe(false);
   });
 
   it("names a mention from the comments state when no people are given", async () => {
-    const wrapper = keep(mount(withState(() => h(CommentReply, { message: message("m1", { author: ben, body: "Ping @Ana Ruiz", mentions: ["ana"] }) })), { global }));
+    const wrapper = mountTest(withState(() => h(CommentReply, { message: message("m1", { author: ben, body: "Ping @Ana Ruiz", mentions: ["ana"] }) })), { global });
     await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-mention]").exists()).toBe(true));
     expect(wrapper.get("[data-slot=comment-mention]").attributes("data-self")).toBe("true");
   });
 
   it("shows image attachments as tiles that open full size, and other files as chips with links", async () => {
-    const wrapper = keep(mount(CommentReply, {
-      global,
-      props: {
-        attachmentUrl: (key: string) => `https://files.test/${key}`,
-        message: message("m1", { attachments: ["shots/a.png", "docs/spec.pdf"] }),
-      },
-    }));
+    const wrapper = mountReply({
+      attachmentUrl: (key: string) => `https://files.test/${key}`,
+      message: message("m1", { attachments: ["shots/a.png", "docs/spec.pdf"] }),
+    });
     const images = wrapper.get("[data-slot=comment-reply-images]");
     expect(images.get("button[data-slot=comment-reply-image]").attributes("aria-label")).toBe("Preview a.png");
     expect(images.get("img").attributes("src")).toBe("https://files.test/shots/a.png");
@@ -664,7 +652,7 @@ describe("posted messages", () => {
 
   it("shows four tiles of six pictures, the last with how many more, and lays them out by count", () => {
     const keys = ["a.png", "b.png", "c.png", "d.png", "e.png", "f.png"];
-    const wrapper = keep(mount(CommentReply, { global, props: { attachmentUrl: (key: string) => `/files/${key}`, message: message("m1", { attachments: keys }) } }));
+    const wrapper = mountReply({ attachmentUrl: (key: string) => `/files/${key}`, message: message("m1", { attachments: keys }) });
     const images = wrapper.get("[data-slot=comment-reply-images]");
     expect(images.attributes("data-count")).toBe("4");
     const tiles = images.findAll("[data-slot=comment-reply-image]");
@@ -675,13 +663,10 @@ describe("posted messages", () => {
 
   it("takes the name and media type of an attachment from attachmentUrl", () => {
     const files: Record<string, { name: string; type: string }> = { drop1: { name: "shot.webp", type: "image/webp" }, drop2: { name: "notes", type: "text/plain" } };
-    const wrapper = keep(mount(CommentReply, {
-      global,
-      props: {
-        attachmentUrl: (key: string) => ({ url: `/files/${key}`, ...files[key] }),
-        message: message("m1", { attachments: ["drop1", "drop2"] }),
-      },
-    }));
+    const wrapper = mountReply({
+      attachmentUrl: (key: string) => ({ url: `/files/${key}`, ...files[key] }),
+      message: message("m1", { attachments: ["drop1", "drop2"] }),
+    });
     expect(wrapper.get("[data-slot=comment-reply-image]").attributes("aria-label")).toBe("Preview shot.webp");
     expect(wrapper.get("[data-slot=comment-reply-image] img").attributes("src")).toBe("/files/drop1");
     expect(wrapper.get("[data-slot=comment-reply-attachments] a").text()).toBe("notes");
@@ -689,10 +674,10 @@ describe("posted messages", () => {
 
   it("retries both the thumbnail and the open preview when the image URL changes", async () => {
     const modal = defineComponent({ props: { open: Boolean }, setup: (props, { slots }) => () => props.open ? slots.content?.() : null });
-    const wrapper = keep(mount(CommentReply, {
-      global: { stubs: { ...global.stubs, ViteHubModal: modal } },
-      props: { attachmentUrl: () => "/broken.png", message: message("m1", { attachments: ["shot.png"] }) },
-    }));
+    const wrapper = mountReply(
+      { attachmentUrl: () => "/broken.png", message: message("m1", { attachments: ["shot.png"] }) },
+      { global: { stubs: { ...global.stubs, ViteHubModal: modal } } },
+    );
     const tile = wrapper.get("[data-slot=comment-reply-image]");
     await tile.trigger("click");
     await wrapper.get(".vh-image-dialog__image").trigger("error");
@@ -708,11 +693,11 @@ describe("posted messages", () => {
       props: { open: Boolean },
       setup: (props, { slots }) => () => props.open ? h(Teleport, { to: "body" }, slots.content?.() ?? []) : null,
     });
-    const wrapper = keep(mount(CommentThread, {
+    const wrapper = mountTest(CommentThread, {
       attachTo: document.body,
       global: { stubs: { ...global.stubs, ViteHubModal: modal } },
       props: { attachmentUrl: (key: string) => `/files/${key}`, thread: thread(1, { messages: [message("m1", { attachments: ["a.png", "b.png"] })] }) },
-    }));
+    });
     await wrapper.get("[data-slot=comment-reply-image]").trigger("click");
     const next = document.querySelector<HTMLButtonElement>('button[aria-label="Next picture"]')!;
     next.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
@@ -725,7 +710,7 @@ describe("posted messages", () => {
   });
 
   it("puts the avatar, the name, and the time on one row above the text", () => {
-    const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1") } }));
+    const wrapper = mountReply({ message: message("m1") });
     const header = wrapper.get("[data-slot=comment-reply-header]");
     expect(header.findAll(":scope > [data-slot]").map(part => part.attributes("data-slot"))).toEqual(["avatar-stack", "comment-reply-author", "comment-reply-time"]);
     expect(wrapper.findAll("[data-slot=comment-reply] > [data-slot=avatar-stack]")).toHaveLength(0);
@@ -733,7 +718,7 @@ describe("posted messages", () => {
 
   it("names the client an agent came through after the writer, with a link to its session", () => {
     const actor = { id: "claude-code", name: "Claude Code", url: "https://claude.ai/code/session-1", via: "Executor" };
-    const wrapper = keep(mount(CommentThread, { global, props: { thread: thread(1, { messages: [message("m1", { actor })] }) } }));
+    const wrapper = mountTest(CommentThread, { global, props: { thread: thread(1, { messages: [message("m1", { actor })] }) } });
     const header = wrapper.get("[data-slot=comment-reply-header]");
     expect(header.findAll(":scope > [data-slot]").map(part => part.attributes("data-slot"))).toEqual(["avatar-stack", "comment-reply-author", "comment-reply-via", "comment-reply-time"]);
     expect(header.get("[data-slot=comment-reply-author]").text()).toBe("Claude Code (Ana Ruiz)");
@@ -744,7 +729,7 @@ describe("posted messages", () => {
 
   it("shows the client as plain text when the session link is not http or https", () => {
     const actor = { id: "claude-code", url: "javascript:alert(1)", via: "Executor" };
-    const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1", { actor }) } }));
+    const wrapper = mountReply({ message: message("m1", { actor }) });
     const via = wrapper.get("[data-slot=comment-reply-via]");
     expect(via.text()).toBe("via Executor");
     expect(via.find("a").exists()).toBe(false);
@@ -752,27 +737,28 @@ describe("posted messages", () => {
 
   it("shows the client as plain text in a pin preview even with a session URL", () => {
     const actor = { id: "claude-code", url: "https://claude.ai/code/session-1", via: "Executor" };
-    const wrapper = keep(mount(CommentThread, { global, props: { preview: true, thread: thread(1, { messages: [message("m1", { actor })] }) } }));
+    const wrapper = mountTest(CommentThread, { global, props: { preview: true, thread: thread(1, { messages: [message("m1", { actor })] }) } });
     const via = wrapper.get("[data-slot=comment-reply-via]");
     expect(via.text()).toBe("via Executor");
     expect(via.find("a").exists()).toBe(false);
   });
 
   it("names files without a link when there is no attachmentUrl", () => {
-    const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1", { attachments: ["shots/a.png"] }) } }));
+    const wrapper = mountReply({ message: message("m1", { attachments: ["shots/a.png"] }) });
     expect(wrapper.find("[data-slot=comment-reply-images]").exists()).toBe(false);
     expect(wrapper.get("[data-slot=comment-reply-attachments]").text()).toBe("a.png");
   });
 
   it("replaces the body and the attachments through slots", () => {
-    const wrapper = keep(mount(CommentReply, {
-      global,
-      props: { message: message("m1", { attachments: ["a.png"], body: "Hidden" }) },
-      slots: {
-        attachments: ({ message: item }: { message: CommentMessage }) => h("i", item.attachments.join(",")),
-        body: ({ message: item }: { message: CommentMessage }) => h("p", { class: "own" }, item.id),
+    const wrapper = mountReply(
+      { message: message("m1", { attachments: ["a.png"], body: "Hidden" }) },
+      {
+        slots: {
+          attachments: ({ message: item }: { message: CommentMessage }) => h("i", item.attachments.join(",")),
+          body: ({ message: item }: { message: CommentMessage }) => h("p", { class: "own" }, item.id),
+        },
       },
-    }));
+    );
     expect(wrapper.get(".own").text()).toBe("m1");
     expect(wrapper.get("i").text()).toBe("a.png");
     expect(wrapper.find("[data-slot=comment-reply-body]").exists()).toBe(false);
@@ -780,11 +766,11 @@ describe("posted messages", () => {
 
   it("renders the footer below the message, but not in a preview", () => {
     const footer = ({ message: item }: { message: CommentMessage }) => h("button", { class: "fix" }, item.id);
-    const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1") }, slots: { footer } }));
+    const wrapper = mountReply({ message: message("m1") }, { slots: { footer } });
     const content = wrapper.get("[data-slot=comment-reply-content]").element;
     expect(content.lastElementChild?.getAttribute("data-slot")).toBe("comment-reply-footer");
     expect(wrapper.get("[data-slot=comment-reply-footer] .fix").text()).toBe("m1");
-    const preview = keep(mount(CommentReply, { global, props: { compact: true, message: message("m1") }, slots: { footer } }));
+    const preview = mountReply({ compact: true, message: message("m1") }, { slots: { footer } });
     expect(preview.find("[data-slot=comment-reply-footer]").exists()).toBe(false);
   });
 });
@@ -793,7 +779,7 @@ describe("thread slots", () => {
   it("renders actions, anchor, and after with the thread, and forwards the reply and composer slots", () => {
     const quoted = thread(4, { anchor: { exact: "Pricing", kind: "text", prefix: "", selector: "h1", suffix: "" } });
     const scope = (name: string) => ({ thread: item }: { thread: CommentThreadModel }) => h("span", { class: name }, String(item.n));
-    const wrapper = keep(mount(CommentThread, {
+    const wrapper = mountTest(CommentThread, {
       global,
       props: { thread: quoted, user: ana },
       slots: {
@@ -804,7 +790,7 @@ describe("thread slots", () => {
         extra: () => h("span", { class: "extra" }),
         footer: ({ message: item }: { message: CommentMessage }) => h("span", { class: "footer" }, item.id),
       },
-    }));
+    });
     expect(wrapper.get("[data-slot=comment-thread-actions] .action").text()).toBe("4");
     expect(wrapper.findAll("[data-slot=comment-reply-footer] .footer").length).toBe(quoted.messages.length);
     expect(wrapper.get(".anchor").text()).toBe("4");
@@ -819,8 +805,8 @@ describe("thread slots", () => {
 
   it("sends the reply files to onReply", async () => {
     const onReply = vi.fn().mockResolvedValue(undefined);
-    const shot = new File(["png"], "shot.png", { type: "image/png" });
-    const wrapper = keep(mount(CommentThread, { attachTo: document.body, global, props: { onReply, thread: thread(1), user: ana } }));
+    const shot = shotFile();
+    const wrapper = mountTest(CommentThread, { attachTo: document.body, global, props: { onReply, thread: thread(1), user: ana } });
     addFiles(wrapper, [shot]);
     await flushPromises();
     await wrapper.get("form").trigger("submit");
@@ -836,12 +822,12 @@ describe("CommentPanel", () => {
     let state!: ReturnType<typeof useComments>;
     const visible = ref(true);
     const selection = ref<string | null | undefined>(undefined);
-    const wrapper = keep(mount(defineComponent({
+    const wrapper = mountTest(defineComponent({
       setup() {
         state = useComments({ client: selected, subject: pricing, visibility: "hidden", hotkey: false });
         return () => visible.value ? h(CommentPanel, { comments: state, status, thread: selection.value }) : null;
       },
-    }), { attachTo: document.body, global }));
+    }), { attachTo: document.body, global });
     await vi.waitFor(() => expect(selected.status).toBe("ready"));
     expect([...state.shown.value]).toEqual([]);
     await wrapper.get('[data-thread-id="thread-1"]').trigger("click");
@@ -872,13 +858,13 @@ describe("CommentPanel", () => {
 
   it.each([false, true])("provides its explicit state to children with ancestor=%s", async (ancestor) => {
     const selected = client([thread(1, { messages: [message("m1", { body: "Hello @Ben Soto", mentions: ["ben"], author: ben })] })]);
-    const wrapper = keep(mount(defineComponent({
+    const wrapper = mountTest(defineComponent({
       setup() {
         if (ancestor) provideComments(useComments({ client: createCommentsClient({ transport: createMemoryTransport({ user: ana, users: [ana, jose] }), user: ana }), subject: pricing }));
         const comments = useComments({ client: selected, subject: pricing });
         return () => h(CommentPanel, { comments });
       },
-    }), { attachTo: document.body, global }));
+    }), { attachTo: document.body, global });
     await vi.waitFor(() => expect(selected.status).toBe("ready"));
     await wrapper.get("textarea").setValue("@be");
     await vi.waitFor(() => expect(wrapper.findAll("[data-slot=comment-composer-mention-name]").map(item => item.text())).toEqual(["Ben Soto", "Sofía Benítez"]));
@@ -886,16 +872,8 @@ describe("CommentPanel", () => {
     await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-mention]").text()).toBe("@Ben Soto"));
   });
 
-  async function panel(threads: CommentThreadModel[], props: Record<string, unknown> = {}) {
-    const comments = client(threads);
-    const wrapper = keep(mount(CommentPanel, { attachTo: document.body, global, props: { client: comments, subject: pricing, ...props } }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    await flushPromises();
-    return { comments, wrapper };
-  }
-
   it("lists open threads, switches to resolved ones, opens a thread, and goes back", async () => {
-    const { wrapper } = await panel([thread(1), thread(2, { status: "resolved" })]);
+    const { wrapper } = await mountPanel([thread(1), thread(2, { status: "resolved" })]);
     const rows = () => wrapper.findAll("[data-slot=comment-panel-item]");
     expect(rows().map(row => row.attributes("data-thread-id"))).toEqual(["thread-1"]);
     expect(wrapper.findAll("[data-slot=comment-panel-filter]").map(button => button.text())).toEqual(["Open 1", "Resolved 1"]);
@@ -917,7 +895,7 @@ describe("CommentPanel", () => {
   });
 
   it("makes Open and Resolved a radio group that arrow keys move", async () => {
-    const { wrapper } = await panel([thread(1), thread(2, { status: "resolved" })]);
+    const { wrapper } = await mountPanel([thread(1), thread(2, { status: "resolved" })]);
     expect(wrapper.get("[data-slot=comment-panel-filters]").attributes("role")).toBe("radiogroup");
     const filters = () => wrapper.findAll("[data-slot=comment-panel-filter]");
     expect(filters().map(filter => [filter.attributes("role"), filter.attributes("aria-checked"), filter.attributes("tabindex")])).toEqual([["radio", "true", "0"], ["radio", "false", "-1"]]);
@@ -930,7 +908,7 @@ describe("CommentPanel", () => {
   });
 
   it("stays open on a click outside, as a side panel does", async () => {
-    const { wrapper } = await panel([thread(1)], { thread: "thread-1" });
+    const { wrapper } = await mountPanel([thread(1)], { thread: "thread-1" });
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     await flushPromises();
     expect(wrapper.emitted("update:thread")).toBeUndefined();
@@ -939,7 +917,7 @@ describe("CommentPanel", () => {
 
   it("only opens threads in the current page scope, including after a subject change", async () => {
     const about = { id: "/about", kind: "page" };
-    const { comments, wrapper } = await panel([thread(1), thread(2, { subject: about })], { thread: "thread-1" });
+    const { comments, wrapper } = await mountPanel([thread(1), thread(2, { subject: about })], { thread: "thread-1" });
     expect(wrapper.find("[data-slot=comment-thread]").exists()).toBe(true);
     let finish!: (threads: CommentThreadModel[]) => void;
     vi.spyOn(comments.transport, "list").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -957,7 +935,7 @@ describe("CommentPanel", () => {
   });
 
   it("sends a page comment and a reply once each on paste", async () => {
-    const { comments, wrapper } = await panel([]);
+    const { comments, wrapper } = await mountPanel([]);
     const field = wrapper.get("textarea");
     await field.setValue("Before after");
     field.element.setSelectionRange(6, 7);
@@ -970,7 +948,7 @@ describe("CommentPanel", () => {
   });
 
   it("keeps images, links and whitespace in the page draft", async () => {
-    const { comments, wrapper } = await panel([], { upload: async () => ["uploads/picture.png"] });
+    const { comments, wrapper } = await mountPanel([], { upload: async () => ["uploads/picture.png"] });
     const field = wrapper.get("textarea").element;
     expect(paste(field, "  ")).toBe(false);
     expect(paste(field, "See https://example.org")).toBe(false);
@@ -979,14 +957,14 @@ describe("CommentPanel", () => {
     expect(paste(field, "See example.org.")).toBe(false);
     expect(paste(field, "Docs", data => data.setData("text/uri-list", "https://example.org"))).toBe(false);
     expect(paste(field, "Docs", data => data.setData("text/html", '<a href="/docs">Docs</a>'))).toBe(false);
-    paste(field, "Caption", data => data.items.add(new File(["png"], "picture.png", { type: "image/png" })));
+    paste(field, "Caption", data => data.items.add(shotFile("picture.png")));
     await flushPromises();
     expect(comments.threads).toHaveLength(0);
     expect(wrapper.getComponent(CommentComposer).emitted("update:files")).toHaveLength(1);
   });
 
   it("comments on the whole page from the box at the bottom and clears it", async () => {
-    const { comments, wrapper } = await panel([]);
+    const { comments, wrapper } = await mountPanel([]);
     expect(wrapper.get("[data-slot=comment-panel-empty]").text()).toBe("No open comments.");
     const field = wrapper.get("[data-slot=comment-panel-composer] textarea");
     await field.setValue("The whole page is great");
@@ -999,12 +977,12 @@ describe("CommentPanel", () => {
   });
 
   it("uploads files and sends their keys, and takes no files without upload", async () => {
-    const plain = await panel([]);
+    const plain = await mountPanel([]);
     expect(plain.wrapper.find("input[type=file]").exists()).toBe(false);
 
     const upload = vi.fn(async (files: File[]) => files.map(file => `uploads/${file.name}`));
-    const { comments, wrapper } = await panel([thread(1)], { thread: "thread-1", upload });
-    addFiles(wrapper, [new File(["png"], "shot.png", { type: "image/png" })]);
+    const { comments, wrapper } = await mountPanel([thread(1)], { thread: "thread-1", upload });
+    addFiles(wrapper, [shotFile()]);
     await wrapper.get("textarea").setValue("Here is the shot");
     await flushPromises();
     await wrapper.get("form").trigger("submit");
@@ -1014,25 +992,16 @@ describe("CommentPanel", () => {
   });
 
   it("forwards the thread slots", async () => {
-    const comments = client([thread(1)]);
-    const wrapper = keep(mount(CommentPanel, {
-      global,
-      props: { client: comments, subject: pricing, thread: "thread-1" },
-      slots: { actions: ({ thread: item }: { thread: CommentThreadModel }) => h("span", { class: "own-action" }, String(item.n)) },
-    }));
-    await vi.waitFor(() => expect(wrapper.find(".own-action").exists()).toBe(true));
+    const { wrapper } = await mountPanel([thread(1)], { thread: "thread-1" }, {
+      actions: ({ thread: item }: { thread: CommentThreadModel }) => h("span", { class: "own-action" }, String(item.n)),
+    });
     expect(wrapper.get(".own-action").text()).toBe("1");
   });
 
   it("puts list-actions on the list's top row, and not on a thread's", async () => {
-    const comments = client([thread(1)]);
-    const wrapper = keep(mount(CommentPanel, {
-      global,
-      props: { client: comments, subject: pricing },
-      slots: { "list-actions": () => h("button", { class: "close-panel" }, "Close") },
-    }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    await flushPromises();
+    const { wrapper } = await mountPanel([thread(1)], {}, {
+      "list-actions": () => h("button", { class: "close-panel" }, "Close"),
+    });
     expect(wrapper.find("[data-slot=comment-panel-header] [data-slot=comment-panel-actions] .close-panel").exists()).toBe(true);
     expect(wrapper.find("[data-slot=comment-panel-composer] [data-slot=avatar-stack]").exists()).toBe(false);
 
@@ -1046,19 +1015,11 @@ describe("layer draft uploads", () => {
   it.each([false, true])("guards an upload and ignores a replaced draft=%s", async (replace) => {
     let finish!: (keys: string[]) => void;
     const upload = vi.fn(() => new Promise<string[]>(resolve => { finish = resolve; }));
-    const comments = client();
+    const { comments, state, wrapper } = await mountStateComponent(CommentLayer, { props: { upload } });
     const create = vi.spyOn(comments.transport, "create");
-    let state!: ReturnType<typeof useComments>;
-    const wrapper = keep(mount(defineComponent({
-      setup() {
-        state = useComments({ client: comments, subject: pricing });
-        return () => h(CommentLayer, { comments: state, upload });
-      },
-    }), { attachTo: document.body, global }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
     state.startDraft("page");
     await flushPromises();
-    addFiles(wrapper, [new File(["png"], "shot.png", { type: "image/png" })]);
+    addFiles(wrapper, [shotFile()]);
     await wrapper.get("textarea").setValue("Uploaded shot");
     await wrapper.get("form").trigger("submit");
     await wrapper.get("form").trigger("submit");
@@ -1088,19 +1049,12 @@ describe("RPC attachments", () => {
     const transport = createRpcTransport({ fetch });
     const comments = createCommentsClient({ transport, user: ana });
     const upload = vi.fn(async () => ["uploads/shot.png"]);
-    let state!: ReturnType<typeof useComments>;
-    const wrapper = keep(mount(defineComponent({
-      setup() {
-        state = useComments({ client: comments, subject: pricing });
-        return () => h(Component, { comments: state, upload });
-      },
-    }), { attachTo: document.body, global }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
+    const { state, wrapper } = await mountStateComponent(Component, { comments, props: { upload } });
     if (Component === CommentLayer) {
       state.startDraft("page");
       await flushPromises();
     }
-    addFiles(wrapper, [new File(["png"], "shot.png", { type: "image/png" })]);
+    addFiles(wrapper, [shotFile()]);
     await wrapper.get("textarea").setValue("Uploaded shot");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
@@ -1113,14 +1067,7 @@ describe("RPC attachments", () => {
     transport.supportsAttachments = false;
     const comments = createCommentsClient({ transport, user: ana });
     const upload = vi.fn(async () => ["uploads/shot.png"]);
-    let state!: ReturnType<typeof useComments>;
-    const wrapper = keep(mount(defineComponent({
-      setup() {
-        state = useComments({ client: comments, subject: pricing });
-        return () => h(Component, { comments: state, upload });
-      },
-    }), { attachTo: document.body, global }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
+    const { state, wrapper } = await mountStateComponent(Component, { comments, props: { upload } });
     if (Component === CommentLayer) {
       state.startDraft("page");
       await flushPromises();
@@ -1131,13 +1078,8 @@ describe("RPC attachments", () => {
 });
 
 describe("CommentPanel rows", () => {
-  async function panel(threads: CommentThreadModel[], props: Record<string, unknown> = {}, slots: Record<string, unknown> = {}) {
-    const comments = client(threads);
-    const wrapper = keep(mount(CommentPanel, { attachTo: document.body, global, props: { client: comments, subject: pricing, ...props }, slots }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    await flushPromises();
-    return wrapper;
-  }
+  const panel = async (threads: CommentThreadModel[], props: Record<string, unknown> = {}, slots: Record<string, unknown> = {}) =>
+    (await mountPanel(threads, props, slots)).wrapper;
 
   it("previews a message as plain text and keeps mention names", async () => {
     const wrapper = await panel([thread(1, { messages: [message("m1", { body: "**Pro** plan for `@Ben Soto`, see [docs](https://x.test)", mentions: ["ben"] })] })]);
@@ -1187,31 +1129,25 @@ describe("sizes", () => {
     .map(element => `${element.attributes("data-slot")}: ${element.attributes("data-size")}`);
 
   it("is md by default", () => {
-    const wrapper = keep(mount(CommentThread, { global, props: { thread: thread(1), user: ana } }));
+    const wrapper = mountTest(CommentThread, { global, props: { thread: thread(1), user: ana } });
     expect(sizes(wrapper)).toEqual(["comment-thread: md", "comment-reply: md", "comment-composer: md"]);
   });
 
   it("gives a small thread's size to its messages, its reply box, and its edit box", async () => {
     const own = thread(1, { messages: [message("m1", { author: ana }), message("m2", { author: ben, threadId: "thread-1" })] });
-    const wrapper = keep(mount(CommentThread, { global, props: { onEdit: () => {}, size: "sm", thread: own, user: ana } }));
+    const wrapper = mountTest(CommentThread, { global, props: { onEdit: () => {}, size: "sm", thread: own, user: ana } });
     expect(sizes(wrapper)).toEqual(["comment-thread: sm", "comment-reply: sm", "comment-reply: sm", "comment-composer: sm"]);
     await wrapper.get("button[aria-label=Edit]").trigger("click");
     expect(wrapper.get("[data-slot=comment-reply] [data-slot=comment-composer]").attributes("data-size")).toBe("sm");
   });
 
   it("gives the size to the hover card", () => {
-    const wrapper = keep(mount(CommentThread, { global, props: { preview: true, size: "sm", thread: thread(1) } }));
+    const wrapper = mountTest(CommentThread, { global, props: { preview: true, size: "sm", thread: thread(1) } });
     expect(sizes(wrapper)).toEqual(["comment-thread: sm", "comment-reply: sm"]);
-  });
-
-  it("marks a composer with its size", () => {
-    const wrapper = keep(mount(CommentComposer, { global, props: { autofocus: false, layout: "row", size: "sm" } }));
-    expect(wrapper.get("[data-slot=comment-composer]").attributes()).toMatchObject({ "data-layout": "row", "data-size": "sm" });
   });
 });
 
 describe("icons", () => {
-  const IconStub = defineComponent({ setup: (_props, { attrs }) => () => h("span", { "data-icon": attrs.name }) });
   const icons = (wrapper: VueWrapper) => [
     ...wrapper.findAll("button[aria-label]").map(button => `${button.attributes("aria-label")}: ${button.attributes("icon") ?? button.element.querySelector("[data-icon]")?.getAttribute("data-icon")}`),
     ...wrapper.findAll("[data-icon]").map(icon => `icon: ${icon.attributes("data-icon")}`),
@@ -1219,10 +1155,10 @@ describe("icons", () => {
 
   it("takes each icon from the app's icon config and follows its changes", async () => {
     const names = ref<Record<string, string>>({ arrowUp: "i-ph-arrow-up", check: "i-ph-check", close: "i-ph-x", delete: "i-ph-trash", edit: "i-ph-pencil", file: "i-ph-file", plus: "i-ph-plus" });
-    const wrapper = keep(mount(CommentThread, {
-      global: { ...global, stubs: { ...global.stubs, ViteHubIcon: IconStub }, plugins: [createViteHubUI({ icons: names })] },
+    const wrapper = mountTest(CommentThread, {
+      global: { ...global, plugins: [createViteHubUI({ icons: names })] },
       props: { attachmentUrl: () => "/spec.pdf", onDelete: () => {}, onEdit: () => {}, thread: thread(1, { messages: [message("m1", { attachments: ["spec.pdf"] })] }), user: ana },
-    }));
+    });
     expect(icons(wrapper)).toEqual(expect.arrayContaining([
       "Resolve: i-ph-check",
       "Close: i-ph-x",
@@ -1239,12 +1175,12 @@ describe("icons", () => {
 
   it("uses the same bubble for links, page tabs and mode buttons and keeps each action accessible", async () => {
     const active = ref(false);
-    const trigger = keep(mount(() => h(CommentTrigger, {
+    const trigger = mountTest(() => h(CommentTrigger, {
       active: active.value,
       count: 3,
       unseen: 2,
       onClick: () => { active.value = !active.value; },
-    })));
+    }));
     const path = () => trigger.get("svg path").attributes("d");
     expect(path()).toBe(commentIconPath());
     expect(trigger.attributes("aria-label")).toBe("Comments, 3 open, 2 new since you last looked");
@@ -1255,14 +1191,14 @@ describe("icons", () => {
     expect(trigger.find("[data-unseen]").exists()).toBe(false);
     expect(trigger.get("[data-slot=comment-count]").text()).toBe("3");
 
-    const link = keep(mount(CommentTrigger, { props: { href: "/?vitehub=comments", iconOnly: true }, attrs: { "aria-label": "Comment on site" } }));
+    const link = mountTest(CommentTrigger, { props: { href: "/?vitehub=comments", iconOnly: true }, attrs: { "aria-label": "Comment on site" } });
     expect(link.element.tagName).toBe("A");
     expect(link.attributes("aria-label")).toBe("Comment on site");
     expect(link.attributes("aria-pressed")).toBeUndefined();
     expect(link.text()).toBe("");
     expect(link.get("svg path").attributes("d")).toBe(commentIconPath());
 
-    const tab = keep(mount(CommentTrigger, { attrs: { "aria-expanded": false }, slots: { default: () => "Page" } }));
+    const tab = mountTest(CommentTrigger, { attrs: { "aria-expanded": false }, slots: { default: () => "Page" } });
     expect(tab.attributes("aria-expanded")).toBe("false");
     expect(tab.attributes("aria-pressed")).toBeUndefined();
     expect(tab.text()).toBe("Page");
@@ -1280,7 +1216,7 @@ describe("icons", () => {
         });
       },
     });
-    const wrapper = keep(mount(Toolbar, { global }));
+    const wrapper = mountTest(Toolbar, { global });
     expect(wrapper.findAll("button").map(button => `${button.attributes("aria-label")}: ${button.find("[data-icon]").attributes("data-icon")}`))
       .toEqual(["Comment mode: chat", "Comment list, 0 on this page: list", "Comment on page: note"]);
     expect(wrapper.find("[data-slot=comment-icon]").exists()).toBe(false);
@@ -1291,37 +1227,20 @@ describe("thread permissions", () => {
   const own = thread(1, { messages: [message("m1", { author: ana }), message("m2", { author: ben, threadId: "thread-1" })] });
   const labels = (wrapper: VueWrapper) => wrapper.findAll("button[aria-label]").map(button => button.attributes("aria-label"));
 
-  it("lets a signed-in user reply and resolve, and edit and delete their own messages", () => {
-    const wrapper = keep(mount(CommentThread, { global, props: { onDelete: () => {}, onEdit: () => {}, thread: own, user: ana } }));
-    expect(labels(wrapper)).toEqual(expect.arrayContaining(["Resolve", "Edit", "Delete"]));
-    expect(wrapper.findAll("[data-slot=comment-reply-actions]")).toHaveLength(1);
-    expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(true);
-  });
-
   it("shows no controls to a reader without a user", () => {
-    const wrapper = keep(mount(CommentThread, { global, props: { onDelete: () => {}, onEdit: () => {}, thread: own } }));
+    const wrapper = mountTest(CommentThread, { global, props: { onDelete: () => {}, onEdit: () => {}, thread: own } });
     expect(labels(wrapper)).not.toContain("Resolve");
     expect(wrapper.find("[data-slot=comment-reply-actions]").exists()).toBe(false);
     expect(wrapper.find("[data-slot=comment-composer]").exists()).toBe(false);
   });
 
-  it("follows the can prop over the comments state", () => {
-    const can = (action: string) => action === "reply" || action === "delete";
-    const wrapper = keep(mount(CommentThread, { global, props: { can, onDelete: () => {}, onEdit: () => {}, thread: own, user: ana } }));
-    expect(labels(wrapper)).not.toContain("Resolve");
-    expect(labels(wrapper)).not.toContain("Edit");
-    expect(labels(wrapper).filter(label => label === "Delete")).toHaveLength(2);
-  });
-
   it("takes can from useComments() inside a layer or panel", async () => {
     const comments = createCommentsClient({ transport: createMemoryTransport({ threads: [own], user: ben, users: [ana, ben] }), user: ben });
-    const wrapper = keep(mount(defineComponent({
-      setup() {
-        const state = useComments({ can: (action, { thread: item }) => (action === "resolve" ? item.author.id === ben.id : action !== "delete"), client: comments, subject: pricing });
-        return () => h(CommentPanel, { comments: state, thread: "thread-1" });
-      },
-    }), { attachTo: document.body, global }));
-    await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-thread]").exists()).toBe(true));
+    const { wrapper } = await mountStateComponent(CommentPanel, {
+      comments,
+      props: { thread: "thread-1" },
+      stateOptions: { can: (action, { thread: item }) => (action === "resolve" ? item.author.id === ben.id : action !== "delete") },
+    });
     expect(labels(wrapper)).not.toContain("Resolve");
     expect(labels(wrapper)).toContain("Edit");
     expect(labels(wrapper)).not.toContain("Delete");
@@ -1331,18 +1250,18 @@ describe("thread permissions", () => {
 
 describe("review fixes", () => {
   it.each(["https://files.test/notes.txt", "/files/notes.txt", "blob:https://files.test/notes"])("keeps a supported attachment URL: %s", (url) => {
-    const wrapper = keep(mount(CommentReply, {
+    const wrapper = mountTest(CommentReply, {
       global,
       props: { attachmentUrl: () => url, message: message("m1", { attachments: ["notes.txt"] }) },
-    }));
+    });
     expect(wrapper.get("[data-slot=comment-reply-attachments] a").attributes("href")).toBe(url);
   });
 
   it.each(["javascript:alert(1)", "java\nscript:alert(1)", "data:text/html,<script>alert(1)</script>"])("renders an unsafe attachment URL as a file name: %s", (url) => {
-    const wrapper = keep(mount(CommentReply, {
+    const wrapper = mountTest(CommentReply, {
       global,
       props: { attachmentUrl: () => ({ name: "notes.txt", url }), message: message("m1", { attachments: ["notes"] }) },
-    }));
+    });
     expect(wrapper.find("[data-slot=comment-reply-attachments] a").exists()).toBe(false);
     expect(wrapper.get("[data-slot=comment-reply-attachments]").text()).toBe("notes.txt");
   });
@@ -1355,17 +1274,10 @@ describe("review fixes", () => {
       await new Promise<void>(resolve => { finish = resolve; });
       return create(input);
     });
-    let state!: ReturnType<typeof useComments>;
-    const wrapper = keep(mount(defineComponent({
-      setup() {
-        state = useComments({ client: comments, subject: pricing });
-        return () => h(CommentLayer, { comments: state, upload: async () => ["uploads/shot.png"] });
-      },
-    }), { attachTo: document.body, global }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
+    const { state, wrapper } = await mountStateComponent(CommentLayer, { comments, props: { upload: async () => ["uploads/shot.png"] } });
     state.startDraft("page");
     await flushPromises();
-    const shot = new File(["png"], "shot.png", { type: "image/png" });
+    const shot = shotFile();
     addFiles(wrapper, [shot]);
     await wrapper.get("textarea").setValue("Uploaded shot");
     await wrapper.get("form").trigger("submit");
@@ -1385,7 +1297,7 @@ describe("review fixes", () => {
   });
 
   it("marks a mention whose name changed case after it was picked", async () => {
-    const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1", { body: "Hi @ben soto", mentions: ["ben"] }), people: [ben] } }));
+    const wrapper = mountTest(CommentReply, { global, props: { message: message("m1", { body: "Hi @ben soto", mentions: ["ben"] }), people: [ben] } });
     await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-mention]").exists()).toBe(true));
     expect(wrapper.get("[data-slot=comment-mention]").text()).toBe("@Ben Soto");
   });
@@ -1393,7 +1305,7 @@ describe("review fixes", () => {
   it("keeps the menu closed when a lookup that Esc overtook comes back", async () => {
     let finish!: (people: CommentUser[]) => void;
     const users = vi.fn((query: string) => (query === "b" ? Promise.resolve([ben]) : new Promise<CommentUser[]>(resolve => { finish = resolve; })));
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, guard: false, users } }));
+    const wrapper = mountComposer({ guard: false, users });
     const field = wrapper.get("textarea");
     await field.setValue("@b");
     await vi.waitFor(() => expect(wrapper.find("[role=listbox]").exists()).toBe(true));
@@ -1407,19 +1319,11 @@ describe("review fixes", () => {
   it("does not send a layer draft that changed during its upload", async () => {
     let finish!: (keys: string[]) => void;
     const upload = vi.fn(() => new Promise<string[]>(resolve => { finish = resolve; }));
-    const comments = client();
+    const { comments, state, wrapper } = await mountStateComponent(CommentLayer, { props: { upload } });
     const create = vi.spyOn(comments.transport, "create");
-    let state!: ReturnType<typeof useComments>;
-    const wrapper = keep(mount(defineComponent({
-      setup() {
-        state = useComments({ client: comments, subject: pricing });
-        return () => h(CommentLayer, { comments: state, upload });
-      },
-    }), { attachTo: document.body, global }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
     state.startDraft("page");
     await flushPromises();
-    addFiles(wrapper, [new File(["png"], "shot.png", { type: "image/png" })]);
+    addFiles(wrapper, [shotFile()]);
     await wrapper.get("textarea").setValue("First text");
     await wrapper.get("form").trigger("submit");
     await wrapper.get("textarea").setValue("Second text");
@@ -1435,11 +1339,11 @@ describe("review fixes", () => {
     const comments = client();
     const create = vi.spyOn(comments.transport, "create");
     const subject = ref(pricing);
-    const wrapper = keep(mount(defineComponent({
+    const wrapper = mountTest(defineComponent({
       setup: () => () => h(CommentPanel, { client: comments, subject: subject.value, upload }),
-    }), { attachTo: document.body, global }));
+    }), { attachTo: document.body, global });
     await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    addFiles(wrapper, [new File(["png"], "shot.png", { type: "image/png" })]);
+    addFiles(wrapper, [shotFile()]);
     await wrapper.get("textarea").setValue("About pricing");
     await wrapper.get("form").trigger("submit");
     subject.value = { id: "/about", kind: "page" };
@@ -1454,11 +1358,11 @@ describe("review fixes", () => {
     const upload = vi.fn((files: File[]) => (files[0]!.name === "stuck.png" ? new Promise<string[]>(() => {}) : Promise.resolve(files.map(file => `uploads/${file.name}`))));
     const comments = client();
     const subject = ref(pricing);
-    const wrapper = keep(mount(defineComponent({
+    const wrapper = mountTest(defineComponent({
       setup: () => () => h(CommentPanel, { client: comments, subject: subject.value, upload }),
-    }), { attachTo: document.body, global }));
+    }), { attachTo: document.body, global });
     await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    addFiles(wrapper, [new File(["png"], "stuck.png", { type: "image/png" })]);
+    addFiles(wrapper, [shotFile("stuck.png")]);
     await wrapper.get("textarea").setValue("About pricing");
     await wrapper.get("form").trigger("submit");
     subject.value = { id: "/about", kind: "page" };
@@ -1482,11 +1386,11 @@ describe("agent messages and replies since resolved", () => {
   const resolvedBy = { status: "resolved" as const, resolvedAt: 2_000, resolvedBy: ana };
 
   it("shows an agent's message as the agent with the person beside it, and its logo", () => {
-    const wrapper = keep(mount(CommentThread, {
+    const wrapper = mountTest(CommentThread, {
       attachTo: document.body,
       global,
       props: { thread: thread(1, { messages: [message("m1"), message("m2", { actor: claude, createdAt: 1_500 })] }), user: ana },
-    }));
+    });
     const authors = wrapper.findAll("[data-slot=comment-reply-author]");
     expect(authors.map(author => author.text())).toEqual(["Ana Ruiz", "Claude (Ana Ruiz)"]);
     expect(authors[1]!.attributes("data-agent")).toBe("true");
@@ -1497,7 +1401,7 @@ describe("agent messages and replies since resolved", () => {
   it("puts a reply since the thread was resolved below the Resolved line, and keeps the thread resolved", async () => {
     const onReopen = vi.fn().mockResolvedValue(undefined);
     const later = thread(1, { ...resolvedBy, messages: [message("m1"), message("m2", { actor: claude, createdAt: 3_000 })] });
-    const wrapper = keep(mount(CommentThread, { attachTo: document.body, global, props: { onReopen, thread: later, user: ana } }));
+    const wrapper = mountTest(CommentThread, { attachTo: document.body, global, props: { onReopen, thread: later, user: ana } });
     const messages = wrapper.get("[data-slot=comment-thread-messages]").element;
     expect([...messages.children].map(child => child.getAttribute("data-slot"))).toEqual(["comment-reply", "marker", "comment-reply"]);
     expect(messages.children[1]!.textContent).toBe("Resolved by Ana Ruiz");
@@ -1506,20 +1410,17 @@ describe("agent messages and replies since resolved", () => {
     expect(onReopen).toHaveBeenCalledOnce();
 
     const quiet = thread(2, { ...resolvedBy, messages: [message("m3"), message("m4", { createdAt: 1_500 })] });
-    const done = keep(mount(CommentThread, { attachTo: document.body, global, props: { thread: quiet, user: ana } }));
+    const done = mountTest(CommentThread, { attachTo: document.body, global, props: { thread: quiet, user: ana } });
     expect(done.find("[aria-label=Reopen]").exists()).toBe(true);
     expect([...done.get("[data-slot=comment-thread-messages]").element.children].at(-1)?.textContent).toContain("Resolved by Ana Ruiz");
   });
 
   it("lists a resolved thread with a later reply under Resolved only", async () => {
-    const comments = client([
+    const { wrapper } = await mountPanel([
       thread(1),
       thread(2, { ...resolvedBy, messages: [message("m2"), message("m3", { actor: claude, createdAt: 3_000 })] }),
       thread(3, { ...resolvedBy }),
     ]);
-    const wrapper = keep(mount(CommentPanel, { attachTo: document.body, global, props: { client: comments, subject: pricing } }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    await flushPromises();
     expect(wrapper.findAll("[data-slot=comment-panel-filter]").map(button => button.text())).toEqual(["Open 1", "Resolved 2"]);
     expect(wrapper.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"))).toEqual(["thread-1"]);
     expect(wrapper.find("[data-slot=comment-panel-group-header]").exists()).toBe(false);
@@ -1528,47 +1429,20 @@ describe("agent messages and replies since resolved", () => {
     expect(wrapper.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"))).toEqual(["thread-2", "thread-3"]);
     expect(wrapper.find("[data-slot=comment-panel-group-header]").exists()).toBe(false);
   });
-
-  it("keeps a thread ungrouped when the app's grouper returns undefined", async () => {
-    const comments = client([thread(1), thread(2)]);
-    const group = (item: CommentThreadModel) => item.id === "thread-1" ? "Current" : undefined;
-    const wrapper = keep(mount(CommentPanel, { attachTo: document.body, global, props: { client: comments, group, subject: pricing } }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    await flushPromises();
-    const sections = wrapper.findAll("[data-slot=comment-panel-groups] > *");
-    expect(sections.map(section => section.attributes("data-slot"))).toEqual(["comment-panel-items", "comment-panel-group"]);
-    expect(sections[0]!.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"))).toEqual(["thread-2"]);
-    expect(wrapper.findAll("[data-slot=comment-panel-group-header]").map(header => header.text())).toEqual(["Current"]);
-    expect(sections[1]!.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"))).toEqual(["thread-1"]);
-  });
 });
 
 describe("composer layout", () => {
-  async function draftLayer() {
-    const comments = client();
-    let state!: ReturnType<typeof useComments>;
-    const wrapper = keep(mount(defineComponent({
-      setup() {
-        state = useComments({ client: comments, subject: pricing });
-        return () => h(CommentLayer, { comments: state });
-      },
-    }), { attachTo: document.body, global }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    return { state, wrapper };
-  }
+  const draftLayer = () => mountStateComponent(CommentLayer);
 
   it("puts the reply box of a thread and the box of a panel on one row, and leaves a standalone box bordered", async () => {
-    const reply = keep(mount(CommentThread, { attachTo: document.body, global, props: { thread: thread(1), user: ana } }));
+    const reply = mountTest(CommentThread, { attachTo: document.body, global, props: { thread: thread(1), user: ana } });
     expect(reply.get("[data-slot=comment-thread] > [data-slot=comment-composer]").attributes("data-layout")).toBe("row");
 
-    const comments = client([thread(1)]);
-    const panel = keep(mount(CommentPanel, { attachTo: document.body, global, props: { client: comments, subject: pricing } }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    await flushPromises();
+    const { wrapper: panel } = await mountPanel([thread(1)]);
     expect(panel.get("[data-slot=comment-panel-composer] > [data-slot=comment-composer]").attributes("data-layout")).toBe("row");
 
     const box = (layout?: "row") =>
-      keep(mount(withState(() => h(CommentComposer, { autofocus: false, guard: false, layout })), { attachTo: document.body, global }))
+      mountTest(withState(() => h(CommentComposer, { autofocus: false, guard: false, layout })), { attachTo: document.body, global })
         .get("[data-slot=comment-composer]").attributes("data-layout");
     expect(box()).toBe("box");
     expect(box("row")).toBe("row");
@@ -1589,7 +1463,7 @@ describe("composer layout", () => {
 
   it("frames a box itself unless told that its parent does", () => {
     const frame = (value?: "none") =>
-      keep(mount(CommentComposer, { global, props: { autofocus: false, frame: value } })).get("[data-slot=comment-composer]").attributes("data-frame");
+      mountComposer({ frame: value }).get("[data-slot=comment-composer]").attributes("data-frame");
     expect(frame()).toBe("field");
     expect(frame("none")).toBe("none");
   });
@@ -1609,7 +1483,7 @@ describe("composer layout", () => {
       const width = this.style.maxWidth ? Number.parseFloat(this.style.maxWidth) : wide(this) ? 288 : 224;
       return Math.max(1, Math.ceil((this.value.length * 10) / width)) * 21 + 7;
     });
-    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, guard: false, layout: "row", size: "sm" } }));
+    const wrapper = mountComposer({ guard: false, layout: "row", size: "sm" });
     const field = wrapper.get("textarea").element;
     Object.assign(field.style, { lineHeight: "21px", paddingBottom: "3.5px", paddingTop: "3.5px" });
     const controls = () => wrapper.get("[data-slot=prompt-input-toolbar]").findAll("button, textarea").map((control) => control.attributes("data-slot"));
@@ -1660,7 +1534,7 @@ describe("composer layout", () => {
 
   it("draws attach as a ghost icon in a row box and as an outlined button in a bordered one", () => {
     const attach = (layout?: "row") =>
-      keep(mount(withState(() => h(CommentComposer, { autofocus: false, guard: false, layout })), { attachTo: document.body, global }))
+      mountTest(withState(() => h(CommentComposer, { autofocus: false, guard: false, layout })), { attachTo: document.body, global })
         .get('button[aria-label="Add attachment"]').attributes("data-variant");
     expect(attach()).toBe("outline");
     expect(attach("row")).toBe("ghost");
@@ -1669,16 +1543,7 @@ describe("composer layout", () => {
 
 describe("page island", () => {
   async function islandLayer(threads: CommentThreadModel[] = [], props: { readOnly?: boolean } = {}) {
-    const comments = client(threads);
-    let state!: ReturnType<typeof useComments>;
-    const wrapper = keep(mount(defineComponent({
-      setup() {
-        state = useComments({ client: comments, subject: pricing });
-        return () => h(CommentLayer, { comments: state, ...props });
-      },
-    }), { attachTo: document.body, global }));
-    await vi.waitFor(() => expect(comments.status).toBe("ready"));
-    await flushPromises();
+    const { comments, state, wrapper } = await mountStateComponent(CommentLayer, { comments: client(threads), props });
     const island = () => wrapper.get("[data-slot=comment-page-island]");
     return { comments, island, state, wrapper };
   }

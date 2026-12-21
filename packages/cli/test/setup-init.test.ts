@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises"
-import { join, relative } from "node:path"
+import { mkdir, readdir, rename, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
@@ -12,6 +12,7 @@ import { parse } from "yaml"
 
 import { initPackages, nuxiPackage, nuxtNitroPackage } from "../src/setup/init.ts"
 import { createProject, runSetup } from "./setup-helpers.ts"
+import { readJson, readText, snapshot } from "./support/temp.ts"
 
 import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { SetupError, SetupInitPlan, SetupMissing, SetupStatus } from "../src/setup/index.ts"
@@ -25,12 +26,6 @@ type StatusResult = SetupStatus & { stack: SetupInitPlan["stack"] | null }
 
 function init(args: string[], cwd: string, spawn?: ViteHubCliSpawn) {
   return runSetup<InitResult>(["init", ...args, "--json"], cwd, {}, spawn ? { spawn } : {})
-}
-
-async function snapshot(root: string): Promise<Record<string, string>> {
-  const entries = await readdir(root, { recursive: true, withFileTypes: true })
-  const files = entries.filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name))
-  return Object.fromEntries(await Promise.all(files.map(async file => [relative(root, file), await readFile(file, "utf8")] as const)))
 }
 
 function nativeFeatures(host: typeof hosts[number]): string[] {
@@ -50,12 +45,12 @@ describe("vitehub init", () => {
     const files = await snapshot(root)
     expect(Object.keys(files).sort()).toEqual([".gitignore", "package.json", ...(host === "cloudflare" ? ["pnpm-workspace.yaml"] : []), "server/api/health.get.ts", "tsconfig.json", "vite.config.ts"])
     if (host === "cloudflare") expect(files["pnpm-workspace.yaml"]).toBe("allowBuilds:\n  esbuild: false\n  workerd: false\n")
-    expect(JSON.parse(files["package.json"]!)).toEqual({ ...JSON.parse(await readFile(join(installation, "package.fixture.json"), "utf8")), name: "my-app" })
-    expect(files["tsconfig.json"]).toBe(await readFile(join(installation, "tsconfig.json"), "utf8"))
+    expect(JSON.parse(files["package.json"]!)).toEqual({ ...await readJson(installation, "package.fixture.json"), name: "my-app" })
+    expect(files["tsconfig.json"]).toBe(await readText(installation, "tsconfig.json"))
     expect(files["server/api/health.get.ts"]).toBe('import { defineEventHandler } from "vite-hub/server"\n\nexport default defineEventHandler(() => ({ ok: true }))\n')
     expect(files[".gitignore"]).toBe(`node_modules\n.output\n.vitehub\n${{ cloudflare: ".wrangler\n", netlify: ".netlify\n", vercel: ".vercel\n" }[host as string] ?? ""}.env*\n!.env.example\n`)
 
-    const fixture = (await readFile(join(installation, "vite.config.ts"), "utf8")).replace("vitehub()", "VITEHUB")
+    const fixture = (await readText(installation, "vite.config.ts")).replace("vitehub()", "VITEHUB")
     const config = files["vite.config.ts"]!
     expect(config.replace(/vitehub\(\{.*\}\)/u, "VITEHUB")).toBe(fixture)
     expect(locateViteHubConfig("vite.config.ts", config)).toMatchObject({
@@ -161,7 +156,7 @@ describe("vitehub init", () => {
     expect(await readdir(parent)).toEqual([])
     const applied = await init(args, parent)
     expect(applied.json.status).toBe("applied")
-    expect(await readFile(join(parent, "my app", "vite.config.ts"), "utf8")).toContain("upstash")
+    expect(await readText(parent, "my app/vite.config.ts")).toContain("upstash")
   })
 
   it.each([
@@ -248,7 +243,7 @@ describe("vitehub init", () => {
     const result = await init(["app", "--host", "node", "--features", "email", "--option", "email.driver=smtp", "--no-install", "--yes"], parent)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/email", "nodemailer"]))
-    expect(await readFile(join(parent, "app", "vite.config.ts"), "utf8")).toContain("email: { driver: \"smtp\" }")
+    expect(await readText(parent, "app/vite.config.ts")).toContain("email: { driver: \"smtp\" }")
   })
 
   it("asks for a provider option with an init rerun", async () => {
@@ -272,7 +267,7 @@ describe("vitehub init", () => {
     })
     const result = await init([".", "--host", host, "--features", "kv", "--no-install", "--yes"], root)
     expect(result.exitCode, result.stdout).toBe(0)
-    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(expected)
+    expect(await readText(root, ".gitignore")).toBe(expected)
   })
 
   it.each([
@@ -286,7 +281,7 @@ describe("vitehub init", () => {
     })
     const result = await init([".", "--host", host, "--features", "kv", "--no-install", "--yes"], root)
     expect(result.exitCode, result.stdout).toBe(0)
-    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(expected)
+    expect(await readText(root, ".gitignore")).toBe(expected)
   })
 
   it.each([
@@ -310,11 +305,11 @@ describe("vitehub init", () => {
     expect(result.exitCode, result.stdout).toBe(0)
     const ignored = await git("git", ["-c", "core.excludesFile=", "check-ignore", "--no-index", "--", ".env.local", ".env.production", ".env.example", ".wrangler/state"], { cwd: root })
     expect(ignored.stdout.trim().split(/\r?\n/u)).toEqual([".env.local", ".env.production", ".wrangler/state"])
-    const updated = await readFile(join(root, ".gitignore"), "utf8")
+    const updated = await readText(root, ".gitignore")
     expect(updated.startsWith(gitignore)).toBe(true)
     const repeated = await init([".", "--host", "cloudflare", "--features", "kv", "--no-install", "--yes"], root)
     expect(repeated.exitCode, repeated.stdout).toBe(0)
-    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(updated)
+    expect(await readText(root, ".gitignore")).toBe(updated)
   })
 
   it("creates starters in their discovery directories when adopting an app with a Vite root", async () => {
@@ -340,10 +335,10 @@ describe("vitehub init", () => {
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json).toMatchObject({ mode: "adopt", status: "applied" })
     expect(result.json.changes.map(change => [change.path, change.kind])).toEqual([["pnpm-workspace.yaml", "create"], [".gitignore", "patch"], ["vite.config.ts", "patch"]])
-    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe("import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  server: { port: 4000 },\n  plugins: [vitehub({ host: 'cloudflare', kv: true })],\n})\n")
-    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe("node_modules\n.output\n.vitehub\n.wrangler\n.env*\n!.env.example\n")
-    expect(await readFile(join(root, "README.md"), "utf8")).toBe("# Shop\n\nMy app.\n\n<!-- vitehub:stack -->\nold stack\n<!-- /vitehub:stack -->\n")
-    expect(await readFile(join(root, "index.html"), "utf8")).toBe("<div id=app></div>\n")
+    expect(await readText(root, "vite.config.ts")).toBe("import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  server: { port: 4000 },\n  plugins: [vitehub({ host: 'cloudflare', kv: true })],\n})\n")
+    expect(await readText(root, ".gitignore")).toBe("node_modules\n.output\n.vitehub\n.wrangler\n.env*\n!.env.example\n")
+    expect(await readText(root, "README.md")).toBe("# Shop\n\nMy app.\n\n<!-- vitehub:stack -->\nold stack\n<!-- /vitehub:stack -->\n")
+    expect(await readText(root, "index.html")).toBe("<div id=app></div>\n")
     expect(result.json.install.devPackages).toEqual(["typescript@^6", "@types/node@^24"])
   })
 
@@ -371,7 +366,7 @@ describe("vitehub init", () => {
     const args = [".", "--host", "cloudflare", "--features", "kv", "--no-install", "--yes"]
     const result = await init(args, root)
     expect(result.exitCode, result.stdout).toBe(0)
-    const after = await readFile(join(root, file), "utf8")
+    const after = await readText(root, file)
     expect(after).toBe(config.replace('host: "node"', 'host: "cloudflare", kv: true'))
     const again = await init(args, root)
     expect(again.exitCode, again.stdout).toBe(0)
@@ -415,7 +410,7 @@ describe("vitehub init", () => {
     const result = await init(args, root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json).toMatchObject({ framework, mode: "adopt", status: "applied" })
-    expect(locateViteHubConfig(file, await readFile(join(root, file), "utf8"))).toMatchObject({
+    expect(locateViteHubConfig(file, await readText(root, file))).toMatchObject({
       ok: true,
       site: { keys: { kv: { value: true }, host: { value: "cloudflare" } } },
     })
@@ -524,7 +519,7 @@ describe("vitehub init", () => {
     expect(result.json.error).toMatchObject({ code: "SETUP_INSTALL_FAILED" })
     expect(result.json.error?.fix).not.toContain("did not write")
     expect(result.json.error?.fix).toContain(scaffoldSucceeds ? "app files were written" : "may have left new app files")
-    expect(await readFile(join(parent, "site/nuxt.config.ts"), "utf8")).toBe(config)
+    expect(await readText(parent, "site/nuxt.config.ts")).toBe(config)
     expect(existsSync(join(parent, "site/package.json"))).toBe(true)
   })
 
@@ -563,7 +558,7 @@ describe("vitehub init", () => {
     let workspaceAtInstall: string | undefined
     const spawn: ViteHubCliSpawn = async (command, args) => {
       calls.push([command, ...args])
-      if (args[0] === "add") workspaceAtInstall = await readFile(join(parent, "site/pnpm-workspace.yaml"), "utf8").catch(() => undefined)
+      if (args[0] === "add") workspaceAtInstall = await readText(parent, "site/pnpm-workspace.yaml").catch(() => undefined)
       if (args.includes("init")) {
         await mkdir(join(parent, "site/server"), { recursive: true })
         await writeFile(join(parent, "site", pm === "yarn" ? "yarn.lock" : "pnpm-lock.yaml"), "")
@@ -581,10 +576,10 @@ describe("vitehub init", () => {
     expect(calls.slice(1)).toEqual([[pm, "add", ...result.json.install.packages]])
     expect(result.json.install.packages).toEqual([nightly ? "vite-hub" : "vite-hub@>=0.5.1 <1", "valibot", ...(nightly ? [] : [nuxtNitroPackage]), "@vite-hub/kv", "@upstash/redis"])
     expect(result.json).toMatchObject({ framework: "nuxt", mode: "create", scaffold: { command: expect.stringContaining(nuxiPackage) }, status: "applied" })
-    const config = await readFile(join(parent, "site/nuxt.config.ts"), "utf8")
+    const config = await readText(parent, "site/nuxt.config.ts")
     expect(locateViteHubConfig("nuxt.config.ts", config)).toMatchObject({ ok: true, site: { form: "nuxt-module-tuple", keys: { kv: { value: true }, host: { value: "vercel" } } } })
     expect(result.json.stack.command).toBe(`pnpm dlx vite-hub init site --host vercel --features kv --framework nuxt${nightly ? " --nuxt-nightly" : ""} --pm ${pm} --yes`)
-    expect(await readFile(join(parent, "site/README.md"), "utf8")).toBe("# Nuxt starter\n")
+    expect(await readText(parent, "site/README.md")).toBe("# Nuxt starter\n")
     expect(workspaceAtInstall).toBe(pm === "pnpm" && !nightly ? "allowBuilds:\n  esbuild: false\n" : undefined)
     expect((await runSetup<StatusResult>(["status", "--json"], join(parent, "site"))).json.stack).toEqual(result.json.stack)
   })
@@ -620,7 +615,7 @@ describe("vitehub init", () => {
         return { exitCode: 0 }
       }
       expect(existsSync(join(parent, "apps/site/pnpm-workspace.yaml"))).toBe(false)
-      atInstall.push(await readFile(join(parent, "pnpm-workspace.yaml"), "utf8"))
+      atInstall.push(await readText(parent, "pnpm-workspace.yaml"))
       return { exitCode: 0 }
     })
     expect(result.exitCode, result.stdout).toBe(0)
@@ -634,13 +629,13 @@ describe("vitehub init", () => {
   ])("writes the policy for %s at %s (workspace: %j)", async (target, policyPath, workspace) => {
     const parent = await createProject({ "pnpm-workspace.yaml": workspace })
     const result = await init([target, "--host", "node", "--features", "workflow", "--pm", "pnpm", "--yes"], parent, async () => {
-      const policy = await readFile(join(parent, target, policyPath), "utf8")
+      const policy = await readText(join(parent, target), policyPath)
       expect(parse(policy)).toMatchObject({ allowBuilds: { "@swc/core": false, "cbor-extract": false, esbuild: false } })
       return { exitCode: 0 }
     })
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.changes).toContainEqual(expect.objectContaining({ path: policyPath }))
-    if (policyPath === "pnpm-workspace.yaml") expect(await readFile(join(parent, "pnpm-workspace.yaml"), "utf8")).toBe(workspace)
+    if (policyPath === "pnpm-workspace.yaml") expect(await readText(parent, "pnpm-workspace.yaml")).toBe(workspace)
   })
 
   it.each([
@@ -650,7 +645,7 @@ describe("vitehub init", () => {
     const parent = await createProject()
     const atInstall: string[] = []
     const spawn: ViteHubCliSpawn = async () => {
-      atInstall.push(await readFile(join(parent, "app/pnpm-workspace.yaml"), "utf8"))
+      atInstall.push(await readText(parent, "app/pnpm-workspace.yaml"))
       return { exitCode: 0 }
     }
     const result = await init(["app", "--host", host, "--features", "workflow", "--yes"], parent, spawn)
@@ -701,9 +696,9 @@ describe("vitehub init", () => {
       const result = await init([".", "--host", "node", "--features", "kv", "--no-install", "--yes"], root)
       expect(result.exitCode, result.stdout).toBe(0)
       expect(result.json.install.packages).not.toContain(nuxtNitroPackage)
-      const config = await readFile(join(root, "nuxt.config.ts"), "utf8")
+      const config = await readText(root, "nuxt.config.ts")
       expect(locateViteHubConfig("nuxt.config.ts", config)).toMatchObject({ ok: true, site: { keys: { kv: { value: true }, host: { value: "node" } } } })
-      expect(await readFile(join(root, "package.json"), "utf8")).toBe(manifest)
+      expect(await readText(root, "package.json")).toBe(manifest)
     }
   })
 
@@ -720,7 +715,7 @@ describe("vitehub init", () => {
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.install.packages.slice(0, initPackages.nuxt.prod.length + 1)).toEqual(["vite-hub@>=0.5.1 <1", ...initPackages.nuxt.prod.slice(1), nuxtNitroPackage])
     expect(calls).toEqual([["pnpm", "add", ...result.json.install.packages]])
-    const config = await readFile(join(root, "nuxt.config.ts"), "utf8")
+    const config = await readText(root, "nuxt.config.ts")
     expect(locateViteHubConfig("nuxt.config.ts", config)).toMatchObject({ ok: true, site: { keys: { kv: { value: true }, host: { value: "node" } } } })
   })
 
@@ -738,7 +733,7 @@ describe("vitehub init", () => {
     const result = await init([".", "--host", "node", "--features", "kv", "--no-install", "--yes"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.install.packages.some(spec => spec.startsWith("nitro"))).toBe(false)
-    expect(await readFile(join(root, "package.json"), "utf8")).toBe(manifest)
+    expect(await readText(root, "package.json")).toBe(manifest)
   })
 
   it.each([

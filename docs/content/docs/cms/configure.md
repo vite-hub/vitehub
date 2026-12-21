@@ -88,6 +88,8 @@ export default defineContent({
 
 Set `tenants` to keep separate content for each site or customer of one app, in the same Blob store and Database. `content.tenant(id)` opens one tenant, and `tenants.resolve` takes the tenant from each request. [Tenants](/docs/cms/tenants) covers the setup, roles per tenant, and the Console tenant picker.
 
+- **Live rooms stay in their tenant.** Editors of one tenant co-edit a document in one room. The server picks the room from the request's tenant, so the same document of another tenant is a separate room, and a room of another tenant gets 403 with `CONTENT_TENANT_MISMATCH`.
+
 ### Base documents in every tenant
 
 Set `tenants: 'override'` on a collection to give every tenant the published documents of the base content. A tenant reads each base document until it saves its own at the same path:

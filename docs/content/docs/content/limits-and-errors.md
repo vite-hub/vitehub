@@ -64,7 +64,7 @@ icon: i-lucide-circle-alert
 - [Tenants](/docs/cms/tenants) need the Blob + Database store. `tenants` with the GitHub store throws `CONTENT_TENANTS_STORE_UNSUPPORTED` when `defineContent()` runs.
 - Tenant ids are 1 to 63 lower-case letters, digits, dots, and dashes. They start and end with a letter or digit, and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
 - A runtime keeps up to 64 tenant runtimes and drops the least recently used one. A tenant runtime that your code still holds keeps reading and writing, but its `onChange` listeners no longer hear writes made through the runtime that replaced it.
-- A tenant has no live co-editing yet: with `tenants.resolve`, `live` is off. A preview, a preview frame, or a share link works only on the tenant that signed it. `content.publishDue()` publishes the schedules of the base content only. Call `content.tenant(id).publishDue()` for a tenant.
+- Live rooms belong to the tenant of the request: editors of one tenant share a room, and a room of another tenant gets 403. A preview, a preview frame, or a share link works only on the tenant that signed it. `content.publishDue()` publishes the schedules of the base content only. Call `content.tenant(id).publishDue()` for a tenant.
 - `content.tenants.remove(id)` keeps the tenant's rows in `vitehub_content_sessions` until they expire.
 
 ## Errors

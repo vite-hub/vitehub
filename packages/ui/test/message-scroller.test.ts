@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Chat as ChatSFC } from "../src/components/chat.ts";
 import type { ChatProps, MessageScrollerItemProps } from "../registry/chat/types.ts";
 import {
-  calculatePrependScrollTop,
   MessageScrollerButton,
   MessageScrollerContent,
   MessageScrollerItem,
@@ -45,6 +44,107 @@ class MutationObserverStub {
 }
 
 const resizeObservers: ResizeObserverStub[] = [];
+
+function triggerResize(index = 0) {
+  resizeObservers[index]!.callback([], resizeObservers[index]!);
+}
+
+function mockViewport(
+  viewport: { element: Element },
+  options: {
+    clientHeight?: number;
+    scrollHeight?: number | (() => number);
+    scrollTop?: number;
+    syncScrollTo?: boolean;
+  } = {},
+) {
+  let scrollHeight = typeof options.scrollHeight === "number" ? options.scrollHeight : 500;
+  let scrollTop = options.scrollTop ?? 400;
+  const scrollTo = vi.fn();
+  if (options.syncScrollTo) {
+    scrollTo.mockImplementation(({ top }: ScrollToOptions) => {
+      if (Number.isFinite(top)) scrollTop = Number(top);
+    });
+  }
+  Object.defineProperties(viewport.element, {
+    clientHeight: { configurable: true, value: options.clientHeight ?? 100 },
+    scrollHeight: {
+      configurable: true,
+      get: typeof options.scrollHeight === "function" ? options.scrollHeight : () => scrollHeight,
+    },
+    scrollTop: {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    },
+    scrollTo: { configurable: true, value: scrollTo },
+  });
+  return {
+    scrollTo,
+    get scrollHeight() {
+      return scrollHeight;
+    },
+    set scrollHeight(value: number) {
+      scrollHeight = value;
+    },
+    get scrollTop() {
+      return scrollTop;
+    },
+    set scrollTop(value: number) {
+      scrollTop = value;
+    },
+  };
+}
+
+function mountScroller(options: {
+  attachTo?: Element;
+  buttonProps?: Record<string, unknown>;
+  includeButton?: boolean;
+  items?: string[];
+  manualScroll?: boolean;
+  onKeydown?: ReturnType<typeof vi.fn>;
+} = {}) {
+  const Harness = defineComponent({
+    setup: () => () => h(MessageScroller, options.manualScroll ? { manualScroll: true } : null, {
+      default: () => {
+        const viewportNode = h(
+          MessageScrollerViewport,
+          options.onKeydown ? { onKeydown: options.onKeydown } : null,
+          options.items
+            ? {
+                default: () => h(MessageScrollerContent, { items: options.items }, {
+                  default: () => options.items!.map((id) => h(MessageScrollerItem, { messageId: id }, { default: () => id })),
+                }),
+              }
+            : undefined,
+        );
+        return options.includeButton || options.buttonProps
+          ? [viewportNode, h(MessageScrollerButton, options.buttonProps ?? null)]
+          : viewportNode;
+      },
+    }),
+  });
+  const wrapper = mount(Harness, options.attachTo ? { attachTo: options.attachTo } : undefined);
+  return { viewport: wrapper.get("[data-slot='message-scroller-viewport']"), wrapper };
+}
+
+async function mountScrollableViewport(options: Parameters<typeof mountScroller>[0] & {
+  scrollHeight?: number;
+  scrollTop?: number;
+  syncScrollTo?: boolean;
+  triggerInitialScroll?: boolean;
+} = {}) {
+  const { viewport, wrapper } = mountScroller(options);
+  const metrics = mockViewport(viewport, {
+    scrollHeight: options.scrollHeight,
+    scrollTop: options.scrollTop,
+    syncScrollTo: options.syncScrollTo,
+  });
+  if (options.triggerInitialScroll !== false) await viewport.trigger("scroll");
+  return { metrics, scrollTo: metrics.scrollTo, viewport, wrapper };
+}
 
 beforeEach(() => {
   resizeObservers.length = 0;
@@ -177,10 +277,6 @@ describe("message scroller behavior", () => {
     expect(wrapper.findAll(".composer")).toHaveLength(1);
   });
 
-  it("preserves the reader offset when older content prepends", () => {
-    expect(calculatePrependScrollTop(240, 800, 1_100)).toBe(540);
-  });
-
   it("keeps the reader offset on prepend unless jumpOnPrepend is set", async () => {
     const items = ref(["two"]);
     const jumpOnPrepend = ref(false);
@@ -198,39 +294,26 @@ describe("message scroller behavior", () => {
     const wrapper = mount(Harness);
     const viewport = wrapper.find("[data-slot='message-scroller-viewport']");
     const content = wrapper.get("[data-slot='message-scroller-content']").element;
-    let scrollTop = 200;
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, get: () => 300 + 200 * content.children.length },
-      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
+    const metrics = mockViewport(viewport, {
+      scrollHeight: () => 300 + 200 * content.children.length,
+      scrollTop: 200,
     });
     await viewport.trigger("scroll");
 
     items.value = ["one", "two"];
     await wrapper.vm.$nextTick();
-    expect(scrollTop).toBe(400);
+    expect(metrics.scrollTop).toBe(400);
 
     jumpOnPrepend.value = true;
     await wrapper.vm.$nextTick();
     items.value = ["zero", "one", "two"];
     await wrapper.vm.$nextTick();
-    expect(scrollTop).toBe(400);
+    expect(metrics.scrollTop).toBe(400);
   });
 
   it("does not follow new content when manualScroll is set", async () => {
-    const scrollTo = vi.fn();
-    const wrapper = mount(MessageScroller, {
-      props: { manualScroll: true },
-      slots: { default: () => h(MessageScrollerViewport) },
-    });
-    const viewport = wrapper.find("[data-slot='message-scroller-viewport']");
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, value: 500 },
-      scrollTop: { configurable: true, value: 100, writable: true },
-      scrollTo: { configurable: true, value: scrollTo },
-    });
-    resizeObservers[0]!.callback([], resizeObservers[0]!);
+    const { scrollTo } = await mountScrollableViewport({ manualScroll: true, scrollTop: 100, triggerInitialScroll: false });
+    triggerResize();
 
     expect(scrollTo).not.toHaveBeenCalled();
   });
@@ -248,56 +331,18 @@ describe("message scroller behavior", () => {
     });
     const wrapper = mount(Harness);
     const viewport = wrapper.find("[data-slot='message-scroller-viewport']");
-    let scrollHeight = 500;
-    let scrollTop = 200;
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, get: () => scrollHeight },
-      scrollTop: {
-        configurable: true,
-        get: () => scrollTop,
-        set: (value: number) => { scrollTop = value; },
-      },
-    });
+    const metrics = mockViewport(viewport, { scrollTop: 200 });
     await viewport.trigger("scroll");
 
-    scrollHeight = 700;
+    metrics.scrollHeight = 700;
     items.value = ["new"];
     await wrapper.vm.$nextTick();
 
-    expect(scrollTop).toBe(200);
+    expect(metrics.scrollTop).toBe(200);
   });
 
   it("shows a jump control away from the live edge and follows on demand", async () => {
-    const scrollTo = vi.fn();
-    const Harness = defineComponent({
-      setup() {
-        return () =>
-          h(MessageScroller, null, {
-            default: () => [
-              h(MessageScrollerViewport, null, {
-                default: () =>
-                  h(
-                    MessageScrollerContent,
-                    { items: ["one"] },
-                    {
-                      default: () =>
-                        h(
-                          MessageScrollerItem,
-                          { messageId: "one" },
-                          {
-                            default: () => "One",
-                          },
-                        ),
-                    },
-                  ),
-              }),
-              h(MessageScrollerButton),
-            ],
-          });
-      },
-    });
-    const wrapper = mount(Harness, { attachTo: document.body });
+    const { viewport, wrapper } = mountScroller({ attachTo: document.body, includeButton: true, items: ["one"] });
     const inactiveButton = wrapper.get("[data-slot='message-scroller-button']");
     expect(inactiveButton.attributes()).toMatchObject({
       "data-active": "false",
@@ -305,21 +350,8 @@ describe("message scroller behavior", () => {
       inert: "",
       tabindex: "-1",
     });
-    const viewport = wrapper.find("[data-slot='message-scroller-viewport']");
-    let scrollHeight = 500;
-    let scrollTop = 200;
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, get: () => scrollHeight },
-      scrollTop: {
-        configurable: true,
-        get: () => scrollTop,
-        set: (value: number) => {
-          scrollTop = value;
-        },
-      },
-      scrollTo: { configurable: true, value: scrollTo },
-    });
+    const metrics = mockViewport(viewport, { scrollTop: 200 });
+    const { scrollTo } = metrics;
     await viewport.trigger("scroll");
     const button = wrapper.find("[data-slot='message-scroller-button']");
     expect(button.exists()).toBe(true);
@@ -333,29 +365,16 @@ describe("message scroller behavior", () => {
     expect(document.activeElement).toBe(viewport.element);
 
     scrollTo.mockClear();
-    scrollTop = 300;
+    metrics.scrollTop = 300;
     await viewport.trigger("scroll");
-    scrollHeight = 600;
-    resizeObservers[0]!.callback([], resizeObservers[0]!);
+    metrics.scrollHeight = 600;
+    triggerResize();
     expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", top: 600 });
     wrapper.unmount();
   });
 
   it("preserves a consumer-hidden jump control while active", async () => {
-    const Harness = defineComponent({
-      setup: () => () => h(MessageScroller, null, {
-        default: () => [h(MessageScrollerViewport), h(MessageScrollerButton, { hidden: true })],
-      }),
-    });
-    const wrapper = mount(Harness);
-    const viewport = wrapper.get("[data-slot='message-scroller-viewport']");
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, value: 500 },
-      scrollTop: { configurable: true, value: 200, writable: true },
-    });
-
-    await viewport.trigger("scroll");
+    const { wrapper } = await mountScrollableViewport({ buttonProps: { hidden: true }, scrollTop: 200 });
 
     const button = wrapper.get("[data-slot='message-scroller-button']");
     expect(button.attributes("data-active")).toBe("true");
@@ -371,24 +390,8 @@ describe("message scroller behavior", () => {
       removeListener: vi.fn(),
     }) satisfies MediaQueryList;
     const matchMedia = vi.spyOn(globalThis, "matchMedia").mockReturnValue(reducedMotion);
-    const scrollTo = vi.fn();
-    const Harness = defineComponent({
-      setup() {
-        return () => h(MessageScroller, null, {
-          default: () => [h(MessageScrollerViewport), h(MessageScrollerButton)],
-        });
-      },
-    });
-    const wrapper = mount(Harness);
-    const viewport = wrapper.get("[data-slot='message-scroller-viewport']");
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, value: 500 },
-      scrollTop: { configurable: true, value: 200, writable: true },
-      scrollTo: { configurable: true, value: scrollTo },
-    });
+    const { scrollTo, wrapper } = await mountScrollableViewport({ includeButton: true, scrollTop: 200 });
 
-    await viewport.trigger("scroll");
     await wrapper.get("[data-slot='message-scroller-button']").trigger("click");
 
     expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", top: 500 });
@@ -396,189 +399,83 @@ describe("message scroller behavior", () => {
   });
 
   it("stops following before user scrolling and follows content-only growth at the edge", async () => {
-    const scrollTo = vi.fn();
-    const Harness = defineComponent({
-      setup() {
-        return () =>
-          h(MessageScroller, null, {
-            default: () =>
-              h(MessageScrollerViewport, null, {
-                default: () =>
-                  h(
-                    MessageScrollerContent,
-                    { items: ["one"] },
-                    {
-                      default: () =>
-                        h(MessageScrollerItem, { messageId: "one" }, { default: () => "One" }),
-                    },
-                  ),
-              }),
-          });
-      },
-    });
-    const wrapper = mount(Harness);
-    const viewport = wrapper.find("[data-slot='message-scroller-viewport']");
+    const { metrics, scrollTo, viewport, wrapper } = await mountScrollableViewport({ items: ["one"], syncScrollTo: true });
     const content = wrapper.find("[data-slot='message-scroller-content']");
-    let scrollHeight = 500;
-    let scrollTop = 400;
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, get: () => scrollHeight },
-      scrollTop: {
-        configurable: true,
-        get: () => scrollTop,
-        set: (value: number) => {
-          scrollTop = value;
-        },
-      },
-      scrollTo: {
-        configurable: true,
-        value: scrollTo.mockImplementation(({ top }: ScrollToOptions) => {
-          if (Number.isFinite(top)) scrollTop = Number(top);
-        }),
-      },
-    });
-    await viewport.trigger("scroll");
 
     const observer = resizeObservers[0]!;
     expect(observer.targets.has(content.element)).toBe(true);
     scrollTo.mockClear();
-    scrollTop = 250;
+    metrics.scrollTop = 250;
     await viewport.trigger("wheel", { deltaY: -20 });
     await viewport.trigger("scroll");
-    scrollHeight = 600;
-    observer.callback([], observer);
+    metrics.scrollHeight = 600;
+    triggerResize();
     expect(scrollTo).not.toHaveBeenCalled();
 
-    scrollTop = 500;
+    metrics.scrollTop = 500;
     await viewport.trigger("scroll");
     scrollTo.mockClear();
-    scrollHeight = 700;
-    observer.callback([], observer);
+    metrics.scrollHeight = 700;
+    triggerResize();
     expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", top: 700 });
   });
 
   it("keeps following when a pointer interaction does not scroll", async () => {
-    const scrollTo = vi.fn();
-    const wrapper = mount(MessageScroller, {
-      slots: { default: () => h(MessageScrollerViewport) },
-    });
-    const viewport = wrapper.find("[data-slot='message-scroller-viewport']");
-    let scrollHeight = 500;
-    let scrollTop = 400;
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, get: () => scrollHeight },
-      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
-      scrollTo: { configurable: true, value: scrollTo },
-    });
-    await viewport.trigger("scroll");
+    const { metrics, scrollTo, viewport } = await mountScrollableViewport();
 
     await viewport.trigger("pointerdown");
     await viewport.trigger("pointerup");
-    scrollHeight = 600;
-    resizeObservers[0]!.callback([], resizeObservers[0]!);
+    metrics.scrollHeight = 600;
+    triggerResize();
 
     expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", top: 600 });
   });
 
   it("stops following when a cancelled touch gesture scrolls away", async () => {
-    const scrollTo = vi.fn();
-    const wrapper = mount(MessageScroller, {
-      slots: { default: () => h(MessageScrollerViewport) },
-    });
-    const viewport = wrapper.find("[data-slot='message-scroller-viewport']");
-    let scrollHeight = 500;
-    let scrollTop = 400;
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, get: () => scrollHeight },
-      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
-      scrollTo: { configurable: true, value: scrollTo },
-    });
-    await viewport.trigger("scroll");
+    const { metrics, scrollTo, viewport } = await mountScrollableViewport();
 
     await viewport.trigger("pointerdown");
     await viewport.trigger("pointercancel");
-    scrollTop = 250;
+    metrics.scrollTop = 250;
     await viewport.trigger("scroll");
-    scrollHeight = 600;
-    resizeObservers[0]!.callback([], resizeObservers[0]!);
+    metrics.scrollHeight = 600;
+    triggerResize();
 
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
   it("keeps following for downward wheel input at the live edge", async () => {
-    const scrollTo = vi.fn();
-    const wrapper = mount(MessageScroller, {
-      slots: { default: () => h(MessageScrollerViewport) },
-    });
-    const viewport = wrapper.find("[data-slot='message-scroller-viewport']");
-    let scrollHeight = 500;
-    let scrollTop = 400;
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, get: () => scrollHeight },
-      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
-      scrollTo: { configurable: true, value: scrollTo },
-    });
-    await viewport.trigger("scroll");
+    const { metrics, scrollTo, viewport } = await mountScrollableViewport();
 
     await viewport.trigger("wheel", { deltaY: 20 });
-    scrollHeight = 600;
-    resizeObservers[0]!.callback([], resizeObservers[0]!);
+    metrics.scrollHeight = 600;
+    triggerResize();
 
     expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", top: 600 });
   });
 
   it("stops following when keyboard input scrolls away from the live edge", async () => {
-    const scrollTo = vi.fn();
     const onKeydown = vi.fn();
-    const wrapper = mount(MessageScroller, {
-      slots: { default: () => h(MessageScrollerViewport, { onKeydown }) },
-    });
-    const viewport = wrapper.find("[data-slot='message-scroller-viewport']");
-    let scrollHeight = 500;
-    let scrollTop = 400;
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, get: () => scrollHeight },
-      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
-      scrollTo: { configurable: true, value: scrollTo },
-    });
-    await viewport.trigger("scroll");
+    const { metrics, scrollTo, viewport } = await mountScrollableViewport({ onKeydown });
 
     await viewport.trigger("keydown", { key: "PageUp" });
     expect(onKeydown).toHaveBeenCalledOnce();
-    scrollTop = 200;
+    metrics.scrollTop = 200;
     await viewport.trigger("scroll");
-    scrollHeight = 600;
-    resizeObservers[0]!.callback([], resizeObservers[0]!);
+    metrics.scrollHeight = 600;
+    triggerResize();
 
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
   it("keeps following for forward keyboard navigation at the live edge", async () => {
-    const scrollTo = vi.fn();
     const onKeydown = vi.fn();
-    const wrapper = mount(MessageScroller, {
-      slots: { default: () => h(MessageScrollerViewport, { onKeydown }) },
-    });
-    const viewport = wrapper.find("[data-slot='message-scroller-viewport']");
-    let scrollHeight = 500;
-    let scrollTop = 400;
-    Object.defineProperties(viewport.element, {
-      clientHeight: { configurable: true, value: 100 },
-      scrollHeight: { configurable: true, get: () => scrollHeight },
-      scrollTop: { configurable: true, get: () => scrollTop, set: (value: number) => { scrollTop = value; } },
-      scrollTo: { configurable: true, value: scrollTo },
-    });
-    await viewport.trigger("scroll");
+    const { metrics, scrollTo, viewport } = await mountScrollableViewport({ onKeydown });
 
     for (const key of ["ArrowDown", "End", "PageDown"]) await viewport.trigger("keydown", { key });
     expect(onKeydown).toHaveBeenCalledTimes(3);
-    scrollHeight = 600;
-    resizeObservers[0]!.callback([], resizeObservers[0]!);
+    metrics.scrollHeight = 600;
+    triggerResize();
 
     expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", top: 600 });
   });

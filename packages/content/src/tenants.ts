@@ -34,6 +34,8 @@ export interface ContentTenants {
    * document calls of `content` inside it use that tenant. Without `resolve`, it only runs `callback`.
    */
   run<TResult>(request: Request, callback: () => TResult | Promise<TResult>): Promise<TResult>
+  /** The tenant of the current request: null for the base content, undefined outside a request. Null without `resolve`. */
+  current(): string | null | undefined
 }
 
 const tenantRuntimesLimit = 64
@@ -115,7 +117,7 @@ export function contentDocumentOperations<TCollection extends string>(documents:
 }
 
 /** `content.tenant(id)` and `content.tenants` over the Content Workspace. `open` builds the runtime of one tenant. */
-export function createContentTenants<TRuntime>(partitions: () => ContentCollectionsRuntime["partitions"], open: (tenant: string) => TRuntime, run: ContentTenants["run"], close: (runtime: TRuntime) => Promise<void>): { tenant(id: string): TRuntime, opened(): Iterable<TRuntime>, tenants: ContentTenants } {
+export function createContentTenants<TRuntime>(partitions: () => ContentCollectionsRuntime["partitions"], open: (tenant: string) => TRuntime, requests: Pick<ContentTenants, "run" | "current">, close: (runtime: TRuntime) => Promise<void>): { tenant(id: string): TRuntime, opened(): Iterable<TRuntime>, tenants: ContentTenants } {
   const runtimes = new Map<string, TRuntime>()
   return {
     tenant(id) {
@@ -133,7 +135,8 @@ export function createContentTenants<TRuntime>(partitions: () => ContentCollecti
     },
     opened: () => runtimes.values(),
     tenants: {
-      run,
+      run: requests.run,
+      current: requests.current,
       list: async () => await partitions().list(),
       async remove(id) {
         const tenant = parseContentTenantId(id)

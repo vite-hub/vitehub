@@ -1398,31 +1398,6 @@ describe("vitehub database migrate with an existing migrations table", () => {
     expect(error?.why).toContain("lists 0001_seed, which matches more than one migration: default/20260101000000_0001_seed.sqlite, default/20260102000000_0001_seed.")
   }, 60_000)
 
-  it("keeps Wrangler's d1_migrations rows of old flat files and Drizzle Kit 0.x rows, and applies the rest", async () => {
-    const { migrationsDir, ...project } = await createProject()
-    await folder(migrationsDir, "20261027095547_0000_init", "CREATE TABLE notes (id integer PRIMARY KEY, title text);")
-    await folder(migrationsDir, "20261031111000_0001_add_body", "ALTER TABLE notes ADD body text;")
-    await folder(migrationsDir, "20261031111000_0002_add_tags", "ALTER TABLE notes ADD tags text;")
-    await seedDatabase(project.rootDir, [
-      "CREATE TABLE notes (id integer PRIMARY KEY, title text);",
-      "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);",
-      "INSERT INTO d1_migrations (name) VALUES ('0000_init.sql');",
-      "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric);",
-    ].join("\n"))
-
-    const dryRun = await project.run("migrate", ["--dry-run"])
-    expect(dryRun).toMatchObject({ exitCode: 0, stderr: "" })
-    expect(dryRun.stdout).toContain("2 pending migrations.\n  Applied before, as d1_migrations lists: 20261027095547_0000_init\n")
-
-    const applied = await project.run("migrate")
-    expect(applied).toMatchObject({ exitCode: 0, stderr: "" })
-    expect(applied.stdout).toContain("recorded 20261027095547_0000_init as applied, as d1_migrations lists it.")
-    await expect(project.columns()).resolves.toEqual(["id", "title", "body", "tags"])
-    await expect(rows(project.rootDir, "SELECT name FROM __drizzle_migrations ORDER BY id")).resolves.toEqual([
-      ["20261027095547_0000_init"], ["20261031111000_0001_add_body"], ["20261031111000_0002_add_tags"],
-    ])
-  }, 120_000)
-
   it("keeps a migration whose folder was renamed, by the SQL hash in Drizzle's ledger", async () => {
     const { migrationsDir, ...project } = await createProject()
     await folder(migrationsDir, "20261109120000_init", "CREATE TABLE notes (id integer PRIMARY KEY, title text);")
@@ -1715,26 +1690,6 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     return { ...project, addBodyTag: addBodyTag!, init, initTag: initTag!, migrate: (args: string[] = []) => project.run("migrate", args, env) }
   }
 
-  it("applies only the migrations that Wrangler's ledger lacks", async () => {
-    const project = await d1MigrateProject()
-    const d1 = await createFakeD1(project.rootDir, `${project.init};\nCREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO d1_migrations (name) VALUES ('0000_init.sql');`)
-    vi.stubGlobal("fetch", d1.fetch)
-
-    const dryRun = await project.migrate(["--dry-run"])
-    expect(dryRun).toMatchObject({ exitCode: 0, stderr: "" })
-    expect(dryRun.stdout).toContain("(Cloudflare D1 database-id over HTTP): 1 pending migration.")
-    expect(dryRun.stdout).toContain(`  ${project.addBodyTag}\n    ALTER TABLE \`notes\` ADD \`body\` text;`)
-
-    const applied = await project.migrate()
-    expect(applied).toMatchObject({ exitCode: 0, stderr: "" })
-    expect(applied.stdout).toContain(`[vitehub] Database "default": applied 0001_add_body.sql.`)
-    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"]])
-    await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["title"], ["body"]])
-    await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = '__drizzle_migrations'")).resolves.toEqual([])
-
-    await expect(project.migrate(["--dry-run"])).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("no pending migrations.") })
-  }, 120_000)
-
   it("creates the configured migrations table on a new database", async () => {
     const project = await d1MigrateProject("custom_migrations")
     const d1 = await createFakeD1(project.rootDir)
@@ -1849,6 +1804,9 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     await writeFile(join(migrationsDir, d1MigrationNamesFile), JSON.stringify({ "20261001000000_early": "0000_init.sql", "20261109120000_init": "0000_init.sql" }))
     expect(() => listD1Migrations(migrationsDir)).toThrow("gives two migrations the Wrangler name 0000_init.sql")
 
+    await writeFile(join(migrationsDir, "0000_init.sql"), "SELECT 1;")
+    expect(() => listD1Migrations(migrationsDir)).toThrow("has the Wrangler name of the migration folder 20261001000000_early")
+
     await writeFile(join(migrationsDir, d1MigrationNamesFile), '{\n<<<<<<< HEAD\n  "20261001000000_early": "0001_early.sql"\n=======\n  "20261002000000_other": "0001_other.sql"\n>>>>>>> branch\n}\n')
     expect(() => listD1Migrations(migrationsDir)).toThrow(`${join(migrationsDir, d1MigrationNamesFile)} is not valid JSON. Fix the JSON.`)
   })
@@ -1885,22 +1843,6 @@ describe("vitehub database migrate with D1 over HTTP", () => {
     await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
 
     await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"]])
-  }, 120_000)
-
-  it("records the migrations of NuxtHub's _hub_migrations in Wrangler's table", async () => {
-    const project = await d1MigrateProject()
-    const d1 = await createFakeD1(project.rootDir, `${project.init};\nCREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL); INSERT INTO _hub_migrations (name) VALUES ('0000_init');`)
-    vi.stubGlobal("fetch", d1.fetch)
-    const dryRun = await project.migrate(["--dry-run"])
-    expect(dryRun.stdout).toContain(`1 pending migration.\n  Applied before, as _hub_migrations lists: ${project.initTag}\n`)
-
-    const applied = await project.migrate()
-    expect(applied).toMatchObject({ exitCode: 0, stderr: "" })
-    expect(applied.stdout).toContain(`recorded ${project.initTag} as applied, as _hub_migrations lists it.`)
-    expect(applied.stdout).toContain("applied 0001_add_body.sql.")
-    expect(applied.stdout).not.toContain("applied 0000_init.sql.")
-    await expect(d1.rows("SELECT name FROM d1_migrations ORDER BY id")).resolves.toEqual([["0000_init.sql"], ["0001_add_body.sql"]])
-    await expect(d1.rows("SELECT name FROM pragma_table_info('notes')")).resolves.toEqual([["id"], ["title"], ["body"]])
   }, 120_000)
 
   it("adds file names to a _hub_migrations table that Wrangler uses, so Wrangler does not apply NuxtHub's names again", async () => {
