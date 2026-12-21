@@ -287,7 +287,7 @@ function cloneNitroConfig(value: unknown): NitroConfig {
     }
     nitro.cloudflare = { ...nitro.cloudflare, ...(wrangler ? { wrangler } : {}) }
   }
-  return nitro as NitroConfig
+  return nitro
 }
 
 function isGeneratedNitroRegistration(value: unknown, generatedPath: string): boolean {
