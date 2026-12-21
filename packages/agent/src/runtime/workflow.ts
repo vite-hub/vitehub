@@ -44,7 +44,7 @@ import type {
 
 import type { WorkflowDuration, WorkflowDriver, WorkflowStep } from "@vite-hub/workflow"
 import { invariant } from "@vite-hub/internal/invariant"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 export { workspaceAgentWithSourceRoot }
 
 export function agentWithColocatedSkills<Agent>(agent: Agent, sources: Parameters<typeof decodeColocatedAgentSkills>[0]): Agent {

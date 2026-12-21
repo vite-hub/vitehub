@@ -7,7 +7,7 @@
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { agentErrorMessage } from "../agent-error.ts"
 import type { StreamEvent } from "../messages.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type { AgentActivityStatus, AgentActivityTask, AgentRuntimeConfig, AgentDefinition, AgentRuntimeContext, AgentActivityUpdate } from "../types.ts"
 import { createAgentCallbackContext } from "./runtime-context.ts"
 

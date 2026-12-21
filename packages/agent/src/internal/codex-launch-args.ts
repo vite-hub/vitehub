@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 /** One Codex `-c key=value` override. `value` is a TOML value, such as `"text"` or `{ a = "b" }`. */
 export function codexConfigArg(key: string, value: string): string {

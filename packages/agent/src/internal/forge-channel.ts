@@ -1,6 +1,6 @@
 import type { Comment, Cursor, ForgeProvider, Page, ReactionContent, ResolvedThreadRef, Thread } from "forges"
 import type { AgentChannelDeliveryEffectContext, AgentChannelDeliveryEffects, AgentRunInput, AgentRuntimeConfig } from "../types.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { forgeErrorStatus } from "@vite-hub/internal/forge"
 import type { ForgeKind } from "@vite-hub/forge"
 import { isRuntimeRecord as isRecord } from "./runtime-type.ts"

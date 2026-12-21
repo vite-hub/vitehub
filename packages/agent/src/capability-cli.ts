@@ -17,7 +17,7 @@ import type {
   AgentToolSet,
 } from "./types.ts"
 import type { WorkspaceName } from "@vite-hub/workspace"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 type CliNode<TRuntimeConfig extends AgentRuntimeConfig, Name extends WorkspaceName> =
   | AgentCapabilityCliContribution<TRuntimeConfig, Name>

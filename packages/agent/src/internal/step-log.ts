@@ -15,7 +15,7 @@
  * log does not hold the calls after the loop, such as an output repair call. A retry of an attempt that
  * stopped after the loop replays the loop and makes those calls again.
  */
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { readAgentErrorProperty } from "../agent-error.ts"
 import type { LanguageModelMiddleware } from "ai"
 import { loadAiSdk } from "./ai-sdk-runtime.ts"

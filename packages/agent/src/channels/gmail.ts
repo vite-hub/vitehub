@@ -8,7 +8,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { createExecutionContext, createRuntimeContext } from "@vite-hub/runtime"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { useAgentConnectionClient } from "../capabilities/connection.ts"
 import { channelsConsoleHost } from "../channels-console-host.ts"
 import { agentHttpError } from "../http-error.ts"

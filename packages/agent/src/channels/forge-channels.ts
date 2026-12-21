@@ -8,7 +8,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { randomUUID } from "node:crypto"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { channelEnvValue } from "@vite-hub/channels/server"
 import { channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
 import { cleanSecret, createForgeChannelSyncProvider, getForgeChannelConfig, maybeString, withChannelSyncDefinition } from "@vite-hub/channels/server/internal"

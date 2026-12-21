@@ -1,4 +1,5 @@
-import { agentDiagnostics, isAgentTypeDiagnostic } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
+import { isAgentTypeDiagnostic } from "./agent-type-diagnostic.ts"
 
 const instructionMarkdown = () => import("./internal/instruction-markdown.ts")
 

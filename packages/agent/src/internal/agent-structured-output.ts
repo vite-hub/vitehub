@@ -6,7 +6,7 @@ import { toAgentRunResult } from "../agent-output.ts"
 
 import type { AgentOutputDefinition } from "../types.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 const agentOutputErrorMessages = {
   AGENT_OUTPUT_INVALID_JSON: "[vitehub] Agent output is not valid JSON.",

@@ -1,7 +1,7 @@
 import { typesafe } from "@vite-hub/gateways"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { askAiGateway } from "@vite-hub/gateways/internal"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { getMessageText } from "../messages.ts"
 import { resolveModelEmulation } from "./agent-emulation.ts"
 import { gatewayEnvValue } from "./gateway-env.ts"

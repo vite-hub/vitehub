@@ -24,7 +24,7 @@ import {
   baseAgentCapabilitiesResolver,
   resolveStaticCapabilityTools,
 } from "../capability-runtime.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { prepareAgentTools } from "../tool-runtime.ts"
 import { withAgentToolJsonSchema } from "../tool-schema.ts"
 import type {

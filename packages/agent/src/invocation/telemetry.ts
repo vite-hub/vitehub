@@ -16,7 +16,7 @@ import {
 import { isTraceContentAttributeKey, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { getAgentTelemetryConfiguration } from "../internal/agent-telemetry.ts"
 import { type AgentCapabilityRegistries, normalizeCapabilities } from "../capability-runtime.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { agentInvocationJournalTraceLogSymbol, agentInvocationJournalContentTraceLogSymbol } from "../trace.ts"
 import type {
   ResolvedAgentRuntimeContext,

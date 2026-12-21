@@ -1,7 +1,7 @@
 import {
   getViteHubErrorShape,
 } from "@vite-hub/runtime"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import {
   chatgptGatewayDiagnostic,
   readAgentErrorProperty,

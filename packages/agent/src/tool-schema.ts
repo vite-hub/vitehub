@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { withValibotJsonSchema } from "@vite-hub/internal/valibot"
 
 import { isRuntimeRecord } from "./internal/runtime-type.ts"

@@ -1,5 +1,5 @@
 import type { AgentInvocationStore } from "../invocations.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { isRuntimeRecord } from "./runtime-type.ts"
 

@@ -8,7 +8,7 @@ import type {
   AgentChannelDeliveryStatus,
   AgentRuntimeContext,
 } from "../types.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 export { agentChannelDeliveryOwnershipVerifier, withAgentChannelDeliveryOwnershipVerifier } from "./channel-delivery-ownership.ts"
 

@@ -23,7 +23,7 @@ import { runChannelHandler, withChatChannelHandlers } from "./internal/chat-chan
 import { withAgentChannelHistoryDefinition } from "./internal/channel-history.ts"
 import { defineMessageChannelInstructions } from "./internal/channels.ts"
 import type { AgentChannelChatRouteBody } from "./server.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import type { ChannelAdapter, ChannelDefinition, ChannelEvent, ChannelHandler, WebhookChannelAdapter } from "@vite-hub/channels"
 import { ignored } from "@vite-hub/channels"
 import { getChatChannelDefaults } from "@vite-hub/channels/server/internal"

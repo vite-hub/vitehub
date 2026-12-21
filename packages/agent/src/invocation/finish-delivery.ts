@@ -29,7 +29,7 @@ import {
   callChannelMessageMethod,
   setChannelDeliverySupportContext,
 } from "./channel-delivery.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import {
   isDurableChatErrorFallbackEffect,
   getChatCapabilityOptions,
