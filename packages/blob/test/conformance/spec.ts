@@ -7,9 +7,9 @@ import type { Result } from "@vite-hub/runtime"
 import type { BlobCapabilities } from "../../src/capabilities.ts"
 import type { BlobErrorCode, BlobStorage } from "../../src/types.ts"
 
-const path = (name: string) => `conformance/${name}`
+const defaultPath = (name: string) => `conformance/${name}`
 
-function operations(storage: () => BlobStorage): Omit<Record<keyof BlobCapabilities, CapabilityCall>, "nativeRange"> {
+function operations(storage: () => BlobStorage, path: typeof defaultPath): Omit<Record<keyof BlobCapabilities, CapabilityCall>, "nativeRange"> {
   return {
     cacheControl: () => storage().put(path("cache-control.txt"), "a", { cacheControl: "no-store" }),
     createOnly: () => storage().put(path("create-only.txt"), "a", { overwrite: false }),
@@ -28,7 +28,8 @@ function operations(storage: () => BlobStorage): Omit<Record<keyof BlobCapabilit
   }
 }
 
-export function defineBlobConformance(capabilities: BlobCapabilities, storage: () => BlobStorage): void {
+export function defineBlobConformance(capabilities: BlobCapabilities, storage: () => BlobStorage, options: { path?: typeof defaultPath } = {}): void {
+  const path = options.path ?? defaultPath
   it("exposes the declared capabilities on the store", () => {
     expect(storage().capabilities).toBe(capabilities)
   })
@@ -49,7 +50,7 @@ export function defineBlobConformance(capabilities: BlobCapabilities, storage: (
     expect(response.status).toBe(416)
     expect(response.headers.get("content-range")).toBe("bytes */0")
   })
-  defineCapabilityConformance({ capabilities, facts: ["nativeRange"], operations: operations(storage), primitive: "BLOB" })
+  defineCapabilityConformance({ capabilities, facts: ["nativeRange"], operations: operations(storage, path), primitive: "BLOB" })
 }
 
 const partSize = 5 * 1024 * 1024
@@ -60,7 +61,8 @@ function expectOk<T>(result: Result<T, BlobErrorCode>): T {
   return data as T
 }
 
-export function defineBlobRoundTrips(capabilities: BlobCapabilities, storage: () => BlobStorage, options: { signedLinksReachable?: boolean } = {}): void {
+export function defineBlobRoundTrips(capabilities: BlobCapabilities, storage: () => BlobStorage, options: { path?: typeof defaultPath, signedLinksReachable?: boolean } = {}): void {
+  const path = options.path ?? defaultPath
   describe("round trips", () => {
     it.runIf(capabilities.multipart)("uploads two parts, resumes the upload, and completes it", async () => {
       const first = new Uint8Array(partSize).fill(1)
