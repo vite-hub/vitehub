@@ -11,7 +11,28 @@ import { runScheduleFrom } from "../src/runtime/execute.ts"
 import { executeStaticSchedule as executeStaticScheduleHandler } from "../src/runtime/static.ts"
 import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { getScheduleRunStore, loadScheduleDefinition, resetScheduleRuntime, setScheduleRunStore, setScheduleRuntimeRegistry } from "../src/runtime/state.ts"
-import { createTestKVStore, makeAttempt, makeRun } from "./support/setup.ts"
+
+function createTestKVStore(): ScheduleKVStorage {
+  const data = new Map<string, unknown>()
+
+  return {
+    async delete(key) {
+      data.delete(key)
+    },
+    async get(key) {
+      return (data.get(key) ?? null) as never
+    },
+    async has(key) {
+      return data.has(key)
+    },
+    async keys(base = "") {
+      return [...data.keys()].filter(key => key.startsWith(base)).sort()
+    },
+    async set(key, value) {
+      data.set(key, value)
+    },
+  }
+}
 
 it("reports an unsupported dynamic cron when the Process Runtime loads the Definition", async () => {
   const cron = ["59", "23", "L", "*", "*"].join(" ")
@@ -876,35 +897,78 @@ describe("KV Schedule Run Store", () => {
     await expect(store.updateAttempt("missing", { status: "failed", updatedAt })).resolves.toBeUndefined()
   })
 
-  it("serializes concurrent creates for the same KV schedule run and attempt keys", async () => {
-    const runKv = createDelayedHasKVStore()
-    const runStore = createKVScheduleRunStore({ kvStore: runKv, prefix: "tests/runs-lock" })
-    const run = makeRun({ id: "run/1", scheduleId: "schedule/1", target: "daily/report" })
-    const runCreates = [runStore.createRun(run), runStore.createRun(run)]
-    await flushAsyncWork()
-    runKv.releaseHas()
-    const runResults = await Promise.allSettled(runCreates)
-    expect(runResults.filter(result => result.status === "fulfilled")).toHaveLength(1)
-    expect(runResults.filter(result => result.status === "rejected")).toHaveLength(1)
-    await expect(runStore.getRun("run/1")).resolves.toMatchObject({ id: "run/1" })
+  it("serializes concurrent creates for the same KV schedule run key", async () => {
+    const kvStore = createDelayedHasKVStore()
+    const store = createKVScheduleRunStore({ kvStore, prefix: "tests/runs-lock" })
+    const createdAt = new Date("2026-05-23T09:00:00.000Z")
+    const run = {
+      attemptCount: 0,
+      createdAt,
+      id: "run/1",
+      scheduleId: "schedule/1",
+      scheduledAt: createdAt,
+      status: "queued" as const,
+      target: "daily/report",
+      updatedAt: createdAt,
+    }
 
-    const attemptKv = createDelayedHasKVStore()
-    const attemptStore = createKVScheduleRunStore({ kvStore: attemptKv, prefix: "tests/run-attempts-lock" })
-    const attempt = makeAttempt({ id: "attempt/1", runId: "run/1" })
-    const attemptCreates = [attemptStore.createAttempt(attempt), attemptStore.createAttempt(attempt)]
+    const first = store.createRun(run)
+    const second = store.createRun(run)
     await flushAsyncWork()
-    attemptKv.releaseHas()
-    const attemptResults = await Promise.allSettled(attemptCreates)
-    expect(attemptResults.filter(result => result.status === "fulfilled")).toHaveLength(1)
-    expect(attemptResults.filter(result => result.status === "rejected")).toHaveLength(1)
-    await expect(attemptStore.getAttempt("attempt/1")).resolves.toMatchObject({ id: "attempt/1" })
+    kvStore.releaseHas()
+
+    const results = await Promise.allSettled([first, second])
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1)
+    expect(results.filter(result => result.status === "rejected")).toHaveLength(1)
+    await expect(store.getRun("run/1")).resolves.toMatchObject({ id: "run/1" })
+  })
+
+  it("serializes concurrent creates for the same KV schedule run attempt key", async () => {
+    const kvStore = createDelayedHasKVStore()
+    const store = createKVScheduleRunStore({ kvStore, prefix: "tests/run-attempts-lock" })
+    const createdAt = new Date("2026-05-23T09:00:00.000Z")
+    const attempt = {
+      createdAt,
+      id: "attempt/1",
+      runId: "run/1",
+      startedAt: createdAt,
+      status: "running" as const,
+      updatedAt: createdAt,
+    }
+
+    const first = store.createAttempt(attempt)
+    const second = store.createAttempt(attempt)
+    await flushAsyncWork()
+    kvStore.releaseHas()
+
+    const results = await Promise.allSettled([first, second])
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1)
+    expect(results.filter(result => result.status === "rejected")).toHaveLength(1)
+    await expect(store.getAttempt("attempt/1")).resolves.toMatchObject({ id: "attempt/1" })
   })
 
   it("serializes concurrent updates for the same KV schedule run and attempt keys", async () => {
     const kvStore = createDelayedGetKVStore()
     const store = createKVScheduleRunStore({ kvStore, prefix: "tests/update-lock" })
-    await store.createRun(makeRun({ id: "run/1", scheduleId: "schedule/1", target: "daily/report" }))
-    await store.createAttempt(makeAttempt({ id: "attempt/1", runId: "run/1" }))
+    const createdAt = new Date("2026-05-23T09:00:00.000Z")
+    await store.createRun({
+      attemptCount: 0,
+      createdAt,
+      id: "run/1",
+      scheduleId: "schedule/1",
+      scheduledAt: createdAt,
+      status: "queued",
+      target: "daily/report",
+      updatedAt: createdAt,
+    })
+    await store.createAttempt({
+      createdAt,
+      id: "attempt/1",
+      runId: "run/1",
+      startedAt: createdAt,
+      status: "running",
+      updatedAt: createdAt,
+    })
 
     kvStore.holdGets()
     const runStatus = store.updateRun("run/1", { status: "completed", updatedAt: new Date("2026-05-23T09:01:00.000Z") })
