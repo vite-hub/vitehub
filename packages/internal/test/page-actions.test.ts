@@ -55,14 +55,14 @@ it("reads anything that is not a layout as the defaults", () => {
   expect(readViteHubPageActionsLayout('{"order":[1,"a"],"bar":{"a":"yes","b":true}}')).toEqual({ order: ["a"], bar: { b: true }, named: {} })
 })
 
-function mount(actions: () => readonly ViteHubPageAction[], shortcuts?: Record<string, string>) {
+function mount(actions: () => readonly ViteHubPageAction[], shortcuts?: Record<string, string>, reservedKeys: string[] = []) {
   const pill = document.createElement("div")
   const bar = document.createElement("span")
   const menu = document.createElement("span")
   pill.append(bar, menu)
   document.body.append(pill)
   const controller = new AbortController()
-  const mounted = mountViteHubPageActions({ bar, menu, storage: "test-layout", actions, ...shortcuts ? { shortcuts, reservedKeys: ["J"] } : {}, signal: controller.signal })
+  const mounted = mountViteHubPageActions({ bar, menu, storage: "test-layout", actions, ...shortcuts ? { shortcuts, reservedKeys } : {}, signal: controller.signal })
   const panel = menu.shadowRoot!.querySelector<HTMLElement>(".customize")!
   return {
     ...mounted,
@@ -101,7 +101,7 @@ it("draws the bar and the menu from the layout, and Customize moves an action an
 })
 
 it("changes a shortcut, rejects conflicts, clears it and restores it with the layout", () => {
-  const open = () => mount(() => [...comments, measure], { comments: "C", measure: "S" })
+  const open = () => mount(() => [...comments, measure], { comments: "C", measure: "S" }, ["J"])
   const pill = open()
   pill.open()
   const key = (key: string, shiftKey = false) => new KeyboardEvent("keydown", { key, shiftKey, bubbles: true })
@@ -122,6 +122,24 @@ it("changes a shortcut, rejects conflicts, clears it and restores it with the la
   expect(pill.shortcut(key("c"))?.id).toBe("comments")
   pill.panel.querySelector<HTMLButtonElement>("[data-undo]")!.click()
   expect(pill.shortcut(key("c"))).toBeUndefined()
+})
+
+it("stops showing and dispatching a saved shortcut when the app reserves its key", () => {
+  const defaults = { comments: "C", measure: "S" }
+  const first = mount(() => [...comments, measure], defaults)
+  first.open()
+  const key = (key: string) => new KeyboardEvent("keydown", { key, bubbles: true })
+  first.panel.querySelector('[data-shortcut="comments"]')!.dispatchEvent(key("j"))
+  first.panel.querySelector('[data-shortcut="measure"]')!.dispatchEvent(key("c"))
+  expect(first.shortcut(key("j"))?.id).toBe("comments")
+
+  const next = mount(() => [...comments, measure], defaults, ["J"])
+  next.open()
+  expect(next.button("comments").hasAttribute("aria-keyshortcuts")).toBe(false)
+  expect(next.shortcut(key("j"))).toBeUndefined()
+  expect(next.shortcut(key("c"))?.id).toBe("measure")
+  next.panel.querySelector('[data-shortcut="comments"]')!.dispatchEvent(key("m"))
+  expect(next.shortcut(key("m"))?.id).toBe("comments")
 })
 
 it("moves a row with the arrow keys on its grip and says where it went", () => {

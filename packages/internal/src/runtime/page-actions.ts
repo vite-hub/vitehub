@@ -229,9 +229,11 @@ export function mountViteHubPageActions(options: ViteHubPageActionsOptions): Vit
   const narrow = matchMedia("(max-width: 480px)")
   let rows: ViteHubPageActionRow[] = []
   const arrange = () => {
-    const actions = options.actions().map(action => Object.hasOwn(shortcuts, action.id)
-      ? { ...action, keys: layout.shortcuts?.[action.id] ?? shortcuts[action.id]! }
-      : action)
+    const actions = options.actions().map((action) => {
+      if (!Object.hasOwn(shortcuts, action.id)) return action
+      const key = layout.shortcuts?.[action.id] ?? shortcuts[action.id]!
+      return { ...action, keys: options.reservedKeys?.includes(key) ? "" : key }
+    })
     rows = arrangeViteHubPageActions(actions, layout, narrow.matches)
   }
 
