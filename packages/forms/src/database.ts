@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { canStageHubEvent, emitCommittedHubEvent, emitHubEvent, hasHubEventListeners, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { and, asc, desc, eq, is, lt, lte, ne, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"
@@ -146,11 +147,10 @@ function parsePending(row: Row): { phase: FormReservationPhase, revision: string
   catch {
     return legacy
   }
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Reflect.get(parsed, "~reservation") === 1) {
-    const phase: unknown = Reflect.get(parsed, "phase")
-    const revision: unknown = Reflect.get(parsed, "revision")
+  if (isRecord(parsed) && parsed["~reservation"] === 1) {
+    const { phase, revision } = parsed
     if ((phase === "reserved" || phase === "publishing") && typeof revision === "string" && revision.length > 0) {
-      return { phase, revision, hasPayload: Object.hasOwn(parsed, "data"), data: Reflect.get(parsed, "data") }
+      return { phase, revision, hasPayload: Object.hasOwn(parsed, "data"), data: parsed.data }
     }
   }
   return legacy
@@ -313,21 +313,19 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
           eq(table().data, row.data),
           eq(table().updatedAt, row.updatedAt),
         )
-        if (options.action === "release") {
-          const deleted = await db().delete(table()).where(match).returning({ id: table().id })
-          if (deleted.length > 0) return { resolved: true, action: "release", id }
+        const unresolved = async (): Promise<ResolveFormReservationResult> => {
           const [remaining] = await db().select({ id: table().id }).from(table()).where(and(eq(table().id, id), eq(table().status, "pending"))).limit(1)
           return { resolved: false, reason: remaining ? "revision_mismatch" : "not_found" }
+        }
+        if (options.action === "release") {
+          const deleted = await db().delete(table()).where(match).returning({ id: table().id })
+          return deleted.length > 0 ? { resolved: true, action: "release", id } : unresolved()
         }
         if (!parsed.hasPayload) return { resolved: false, reason: "payload_missing" }
         const now = options.now ?? Date.now()
         const [updated] = await writeWithEvent(db(), row, target => target.update(table()).set({ status: "open", data: JSON.stringify(parsed.data), updatedAt: now }).where(match).returning())
-        if (updated) {
-          const submission = toSubmission(updated)
-          if (submission) return { resolved: true, action: "commit", id, submission }
-        }
-        const [remaining] = await db().select({ id: table().id }).from(table()).where(and(eq(table().id, id), eq(table().status, "pending"))).limit(1)
-        return { resolved: false, reason: remaining ? "revision_mismatch" : "not_found" }
+        const submission = updated ? toSubmission(updated) : undefined
+        return submission ? { resolved: true, action: "commit", id, submission } : unresolved()
       }),
     },
   }

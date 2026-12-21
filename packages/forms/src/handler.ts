@@ -1,7 +1,8 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { back, fail, guardRequest, json } from "./guard.ts"
 
 import { formsDiagnostics, isFormsDiagnostic } from "./errors.ts"
-import { checkForm, coerceFormFields } from "./fields.ts"
+import { checkForm, coerceFormFields, isJsonValue } from "./fields.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { FormAuthUser, FormDefinition, FormEmailMessage, FormIdentity, FormServices, FormSubmission, FormUser } from "./types.ts"
@@ -52,16 +53,6 @@ function canonicalJson(value: unknown): string {
   const serialized = JSON.stringify(value)
   if (serialized === undefined) return ""
   return JSON.stringify(canonicalizeJson(JSON.parse(serialized)))
-}
-
-function checkJson(value: unknown, seen: Set<object>): void {
-  if (value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return
-  if (typeof value !== "object" || seen.has(value)) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
-  const prototype: unknown = Object.getPrototypeOf(value)
-  if (!Array.isArray(value) && prototype !== null && Object.getPrototypeOf(prototype) !== null) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
-  seen.add(value)
-  for (const entry of Array.isArray(value) ? value : Object.values(value)) checkJson(entry, seen)
-  seen.delete(value)
 }
 
 /**
@@ -149,10 +140,7 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
       prepared.answer = result
       return false
     }
-    if (result !== undefined) {
-      if (!result || typeof result !== "object" || Array.isArray(result)) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
-      checkJson(result, new Set())
-    }
+    if (result !== undefined && (!isRecord(result) || !isJsonValue(result))) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
     prepared.success = html ? back(request, page, "sent", name) : json(201, { ...result, id: key ?? submission.id })
     const message = emailMessage(name, definition, submission)
     if (message) prepared.message = message
