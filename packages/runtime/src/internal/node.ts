@@ -20,15 +20,19 @@ export interface NodeRuntimeResourceInspectorOptions {
   readText?: ReadText
 }
 
-function observation(
-  name: string,
-  value: number | undefined,
+function observations(
   scope: RuntimeResourceScope,
   source: string,
-  unit: RuntimeResourceUnit,
+  entries: ReadonlyArray<readonly [string, number | undefined, RuntimeResourceUnit]>,
 ): RuntimeResourceObservation[] {
-  return value === undefined || !Number.isFinite(value) ? [] : [{ name, scope, source, unit, value }]
+  return entries.flatMap(([name, value, unit]) => value === undefined || !Number.isFinite(value) ? [] : [{ name, scope, source, unit, value }])
 }
+
+const unsupportedCgroup = (reason: string): { observations: RuntimeResourceObservation[], support: RuntimeResourceSupport } =>
+  ({ observations: [], support: { reason, scope: "service", source: "linux-cgroup-v2", supported: false } })
+
+const cgroupByteFiles = ["memory.current", "memory.peak", "memory.high", "memory.max", "memory.swap.current", "memory.swap.peak"] as const
+const cgroupEventKeys = ["high", "max", "oom", "oom_kill"] as const
 
 type TextReadResult = { error?: unknown, value?: string }
 
@@ -105,51 +109,26 @@ async function cgroupObservations(readText: ReadText, signal?: AbortSignal): Pro
   support: RuntimeResourceSupport
 }> {
   const membershipRead = await readResult(readText, "/proc/self/cgroup", signal)
-  if (membershipRead.value === undefined) {
-    return { observations: [], support: { reason: readFailureReason([membershipRead], "unsupported-runtime"), scope: "service", source: "linux-cgroup-v2", supported: false } }
-  }
+  if (membershipRead.value === undefined) return unsupportedCgroup(readFailureReason([membershipRead], "unsupported-runtime"))
   const relative = membershipRead.value.split("\n").find(line => line.startsWith("0::"))?.slice(3)
-  if (relative === undefined) {
-    return { observations: [], support: { reason: "unsupported-runtime", scope: "service", source: "linux-cgroup-v2", supported: false } }
-  }
+  if (relative === undefined) return unsupportedCgroup("unsupported-runtime")
   const mountinfoRead = await readResult(readText, "/proc/self/mountinfo", signal)
-  if (mountinfoRead.value === undefined) {
-    return { observations: [], support: { reason: readFailureReason([mountinfoRead], "mount-unavailable"), scope: "service", source: "linux-cgroup-v2", supported: false } }
-  }
+  if (mountinfoRead.value === undefined) return unsupportedCgroup(readFailureReason([mountinfoRead], "mount-unavailable"))
   const root = resolveLinuxCgroupV2Path(mountinfoRead.value, relative)
-  if (!root) {
-    return { observations: [], support: { reason: "mount-unavailable", scope: "service", source: "linux-cgroup-v2", supported: false } }
-  }
-  const reads = await Promise.all([
-    readResult(readText, join(root, "memory.current"), signal),
-    readResult(readText, join(root, "memory.peak"), signal),
-    readResult(readText, join(root, "memory.high"), signal),
-    readResult(readText, join(root, "memory.max"), signal),
-    readResult(readText, join(root, "memory.swap.current"), signal),
-    readResult(readText, join(root, "memory.swap.peak"), signal),
-    readResult(readText, join(root, "memory.events"), signal),
-    readResult(readText, join(root, "cpu.stat"), signal),
-  ])
-  const [current, peak, high, max, swapCurrent, swapPeak, events, cpu] = reads.map(result => result.value)
+  if (!root) return unsupportedCgroup("mount-unavailable")
+  const reads = await Promise.all([...cgroupByteFiles, "memory.events", "cpu.stat"].map(file => readResult(readText, join(root, file), signal)))
+  const [current, , , , , , events, cpu] = reads.map(result => result.value)
   if (current === undefined && events === undefined && cpu === undefined) {
-    return { observations: [], support: { reason: readFailureReason(reads, "interfaces-unavailable"), scope: "service", source: "linux-cgroup-v2", supported: false } }
+    return unsupportedCgroup(readFailureReason(reads, "interfaces-unavailable"))
   }
   const memoryEvents = pairs(events)
   const cpuValues = pairs(cpu)
   return {
-    observations: [
-      ...observation("memory.current", numericFile(current), "service", "linux-cgroup-v2", "bytes"),
-      ...observation("memory.peak", numericFile(peak), "service", "linux-cgroup-v2", "bytes"),
-      ...observation("memory.high", numericFile(high), "service", "linux-cgroup-v2", "bytes"),
-      ...observation("memory.max", numericFile(max), "service", "linux-cgroup-v2", "bytes"),
-      ...observation("memory.swap.current", numericFile(swapCurrent), "service", "linux-cgroup-v2", "bytes"),
-      ...observation("memory.swap.peak", numericFile(swapPeak), "service", "linux-cgroup-v2", "bytes"),
-      ...observation("memory.events.high", memoryEvents.high, "service", "linux-cgroup-v2", "count"),
-      ...observation("memory.events.max", memoryEvents.max, "service", "linux-cgroup-v2", "count"),
-      ...observation("memory.events.oom", memoryEvents.oom, "service", "linux-cgroup-v2", "count"),
-      ...observation("memory.events.oom_kill", memoryEvents.oom_kill, "service", "linux-cgroup-v2", "count"),
-      ...observation("cpu.usage", cpuValues.usage_usec, "service", "linux-cgroup-v2", "microseconds"),
-    ],
+    observations: observations("service", "linux-cgroup-v2", [
+      ...cgroupByteFiles.map((name, index): readonly [string, number | undefined, RuntimeResourceUnit] => [name, numericFile(reads[index]?.value), "bytes"]),
+      ...cgroupEventKeys.map((key): readonly [string, number | undefined, RuntimeResourceUnit] => [`memory.events.${key}`, memoryEvents[key], "count"]),
+      ["cpu.usage", cpuValues.usage_usec, "microseconds"],
+    ]),
     support: { scope: "service", source: "linux-cgroup-v2", supported: true },
   }
 }
@@ -162,24 +141,29 @@ export function nodeRuntimeResources(options: NodeRuntimeResourceInspectorOption
       const memory = memoryUsage()
       const usage = resourceUsage()
       const linux = process.platform === "linux"
+      const emptyRead: TextReadResult = {}
       const [cgroup, linuxMeminfo] = linux
         ? await Promise.all([cgroupObservations(readText, inspectOptions?.signal), readResult(readText, "/proc/meminfo", inspectOptions?.signal)])
-        : [{ observations: [], support: { reason: "unsupported-runtime", scope: "service", source: "linux-cgroup-v2", supported: false } as const }, {}] as const
+        : [unsupportedCgroup("unsupported-runtime"), emptyRead] as const
       const host = meminfo(linuxMeminfo.value)
       return {
         observedAt: now().toISOString(),
         observations: [
-          ...observation("memory.rss", memory.rss, "process", "node", "bytes"),
-          ...observation("memory.heap.total", memory.heapTotal, "process", "node", "bytes"),
-          ...observation("memory.heap.used", memory.heapUsed, "process", "node", "bytes"),
-          ...observation("memory.external", memory.external, "process", "node", "bytes"),
-          ...observation("memory.array_buffers", memory.arrayBuffers, "process", "node", "bytes"),
-          ...observation("memory.max_rss", usage.maxRSS * 1_024, "process", "node", "bytes"),
-          ...observation("cpu.user", usage.userCPUTime, "process", "node", "microseconds"),
-          ...observation("cpu.system", usage.systemCPUTime, "process", "node", "microseconds"),
-          ...observation("memory.available", availableMemory(), "process", "node", "bytes"),
-          ...observation("memory.available", host.MemAvailable, "host", "linux-proc", "bytes"),
-          ...observation("memory.swap.free", host.SwapFree, "host", "linux-proc", "bytes"),
+          ...observations("process", "node", [
+            ["memory.rss", memory.rss, "bytes"],
+            ["memory.heap.total", memory.heapTotal, "bytes"],
+            ["memory.heap.used", memory.heapUsed, "bytes"],
+            ["memory.external", memory.external, "bytes"],
+            ["memory.array_buffers", memory.arrayBuffers, "bytes"],
+            ["memory.max_rss", usage.maxRSS * 1_024, "bytes"],
+            ["cpu.user", usage.userCPUTime, "microseconds"],
+            ["cpu.system", usage.systemCPUTime, "microseconds"],
+            ["memory.available", availableMemory(), "bytes"],
+          ]),
+          ...observations("host", "linux-proc", [
+            ["memory.available", host.MemAvailable, "bytes"],
+            ["memory.swap.free", host.SwapFree, "bytes"],
+          ]),
           ...cgroup.observations,
         ],
         support: [

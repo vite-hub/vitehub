@@ -160,6 +160,17 @@ function normalizePublicError(code: unknown, message: unknown, options: unknown)
   return { cause, code, details, message, name: "ViteHubError", requestId, shape }
 }
 
+function normalizeOwnPublicError(target: object): NormalizedPublicError {
+  return normalizePublicError(
+    readOwnDataProperty(target, "code"),
+    readOwnDataProperty(target, "message"),
+    {
+      details: readOwnDataProperty(target, "details"),
+      requestId: readOwnDataProperty(target, "requestId"),
+    },
+  )
+}
+
 export class ViteHubError<
   TCode extends string = string,
   TDetails extends ViteHubErrorDetails = ViteHubErrorDetails,
@@ -191,14 +202,7 @@ export class ViteHubError<
     const existing = publicShapes.get(this)
     if (existing) return existing as ViteHubErrorShape<TCode, TDetails>
 
-    const normalized = normalizePublicError(
-      readOwnDataProperty(this, "code"),
-      readOwnDataProperty(this, "message"),
-      {
-        details: readOwnDataProperty(this, "details"),
-        requestId: readOwnDataProperty(this, "requestId"),
-      },
-    )
+    const normalized = normalizeOwnPublicError(this)
     publicShapes.set(this, normalized.shape)
     return normalized.shape as ViteHubErrorShape<TCode, TDetails>
   }
@@ -210,14 +214,7 @@ export function getViteHubErrorShape(value: unknown): ViteHubErrorShape | undefi
     const existing = publicShapes.get(value)
     if (existing) return existing
     if (readOwnDataProperty(value, "name") !== "ViteHubError") return
-    return normalizePublicError(
-      readOwnDataProperty(value, "code"),
-      readOwnDataProperty(value, "message"),
-      {
-        details: readOwnDataProperty(value, "details"),
-        requestId: readOwnDataProperty(value, "requestId"),
-      },
-    ).shape
+    return normalizeOwnPublicError(value).shape
   }
   catch {
     return

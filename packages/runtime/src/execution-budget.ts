@@ -230,21 +230,10 @@ function createBudget(state: BudgetState, limits: ExecutionBudgetLimits, control
         maxToolCalls: minDefined(limits.maxToolCalls, childLimits.maxToolCalls),
       }, childController, childNode, options.signal, childDeadlineController)
     },
-    consume(counter, amount = 1) {
-      consume(counter, amount)
-    },
-    recordInputBytes(amount) {
-      assertAvailable("inputBytes", amount)
-      state.usage.inputBytes += amount
-    },
-    recordOutputBytes(amount) {
-      assertAvailable("outputBytes", amount)
-      state.usage.outputBytes += amount
-    },
-    recordRetry() {
-      assertAvailable("retries", 1)
-      state.usage.retries += 1
-    },
+    consume,
+    recordInputBytes: amount => consume("inputBytes", amount),
+    recordOutputBytes: amount => consume("outputBytes", amount),
+    recordRetry: () => consume("retries", 1),
     recordToolCall(inputBytes = 0) {
       assertAvailable("toolCalls", 1)
       if (inputBytes !== 0) assertAvailable("inputBytes", inputBytes)
@@ -252,29 +241,28 @@ function createBudget(state: BudgetState, limits: ExecutionBudgetLimits, control
       if (inputBytes !== 0) state.usage.inputBytes += inputBytes
     },
     snapshot() {
-      const remainingTime = limits.deadlineAt === undefined ? undefined : Math.max(0, limits.deadlineAt - Date.now())
+      const remaining: ExecutionBudgetSnapshot["remaining"] = {}
+      for (const counter of budgetCounters) {
+        const limit = limits[limitKey[counter]]
+        if (limit !== undefined) remaining[counter] = Math.max(0, limit - state.usage[counter])
+      }
+      if (limits.deadlineAt !== undefined) remaining.timeMs = Math.max(0, limits.deadlineAt - Date.now())
       return {
         cancelled: state.controller.signal.aborted || controller.signal.aborted || state.sharedController.signal.aborted,
         ...(limits.deadlineAt === undefined ? {} : { deadlineAt: limits.deadlineAt }),
         limits: { ...limits },
-        remaining: {
-          ...(limits.maxInputBytes === undefined ? {} : { inputBytes: Math.max(0, limits.maxInputBytes - state.usage.inputBytes) }),
-          ...(limits.maxOutputBytes === undefined ? {} : { outputBytes: Math.max(0, limits.maxOutputBytes - state.usage.outputBytes) }),
-          ...(limits.maxRetries === undefined ? {} : { retries: Math.max(0, limits.maxRetries - state.usage.retries) }),
-          ...(limits.maxToolCalls === undefined ? {} : { toolCalls: Math.max(0, limits.maxToolCalls - state.usage.toolCalls) }),
-          ...(remainingTime === undefined ? {} : { timeMs: remainingTime }),
-        },
+        remaining,
         usage: { ...state.usage },
       }
     },
   }
 }
 
+const limitKey: Record<ExecutionBudgetCounter, keyof ExecutionBudgetLimits> = { inputBytes: "maxInputBytes", outputBytes: "maxOutputBytes", retries: "maxRetries", toolCalls: "maxToolCalls" }
+const budgetCounters: readonly ExecutionBudgetCounter[] = ["inputBytes", "outputBytes", "retries", "toolCalls"]
+
 function limitFor(counter: ExecutionBudgetCounter, limits: ExecutionBudgetLimits) {
-  if (counter === "inputBytes") return limits.maxInputBytes
-  if (counter === "outputBytes") return limits.maxOutputBytes
-  if (counter === "retries") return limits.maxRetries
-  return limits.maxToolCalls
+  return limits[limitKey[counter]]
 }
 
 function minDefined(left: number | undefined, right: number | undefined) {
