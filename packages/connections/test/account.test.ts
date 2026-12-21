@@ -2,13 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import { accountFromIdToken, providerAccount } from "../src/account.ts"
 import { defineConnection } from "../src/definition.ts"
-import { connect, createTestRuntime } from "./helpers.ts"
+import { connect } from "./helpers.ts"
+import { base64Url, connectMail } from "./support/runtime.ts"
 
 import type { ConnectionProvider } from "../src/types.ts"
-
-function base64Url(text: string): string {
-  return btoa(String.fromCharCode(...new TextEncoder().encode(text))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
 
 function idToken(claims: unknown): string {
   return `${base64Url(JSON.stringify({ alg: "RS256" }))}.${base64Url(JSON.stringify(claims))}.signature`
@@ -64,24 +61,20 @@ describe("OpenID Connect account default", () => {
 
 describe("OAuth provider without account or apis", () => {
   it("connects and stores the ID token account", async () => {
-    const definition = defineConnection({ provider: oidcProvider(), scopes: ["profile"] })
-    const test = createTestRuntime(definition)
-    await connect(test, { id_token: idToken({ sub: "account-1", email: "owner@example.com" }) })
+    const test = await connectMail(defineConnection({ provider: oidcProvider(), scopes: ["profile"] }), { id_token: idToken({ sub: "account-1", email: "owner@example.com" }) })
     const inspection = await test.runtime.inspect("mail")
     expect(inspection).toMatchObject({ account: { id: "account-1", email: "owner@example.com" }, actions: [], status: "connected" })
     expect(new URL(test.provider.calls[0]!.url).origin).toBe("https://auth.example.com")
   })
 
   it("quarantines a reconnect that does not identify the account", async () => {
-    const test = createTestRuntime(defineConnection({ provider: oidcProvider(), scopes: [] }))
-    await connect(test, { id_token: idToken({ sub: "account-1" }) })
+    const test = await connectMail(defineConnection({ provider: oidcProvider(), scopes: [] }), { id_token: idToken({ sub: "account-1" }) })
     await expect(connect(test, { id_token: "invalid" })).rejects.toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
     expect(await test.runtime.inspect("mail")).toMatchObject({ account: { id: "account-1" }, status: "reauth_required" })
   })
 
   it("rejects requests to any origin because it has no API catalogs", async () => {
-    const test = createTestRuntime(defineConnection({ provider: oidcProvider(), scopes: [] }))
-    await connect(test, { id_token: idToken({ sub: "account-1" }) })
+    const test = await connectMail(defineConnection({ provider: oidcProvider(), scopes: [] }), { id_token: idToken({ sub: "account-1" }) })
     const before = test.provider.calls.length
     await expect(test.runtime.client("mail", {}).fetch("https://auth.example.com/userinfo")).rejects.toMatchObject({ code: "CONNECTIONS_ORIGIN_NOT_ALLOWED" })
     expect(test.provider.calls).toHaveLength(before)
