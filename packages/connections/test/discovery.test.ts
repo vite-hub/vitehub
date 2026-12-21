@@ -1,35 +1,17 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { discoverConnectionDefinitions } from "../src/discovery.ts"
+import { tempDir, writeFiles } from "./support/fs.ts"
 
-const tempDirs: string[] = []
-
-async function createTempProject(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-connections-discovery-"))
-  tempDirs.push(root)
-  return root
-}
-
-async function touch(root: string, path: string): Promise<void> {
-  const file = join(root, path)
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, "export default {}\n")
-}
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+const createTempProject = () => tempDir("vitehub-connections-discovery-")
+const touch = (root: string, ...paths: string[]) => writeFiles(root, Object.fromEntries(paths.map(path => [path, "export default {}\n"])))
 
 describe("discoverConnectionDefinitions", () => {
   it("discovers server connections by file path", async () => {
     const root = await createTempProject()
-    await touch(root, "server/connections/gmail.ts")
-    await touch(root, "server/connections/google/drive.ts")
-    await touch(root, "server/connections/billing/index.ts")
+    await touch(root, "server/connections/gmail.ts", "server/connections/google/drive.ts", "server/connections/billing/index.ts")
 
     expect(discoverConnectionDefinitions({ rootDir: root })).toEqual([
       { handler: join(root, "server/connections/billing/index.ts"), name: "billing", source: "server-connections" },
@@ -40,8 +22,7 @@ describe("discoverConnectionDefinitions", () => {
 
   it("preserves filesystem-valid punctuation, spaces, and Unicode in names", async () => {
     const root = await createTempProject()
-    await touch(root, "server/connections/sales+ops.ts")
-    await touch(root, "server/connections/team/客户 inbox.ts")
+    await touch(root, "server/connections/sales+ops.ts", "server/connections/team/客户 inbox.ts")
     expect(discoverConnectionDefinitions({ rootDir: root }).map(definition => definition.name).sort())
       .toEqual(["sales+ops", "team/客户 inbox"])
   })
@@ -76,8 +57,7 @@ describe("discoverConnectionDefinitions", () => {
 
   it("uses configured server directories instead of the default", async () => {
     const root = await createTempProject()
-    await touch(root, "server/connections/ignored.ts")
-    await touch(root, "custom-server/connections/gmail.ts")
+    await touch(root, "server/connections/ignored.ts", "custom-server/connections/gmail.ts")
 
     expect(discoverConnectionDefinitions({ rootDir: root, serverDirs: [join(root, "custom-server")] })).toEqual([
       { handler: join(root, "custom-server/connections/gmail.ts"), name: "gmail", source: "server-connections" },
@@ -86,8 +66,7 @@ describe("discoverConnectionDefinitions", () => {
 
   it("rejects duplicate names across server directories", async () => {
     const root = await createTempProject()
-    await touch(root, "a/connections/gmail.ts")
-    await touch(root, "b/connections/gmail.ts")
+    await touch(root, "a/connections/gmail.ts", "b/connections/gmail.ts")
 
     expect(() => discoverConnectionDefinitions({ rootDir: root, serverDirs: [join(root, "a"), join(root, "b")] }))
       .toThrow("Duplicate connection name \"gmail\"")
