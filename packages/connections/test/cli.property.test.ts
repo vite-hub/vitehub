@@ -2,7 +2,8 @@ import fc from "fast-check"
 import { describe, expect, it } from "vitest"
 
 import { hostileKey, propertyRuns } from "../../internal/test-utils/property.ts"
-import { createConnectionsCliContributor, runConnectionsCli } from "../src/cli.ts"
+import { createConnectionsCliContributor } from "../src/cli.ts"
+import { createCliHarness } from "./support/http.ts"
 
 const known = createConnectionsCliContributor().namespaces[0]!.features.map(feature => feature.name)
 const objectNames = Object.getOwnPropertyNames(Object.prototype)
@@ -10,13 +11,9 @@ const unknown = fc.oneof(fc.constantFrom(...objectNames), hostileKey).filter(nam
 const flags = fc.constantFrom<string[]>([], ["--help"], ["--json"])
 
 async function run(command: string, args: string[]) {
-  const output = { stderr: "", stdout: "" }
-  const code = await runConnectionsCli(command, args, {
-    env: {},
-    stderr: { write: (chunk: string | Uint8Array) => (output.stderr += String(chunk)) },
-    stdout: { write: (chunk: string | Uint8Array) => (output.stdout += String(chunk)) },
-  })
-  return { ...output, code }
+  const cli = createCliHarness({ url: "" })
+  const code = await cli.run(command, args)
+  return { ...cli.output, code }
 }
 
 describe("vitehub connections commands (#6909)", () => {
