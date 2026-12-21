@@ -7,10 +7,18 @@ import { apiKey } from "../src/api-key.ts"
 import { defineConnection } from "../src/definition.ts"
 import { connectionsErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { connect, createTestRuntime, testProvider } from "./helpers.ts"
+import { connectMail, MAIL_LABELS_URL } from "./support/runtime.ts"
 import * as connections from "../src/index.ts"
 import * as connectionsServer from "../src/server.ts"
 
+import type { TestRuntime } from "./helpers.ts"
+
 const definition = defineConnection({ api: { mail: ["labels.*"] }, provider: testProvider(), scopes: ["mail.modify"] })
+const mailDefinitions = { mail: async () => ({ default: definition }) }
+
+function configureMail(test: TestRuntime) {
+  setConnectionsRuntimeConfig({ definitions: mailDefinitions, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+}
 
 declare global {
   interface ViteHubConnectionDefinitionModules {
@@ -26,11 +34,10 @@ it("exports the same useConnection from both entry points", () => {
 })
 
 it("resolves nested API methods lazily and dispatches their input", async () => {
-  const test = createTestRuntime()
-  await connect(test)
+  const test = await connectMail()
   const list = useConnection("mail").mail.labels.list
   const before = test.provider.calls.length
-  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+  configureMail(test)
   expect(await list({ userId: "a/b" })).toEqual([undefined, { labels: [{ id: "INBOX" }] }])
   expect(test.provider.calls.slice(before)).toMatchObject([
     { method: "GET", url: "https://mail.example.com/mail/v1/users/a%2Fb/labels" },
@@ -38,11 +45,10 @@ it("resolves nested API methods lazily and dispatches their input", async () => 
 })
 
 it("keeps public fetch separate from nested API methods", async () => {
-  const test = createTestRuntime()
-  await connect(test)
+  const test = await connectMail()
   const fetch = useConnection("mail").fetch
-  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
-  const [error, response] = await fetch(new URL("https://mail.example.com/mail/v1/users/me/labels"), { headers: { Accept: "application/json" } })
+  configureMail(test)
+  const [error, response] = await fetch(new URL(MAIL_LABELS_URL), { headers: { Accept: "application/json" } })
   expect(error).toBeUndefined()
   expect(response?.status).toBe(200)
   expect(await response?.json()).toEqual({ labels: [{ id: "INBOX" }] })
@@ -50,9 +56,8 @@ it("keeps public fetch separate from nested API methods", async () => {
 })
 
 it("serializes nested API proxies without dispatching provider calls", async () => {
-  const test = createTestRuntime()
-  await connect(test)
-  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+  const test = await connectMail()
+  configureMail(test)
   const connection = useConnection("mail")
   const before = test.provider.calls.length
   expect(JSON.stringify({ api: connection.mail, labels: connection.mail.labels })).toBe("{}")
@@ -61,9 +66,8 @@ it("serializes nested API proxies without dispatching provider calls", async () 
 })
 
 it("rejects surrounding whitespace in Connection names", async () => {
-  const test = createTestRuntime()
-  await connect(test)
-  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+  const test = await connectMail()
+  configureMail(test)
   expect(() => useConnection(" mail " as string)).toThrow("Connection name")
   const connection = useConnection("mail")
   expect(connection.name).toBe("mail")
@@ -71,14 +75,14 @@ it("rejects surrounding whitespace in Connection names", async () => {
 
 it("resolves the Connection status, and rejects failures other than a missing Connection or store config", async () => {
   const test = createTestRuntime()
-  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, fetch: test.provider.fetch, now: () => test.now.value, store: test.store })
+  configureMail(test)
   await expect(useConnection("mail").status()).resolves.toEqual([undefined, "disconnected"])
   await connect(test)
   await expect(useConnection("mail").status()).resolves.toEqual([undefined, "connected"])
-  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, store: () => Promise.reject(connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "key" })) })
+  setConnectionsRuntimeConfig({ definitions: mailDefinitions, store: () => Promise.reject(connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "key" })) })
   await expect(useConnection("mail").status()).resolves.toEqual([undefined, "disconnected"])
   await expect(useConnection("missing" as string).status()).resolves.toEqual([undefined, "disconnected"])
-  setConnectionsRuntimeConfig({ definitions: { mail: async () => ({ default: definition }) }, store: () => Promise.reject(new Error("no store")) })
+  setConnectionsRuntimeConfig({ definitions: mailDefinitions, store: () => Promise.reject(new Error("no store")) })
   await expect(useConnection("mail").status()).rejects.toThrow("no store")
 })
 
@@ -104,7 +108,7 @@ it("uses the registry that the vite dev Nitro plugin installs", async () => {
   installConnectionsRegistry({
     activityRetention: undefined,
     database: async () => { throw new Error("installed database") },
-    default: { mail: async () => ({ default: definition }) },
+    default: mailDefinitions,
     docs: undefined,
   })
   await expect(getConnectionsRuntime().inspect("mail")).rejects.toThrow("installed database")
