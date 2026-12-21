@@ -91,7 +91,8 @@ import {
   routePrefix,
   toDurableRequestReply,
 } from "../request.ts"
-import type { DurableSocket, DurableSockets, LocalNotify, LocalRequestOptions, RealtimeRoomRequestResult } from "../request.ts"
+import { createRoomTargets, liveSocketMs } from "./room-targets.ts"
+import type { DurableSockets, LocalNotify, LocalRequestOptions, RealtimeRoomRequestResult } from "../request.ts"
 import { hasNativeCloudflareSql } from "../cloudflare-sql.ts"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
@@ -139,7 +140,6 @@ const maxSaveRetryMs = 60_000
 const holdIntervalMs = 60_000
 const messageSync = 0
 const keepalivePing = new TextEncoder().encode(realtimeKeepalivePing)
-const liveSocketMs = 45_000
 
 export const realtimePersistenceDefaults = Object.freeze({ debounce: 2_000, maxWait: 10_000 })
 
@@ -1721,44 +1721,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   const pendingRequests = new Map<string, { peer: string, settle: (result: RealtimeRoomRequestResult) => void }>()
   const peerSeen = new Map<string, number>()
 
-  function durableSocketSeen(socket: DurableSocket, state: Record<string, unknown>, durable: DurableSockets, now: number): number {
-    const pinged = durable.getWebSocketAutoResponseTimestamp?.(socket)?.getTime() ?? 0
-    const counted = typeof state.s === "number" ? state.s : 0
-    const messaged = typeof state.i === "string" ? peerSeen.get(state.i) ?? 0 : 0
-    if (pinged || counted || messaged) return Math.max(pinged, counted, messaged)
-    socket.serializeAttachment?.({ ...state, s: now })
-    return now
-  }
-
-  type RoomTarget = { id: string, send: (frame: Uint8Array) => void, seen: () => number, close: (code: number, reason: string) => void }
-
-  function durableTargets(keys: readonly string[], durable: DurableSockets): RoomTarget[] {
-    const channels = new Set(keys.map(key => `vitehub:realtime:${key}`))
-    return durable.getWebSockets().flatMap((socket) => {
-      const state = socket.deserializeAttachment()
-      if (!state || typeof state !== "object" || !("i" in state) || typeof state.i !== "string" || !("t" in state)) return []
-      const topics = state.t
-      if (!(topics instanceof Set) || ![...topics].some(topic => channels.has(topic))) return []
-      return [{
-        id: state.i,
-        send: (frame: Uint8Array) => socket.send(frame),
-        seen: () => durableSocketSeen(socket, { ...state }, durable, Date.now()),
-        close: (code: number, reason: string) => socket.close(code, reason),
-      }]
-    })
-  }
-
-  function requestTargets(key: string, durable: DurableSockets | undefined): RoomTarget[] {
-    if (durable) return durableTargets([key], durable)
-    const room = openRooms.get(key)
-    if (!room) return []
-    return [...room.peers].map(peer => ({
-      id: peer.id,
-      send: (frame: Uint8Array) => peer.send(frame),
-      seen: () => peerSeen.get(peer.id) ?? 0,
-      close: (code: number, reason: string) => peer.close(code, reason),
-    }))
-  }
+  const { connectedUsers, durableTargets, requestTargets } = createRoomTargets(openRooms, peerSeen)
 
   async function requestRoom(definitionName: string, documentId: string, body: unknown, ask: LocalRequestOptions, durable?: DurableSockets): Promise<RealtimeRoomRequestResult> {
     let definition: RealtimeDefinition
@@ -1811,7 +1774,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const since = Date.now() - liveSocketMs
     return requestTargets(realtimeRoomKey(definitionName, documentId, roomScope(definition, user ?? null)), durable).filter(target => target.seen() > since).length
   }
-  localConnectionCounters().add(new WeakRef(countRoom))
+
+  const connections = { count: countRoom, users: connectedUsers }
+  localConnectionCounters().add(new WeakRef(connections))
 
   async function targetKeys(definitionName: string, documentId: string, user: Parameters<LocalNotify>[3]): Promise<string[]> {
     const definition = await getDefinition(definitionName).catch(() => undefined)
@@ -1828,7 +1793,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     documentId: string,
     user: Parameters<LocalNotify>[3],
     durable: DurableSockets | undefined,
-    visit: (target: RoomTarget) => void,
+    visit: (target: ReturnType<typeof requestTargets>[number]) => void,
   ): Promise<{ count: number, keys: string[] }> {
     const keys = await targetKeys(definitionName, documentId, user)
     if (keys.length === 0) return { count: 0, keys }
@@ -2344,8 +2309,11 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       if (searchParams.has("close")) {
         return { closed: await closeRoom(definitionName, documentId, recipient(), durable) }
       }
+      if (searchParams.has("connectedUsers")) {
+        return { users: connections.users(definitionName, documentId, singleUser, durable) }
+      }
       if (searchParams.has("connections")) {
-        return { connections: await countRoom(definitionName, documentId, singleUser, durable) }
+        return { connections: await connections.count(definitionName, documentId, singleUser, durable) }
       }
       if (searchParams.has("people")) {
         return { people: await roomPeople(definitionName, documentId, singleUser) }
