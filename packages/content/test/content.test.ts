@@ -7,7 +7,7 @@ import sqliteFullTextSearch from "comark-content/plugins/sqlite-full-text-search
 import comarkUi from "comark-ui/html"
 import { setTimeout as delay } from "node:timers/promises"
 import { runInNewContext } from "node:vm"
-import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
+import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest"
 
 import { defineSource, github, useSource } from "@vite-hub/source"
 import { clearSources, registerSourceLoaders, registerSources } from "@vite-hub/source/internal/registry"
@@ -39,6 +39,35 @@ function deferred() {
   return { promise, resolve }
 }
 
+function track<T extends { dispose: () => Promise<void> }>(instance: T): T {
+  onTestFinished(() => instance.dispose())
+  return instance
+}
+
+function nativeSource(content: string, key = "index.md") {
+  return { keys: () => [key], getItem: () => content, getItemRaw: () => content }
+}
+
+function singleItemSource(content: string, path = "guide.md", key = "guide") {
+  return { async items() { return [{ key, path, content }] } }
+}
+
+function versionedSource(
+  name: string,
+  keys: string[],
+  nextRevision: () => number | string,
+  format: (id: string, key: string) => string = id => `revision ${id}`,
+) {
+  return {
+    name,
+    async resolveRevision() { return { id: String(nextRevision()), immutable: true } },
+    async getKeys() { return keys },
+    async getItem(key: string, ctx: { revision?: { id: string } }) {
+      return { content: format(ctx.revision?.id ?? "", key), key }
+    },
+  }
+}
+
 function testPlugin(name: string, setup: ContentPlugin["setup"]): ContentPlugin {
   return { name, setup }
 }
@@ -50,29 +79,18 @@ describe("contentSource", () => {
       async getKeys() { return ["guide"] },
       async getItem() { return { content: "# Guide\n", key: "guide", path } },
     })
-    const content = defineContent({ sources: { docs: source } })
-    try {
-      await expect(content.list("docs")).resolves.toEqual([expect.objectContaining({ path: "/guide" })])
-      await expect(content.get("/guide")).resolves.toEqual(expect.objectContaining({ path: "/guide" }))
-    }
-    finally {
-      await content.dispose()
-    }
+    const content = track(defineContent({ sources: { docs: source } }))
+    await expect(content.list("docs")).resolves.toEqual([expect.objectContaining({ path: "/guide" })])
+    await expect(content.get("/guide")).resolves.toEqual(expect.objectContaining({ path: "/guide" }))
   })
 
   it("returns empty search results without a search plugin", async () => {
-    const source = { keys: () => ["guide.md"], getItem: () => "# Guide\n", getItemRaw: () => "# Guide\n" }
-    const content = defineContent({ source })
-    try {
-      await expect(content.search(["default"], "Guide")).resolves.toEqual([])
-      const payload = encodeURIComponent(JSON.stringify({ sources: ["default"], query: "Guide" }))
-      const response = await content.handler(new Request(`https://example.test/api/content/search/${payload}`))
-      expect(response.status).toBe(200)
-      await expect(response.json()).resolves.toEqual([])
-    }
-    finally {
-      await content.dispose()
-    }
+    const content = track(defineContent({ source: nativeSource("# Guide\n", "guide.md") }))
+    await expect(content.search(["default"], "Guide")).resolves.toEqual([])
+    const payload = encodeURIComponent(JSON.stringify({ sources: ["default"], query: "Guide" }))
+    const response = await content.handler(new Request(`https://example.test/api/content/search/${payload}`))
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual([])
   })
 
   it("gives Comark Content parsed documents, navigation, cache, and runtime handling", async () => {
@@ -123,11 +141,7 @@ describe("contentSource", () => {
   })
 
   it("parses Comark UI blocks by default and lets callers replace a preset plugin", async () => {
-    const source = {
-      keys: () => ["index.md"],
-      getItem: () => "> [!NOTE]\n> Read this.\n",
-      getItemRaw: () => "> [!NOTE]\n> Read this.\n",
-    }
+    const source = nativeSource("> [!NOTE]\n> Read this.\n")
     const content = defineContent({ sources: { docs: source } })
     expect((await content.get("/"))?.nodes).toEqual(expect.arrayContaining([
       expect.arrayContaining(["github-callout", expect.objectContaining({ type: "note" })]),
@@ -140,120 +154,65 @@ describe("contentSource", () => {
   })
 
   it("renders empty frontmatter after a byte order mark", async () => {
-    const markdown = "\uFEFF---\r\n---\r\n\r\n---\r\n\r\n# Rule\r\n"
-    const source = { keys: () => ["index.markdown"], getItem: () => markdown, getItemRaw: () => markdown }
-    const content = defineContent({ source, markdown: { preset: false }, logger: false })
-    try {
-      expect((await content.get("/"))?.nodes).toEqual([["hr", {}], ["h1", { id: "rule" }, "Rule"]])
-    } finally {
-      await content.dispose()
-    }
+    const source = nativeSource("\uFEFF---\r\n---\r\n\r\n---\r\n\r\n# Rule\r\n", "index.markdown")
+    const content = track(defineContent({ source, markdown: { preset: false }, logger: false }))
+    expect((await content.get("/"))?.nodes).toEqual([["hr", {}], ["h1", { id: "rule" }, "Rule"]])
   })
 
   it("normalizes empty frontmatter with default plugins off only when explicitly registered", async () => {
-    const markdown = "---\n---\n\n# Rule\n"
-    const source = { keys: () => ["index.md"], getItem: () => markdown, getItemRaw: () => markdown }
-    const content = defineContent({ source, markdown: { preset: false, registerDefaultPlugins: false }, logger: false })
-    const withFrontmatter = defineContent({ source, markdown: { preset: false, registerDefaultPlugins: false, plugins: [frontmatter()] }, logger: false })
-    try {
-      expect((await content.get("/"))?.nodes).toEqual([["hr", {}], ["hr", {}], ["h1", { id: "rule" }, "Rule"]])
-      expect((await withFrontmatter.get("/"))?.nodes).toEqual([["h1", { id: "rule" }, "Rule"]])
-    } finally {
-      await content.dispose()
-      await withFrontmatter.dispose()
-    }
+    const source = nativeSource("---\n---\n\n# Rule\n")
+    const content = track(defineContent({ source, markdown: { preset: false, registerDefaultPlugins: false }, logger: false }))
+    const withFrontmatter = track(defineContent({ source, markdown: { preset: false, registerDefaultPlugins: false, plugins: [frontmatter()] }, logger: false }))
+    expect((await content.get("/"))?.nodes).toEqual([["hr", {}], ["hr", {}], ["h1", { id: "rule" }, "Rule"]])
+    expect((await withFrontmatter.get("/"))?.nodes).toEqual([["h1", { id: "rule" }, "Rule"]])
   })
 
   it("renders empty frontmatter containing a blank line", async () => {
-    const markdown = "---\n\n---\n\n# Rule\n"
-    const source = { keys: () => ["index.md"], getItem: () => markdown, getItemRaw: () => markdown }
-    const content = defineContent({ source, markdown: { preset: false }, logger: false })
-    try {
-      expect((await content.get("/"))?.nodes).toEqual([["h1", { id: "rule" }, "Rule"]])
-    } finally {
-      await content.dispose()
-    }
+    const content = track(defineContent({ source: nativeSource("---\n\n---\n\n# Rule\n"), markdown: { preset: false }, logger: false }))
+    expect((await content.get("/"))?.nodes).toEqual([["h1", { id: "rule" }, "Rule"]])
   })
 
   it("gives custom parsers the original text", async () => {
     const text = "---\n---\n\nBody\n"
-    const source = { keys: () => ["custom.txt"], getItem: () => text, getItemRaw: () => text }
     const plugin = testPlugin("custom-parser", context => {
       context.addParser([".md", ".txt"], async ({ read }) => ({ data: { text: await read() } }))
     })
-    const content = defineContent({ source, plugins: [plugin], logger: false })
-    try {
-      expect((await content.get("/custom"))?.data).toEqual({ text })
-    } finally {
-      await content.dispose()
-    }
+    const content = track(defineContent({ source: nativeSource(text, "custom.txt"), plugins: [plugin], logger: false }))
+    expect((await content.get("/custom"))?.data).toEqual({ text })
   })
 
   it("parses with the caller's plugins alone when the preset is off", async () => {
-    const markdown = "A [link](https://example.com).\n"
-    const source = { keys: () => ["index.md"], getItem: () => markdown, getItemRaw: () => markdown }
-    const preset = defineContent({ source })
-    const own = defineContent({ source, markdown: { preset: false, plugins: [] } })
-    try {
-      expect(JSON.stringify((await preset.get("/"))?.nodes)).toContain("chip")
-      expect((await own.get("/"))?.nodes).toEqual([["p", {}, "A ", ["a", { href: "https://example.com" }, "link"], "."]])
-    } finally {
-      await preset.dispose()
-      await own.dispose()
-    }
+    const source = nativeSource("A [link](https://example.com).\n")
+    const preset = track(defineContent({ source }))
+    const own = track(defineContent({ source, markdown: { preset: false, plugins: [] } }))
+    expect(JSON.stringify((await preset.get("/"))?.nodes)).toContain("chip")
+    expect((await own.get("/"))?.nodes).toEqual([["p", {}, "A ", ["a", { href: "https://example.com" }, "link"], "."]])
   })
 
   it("leaves HTML-only quiz processing opt-in for a custom renderer", async () => {
-    const markdown = "::question\nChoose one.\n\n- [x] Yes\n- [ ] No\n::\n"
-    const source = { keys: () => ["index.md"], getItem: () => markdown, getItemRaw: () => markdown }
-    const content = defineContent({ source })
-    const custom = defineContent({ source, markdown: { plugins: comarkUi().plugins.filter(plugin => plugin.name === "comark-quiz") } })
-    try {
-      const page = await content.get("/")
-      const question = page?.nodes.find(node => Array.isArray(node) && node[0] === "question")
-      expect(question?.[1]).not.toHaveProperty("number")
-      const customPage = await custom.get("/")
-      const customQuestion = customPage?.nodes.find(node => Array.isArray(node) && node[0] === "question")
-      expect(customQuestion?.[1]).toHaveProperty("number", "1")
-    } finally {
-      await content.dispose()
-      await custom.dispose()
-    }
+    const source = nativeSource("::question\nChoose one.\n\n- [x] Yes\n- [ ] No\n::\n")
+    const content = track(defineContent({ source }))
+    const custom = track(defineContent({ source, markdown: { plugins: comarkUi().plugins.filter(plugin => plugin.name === "comark-quiz") } }))
+    const questionOf = async (instance: typeof content) => (await instance.get("/"))?.nodes.find(node => Array.isArray(node) && node[0] === "question")
+    expect((await questionOf(content))?.[1]).not.toHaveProperty("number")
+    expect((await questionOf(custom))?.[1]).toHaveProperty("number", "1")
   })
 
   it("accepts source name arrays from another JavaScript realm", async () => {
-    const content = defineContent({
-      sources: {
-        docs: {
-          keys: () => ["index.md"],
-          getItem: () => "# Docs",
-          getItemRaw: () => "# Docs",
-        },
-      },
-    })
+    const content = defineContent({ sources: { docs: nativeSource("# Docs") } })
     const names = runInNewContext("['docs']") as string[]
-
     await expect(content.list(names)).resolves.toEqual([expect.objectContaining({ path: "/" })])
   })
 
   it("routes named-source cache and plugin operations across multiple instances", async () => {
-    function source(title: string) {
-      return {
-        keys: () => ["index.md"],
-        getItem: () => `# ${title}`,
-        getItemRaw: () => title,
-      }
-    }
-    const content = defineContent({
-      plugins: [
-        media(),
-        { name: "custom", setup: () => ({ greeting: () => "hello" }) },
-      ],
+    const source = (title: string) => ({ keys: () => ["index.md"], getItem: () => `# ${title}`, getItemRaw: () => title })
+    const content = track(defineContent({
+      plugins: [media(), { name: "custom", setup: () => ({ greeting: () => "hello" }) }],
       sources: {
         first: contentSource(source("First"), { prefix: "/first" }),
         second: contentSource(source("Second"), { prefix: "/second" }),
       },
-    })
+    }))
     await content.init()
     expect(content.greeting()).toBe("hello")
     expect(content.media.get).toBeTypeOf("function")
@@ -265,7 +224,6 @@ describe("contentSource", () => {
     await content.cache.invalidate("second:index.md")
     expect(await content.cache.get("second:index.md")).toBeNull()
     expect(await content.get("/second")).toMatchObject({ path: "/second" })
-    await content.dispose()
   })
 
   it("preserves plugin methods whose names are inherited by the runtime object", () => {
@@ -275,11 +233,7 @@ describe("contentSource", () => {
     }
     const content = defineContent({
       plugins: [plugin],
-      source: {
-        keys: () => [],
-        getItem: () => "",
-        getItemRaw: () => "",
-      },
+      source: { keys: () => [], getItem: () => "", getItemRaw: () => "" },
     })
 
     expect((content as unknown as { constructor: () => string }).constructor()).toBe("plugin-constructor")
@@ -402,30 +356,8 @@ describe("contentSource", () => {
     const revisions = { first: 0, second: 0 }
     const parsed: string[] = []
     registerSources({
-      first: {
-        name: "first",
-        async resolveRevision() {
-          return { id: `first-${++revisions.first}`, immutable: true }
-        },
-        async getKeys() {
-          return ["one.slow", "two.slow"]
-        },
-        async getItem(key, ctx) {
-          return { content: `${ctx.revision?.id}:${key}`, key }
-        },
-      },
-      second: {
-        name: "second",
-        async resolveRevision() {
-          return { id: `second-${++revisions.second}`, immutable: true }
-        },
-        async getKeys() {
-          return ["one.slow", "two.slow"]
-        },
-        async getItem(key, ctx) {
-          return { content: `${ctx.revision?.id}:${key}`, key }
-        },
-      },
+      first: versionedSource("first", ["one.slow", "two.slow"], () => `first-${++revisions.first}`, (id, key) => `${id}:${key}`),
+      second: versionedSource("second", ["one.slow", "two.slow"], () => `second-${++revisions.second}`, (id, key) => `${id}:${key}`),
     })
 
     const content = defineContent({
@@ -444,30 +376,12 @@ describe("contentSource", () => {
     await content.init()
 
     expect(revisions).toEqual({ first: 1, second: 1 })
-    expect(parsed.sort()).toEqual([
-      "first-1:one.slow",
-      "first-1:two.slow",
-      "second-1:one.slow",
-      "second-1:two.slow",
-    ])
+    expect(parsed.sort()).toEqual(["first-1:one.slow", "first-1:two.slow", "second-1:one.slow", "second-1:two.slow"])
   })
 
   it("keeps overlapping refreshes on separate reader revisions", async () => {
     let revision = 0
-    registerSources({
-      overlap: {
-        name: "overlap",
-        async resolveRevision() {
-          return { id: String(++revision), immutable: true }
-        },
-        async getKeys() {
-          return ["one.slow", "two.slow"]
-        },
-        async getItem(key, ctx) {
-          return { content: `revision ${ctx.revision?.id}`, key }
-        },
-      },
-    })
+    registerSources({ overlap: versionedSource("overlap", ["one.slow", "two.slow"], () => ++revision) })
     let readBarrier: ReturnType<typeof deferred> | undefined
     let blockedParsers = 0
     let expectedBlockedParsers = 2
@@ -490,58 +404,33 @@ describe("contentSource", () => {
     })
     await content.init()
 
-    readBarrier = deferred()
-    const firstRefresh = content.cache.refresh("overlap")
-    await parsersStarted.promise
-    expectedBlockedParsers = 4
-    parsersStarted = deferred()
-    const secondRefresh = content.cache.refresh("overlap")
-    await parsersStarted.promise
+    async function runOverlap<T>(secondExpected: number, expectedRevision: number, secondOp: () => Promise<T>) {
+      blockedParsers = 0
+      expectedBlockedParsers = 2
+      parsersStarted = deferred()
+      readBarrier = deferred()
+      const refresh = content.cache.refresh("overlap")
+      await parsersStarted.promise
+      expectedBlockedParsers = secondExpected
+      parsersStarted = deferred()
+      const second = secondOp()
+      await parsersStarted.promise
+      expect(revision).toBe(expectedRevision)
+      readBarrier.resolve()
+      readBarrier = undefined
+      return await Promise.all([refresh, second])
+    }
 
-    expect(revision).toBe(3)
-    readBarrier.resolve()
-    readBarrier = undefined
-
-    const [firstFiles, secondFiles] = await Promise.all([firstRefresh, secondRefresh])
+    const [firstFiles, secondFiles] = await runOverlap(4, 3, () => content.cache.refresh("overlap"))
     expect(firstFiles.map(file => file.data.text)).toEqual(["revision 2", "revision 2"])
     expect(secondFiles.map(file => file.data.text)).toEqual(["revision 3", "revision 3"])
     expect(revision).toBe(3)
 
-    blockedParsers = 0
-    expectedBlockedParsers = 2
-    parsersStarted = deferred()
-    readBarrier = deferred()
-    const thirdRefresh = content.cache.refresh("overlap")
-    await parsersStarted.promise
-    expectedBlockedParsers = 4
-    parsersStarted = deferred()
-    const snapshot = content.cache.snapshot("overlap", { compress: false })
-    await parsersStarted.promise
-
-    expect(revision).toBe(5)
-    readBarrier.resolve()
-    readBarrier = undefined
-
-    const [, artifact] = await Promise.all([thirdRefresh, snapshot])
+    const [, artifact] = await runOverlap(4, 5, () => content.cache.snapshot("overlap", { compress: false }))
     expect(artifact?.data).toContain('"text":"revision 5"')
     expect(revision).toBe(5)
 
-    blockedParsers = 0
-    expectedBlockedParsers = 2
-    parsersStarted = deferred()
-    readBarrier = deferred()
-    const fourthRefresh = content.cache.refresh("overlap")
-    await parsersStarted.promise
-    expectedBlockedParsers = 3
-    parsersStarted = deferred()
-    const freshGet = content.get("/one", { fresh: true })
-    await parsersStarted.promise
-
-    expect(revision).toBe(7)
-    readBarrier.resolve()
-    readBarrier = undefined
-
-    const [, freshFile] = await Promise.all([fourthRefresh, freshGet])
+    const [, freshFile] = await runOverlap(3, 7, () => content.get("/one", { fresh: true }))
     expect(freshFile?.data.texts).toEqual(["revision 7", "revision 7"])
     expect(revision).toBe(7)
   })
@@ -549,20 +438,7 @@ describe("contentSource", () => {
   it("retains a failed load until its other parsers settle", async () => {
     let revision = 0
     let failLoad = false
-    registerSources({
-      errors: {
-        name: "errors",
-        async resolveRevision() {
-          return { id: String(++revision), immutable: true }
-        },
-        async getKeys() {
-          return ["fail.test", "late.test"]
-        },
-        async getItem(key, ctx) {
-          return { content: `revision ${ctx.revision?.id}`, key }
-        },
-      },
-    })
+    registerSources({ errors: versionedSource("errors", ["fail.test", "late.test"], () => ++revision) })
     const lateParserStarted = deferred()
     const releaseLateParser = deferred()
     const lateParserFinished = deferred()
@@ -616,18 +492,7 @@ describe("contentSource", () => {
 
   it("accepts an items-only reader and preserves its selected revision", async () => {
     let revision = 1
-    const definition = defineSource({
-      name: "explicit",
-      async resolveRevision() {
-        return { id: String(revision), immutable: true }
-      },
-      async getKeys() {
-        return ["index.md"]
-      },
-      async getItem(key, ctx) {
-        return { content: `revision ${ctx.revision?.id}`, key }
-      },
-    })
+    const definition = defineSource(versionedSource("explicit", ["index.md"], () => revision))
     const reader = useSource(definition)
     const source = contentSource({ items: () => reader.items() })
     await source.keys()
@@ -641,12 +506,8 @@ describe("contentSource", () => {
   it("accepts direct structured definitions in the single-source form", async () => {
     const settings = defineSource({
       name: "settings",
-      async getKeys() {
-        return ["settings.json"]
-      },
-      async getItem(key) {
-        return { key, data: { theme: "dark" as const } }
-      },
+      async getKeys() { return ["settings.json"] },
+      async getItem(key) { return { key, data: { theme: "dark" as const } } },
     })
     const reader = useSource(settings)
     expectTypeOf((await reader.get("settings.json"))[1]).toMatchTypeOf<{ data: { theme: "dark" } } | undefined>()
@@ -657,46 +518,24 @@ describe("contentSource", () => {
   it("serves media from the latest refreshed reader", async () => {
     let revision = 1
     registerSources({
-      media: {
-        name: "media",
-        async getKeys() {
-          return ["logo.png"]
-        },
-        async getItem() {
-          return { content: Uint8Array.of(revision), key: "logo.png" }
-        },
-      },
+      media: { name: "media", async getKeys() { return ["logo.png"] }, async getItem() { return { content: Uint8Array.of(revision), key: "logo.png" } } },
     })
 
-    const content = defineContent({
-      access: "public",
-      plugins: [media()],
-      sources: { media: "media" as any },
-    })
+    const content = defineContent({ access: "public", plugins: [media()], sources: { media: "media" as SourceName } })
     await content.init()
-
     revision = 2
     await content.cache.refresh("media")
     revision = 3
     await content.cache.refresh("media")
-
     await expect(content.media.get("/logo.png")).resolves.toEqual(Uint8Array.of(3))
   })
 
   it("serializes structured Source data for Comark parsers", async () => {
     registerSources({
-      records: {
-        name: "records",
-        async getKeys() {
-          return ["settings.json"]
-        },
-        async getItem() {
-          return { data: { theme: "dark" }, key: "settings.json" }
-        },
-      },
+      records: { name: "records", async getKeys() { return ["settings.json"] }, async getItem() { return { data: { theme: "dark" }, key: "settings.json" } } },
     })
 
-    const source = contentSource(useSource("records" as any))
+    const source = contentSource(useSource("records" as SourceName))
     await expect(source.keys()).resolves.toEqual(["settings.json"])
     await expect(source.getItem("settings.json")).resolves.toBe('{"theme":"dark"}')
     await expect(source.getItemRaw("settings.json")).resolves.toEqual({ theme: "dark" })
@@ -704,44 +543,21 @@ describe("contentSource", () => {
 
   it("decodes binary content from another realm", async () => {
     const binary = runInNewContext("new Uint8Array([72, 105])")
-    const source = contentSource({
-      async items() {
-        return [{ content: binary, key: "hello.txt" }]
-      },
-    } as never)
-
+    const source = contentSource({ async items() { return [{ content: binary, key: "hello.txt" }] } } as never)
     await expect(source.getItem("hello.txt")).resolves.toBe("Hi")
   })
 
   it("does not decode a tagged non-Uint8Array view", async () => {
     const view = new DataView(Uint8Array.of(72, 105).buffer)
     Object.defineProperty(view, Symbol.toStringTag, { value: "Uint8Array" })
-    const source = contentSource({
-      async items() {
-        return [{ content: view, key: "hello.txt" }]
-      },
-    } as never)
-
+    const source = contentSource({ async items() { return [{ content: view, key: "hello.txt" }] } } as never)
     await expect(source.getItem("hello.txt")).resolves.toBe(view)
   })
 
   it("refreshes a direct adapter passed to raw Comark Content", async () => {
     let revision = 0
     const parsed: string[] = []
-    registerSources({
-      direct: {
-        name: "direct",
-        async resolveRevision() {
-          return { id: String(++revision), immutable: true }
-        },
-        async getKeys() {
-          return ["index.md"]
-        },
-        async getItem(key, ctx) {
-          return { content: `revision ${ctx.revision?.id}`, key }
-        },
-      },
-    })
+    registerSources({ direct: versionedSource("direct", ["index.md"], () => ++revision) })
     const content = comarkContent("direct", {
       plugins: [testPlugin("direct-refresh", (content) => {
         content.addParser([".md"], async ({ partial, read }) => {
@@ -758,14 +574,7 @@ describe("contentSource", () => {
     await content.refresh()
 
     expect(revision).toBe(3)
-    expect(parsed).toEqual([
-      "revision 1",
-      "revision 1",
-      "revision 2",
-      "revision 2",
-      "revision 3",
-      "revision 3",
-    ])
+    expect(parsed).toEqual(["revision 1", "revision 1", "revision 2", "revision 2", "revision 3", "revision 3"])
   })
 
   it("keeps the last completed raw enumeration after a direct adapter fails", async () => {
@@ -777,9 +586,7 @@ describe("contentSource", () => {
           if (fail) throw new Error("expected enumeration failure")
           return ["logo.png"]
         },
-        async getItem(key) {
-          return { content: Uint8Array.of(1), key }
-        },
+        async getItem(key) { return { content: Uint8Array.of(1), key } },
       },
     })
     const source = contentSource("raw" as SourceName)
@@ -793,40 +600,27 @@ describe("contentSource", () => {
 
   it.each(["registered", "native"] as const)("preserves adapted source options across fresh load adapters (%s)", async (kind) => {
     registerSources({
-      options: {
-        name: "options",
-        async getKeys() { return ["start.md"] },
-        async getItem(key) { return { key, content: "# Start" } },
-      },
+      options: { name: "options", async getKeys() { return ["start.md"] }, async getItem(key) { return { key, content: "# Start" } } },
     })
     const schema = { properties: { title: { type: "string" } }, type: "object" } as const
-    const input = kind === "registered" ? "options" as SourceName : {
-      keys: () => ["start.md"],
-      getItem: () => "# Start",
-      getItemRaw: () => "# Start",
-    }
+    const input = kind === "registered" ? "options" as SourceName : nativeSource("# Start", "start.md")
     const adapted = contentSource(input, { prefix: "/base", schema, url: "/:id" })
-    const source = contentSource(adapted, { prefix: "/docs" })
-    const content = defineContent({
+    const content = track(defineContent({
       access: "public",
       sources: {
-        docs: source,
+        docs: contentSource(adapted, { prefix: "/docs" }),
         overridden: contentSource(adapted, { prefix: "/other", url: ({ id }) => `/custom/${id}` }),
       },
       seo: { sitemap: true },
       route: false,
       logger: false,
-    })
+    }))
 
-    try {
-      expect(content.getSource("docs")).toMatchObject({ prefix: "/docs", schema })
-      expect(await content.sitemap()).toEqual([
-        { collection: "docs", id: "docs/start", loc: "/docs/start" },
-        { collection: "overridden", id: "other/start", loc: "/custom/other/start" },
-      ])
-    } finally {
-      await content.dispose()
-    }
+    expect(content.getSource("docs")).toMatchObject({ prefix: "/docs", schema })
+    expect(await content.sitemap()).toEqual([
+      { collection: "docs", id: "docs/start", loc: "/docs/start" },
+      { collection: "overridden", id: "other/start", loc: "/custom/other/start" },
+    ])
   })
 
   it("rejects source and sources together", () => {
@@ -851,54 +645,23 @@ describe("contentSource", () => {
   })
 
   it("runs Comark parse plugins from markdown.plugins", async () => {
-    const content = defineContent({
-      markdown: {
-        plugins: [{
-          name: "checked",
-          post(state) {
-            state.tree.meta.checked = true
-          },
-        }],
-      },
-      source: { keys: () => ["index.md"], getItem: () => "# Docs", getItemRaw: () => "# Docs" },
-    })
-
+    const content = track(defineContent({
+      markdown: { plugins: [{ name: "checked", post(state) { state.tree.meta.checked = true } }] },
+      source: nativeSource("# Docs"),
+    }))
     await expect(content.get("/")).resolves.toMatchObject({ meta: { checked: true } })
-    await content.dispose()
   })
 
   it("preserves native Comark Content Sources", async () => {
-    const source = {
-      async keys() {
-        return ["index.md"]
-      },
-      async getItem() {
-        return "# Native"
-      },
-      async getItemRaw() {
-        return "# Native"
-      },
-    }
-
+    const source = nativeSource("# Native")
     const content = defineContent({ source })
     expect(content.getSource("default")).toBe(source)
     await expect(content.get("/")).resolves.toEqual(expect.objectContaining({ path: "/" }))
   })
 
   it("preserves a native Source named __proto__", () => {
-    const source = {
-      async keys() {
-        return ["index.md"]
-      },
-      async getItem() {
-        return "# Native"
-      },
-      async getItemRaw() {
-        return "# Native"
-      },
-    }
+    const source = nativeSource("# Native")
     const content = defineContent({ sources: Object.fromEntries([["__proto__", source]]) })
-
     expect(content.getSource("__proto__")).toBe(source)
   })
 
@@ -906,22 +669,11 @@ describe("contentSource", () => {
     class PrototypeSource {
       #content = "# Native"
       prefix = "original"
-
-      async keys() {
-        return ["index.md"]
-      }
-
-      async getItem() {
-        return this.#content
-      }
-
-      async getItemRaw() {
-        return this.#content
-      }
+      async keys() { return ["index.md"] }
+      async getItem() { return this.#content }
+      async getItemRaw() { return this.#content }
     }
-
     const source = contentSource(new PrototypeSource(), { prefix: "configured" })
-
     expect(source.prefix).toBe("configured")
     await expect(source.keys()).resolves.toEqual(["index.md"])
     await expect(source.getItem("index.md")).resolves.toBe("# Native")
@@ -929,23 +681,11 @@ describe("contentSource", () => {
 
   it("preserves native Sources with null-parent constructor prototypes", async () => {
     class NullProtoSource extends null {
-      constructor() {
-        return Object.create(new.target.prototype)
-      }
-
-      async keys() {
-        return ["index.md"]
-      }
-
-      async getItem() {
-        return "# Native"
-      }
-
-      async getItemRaw() {
-        return "# Native"
-      }
+      constructor() { return Object.create(new.target.prototype) }
+      async keys() { return ["index.md"] }
+      async getItem() { return "# Native" }
+      async getItemRaw() { return "# Native" }
     }
-
     const source = contentSource(new NullProtoSource(), { prefix: "configured" })
     expect(source.prefix).toBe("configured")
     await expect(source.keys()).resolves.toEqual(["index.md"])
@@ -954,21 +694,11 @@ describe("contentSource", () => {
 
   it("preserves ViteHub Sources inherited from null-parent constructor prototypes", async () => {
     class NullProtoSource extends null {
-      constructor() {
-        return Object.create(new.target.prototype)
-      }
-
-      async getKeys() {
-        return ["index.md"]
-      }
-
-      async getItem() {
-        return { content: "# Native", key: "index.md" }
-      }
+      constructor() { return Object.create(new.target.prototype) }
+      async getKeys() { return ["index.md"] }
+      async getItem() { return { content: "# Native", key: "index.md" } }
     }
-
     class DerivedSource extends NullProtoSource {}
-
     const source = contentSource(new DerivedSource() as never)
     await expect(source.keys()).resolves.toEqual(["index.md"])
     await expect(source.getItem("index.md")).resolves.toBe("# Native")
@@ -977,22 +707,10 @@ describe("contentSource", () => {
   it("reads inherited class accessors with the source instance as this", async () => {
     class AccessorSource {
       #content = "# Native"
-
-      get keys() {
-        return async () => ["index.md"]
-      }
-
-      get getItem() {
-        const content = this.#content
-        return async () => content
-      }
-
-      get getItemRaw() {
-        const content = this.#content
-        return async () => content
-      }
+      get keys() { return async () => ["index.md"] }
+      get getItem() { const content = this.#content; return async () => content }
+      get getItemRaw() { const content = this.#content; return async () => content }
     }
-
     const source = contentSource(new AccessorSource() as never)
     await expect(source.keys()).resolves.toEqual(["index.md"])
     await expect(source.getItem("index.md")).resolves.toBe("# Native")
@@ -1000,79 +718,44 @@ describe("contentSource", () => {
 
   it("decodes content bytes created in another realm", async () => {
     const foreignBytes = runInNewContext("new Uint8Array([35, 32, 70, 111, 114, 101, 105, 103, 110])")
-    const source = contentSource({
-      items: async () => [{ key: "index.md", content: foreignBytes }],
-    } as never)
-
+    const source = contentSource({ items: async () => [{ key: "index.md", content: foreignBytes }] } as never)
     await expect(source.getItem("index.md")).resolves.toBe("# Foreign")
   })
 
-  it("does not treat a reader with inherited Comark methods as a native source", async () => {
-    const source = Object.assign(Object.create({
+  it.each([
+    ["inherited Comark methods", () => Object.assign(Object.create({
       keys: async () => ["inherited.md"],
       getItem: async () => "# Inherited",
       getItemRaw: async () => "# Inherited",
-    }), {
-      items: async () => [{ content: "# Reader", key: "reader.md" }],
-    })
-
-    const adapted = contentSource(source as never)
-    await expect(adapted.keys()).resolves.toEqual(["reader.md"])
-    await expect(adapted.getItem("reader.md")).resolves.toBe("# Reader")
-  })
-
-  it("does not treat a reader with inherited Source methods as a Source definition", async () => {
-    const source = Object.assign(Object.create({
+    }), { items: async () => [{ content: "# Reader", key: "reader.md" }] })],
+    ["inherited Source methods", () => Object.assign(Object.create({
       getKeys: async () => ["inherited.md"],
       getItem: async () => ({ content: "# Inherited", key: "inherited.md" }),
-    }), {
-      items: async () => [{ content: "# Reader", key: "reader.md" }],
-    })
-
-    const adapted = contentSource(source as never)
-    await expect(adapted.keys()).resolves.toEqual(["reader.md"])
-    await expect(adapted.getItem("reader.md")).resolves.toBe("# Reader")
-  })
-
-  it("does not treat a reader from another realm's Object.prototype as a native source", async () => {
-    const source = runInNewContext(`
+    }), { items: async () => [{ content: "# Reader", key: "reader.md" }] })],
+    ["another realm's Object.prototype methods", () => runInNewContext(`
       Object.prototype.keys = async () => ["inherited.md"];
       Object.prototype.getItem = async () => "# Inherited";
       Object.prototype.getItemRaw = async () => "# Inherited";
       ({ items: async () => [{ content: "# Reader", key: "reader.md" }] })
-    `)
-
-    const adapted = contentSource(source as never)
+    `)],
+  ] as const)("does not treat a reader with %s as a native source or Source definition", async (_label, buildSource) => {
+    const adapted = contentSource(buildSource() as never)
     await expect(adapted.keys()).resolves.toEqual(["reader.md"])
     await expect(adapted.getItem("reader.md")).resolves.toBe("# Reader")
   })
 
   it("rejects duplicate public paths", async () => {
     registerSources({
-      duplicate: {
-        name: "duplicate",
-        async getKeys() {
-          return ["one", "two"]
-        },
-        async getItem(key: "one" | "two") {
-          return { content: key, key, path: "same.md" }
-        },
-      },
+      duplicate: { name: "duplicate", async getKeys() { return ["one", "two"] }, async getItem(key: "one" | "two") { return { content: key, key, path: "same.md" } } },
     })
-
-    await expect(contentSource(useSource("duplicate" as any)).keys()).rejects.toThrow("duplicate content path")
+    await expect(contentSource(useSource("duplicate" as SourceName)).keys()).rejects.toThrow("duplicate content path")
   })
 
   it("fails the load when two files get one public path, and keeps non-Latin file names", async () => {
     const pages = (...keys: string[]) => ({ keys: () => keys, getItem: (key: string) => `# ${key}\n`, getItemRaw: (key: string) => `# ${key}\n` })
     const paths = async (...keys: string[]) => {
-      const content = defineContent({ sources: { docs: pages(...keys) } })
-      try {
-        return (await content.list("docs")).map(item => item.path).sort()
-      }
-      finally {
-        await content.dispose()
-      }
+      const content = track(defineContent({ sources: { docs: pages(...keys) } }))
+      return (await content.list("docs")).map(item => item.path).sort()
     }
     await expect(paths("guide.md", "guide/index.md")).rejects.toMatchObject({ code: "CONTENT_R0003", message: expect.stringContaining('"/guide"') })
     await expect(paths("1.intro.md", "2.intro.md")).rejects.toMatchObject({ code: "CONTENT_R0003", message: expect.stringContaining("2.intro.md") })
@@ -1082,34 +765,23 @@ describe("contentSource", () => {
     await expect(paths("guide.md", "guide/setup.md")).resolves.toEqual(["/guide", "/guide/setup"])
     await expect(paths("docs/1.日本語/index.md", "docs/1.日本語/2.設定.md")).resolves.toEqual(["/docs/日本語", "/docs/日本語/設定"])
     await expect(paths("Résumé/index.md", "Résumé/日本語.md", "A&B/日本語.md", "ab/日本語.md")).resolves.toEqual(["/aandb/日本語", "/ab/日本語", "/resume", "/resume/日本語"])
-    const content = defineContent({ sources: { docs: pages("日本語.md") } })
-    try {
-      expect((await content.get("/日本語"))?.nodes).toEqual(expect.arrayContaining([expect.arrayContaining(["h1"])]))
-    }
-    finally {
-      await content.dispose()
-    }
+    const content = track(defineContent({ sources: { docs: pages("日本語.md") } }))
+    expect((await content.get("/日本語"))?.nodes).toEqual(expect.arrayContaining([expect.arrayContaining(["h1"])]))
   })
 
   it("round-trips listed Unicode paths through the public client", async () => {
-    const content = defineContent({ access: "public", sources: { docs: { items: async () => [{ key: "日本語.md", content: "# Guide" }] } } })
-    const fetch = async (url: string, init?: RequestInit) => content.handler(new Request(url, init))
-    vi.stubGlobal("fetch", fetch)
-    try {
-      for (const client of [createContentClient({ baseURL: "https://example.test" }), createContentClient("docs", { baseURL: "https://example.test" })]) {
-        const [item] = await client.list()
-        expect(item?.path).toBe("/日本語")
-        await expect(client.get(item!.path)).resolves.toMatchObject({ path: "/日本語" })
-      }
-    }
-    finally {
-      vi.unstubAllGlobals()
-      await content.dispose()
+    const content = track(defineContent({ access: "public", sources: { docs: { items: async () => [{ key: "日本語.md", content: "# Guide" }] } } }))
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => content.handler(new Request(url, init)))
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    for (const client of [createContentClient({ baseURL: "https://example.test" }), createContentClient("docs", { baseURL: "https://example.test" })]) {
+      const [item] = await client.list()
+      expect(item?.path).toBe("/日本語")
+      await expect(client.get(item!.path)).resolves.toMatchObject({ path: "/日本語" })
     }
   })
 
   it("preserves app path overrides and checks links to Unicode paths", async () => {
-    const content = defineContent({
+    const content = track(defineContent({
       route: false,
       sources: { docs: contentSource({ items: async () => [
         { key: "docs/guide.md", content: "[Guide](/docs/日本語)" },
@@ -1118,89 +790,54 @@ describe("contentSource", () => {
       hooks: { "file:parsed": ({ file }) => {
         if (file?.meta.stem === "docs/guide") file.path = "/help"
       } },
-    })
-    try {
-      await expect(content.get("/help")).resolves.toMatchObject({ path: "/help" })
-      await expect(content.check()).resolves.toMatchObject({ ok: true })
-    }
-    finally {
-      await content.dispose()
-    }
+    }))
+    await expect(content.get("/help")).resolves.toMatchObject({ path: "/help" })
+    await expect(content.check()).resolves.toMatchObject({ ok: true })
   })
 
   it("reparses Source paths cached before Unicode recovery", async () => {
     const driver = memory()
     const source = { items: async () => [{ key: "日本語.md", content: "# Guide" }] }
-    const legacy = comarkContent("default", { source: contentSource(source), hooks: { "file:parsed": ({ file }) => {
+    const legacy = track(comarkContent("default", { source: contentSource(source), hooks: { "file:parsed": ({ file }) => {
       if (file) file.path = "/"
     } }, cache: { driver: {
       ...driver,
       setItem: (key, value, options) => driver.setItem?.(`vitehub-content-v3:${key}`, value, options),
-    } } })
+    } } }))
     await legacy.refresh()
     await expect(legacy.list()).resolves.toMatchObject([{ path: "/" }])
-    await legacy.dispose()
-    const content = defineContent({ route: false, source, cache: { driver } })
-    try {
-      await expect(content.list()).resolves.toMatchObject([{ path: "/日本語" }])
-    }
-    finally {
-      await content.dispose()
-    }
+    const content = track(defineContent({ route: false, source, cache: { driver } }))
+    await expect(content.list()).resolves.toMatchObject([{ path: "/日本語" }])
   })
 
   it("rejects unsafe public paths", async () => {
     registerSources({
-      unsafe: {
-        name: "unsafe",
-        async getKeys() {
-          return ["secret"]
-        },
-        async getItem() {
-          return { content: "secret", key: "secret", path: "../secret.md" }
-        },
-      },
+      unsafe: { name: "unsafe", async getKeys() { return ["secret"] }, async getItem() { return { content: "secret", key: "secret", path: "../secret.md" } } },
     })
-
-    await expect(contentSource(useSource("unsafe" as any)).keys()).rejects.toThrow("Content Source path escapes the source root")
+    await expect(contentSource(useSource("unsafe" as SourceName)).keys()).rejects.toThrow("Content Source path escapes the source root")
   })
 
-  it("reports malformed source paths with the content diagnostic", async () => {
-    const malformed = contentSource({
-      items: async () => [{ key: 42, content: "# Invalid" }],
-    } as never)
-
-    await expect(malformed.keys()).rejects.toMatchObject({ code: "CONTENT_R0001" })
-  })
-
-  it("reports an explicitly malformed path even when the key is valid", async () => {
-    const malformed = contentSource({
-      items: async () => [{ key: "valid.md", path: 0, content: "# Invalid" }],
-    } as never)
-
-    await expect(malformed.keys()).rejects.toMatchObject({ code: "CONTENT_R0001" })
+  it.each([
+    ["malformed key", { key: 42, content: "# Invalid" }],
+    ["malformed path with valid key", { key: "valid.md", path: 0, content: "# Invalid" }],
+  ] as const)("reports %s with the content diagnostic", async (_label, item) => {
+    await expect(contentSource({ items: async () => [item] } as never).keys()).rejects.toMatchObject({ code: "CONTENT_R0001" })
   })
 
   it("honors an inherited source path", async () => {
-    const prototype = { path: "declared.md" }
-    const item = Object.assign(Object.create(prototype), { key: "fallback.md", content: "# Declared" })
-    const source = contentSource({ items: async () => [item] } as never)
-
-    await expect(source.keys()).resolves.toEqual(["declared.md"])
+    const item = Object.assign(Object.create({ path: "declared.md" }), { key: "fallback.md", content: "# Declared" })
+    await expect(contentSource({ items: async () => [item] } as never).keys()).resolves.toEqual(["declared.md"])
   })
 
   it("falls back to the key when the optional path is undefined", async () => {
-    const source = contentSource({
-      items: async () => [{ key: "fallback.md", path: undefined, content: "# Fallback" }],
-    } as never)
-
+    const source = contentSource({ items: async () => [{ key: "fallback.md", path: undefined, content: "# Fallback" }] } as never)
     await expect(source.keys()).resolves.toEqual(["fallback.md"])
   })
 })
 
 describe("renderContentHtml", () => {
   it("renders a document with the Comark UI components that Content parses, and app components", async () => {
-    const content = defineContent({ route: false, source: { async items() { return [{ key: "guide", path: "guide.md", content: "# Guide\n\nArea $x^2$.\n\n::alert{type=\"info\"}\nNote\n::\n" }] } } })
+    const content = defineContent({ route: false, source: singleItemSource("# Guide\n\nArea $x^2$.\n\n::alert{type=\"info\"}\nNote\n::\n") })
     const guide = (await content.get("/guide"))!
     const html = await renderContentHtml(guide)
     expect(html).toContain("<h1 id=\"guide\">Guide</h1>")
@@ -1214,32 +851,13 @@ describe("renderContentHtml", () => {
 
   it("removes script elements, event handlers, and javascript: URLs that a Markdown author writes", async () => {
     const markdown = [
-      "# Post",
-      "",
-      "<script>alert(1)</script>",
-      "",
-      "<img src=x onerror=\"alert(2)\">",
-      "",
-      "::script",
-      "alert(3)",
-      "::",
-      "",
-      "::div{onclick=\"alert(4)\"}",
-      "Click",
-      "::",
-      "",
-      ":span[Hover]{onmouseover=\"alert(5)\"}",
-      "",
-      "::iframe{src=\"https://example.com\"}",
-      "::",
-      "",
-      ":a[Link]{href=\"javascript:alert(6)\"}",
-      "",
-      ":a[Encoded]{href=\"java&#115;cript:alert(7)\"}",
-      "",
+      "# Post", "", "<script>alert(1)</script>", "", "<img src=x onerror=\"alert(2)\">", "",
+      "::script", "alert(3)", "::", "", "::div{onclick=\"alert(4)\"}", "Click", "::", "",
+      ":span[Hover]{onmouseover=\"alert(5)\"}", "", "::iframe{src=\"https://example.com\"}", "::", "",
+      ":a[Link]{href=\"javascript:alert(6)\"}", "", ":a[Encoded]{href=\"java&#115;cript:alert(7)\"}", "",
       "[Safe](https://vitehub.dev) and $x^2$",
     ].join("\n")
-    const content = defineContent({ route: false, source: { async items() { return [{ key: "post", path: "post.md", content: markdown }] } } })
+    const content = defineContent({ route: false, source: singleItemSource(markdown, "post.md", "post") })
     const html = await renderContentHtml((await content.get("/post"))!)
     expect(html).not.toContain("alert(")
     expect(html).not.toMatch(/<iframe[\s>]/i)
@@ -1286,21 +904,12 @@ describe("renderContentHtml", () => {
         return (await driver.getKeys(`vitehub-content-v3:${base}`, {})).map(key => key.slice("vitehub-content-v3:".length))
       },
     }
-    const markdown = "---\n---\n\n# Rule\n"
-    const source = { keys: () => ["index.md"], getItem: () => markdown, getItemRaw: () => markdown }
-    const legacy = comarkContent("default", { cache: { driver: legacyDriver }, source })
-    try {
-      expect((await legacy.get("/"))?.nodes).toEqual([["hr", {}], ["hr", {}], ["h1", { id: "rule" }, "Rule"]])
-    } finally {
-      await legacy.dispose()
-    }
+    const source = nativeSource("---\n---\n\n# Rule\n")
+    const legacy = track(comarkContent("default", { cache: { driver: legacyDriver }, source }))
+    expect((await legacy.get("/"))?.nodes).toEqual([["hr", {}], ["hr", {}], ["h1", { id: "rule" }, "Rule"]])
 
-    const content = defineContent({ source, cache: { driver }, markdown: { preset: false }, logger: false })
-    try {
-      expect((await content.get("/"))?.nodes).toEqual([["h1", { id: "rule" }, "Rule"]])
-    } finally {
-      await content.dispose()
-    }
+    const content = track(defineContent({ source, cache: { driver }, markdown: { preset: false }, logger: false }))
+    expect((await content.get("/"))?.nodes).toEqual([["h1", { id: "rule" }, "Rule"]])
   })
 
   it("reparses documents cached before the properties box became opt-in", async () => {
@@ -1311,33 +920,31 @@ describe("renderContentHtml", () => {
         { key: "review.md", content: "---\nauthor: Ada\n---\n\n# Review\n\n::properties\n::\n" },
       ]
     } }
-    const legacy = comarkContent("default", { cache: { driver }, source: contentSource(source), markdown: { plugins: comarkUi().plugins } })
+    const legacy = track(comarkContent("default", { cache: { driver }, source: contentSource(source), markdown: { plugins: comarkUi().plugins } }))
     await legacy.refresh()
     const cached = await legacy.cache.get<{ nodes: unknown[] }>("default:post.md")
     expect(cached?.nodes).toContainEqual(expect.arrayContaining(["properties"]))
-    await legacy.dispose()
 
-    const content = defineContent({ route: false, cache: { driver }, source })
+    const content = track(defineContent({ route: false, cache: { driver }, source }))
     const post = (await content.get("/post"))!
     expect(post.data.author).toBe("Ada")
     expect(post.nodes).not.toContainEqual(expect.arrayContaining(["properties"]))
     expect(await renderContentHtml(post)).not.toContain("Ada")
     expect(await renderContentHtml((await content.get("/review"))!)).toContain("Ada")
-    await content.dispose()
   })
 })
 
 describe("defineContentHandler", () => {
+  const guide = singleItemSource("# Guide")
+  const request = () => new Request("https://example.test/api/content/get/guide")
+
   it("disables HTTP access while retaining server reads", async () => {
-    const content = defineContent({ route: false, source: { async items() { return [{ key: "guide", path: "guide.md", content: "# Guide" }] } } })
+    const content = defineContent({ route: false, source: guide })
     expect(await content.get("/guide")).toMatchObject({ path: "/guide" })
     const response = await defineContentHandler(content).fetch(new Request("https://example.test/api/content/guide"))
     expect(response.status).toBe(404)
     expect(await content.get("/guide")).toMatchObject({ path: "/guide" })
   })
-
-  const guide = { async items() { return [{ key: "guide", path: "guide.md", content: "# Guide" }] } }
-  const request = () => new Request("https://example.test/api/content/get/guide")
 
   it("asks authorize for read before it serves a request", async () => {
     const policy = vi.fn<ContentAuthorize>(({ user, action }) => action === "read" && user?.id === "ana")
