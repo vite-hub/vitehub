@@ -4,20 +4,16 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { checkServiceToken, requireServiceToken } from "../src/service-token.ts"
 import { runWithCloudflareEnv } from "../src/server.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
+import { captureError } from "./support/env.ts"
 
 function request(authorization?: string): Request {
   return new Request("https://example.test/api/ingest", { headers: authorization ? { authorization } : {} })
 }
 
 function thrown(callback: () => void): HTTPError {
-  try {
-    callback()
-  }
-  catch (error) {
-    if (HTTPError.isError(error)) return error
-    throw error
-  }
-  throw new Error("Expected an HTTPError.")
+  const error = captureError<unknown>(callback)
+  if (HTTPError.isError(error)) return error
+  throw error
 }
 
 afterEach(() => {
