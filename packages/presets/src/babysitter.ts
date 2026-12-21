@@ -3,7 +3,7 @@ import type {
   ConfiguredAgentDefinition,
   AgentDefinition,
   AgentRuntimeConfig,
-  AgentChannelWebhookRegistrationDefinition,
+  AgentWebhookRegistrationDefinition,
   AgentInvoker,
   AgentInvocationContextValues,
 } from "@vite-hub/agent";
@@ -402,7 +402,7 @@ const babysitterIntake = channelAdapter("babysitter-github", {
   messages: false,
   triggers: {
     delivery: defineChannelTrigger({
-      webhooks: [untrackedChannelWebhook<AgentChannelWebhookRegistrationDefinition<AgentRuntimeConfig>>({
+      webhooks: [untrackedChannelWebhook<AgentWebhookRegistrationDefinition<AgentRuntimeConfig>>({
         ackTimeoutMs: false,
         id: "github",
         provider: "github",
