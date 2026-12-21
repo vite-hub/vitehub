@@ -234,6 +234,10 @@ describe("rooms of a definition without a document", () => {
     await server.connect("counted?notices=1", { headers: { "x-person": "grace" } })
     await settle()
 
+    await server.connect("elsewhere?notices=1", { headers: { "x-person": "bob" } })
+    const room = useRealtime("docs").room("counted")
+    expect(await room.connectedUsers()).toEqual([undefined, ["ada", "grace"]])
+    expect(await useRealtime("docs").room("counted", { user: "ada" }).connectedUsers()).toEqual([undefined, ["ada"]])
     expect(await useRealtime("docs").room("counted", { user: "ada" }).connections()).toEqual([undefined, 2])
     expect(await useRealtime("docs").room("counted", { user: "grace" }).connections()).toEqual([undefined, 1])
     expect(await useRealtime("docs").room("counted", { user: "bob" }).connections()).toEqual([undefined, 0])
@@ -247,8 +251,8 @@ describe("rooms of a definition without a document", () => {
   it("counts the sockets that stayed open while the Durable Object hibernated", async () => {
     const sql = new FakeSql()
     const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
-    const sockets = ["ada", "ada", "grace"].map((id, index) => ({
-      deserializeAttachment: () => ({ i: `${id}-${index}`, t: new Set([`vitehub:realtime:${JSON.stringify(["docs", "page", `user:${id}`])}`]) }),
+    const sockets = ["ada", "ada", "grace", null].map((id, index) => ({
+      deserializeAttachment: () => ({ i: `${id}-${index}`, t: new Set([`vitehub:realtime:${JSON.stringify(["docs", "page", id === null ? "anonymous" : `user:${id}`])}`]) }),
       send: vi.fn(),
     }))
     const fetch = vi.fn((request: Request) => {
@@ -260,6 +264,7 @@ describe("rooms of a definition without a document", () => {
 
     const count = (user: string) => runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("page", { user }).connections())
 
+    expect(await runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("page").connectedUsers())).toEqual([undefined, ["ada", "grace", null]])
     expect(await count("ada")).toEqual([undefined, 2])
     expect(await count("grace")).toEqual([undefined, 1])
     expect(await count("bob")).toEqual([undefined, 0])
@@ -317,6 +322,8 @@ describe("rooms of a definition without a document", () => {
 
     vi.setSystemTime(now + 100_000)
     expect(await count()).toEqual([undefined, 0])
+    const users = await runWithActiveCloudflareEnv({ $DurableObject: { idFromName: (name: string) => name, get: () => ({ fetch }) } }, () => useRealtime("docs").room("page").connectedUsers())
+    expect(users).toEqual([undefined, []])
     const bare = new Request("https://example.com/_vitehub/realtime/docs/page") as Request & { runtime?: unknown }
     bare.runtime = { cloudflare: { env: {}, context } }
     const restored = ((await server.handler.fetch(bare)) as Response & { crossws: typeof hooks }).crossws
@@ -338,6 +345,7 @@ describe("rooms of a definition without a document", () => {
 
     for (const client of [ada!, adaAgain!, grace!]) expect(client.closed).toEqual({ code: 4401, reason: "The server closed this room." })
     expect(bob!.closed).toBeUndefined()
+    expect(await useRealtime("docs").room("closing").connectedUsers()).toEqual([undefined, ["bob"]])
     expect(await useRealtime("docs").room("closing", { user: "ada" }).connections()).toEqual([undefined, 0])
     await useRealtime("docs").room("closing").notify("changed", { users: ["ada", "bob"] })
     expect(ada!.notices).toEqual([])
