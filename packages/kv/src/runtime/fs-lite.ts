@@ -451,7 +451,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
           }
           candidates.push(entry.value)
         }
-        const keys = (await liveKeys(candidates)).filter(key => key.startsWith(prefix))
+        const keys = await liveKeys(candidates.filter(key => key?.startsWith(prefix)))
         const details = new Map<string, KVItemDetails>()
         for (const key of keys) {
           const [expiresAt, metadata] = await Promise.all([readExpiry(key), readMetadata(key)])
