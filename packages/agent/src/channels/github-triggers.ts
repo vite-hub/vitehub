@@ -30,7 +30,6 @@ import type {
   AgentChannelDefinition,
   AgentChannelDeliveryEventInput,
   AgentChannelTriggerContext,
-  AgentChannelTriggerDefinition,
   AgentRuntimeConfig,
   AgentTriggerDefinition,
   AgentTriggerInvokeResult,
@@ -56,7 +55,6 @@ import {
 } from "./github-input.ts"
 import {
   githubPullRequestRunContextFromUnknown,
-  githubPullRequestTriggerKey,
   type ForgeChannelServices,
   type GitHubAppOptions,
   type GitHubChannelActivityOptions,
@@ -80,6 +78,9 @@ import {
   readGitHubPullRequest,
 } from "./github-pull-request.ts"
 import { maybeNumber, maybeString } from "@vite-hub/channels/server/internal"
+
+export { githubAgentActivity } from "./github-activity.ts"
+export { githubActivitySessionLink, githubPullRequestTaskPrompt }
 
 function githubPullRequestDevPrompt(input: Record<string, unknown>, pullRequest: GitHubPullRequestRunContext): string {
   const command = maybeString(pullRequest.trigger.command)
@@ -289,11 +290,9 @@ export function githubPullRequestServerTrigger<TRuntimeConfig extends AgentRunti
   options: GitHubPullRequestCommentEventOptions<TRuntimeConfig>,
   app: true | GitHubAppOptions<TRuntimeConfig> | undefined,
   activity: GitHubChannelActivityOptions<TRuntimeConfig> | undefined,
-): AgentChannelTriggerDefinition<TRuntimeConfig> & { [githubPullRequestTriggerKey]: GitHubPullRequestTriggerOptions<TRuntimeConfig> } {
+): Required<Pick<AgentTriggerDefinition<TRuntimeConfig, WorkspaceName, unknown, unknown, AgentChannelTriggerContext<TRuntimeConfig>>, "invoke" | "prepare">> {
   const closed = () => options.ignored?.("pull_request_closed") || ignored("pull_request_closed")
   return {
-    webhooks: [],
-    [githubPullRequestTriggerKey]: trigger,
     async invoke(context, value): Promise<AgentTriggerInvokeResult> {
       const send = githubPullRequestTriggerSend(name, value)
       const { number } = send.pullRequest
@@ -410,8 +409,7 @@ export function githubEventTriggers<TRuntimeConfig extends AgentRuntimeConfig>(
   activityOptions?: GitHubChannelActivityOptions<TRuntimeConfig>,
   services?: ForgeChannelServices<TRuntimeConfig>,
   pullRequestTriggers: Record<string, GitHubPullRequestTriggerOptions<TRuntimeConfig>> = {},
-): Record<string, AgentTriggerDefinition<TRuntimeConfig, WorkspaceName, unknown, unknown, AgentChannelTriggerContext<TRuntimeConfig>>> | undefined {
-  if (!pullRequest && !activity) return undefined
+): Record<"webhook" | "dev", AgentTriggerDefinition<TRuntimeConfig, WorkspaceName, unknown, unknown, AgentChannelTriggerContext<TRuntimeConfig>>> {
   const options = pullRequest === true || !pullRequest ? {} : pullRequest
   return {
     webhook: {
@@ -594,7 +592,6 @@ export function githubEventTriggers<TRuntimeConfig extends AgentRuntimeConfig>(
       },
     },
     dev: {
-      webhooks: [],
       async invoke(context, input): Promise<AgentTriggerInvokeResult> {
         const inputRecord = isRuntimeRecord(input) ? input : {}
         const finishEffects = githubPullRequestCommentFinishEffects(options)
