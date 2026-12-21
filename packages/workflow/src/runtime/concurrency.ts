@@ -65,6 +65,7 @@ export async function runInWorkflowPlace<TResult>(
   if (!slots) {
     const release = await takeInlinePlace(context.name, limit)
     try {
+      context.signal?.throwIfAborted()
       return await run()
     }
     finally {
