@@ -1394,7 +1394,7 @@ describe("agent messages and replies since resolved", () => {
     const authors = wrapper.findAll("[data-slot=comment-reply-author]");
     expect(authors.map(author => author.text())).toEqual(["Ana Ruiz", "Claude (Ana Ruiz)"]);
     expect(authors[1]!.attributes("data-agent")).toBe("true");
-    const images = wrapper.findAll("[data-slot=comment-reply] [data-slot=avatar-stack-image]");
+    const images = wrapper.findAll("[data-slot=comment-reply] [data-slot=avatar-stack-image] img");
     expect(images.map(image => image.attributes("src"))).toEqual(["/agents/claude.svg"]);
   });
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./avatar-stack.css";
+import { Avatar } from "unlogo/vue";
 import { computed } from "vue";
 import { RollNumber } from "../motion/index.ts";
 import { initials } from "./initials.ts";
@@ -30,7 +31,16 @@ const label = computed(() => `${unique.value.length} ${unique.value.length === 1
       :title="person.name"
       :style="person.color ? { '--vh-avatar-color': person.color } : undefined"
     >
-      <img v-if="person.image" data-slot="avatar-stack-image" alt="" :src="person.image">
+      <Avatar
+        v-if="person.image || person.user"
+        data-slot="avatar-stack-image"
+        alt=""
+        :name="person.name"
+        :src="person.image"
+        :user="person.user"
+        :size="size === 'lg' ? 40 : size === 'sm' ? 24 : 32"
+        style="width: 100%; height: 100%"
+      />
       <span v-else data-slot="avatar-stack-fallback">{{ initials(person.name) }}</span>
     </span>
     <span v-if="hidden.length" data-slot="avatar-stack-count" aria-hidden="true" :title="hidden.map(person => person.name).join(', ')">+<RollNumber :value="hidden.length" /></span>

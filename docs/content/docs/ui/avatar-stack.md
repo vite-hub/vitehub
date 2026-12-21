@@ -35,6 +35,8 @@ const { people } = useRealtimeTiptap("docs", "guides/welcome.md");
 
 Entries with the same `id` (such as one person in two tabs) show once, as an image or initials (`avatar-stack-image` or `avatar-stack-fallback`). Hovering an avatar shows the name, and hovering the count lists hidden names. Pass only people currently present: the stack has no away state, so someone who left or went idle drops out. Default styles sit in the `components` layer of `vite-hub/ui/styles.css`.
 
+Pass `user: "octocat"` to load a GitHub avatar. If you also supply `image`, the stack tries that URL first. If both images fail, it shows initials.
+
 ## Outline
 
 Use `variant="outline"` in an editor, where each person also has a caret in their color.
@@ -74,7 +76,7 @@ Renders a `div` with `data-slot="avatar-stack"`. Each avatar is a `span` with `d
 
 | Prop      | Type                        | Default     | Description                                                           |
 | --------- | --------------------------- | ----------- | --------------------------------------------------------------------- |
-| `people`  | `AvatarStackPerson[]`       | Required    | `{ id, name, image?, color? }`. Entries with the same `id` show once. |
+| `people`  | `AvatarStackPerson[]`       | Required    | `{ id, name, image?, user?, color? }`. Entries with the same `id` show once. |
 | `max`     | `number \| null`            | `3`         | Most items, counting "+N". `null` shows everyone.                     |
 | `size`    | `"sm" \| "md" \| "lg"`      | `"md"`      | The avatar size.                                                      |
 | `variant` | `"solid" \| "outline"`      | `"solid"`   | `outline` rings each avatar in the person's `color`.                  |

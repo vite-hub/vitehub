@@ -316,6 +316,9 @@ catalogs:
     proper-lockfile:
       specifier: 4.1.2
       version: 4.1.2
+    unlogo:
+      specifier: 0.1.0
+      version: 0.1.0
     vite-doctor:
       specifier: 0.3.3
       version: 0.3.3
@@ -973,7 +976,7 @@ importers:
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
       markshape:
         specifier: catalog:markdown-ui
-        version: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(8bd6a498e994b977e6dcf3be1576dc6e))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
+        version: 0.1.0(comark@0.10.1)(react@19.2.6)(supports-color@8.1.1)(vite-doctor@0.3.3(patch_hash=c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1))(vue@3.5.47(typescript@6.0.3))
       nuxt:
         specifier: catalog:nuxt
         version: nuxt-nightly@5.0.0-2611222336-0ed8910(3804608b1c92c132197530f5fc718b0a)
@@ -4535,6 +4538,9 @@ importers:
       shiki:
         specifier: ^4.6.0
         version: 4.6.0
+      unlogo:
+        specifier: 'catalog:'
+        version: 0.1.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(react@19.2.6)(sharp@0.35.5(@types/node@24.19.5))(vue@3.5.47(typescript@6.0.3))
       valibot:
         specifier: catalog:runtime
         version: 1.6.0(typescript@6.0.3)
@@ -15613,6 +15619,10 @@ packages:
     resolution: {integrity: sha512-kxL7msIffSuh9aaFAMD7rxAIuTRMAHMeBtgHW2yUdWw732ZNh4MehkF2gdjvtdmikkaIP9bFDDJOPlsvm7avrA==}
     engines: {node: '>=20.19.0'}
 
+  entities@9.0.0:
+    resolution: {integrity: sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==}
+    engines: {node: '>=20.19.0'}
+
   env-paths@3.0.0:
     resolution: {integrity: sha512-dtJUTepzMW3Lm/NPxRf3wP4642UWhjL2sQxc+ym2YMj1m/H2zDNQOlezafzkHwn6sMstjHTwG6iQQsctDW/b1A==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
@@ -18409,6 +18419,9 @@ packages:
   parse5@8.0.1:
     resolution: {integrity: sha512-z1e/HMG90obSGeidlli3hj7cbocou0/wa5HacvI3ASx34PecNjNQeaHNo5WIZpWofN9kgkqV1q5YvXe3F0FoPw==}
 
+  parse5@8.1.1:
+    resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
+
   parseurl@1.3.3:
     resolution: {integrity: sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==}
     engines: {node: '>= 0.8'}
@@ -19627,6 +19640,13 @@ packages:
     resolution: {integrity: sha512-QXqwfEl9ddlGBaRFXIvNKK6OhipSiLXuRuLJX5DErz0o0Q0rYxulWLdFryTkV5PkdZct5iMInwYEGe/eR++1AA==}
     hasBin: true
 
+  tldts-core@7.6.10:
+    resolution: {integrity: sha512-vzgx1/xfJPXPeq9CsQn1iWvAAlwRiMuy62EXUNo8Sxgb5T2BHKhSt0uFLmx0OCTIECZS5qwaRz1IdolM4UneRA==}
+
+  tldts@7.6.10:
+    resolution: {integrity: sha512-wtF8fVtodOhD/V/JmDIE9HrE1y6tTaLWlCQXHiJ3C7dMEMQqd6QPVMnY4zHlYaLwHZ27vrNSMkb2HAGgPobH7Q==}
+    hasBin: true
+
   to-regex-range@5.0.1:
     resolution: {integrity: sha512-65P7iz6X5yEr1cwcgvQxbbIw7Uk3gOy5dIdtZ4rDveLqhrdJP+Li/Hx6tyK0NEb+2GCyneCMJiGqrADCSNk8sQ==}
     engines: {node: '>=8.0'}
@@ -19953,6 +19973,27 @@ packages:
   universalify@2.0.1:
     resolution: {integrity: sha512-gptHNQghINnc/vTGIk0SOFGFNXw7JVrlRUtConJRlvaw6DuX0wO5Jeko9sWrMBhh+PsYAZ7oXAiOnf/UKogyiw==}
     engines: {node: '>= 10.0.0'}
+
+  unlogo@0.1.0:
+    resolution: {integrity: sha512-T3uCr0vXi2zbwO/TsJyyzY5MyJcjSV2ph5Qv+13/v+9SNI+lYRTCANrv7gzwcLD/u5KwLbFpcipCJtEhs+kdHA==}
+    engines: {node: '>=22.12'}
+    peerDependencies:
+      '@vite-pwa/assets-generator': '>=1'
+      react: '>=18'
+      sharp: '>=0.33'
+      vite: '>=6'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@vite-pwa/assets-generator':
+        optional: true
+      react:
+        optional: true
+      sharp:
+        optional: true
+      vite:
+        optional: true
+      vue:
+        optional: true
 
   unpipe@1.0.0:
     resolution: {integrity: sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==}
@@ -38181,6 +38222,8 @@ snapshots:
 
   entities@8.1.0: {}
 
+  entities@9.0.0: {}
+
   env-paths@3.0.0: {}
 
   env-runner@0.3.11(patch_hash=06b180d33dd162c165b05cc5639e84db6ab00379d54d6ec999d0cdbb88778199):
@@ -46157,6 +46200,10 @@ snapshots:
       entities: 8.1.0
     optional: true
 
+  parse5@8.1.1:
+    dependencies:
+      entities: 9.0.0
+
   parseurl@1.3.3: {}
 
   partysocket@1.3.0(react@19.2.6):
@@ -47739,6 +47786,12 @@ snapshots:
 
   tlds@1.261.0: {}
 
+  tldts-core@7.6.10: {}
+
+  tldts@7.6.10:
+    dependencies:
+      tldts-core: 7.6.10
+
   to-regex-range@5.0.1:
     dependencies:
       is-number: 7.0.0
@@ -48284,6 +48337,16 @@ snapshots:
       unist-util-visit-parents: 6.0.2
 
   universalify@2.0.1: {}
+
+  unlogo@0.1.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(react@19.2.6)(sharp@0.35.5(@types/node@24.19.5))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      parse5: 8.1.1
+      tldts: 7.6.10
+    optionalDependencies:
+      react: 19.2.6
+      sharp: 0.35.5(@types/node@24.19.5)
+      vite: '@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
+      vue: 3.5.47(typescript@6.0.3)
 
   unpipe@1.0.0: {}
 
