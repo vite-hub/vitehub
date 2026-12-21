@@ -135,13 +135,14 @@ function mergeNitroCloudflareBlobOutput(config: object, nitro: Record<string, un
     contributeCloudflareProviderOutput(providerOutput, { owner: "blob" })
     return composeNitroCloudflareProviderOutput(providerOutput, nitro)
   }
-  const bindings = createCloudflareR2Bindings(resolveBlobViteConfig(blob, { hosting: "cloudflare" }).blob)
+  const cloudflareBlob = resolveBlobViteConfig(blob, { hosting: "cloudflare" }).blob
+  const bindings = createCloudflareR2Bindings(cloudflareBlob)
   const cloudflare = cloneNitroConfig(nitro.cloudflare)
   const wrangler = cloneNitroConfig(cloudflare.wrangler)
   const compatibilityFlags = Array.isArray(wrangler.compatibility_flags) ? [...wrangler.compatibility_flags] : []
   if (!compatibilityFlags.includes("nodejs_compat")) compatibilityFlags.push("nodejs_compat")
   const rollupConfig = cloneNitroConfig(nitro.rollupConfig)
-  const imagesBinding = cloudflareImagesBinding(resolveBlobViteConfig(blob, { hosting: "cloudflare" }).blob)
+  const imagesBinding = cloudflareImagesBinding(cloudflareBlob)
   const baseNitro = {
     ...nitro,
     cloudflare: { ...cloudflare, wrangler: { ...wrangler, compatibility_flags: compatibilityFlags, ...(imagesBinding && !wrangler.images ? { images: imagesBinding } : {}) } },
@@ -399,14 +400,18 @@ async function discoverBlobAuthorizeModule(rootDir: string, serverDirs: string[]
   return parseCommonJS(commonJS, file).exports.includes("authorize") ? file : undefined
 }
 
+function configuredServerDirs(config: ResolvedConfig): string[] | undefined {
+  // SAFETY: ViteHub hosts add the optional shared server directory symbol to the resolved Vite config.
+  return (config as ResolvedConfig & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
+}
+
 async function resolveBlobServeAuthorizeModule(
   config: ResolvedConfig,
   rootDir: string,
   serve: BlobServeConfig | undefined,
 ): Promise<string | undefined> {
   if (!serve) return
-  // SAFETY: ViteHub hosts add the shared server directory symbol to the resolved Vite config.
-  const serverDirs = (config as ResolvedConfig & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
+  const serverDirs = configuredServerDirs(config)
   const authorizeModule = await discoverBlobAuthorizeModule(rootDir, serverDirs)
   if (authorizeModule && !serve.authorize) {
     throw blobErrorDiagnostics.BLOB_B0001({ message: `[vitehub] ${JSON.stringify(authorizeModule)} exports \`authorize\`, but \`blob.serve.authorize\` is not true. Set \`blob.serve.authorize: true\` so the serve route uses it.` })
@@ -491,6 +496,17 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
   const siblingRuntimeGenerations = createProviderDeploymentOutputGenerationState()
   const getConfig = () => runtimeConfig ??= resolveBlobViteConfig(options)
 
+  function applyNitroBlobConfig(config: object, development: boolean, root: string | undefined) {
+    blob = getResolvedFeatureOptions<BlobOptions>(config, "blob") ?? blob
+    const configuredNitro: unknown = Reflect.get(config, "nitro")
+    const cloudflare = isNitroCloudflareHost(configuredNitro)
+    const blobConfig = resolveBlobViteConfig(blob, { dev: development, presetDriver: presetDriver(), hosting: development ? devServerHost(config) : cloudflare ? "cloudflare" : undefined })
+    const serve = blobConfig.blob ? blobConfig.blob.serve : undefined
+    const nitro = mergeNitroBlobConfig(configuredNitro, serve, cloudflare, root, hasLocalStore(blobConfig.blob))
+    Reflect.set(config, "nitro", mergeNitroCloudflareBlobOutput(config, nitro, blob, cloudflare))
+    return { blobConfig, cloudflare, configuredNitro, serve }
+  }
+
   return {
     name: BLOB_VITE_PLUGIN_NAME,
     api: {
@@ -531,20 +547,11 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
       order: "pre",
       handler(config, env) {
         command = env.command
-        blob = getResolvedFeatureOptions<BlobOptions>(config, "blob") ?? blob
-        const configuredNitro = (config as { nitro?: unknown }).nitro
-        const cloudflare = isNitroCloudflareHost(configuredNitro)
-        const development = env.command === "serve"
-        const blobConfig = resolveBlobViteConfig(blob, { dev: development, presetDriver: presetDriver(), hosting: development ? devServerHost(config) : cloudflare ? "cloudflare" : undefined })
-        const nitro = mergeNitroBlobConfig(
-          configuredNitro,
-          blobConfig.blob ? blobConfig.blob.serve : undefined,
-          cloudflare,
+        const { blobConfig, configuredNitro } = applyNitroBlobConfig(
+          config,
+          env.command === "serve",
           hasNitroConfigContext(config) ? resolveViteHubProjectRoot(config.root || process.cwd()) : undefined,
-          hasLocalStore(blobConfig.blob),
         )
-        const composedNitro = mergeNitroCloudflareBlobOutput(config, nitro, blob, cloudflare)
-        ;(config as { nitro?: unknown }).nitro = composedNitro
         contributeServerEnv(config, "blob", blobServerEnv(blobConfig.blob, resolveHost({ nitro: configuredNitro })))
         return installStandaloneOperationRpc(config, env?.command ?? "build", operationsModule)
       },
@@ -552,21 +559,9 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
     async configResolved(config) {
       resolved = config
       rootDir = resolveViteHubProjectRoot(config.root)
-      blob = getResolvedFeatureOptions<BlobOptions>(config, "blob") ?? blob
-      const configuredNitro = (config as { nitro?: unknown }).nitro
-      const cloudflare = isNitroCloudflareHost(configuredNitro)
-      nitroCloudflare = cloudflare
       const development = (config.command ?? command) === "serve"
-      const blobConfig = resolveBlobViteConfig(blob, { dev: development, presetDriver: presetDriver(), hosting: development ? devServerHost(config) : cloudflare ? "cloudflare" : undefined })
-      const serve = blobConfig.blob ? blobConfig.blob.serve : undefined
-      const nitro = mergeNitroBlobConfig(
-        configuredNitro,
-        serve,
-        cloudflare,
-        rootDir,
-        hasLocalStore(blobConfig.blob),
-      )
-      ;(config as { nitro?: unknown }).nitro = mergeNitroCloudflareBlobOutput(config, nitro, blob, cloudflare)
+      const { blobConfig, cloudflare, configuredNitro, serve } = applyNitroBlobConfig(config, development, rootDir)
+      nitroCloudflare = cloudflare
       const appBase: unknown = Reflect.get(config, VITEHUB_APP_BASE_URL)
       const base = (hasNitroConfigContext(config) ? undefined : nitroBasePath)
         ?? viteHubNitroBase(typeof appBase === "string" ? { nitro: configuredNitro, base: appBase } : config)
@@ -598,8 +593,7 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
     configureServer(server) {
       publishStandaloneOperationServer(server)
       if (!runtimeConfig?.blob || !runtimeConfig.blob.serve?.authorize) return
-      // SAFETY: ViteHub hosts add the optional shared server directories to the resolved Vite config.
-      const serverDirs = (server.config as ResolvedConfig & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
+      const serverDirs = configuredServerDirs(server.config)
       const watchedDirectories = (serverDirs ?? [resolve(rootDir, "server")]).map(directory => resolve(rootDir, directory))
       server.watcher.add([...watchedDirectories, rootDir])
       const restartForAuthChange = (file: string) => {
