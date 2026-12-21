@@ -1216,46 +1216,25 @@ describe("schedule provider output", () => {
     expect(await readVercelCrons(rootDir)).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 8 * * *" }])
   })
 
-  it("reads cron from the top-level schedule object", async () => {
-    const crons = await generateVercelCrons("vitehub-schedule-output-top-level-cron-", "export default defineSchedule({\n  run: () => ({ cron: '0 1 * * *' }),\n  cron: '0 2 * * *',\n})\n")
-    expect(crons).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 2 * * *" }])
+  it.each([
+    ["nested object inside run", "export default defineSchedule({\n  run: () => ({ cron: '0 1 * * *' }),\n  cron: '0 2 * * *',\n})\n"],
+    ["top-level property with leading comment", "export default defineSchedule({\n  run: () => 'ok',\n  /* schedule */ cron: '0 2 * * *',\n})\n"],
+  ])("reads Vercel cron from %s", async (_label, source) => {
+    expect(await generateVercelCrons("vitehub-schedule-output-vercel-cron-", source)).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 2 * * *" }])
   })
 
-  it("reads cron from a top-level property with leading comments", async () => {
-    const crons = await generateVercelCrons("vitehub-schedule-output-commented-property-cron-", "export default defineSchedule({\n  run: () => 'ok',\n  /* schedule */ cron: '0 2 * * *',\n})\n")
-    expect(crons).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 2 * * *" }])
-  })
-
-  it("balances regex literals while reading top-level provider cron", async () => {
-    expect(await generateCloudflareCrons("vitehub-schedule-output-regex-cron-", "export default defineSchedule({\n  run: () => /}/.test('x'),\n  cron: '0 2 * * *',\n})\n")).toEqual(["0 2 * * *"])
-  })
-
-  it("balances regex literals after await while reading top-level provider cron", async () => {
-    expect(await generateCloudflareCrons("vitehub-schedule-output-await-regex-cron-", "export default defineSchedule({\n  run: async () => { await /}/.test('x') },\n  cron: '0 2 * * *',\n})\n")).toEqual(["0 2 * * *"])
-  })
-
-  it("balances regex literals after throw while reading top-level provider cron", async () => {
-    expect(await generateCloudflareCrons("vitehub-schedule-output-throw-regex-cron-", "export default defineSchedule({\n  run: () => { throw /}/.test('x') },\n  cron: '0 2 * * *',\n})\n")).toEqual(["0 2 * * *"])
-  })
-
-  it("balances regex literals after unary keywords while reading top-level provider cron", async () => {
-    expect(await generateCloudflareCrons("vitehub-schedule-output-unary-regex-cron-", "export default defineSchedule({\n  run: () => { void /}/.test('x'); return typeof /}/ },\n  cron: '0 2 * * *',\n})\n")).toEqual(["0 2 * * *"])
-  })
-
-  it("balances template interpolation while reading top-level provider cron", async () => {
-    expect(await generateCloudflareCrons("vitehub-schedule-output-template-cron-", "export default defineSchedule({\n  run: () => `${`x`}`,\n  cron: '0 2 * * *',\n})\n")).toEqual(["0 2 * * *"])
-  })
-
-  it("ignores commented defineSchedule examples when reading static provider cron", async () => {
-    expect(await generateCloudflareCrons("vitehub-schedule-output-commented-cron-", "// export default defineSchedule({ cron: '0 1 * * *', run: () => 'docs' })\nexport default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })\n")).toEqual(["0 2 * * *"])
-  })
-
-  it("ignores quoted defineSchedule examples when reading static provider cron", async () => {
-    expect(await generateCloudflareCrons("vitehub-schedule-output-quoted-cron-", "const docs = \"export default defineSchedule({ cron: '0 1 * * *', run: () => 'docs' })\"\nexport default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })\n")).toEqual(["0 2 * * *"])
-  })
-
-  it("reads static provider cron from generic defineSchedule exports", async () => {
-    expect(await generateCloudflareCrons("vitehub-schedule-output-generic-cron-", "export default defineSchedule<string>({ cron: '0 2 * * *', run: () => 'ok' })\n")).toEqual(["0 2 * * *"])
+  it.each([
+    ["regex literal", "export default defineSchedule({\n  run: () => /}/.test('x'),\n  cron: '0 2 * * *',\n})\n"],
+    ["regex after await", "export default defineSchedule({\n  run: async () => { await /}/.test('x') },\n  cron: '0 2 * * *',\n})\n"],
+    ["regex after throw", "export default defineSchedule({\n  run: () => { throw /}/.test('x') },\n  cron: '0 2 * * *',\n})\n"],
+    ["regex after unary keywords", "export default defineSchedule({\n  run: () => { void /}/.test('x'); return typeof /}/ },\n  cron: '0 2 * * *',\n})\n"],
+    ["template interpolation", "export default defineSchedule({\n  run: () => `${`x`}`,\n  cron: '0 2 * * *',\n})\n"],
+    ["commented defineSchedule example", "// export default defineSchedule({ cron: '0 1 * * *', run: () => 'docs' })\nexport default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })\n"],
+    ["quoted defineSchedule example", "const docs = \"export default defineSchedule({ cron: '0 1 * * *', run: () => 'docs' })\"\nexport default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })\n"],
+    ["generic defineSchedule export", "export default defineSchedule<string>({ cron: '0 2 * * *', run: () => 'ok' })\n"],
+    ["parenthesized defineSchedule export", "export default ((defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })))\n"],
+  ])("reads static provider cron from %s", async (_label, source) => {
+    expect(await generateCloudflareCrons("vitehub-schedule-output-static-cron-", source)).toEqual(["0 2 * * *"])
   })
 
   it.each([
@@ -1370,75 +1349,58 @@ describe("schedule provider output", () => {
     expect(await generateCloudflareCrons("vitehub-schedule-output-assertion-cron-", `export default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' } ${assertion})\n`)).toEqual(["0 2 * * *"])
   })
 
-  it("reads static provider cron from parenthesized defineSchedule exports", async () => {
-    expect(await generateCloudflareCrons("vitehub-schedule-output-parenthesized-cron-", "export default ((defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })))\n")).toEqual(["0 2 * * *"])
-  })
-
   it.each([
-    "as Foo<string> ^ (bar())",
-    "as unknown as 类型-x",
-    'as unknown as "manual" `tag`',
-    "as unknown as 'manual' `tag`",
-    "as unknown as 类型 `tag`",
-    "as unknown as 𐀀类型 `tag`",
-    "as unknown as \\u{0066} `tag`",
-    "as unknown as { kind: string } `tag`",
-    "as unknown as 𐀀Type-x",
-    "as unknown as \\u0066oo-x",
-    "as unknown as as-foo",
-    "as unknown as as -42",
-    "as unknown as satisfies-foo",
-    "as unknown as is-foo",
-    'as unknown as () => `${string}`-foo',
-    'as unknown as keyof `${string}`-foo',
-    "as unknown as () => { config: Record<string, unknown> } + fallback",
-    "as unknown as new () => [config: Record<string, unknown>] (argument)",
-    "as unknown as () => { config: string } ? fallback : alternate",
-    "as unknown as () => (Result<string, unknown> + fallback)",
-    "as unknown as new () => ((Result<string, unknown> || fallback))",
-    "as unknown as () => (Result<string, unknown> (argument))",
-    "as unknown as () => (Result<string, unknown> ? fallback : alternate)",
-    "as (Result<string, unknown> + fallback)",
-    "as unknown as () => (Result<string, unknown> ^ (bar()))",
-    "as unknown as () => Result<string, unknown> + fallback",
-    "as unknown as () => Result<string, unknown> || fallback",
-    "as unknown as () => Result<string, unknown> ? fallback : alternate",
-    "as unknown as () => Result<string, unknown> (argument)",
-    "as unknown as new () => Result<string, unknown> + fallback",
-    "as unknown as new () => Result<string, unknown> || fallback",
-    "as unknown as new () => Result<string, unknown> ? fallback : alternate",
-    "as unknown as new () => Result<string, unknown> (argument)",
-    "as unknown as (value: unknown) => asserts value is Result<string, unknown> + fallback",
-    "as unknown as (value: unknown) => asserts value is Result<string, unknown> || fallback",
-    "as unknown as (value: unknown) => asserts value is Result<string, unknown> ? fallback : alternate",
-    "as unknown as (value: unknown) => asserts value is Result<string, unknown> (argument)",
-    "as T extends (Pair<string, unknown> + fallback) ? Definition : never",
-    "as T extends (Pair<string, unknown>(argument)) ? Definition : never",
-    "as Definition ? fallback : fallback",
-    "as true extends true ? Definition : never ? fallback : fallback",
-    "as Definition ? { config: string, other: number } : fallback",
-    "as true extends true ? Definition : never ? (bar()) : fallback",
-  ])("rejects runtime expressions after cron assertion types: %s", async (assertion) => {
-    const rootDir = await createTempProject("vitehub-schedule-output-runtime-assertion-", {
-      "src/cleanup.schedule.ts": `export default defineSchedule({ cron: '0 2 * * *' } ${assertion})\n`,
-    })
-
-    await expect(generate(rootDir)).rejects.toThrow(/Schedule discovery requires a direct default export/)
-  })
-
-  it.each([">fallback", ">>fallback", ">>>fallback", ">=fallback", "<fallback", "<<fallback", "<=fallback"])("rejects compact relational cron assertions: %s", async (operator) => {
-    const rootDir = await createTempProject("vitehub-schedule-output-relational-assertion-", {
-      "src/cleanup.schedule.ts": `export default defineSchedule({ cron: '0 2 * * *' } as Foo${operator})\n`,
-    })
-
-    await expect(generate(rootDir)).rejects.toThrow(/Schedule discovery requires a direct default export/)
-  })
-
-  it.each([
+    ...[
+      "as Foo<string> ^ (bar())",
+      "as unknown as 类型-x",
+      'as unknown as "manual" `tag`',
+      "as unknown as 'manual' `tag`",
+      "as unknown as 类型 `tag`",
+      "as unknown as 𐀀类型 `tag`",
+      "as unknown as \\u{0066} `tag`",
+      "as unknown as { kind: string } `tag`",
+      "as unknown as 𐀀Type-x",
+      "as unknown as \\u0066oo-x",
+      "as unknown as as-foo",
+      "as unknown as as -42",
+      "as unknown as satisfies-foo",
+      "as unknown as is-foo",
+      'as unknown as () => `${string}`-foo',
+      'as unknown as keyof `${string}`-foo',
+      "as unknown as () => { config: Record<string, unknown> } + fallback",
+      "as unknown as new () => [config: Record<string, unknown>] (argument)",
+      "as unknown as () => { config: string } ? fallback : alternate",
+      "as unknown as () => (Result<string, unknown> + fallback)",
+      "as unknown as new () => ((Result<string, unknown> || fallback))",
+      "as unknown as () => (Result<string, unknown> (argument))",
+      "as unknown as () => (Result<string, unknown> ? fallback : alternate)",
+      "as (Result<string, unknown> + fallback)",
+      "as unknown as () => (Result<string, unknown> ^ (bar()))",
+      "as unknown as () => Result<string, unknown> + fallback",
+      "as unknown as () => Result<string, unknown> || fallback",
+      "as unknown as () => Result<string, unknown> ? fallback : alternate",
+      "as unknown as () => Result<string, unknown> (argument)",
+      "as unknown as new () => Result<string, unknown> + fallback",
+      "as unknown as new () => Result<string, unknown> || fallback",
+      "as unknown as new () => Result<string, unknown> ? fallback : alternate",
+      "as unknown as new () => Result<string, unknown> (argument)",
+      "as unknown as (value: unknown) => asserts value is Result<string, unknown> + fallback",
+      "as unknown as (value: unknown) => asserts value is Result<string, unknown> || fallback",
+      "as unknown as (value: unknown) => asserts value is Result<string, unknown> ? fallback : alternate",
+      "as unknown as (value: unknown) => asserts value is Result<string, unknown> (argument)",
+      "as T extends (Pair<string, unknown> + fallback) ? Definition : never",
+      "as T extends (Pair<string, unknown>(argument)) ? Definition : never",
+      "as Definition ? fallback : fallback",
+      "as true extends true ? Definition : never ? fallback : fallback",
+      "as Definition ? { config: string, other: number } : fallback",
+      "as true extends true ? Definition : never ? (bar()) : fallback",
+    ].map(assertion => `{ cron: '0 2 * * *' } ${assertion}`),
+    ...[">fallback", ">>fallback", ">>>fallback", ">=fallback", "<fallback", "<<fallback", "<=fallback"]
+      .map(operator => `{ cron: '0 2 * * *' } as Foo${operator}`),
     "({ cron: '0 2 * * *' } as Foo) `tag`",
     "({ cron: '0 2 * * *' } as Foo<string>) `tag`",
-  ])("rejects tagged-template expressions after cron assertions: %s", async (expression) => {
-    const rootDir = await createTempProject("vitehub-schedule-output-tagged-assertion-", {
+  ])("rejects runtime expressions around cron assertions: %s", async (expression) => {
+    const rootDir = await createTempProject("vitehub-schedule-output-runtime-assertion-", {
       "src/cleanup.schedule.ts": `export default defineSchedule(${expression})\n`,
     })
 
