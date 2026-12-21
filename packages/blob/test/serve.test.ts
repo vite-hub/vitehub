@@ -21,6 +21,47 @@ describe("Blob response transforms", () => {
     return new Request("https://example.test/photo", { headers, method })
   }
 
+  async function derivedCacheCount() {
+    const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
+    return cache?.items.length
+  }
+
+  async function serveAndDrain(pathname = "private/original", serveOptions?: Parameters<BlobStorage["serve"]>[2], headers?: Record<string, string>, method = "GET") {
+    const response = await storage.serve(request(headers, method), pathname, serveOptions)
+    await response.body?.cancel()
+    return response
+  }
+
+  function mockHead(patch: (meta: NonNullable<Awaited<ReturnType<typeof driver.head>>>) => Record<string, unknown>) {
+    const head = driver.head.bind(driver)
+    return vi.spyOn(driver, "head").mockImplementation(async (path) => {
+      const meta = await head(path)
+      return meta ? { ...meta, ...patch(meta) } : null
+    })
+  }
+
+  function createGate() {
+    let started!: () => void
+    let release!: () => void
+    const ready = new Promise<void>(resolve => { started = resolve })
+    const done = new Promise<void>(resolve => { release = resolve })
+    return {
+      ready,
+      release,
+      async wait() {
+        started()
+        await done
+      },
+    }
+  }
+
+  async function expectRepeatedServe(expectedText = "public") {
+    for (let count = 0; count < 2; count++) {
+      const response = await storage.serve(request(), "private/original", options)
+      expect(await response.text()).toBe(expectedText)
+    }
+  }
+
   const run = vi.fn(async (original: Blob) => new Blob([
     (await original.text()).split(":")[0],
   ], { type: "text/plain" }))
@@ -48,17 +89,15 @@ describe("Blob response transforms", () => {
   })
 
   it("reads Cache-Control from the headers option when cacheControl is not set", async () => {
-    const response = await storage.serve(request(), "private/original", { headers: { "cache-control": "public, max-age=60" } })
+    const response = await serveAndDrain("private/original", { headers: { "cache-control": "public, max-age=60" } })
     expect(response.headers.get("cache-control")).toBe("public, max-age=60")
-    await response.body?.cancel()
   })
 
   it("adds the headers option only to responses that serve the object", async () => {
     const headers = { "X-Frame-Options": "DENY", "Content-Type": "text/html" }
-    const served = await storage.serve(request(), "private/original", { headers })
+    const served = await serveAndDrain("private/original", { headers })
     expect(served.headers.get("x-frame-options")).toBe("DENY")
     expect(served.headers.get("content-type")).toBe("text/plain")
-    await served.body?.cancel()
 
     const etag = served.headers.get("etag")!
     const conditional = await storage.serve(request({ "if-none-match": etag }), "private/original", { headers })
@@ -180,11 +219,7 @@ describe("Blob response transforms", () => {
   })
 
   it.each(["size", "contentType"] as const)("reads the body for HEAD when metadata lacks %s", async (field) => {
-    const head = driver.head.bind(driver)
-    vi.spyOn(driver, "head").mockImplementation(async (path) => {
-      const meta = await head(path)
-      return meta ? { ...meta, [field]: undefined } : null
-    })
+    mockHead(() => ({ [field]: undefined }))
     const get = vi.spyOn(driver, "get")
     const response = await storage.serve(request(undefined, "HEAD"), "private/original")
     expect(response.status).toBe(200)
@@ -216,14 +251,12 @@ describe("Blob response transforms", () => {
     const response = await storage.serve(request(), "private/original")
     expect(await response.text()).toBe("updated")
     expect(response.headers.get("content-type")).toBe("text/html")
-    const fresh = await storage.serve(request(), "private/original")
-    await fresh.body?.cancel()
+    const fresh = await serveAndDrain()
     expect(response.headers.get("etag")).toBe(fresh.headers.get("etag"))
   })
 
   it("invalidates normal HTTP validators when identical bytes get a different content type", async () => {
-    const first = await storage.serve(request(), "private/original")
-    await first.body?.cancel()
+    const first = await serveAndDrain()
     await storage.put("private/original", "public:private-camera-data", { contentType: "text/html" })
     const second = await storage.serve(request({ "if-none-match": first.headers.get("etag")! }), "private/original")
     expect(second.status).toBe(200)
@@ -245,8 +278,7 @@ describe("Blob response transforms", () => {
     expect(run).toHaveBeenCalledTimes(1)
     const [, original] = await storage.get("private/original")
     expect(await original?.text()).toBe("public:private-camera-data")
-    const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.items).toHaveLength(1)
+    expect(await derivedCacheCount()).toBe(1)
   })
 
   it.each(["x".repeat(8192), "€".repeat(3000)])("reuses and inspects cached transforms with long keys (%#)", async (key) => {
@@ -268,8 +300,7 @@ describe("Blob response transforms", () => {
   })
 
   it.each(["not-json\npayload", '{"type":"text/plain"}'])("regenerates damaged cache headers (%#)", async (damaged) => {
-    const first = await storage.serve(request(), "private/original", options)
-    await first.body?.cancel()
+    await serveAndDrain("private/original", options)
     const cache = await driver.list({ prefix: "_vitehub/derived/" })
     await driver.put(cache.items[0]!.pathname, damaged)
 
@@ -287,10 +318,7 @@ describe("Blob response transforms", () => {
       if (Object.keys(settings?.metadata ?? {}).length) throw new Error("custom metadata unsupported")
       return put(path, body, settings)
     })
-    for (let count = 0; count < 2; count++) {
-      const response = await storage.serve(request(), "private/original", options)
-      expect(await response.text()).toBe("public")
-    }
+    await expectRepeatedServe()
     expect(run).toHaveBeenCalledTimes(1)
   })
 
@@ -300,10 +328,7 @@ describe("Blob response transforms", () => {
       if (Object.hasOwn(settings ?? {}, "access")) throw new Error("object access differs from store access")
       return put(path, body, settings)
     })
-    for (let count = 0; count < 2; count++) {
-      const response = await storage.serve(request(), "private/original", options)
-      expect(await response.text()).toBe("public")
-    }
+    await expectRepeatedServe()
     expect(run).toHaveBeenCalledTimes(1)
   })
 
@@ -313,16 +338,12 @@ describe("Blob response transforms", () => {
       if (path.startsWith("_vitehub/derived/") && await driver.head(path)) throw new Error("overwrite forbidden")
       return put(path, body, settings)
     })
-    await (await storage.serve(request(), "private/original", options)).body?.cancel()
+    await serveAndDrain("private/original", options)
     await driver.delete("private/original")
     await storage.put("private/original", "updated:private")
-    for (let count = 0; count < 2; count++) {
-      const response = await storage.serve(request(), "private/original", options)
-      expect(await response.text()).toBe("updated")
-    }
+    await expectRepeatedServe("updated")
     expect(run).toHaveBeenCalledTimes(2)
-    const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.items).toHaveLength(1)
+    expect(await derivedCacheCount()).toBe(1)
   })
 
   it("backfills filesystem hashes and reuses the persisted file version", async () => {
@@ -347,23 +368,19 @@ describe("Blob response transforms", () => {
   })
 
   it("invalidates the derivative when source bytes or the transform key change", async () => {
-    const first = await storage.serve(request(), "private/original", options)
-    await first.body?.cancel()
+    const first = await serveAndDrain("private/original", options)
     await storage.put("private/original", "updated:private-camera-data")
     const second = await storage.serve(request(), "private/original", options)
     expect(await second.text()).toBe("updated")
     expect(second.headers.get("etag")).not.toBe(first.headers.get("etag"))
-    const third = await storage.serve(request(), "private/original", { ...options, transform: { ...options.transform, key: "public-v2" } })
-    await third.body?.cancel()
+    const third = await serveAndDrain("private/original", { ...options, transform: { ...options.transform, key: "public-v2" } })
     expect(third.headers.get("etag")).not.toBe(second.headers.get("etag"))
     expect(run).toHaveBeenCalledTimes(3)
-    const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.items).toHaveLength(2)
+    expect(await derivedCacheCount()).toBe(2)
   })
 
   it("handles conditional GET and HEAD without returning a body", async () => {
-    const first = await storage.serve(request(), "private/original", options)
-    await first.body?.cancel()
+    const first = await serveAndDrain("private/original", options)
     const etag = first.headers.get("etag")!
     for (const method of ["GET", "HEAD"]) {
       const response = await storage.serve(request({ "if-none-match": `"other", W/${etag}` }, method), "private/original", options)
@@ -407,29 +424,24 @@ describe("Blob response transforms", () => {
   })
 
   it("does not serve a cached derivative after the source is deleted", async () => {
-    const first = await storage.serve(request(), "private/original", options)
-    await first.body?.cancel()
+    const first = await serveAndDrain("private/original", options)
     await storage.delete("private/original")
     const response = await storage.serve(request({ "if-none-match": first.headers.get("etag")! }), "private/original", options)
     expect(response.status).toBe(404)
-    const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.items).toHaveLength(0)
+    expect(await derivedCacheCount()).toBe(0)
   })
 
   it("shares and removes filesystem derivatives across pathname aliases", async () => {
-    const first = await storage.serve(request(), "private//original", options)
-    await first.body?.cancel()
-    const second = await storage.serve(request(), "private/original", options)
-    await second.body?.cancel()
+    const first = await serveAndDrain("private//original", options)
+    const second = await serveAndDrain("private/original", options)
     expect(second.headers.get("etag")).toBe(first.headers.get("etag"))
     expect(run).toHaveBeenCalledTimes(1)
     await storage.delete("private/original")
-    const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.items).toHaveLength(0)
+    expect(await derivedCacheCount()).toBe(0)
   })
 
   it("rejects public writes and multipart uploads into the derived cache", async () => {
-    await (await storage.serve(request(), "private/original", options)).body?.cancel()
+    await serveAndDrain("private/original", options)
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
     const path = cache!.items[0]!.pathname
     for (const pathname of ["_vitehub", "_VITEHUB/", "%5Fvitehub", "_vitehub/media/records/forged", path, path.replace("_", "%5F"), path.replaceAll("/", "\\")]) {
@@ -468,8 +480,7 @@ describe("Blob response transforms", () => {
     const date = new Date("2026-01-01T00:00:00.000Z")
     await writeFile(path, "first:private")
     await utimes(path, date, date)
-    const first = await storage.serve(request(), "private/original", options)
-    await first.body?.cancel()
+    const first = await serveAndDrain("private/original", options)
     await writeFile(path, "later:private")
     await utimes(path, date, date)
     const second = await storage.serve(request({ "if-none-match": first.headers.get("etag")! }), "private/original", options)
@@ -479,13 +490,8 @@ describe("Blob response transforms", () => {
   })
 
   it("hashes source bytes when the driver has no ETag", async () => {
-    const head = driver.head.bind(driver)
-    vi.spyOn(driver, "head").mockImplementation(async (path) => {
-      const meta = await head(path)
-      return meta ? { ...meta, etag: undefined, uploadedAt: new Date(0) } : null
-    })
-    const first = await storage.serve(request(), "private/original", options)
-    await first.body?.cancel()
+    mockHead(() => ({ etag: undefined, uploadedAt: new Date(0) }))
+    const first = await serveAndDrain("private/original", options)
     await storage.put("private/original", "updated:private-camera-data")
     const second = await storage.serve(request({ "if-none-match": first.headers.get("etag")! }), "private/original", options)
     expect(second.status).toBe(200)
@@ -493,16 +499,9 @@ describe("Blob response transforms", () => {
   })
 
   it("uses stable ETags when a provider synthesizes upload timestamps", async () => {
-    const head = driver.head.bind(driver)
     let time = 0
-    vi.spyOn(driver, "head").mockImplementation(async (path) => {
-      const meta = await head(path)
-      return meta ? { ...meta, uploadedAt: new Date(time++) } : null
-    })
-    for (let count = 0; count < 2; count++) {
-      const response = await storage.serve(request(), "private/original", options)
-      expect(await response.text()).toBe("public")
-    }
+    mockHead(() => ({ uploadedAt: new Date(time++) }))
+    await expectRepeatedServe()
     expect(run).toHaveBeenCalledTimes(1)
   })
 
@@ -525,41 +524,33 @@ describe("Blob response transforms", () => {
   })
 
   it("does not recreate a derivative after the source is deleted during transformation", async () => {
-    let started!: () => void
-    let finish!: () => void
-    const ready = new Promise<void>(resolve => { started = resolve })
+    const gate = createGate()
     const pending = storage.serve(request(), "private/original", {
       transform: { key: "slow", async run() {
-        started()
-        await new Promise<void>(resolve => { finish = resolve })
+        await gate.wait()
         return new Blob(["public"])
       } },
     })
-    await ready
+    await gate.ready
     await storage.delete("private/original")
-    finish()
+    gate.release()
     await pending
-    const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.items).toHaveLength(0)
+    expect(await derivedCacheCount()).toBe(0)
   })
 
   it("removes a derivative if deletion finishes while its cache write is in flight", async () => {
     const put = driver.put.bind(driver)
-    let started!: () => void
-    let finish!: () => void
-    const ready = new Promise<void>(resolve => { started = resolve })
+    const gate = createGate()
     vi.spyOn(driver, "put").mockImplementationOnce(async (...args) => {
-      started()
-      await new Promise<void>(resolve => { finish = resolve })
+      await gate.wait()
       return put(...args)
     })
     const pending = storage.serve(request(), "private/original", options)
-    await ready
+    await gate.ready
     await storage.delete("private/original")
-    finish()
+    gate.release()
     await pending
-    const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.items).toHaveLength(0)
+    expect(await derivedCacheCount()).toBe(0)
   })
 
   it("shares an in-flight transformation between concurrent requests", async () => {
@@ -572,53 +563,44 @@ describe("Blob response transforms", () => {
   })
 
   it("keeps concurrent source versions separate when they change before cache validation", async () => {
-    let started!: () => void
-    let finish!: () => void
-    const ready = new Promise<void>(resolve => { started = resolve })
+    const gate = createGate()
     const transform = { key: "concurrent", async run(original: Blob) {
       const text = await original.text()
-      if (text.startsWith("public:")) {
-        started()
-        await new Promise<void>(resolve => { finish = resolve })
-      }
+      if (text.startsWith("public:")) await gate.wait()
       return new Blob([text.split(":")[0]])
     } }
     const older = storage.serve(request(), "private/original", { transform })
-    await ready
+    await gate.ready
     await storage.put("private/original", "updated:private")
     const newer = await storage.serve(request(), "private/original", { transform })
     expect(await newer.text()).toBe("updated")
-    finish()
+    gate.release()
     await (await older).body?.cancel()
     const cached = await storage.serve(request(), "private/original", { transform })
     expect(await cached.text()).toBe("updated")
   })
 
   it("recomputes the current version after a cross-runtime cache replacement race", async () => {
-    await (await storage.serve(request(), "private/original", options)).body?.cancel()
+    await serveAndDrain("private/original", options)
     await storage.put("private/original", "older:private")
     const otherRuntime = createBlobStorage(driver)
     const remove = driver.delete.bind(driver)
-    let started!: () => void
-    let finish!: () => void
-    const ready = new Promise<void>(resolve => { started = resolve })
+    const gate = createGate()
     vi.spyOn(driver, "delete").mockImplementationOnce(async (paths) => {
-      started()
-      await new Promise<void>(resolve => { finish = resolve })
+      await gate.wait()
       return remove(paths)
     })
     const older = storage.serve(request(), "private/original", options)
-    await ready
+    await gate.ready
     await otherRuntime.put("private/original", "newer:private")
     const newer = await otherRuntime.serve(request(), "private/original", options)
     expect(await newer.text()).toBe("newer")
-    finish()
+    gate.release()
     await (await older).body?.cancel()
     const fresh = await otherRuntime.serve(request(), "private/original", options)
     expect(await fresh.text()).toBe("newer")
     expect(run).toHaveBeenCalledTimes(4)
-    const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.items).toHaveLength(1)
+    expect(await derivedCacheCount()).toBe(1)
   })
 
   it("throws transformation failures as Blob errors without their detail", async () => {
@@ -636,11 +618,7 @@ describe("Blob response transforms", () => {
   })
 
   it("validates content headers before committing the public cache policy", async () => {
-    const head = driver.head.bind(driver)
-    vi.spyOn(driver, "head").mockImplementation(async path => {
-      const meta = await head(path)
-      return meta ? { ...meta, contentType: "text/plain\ninvalid" } : null
-    })
+    mockHead(() => ({ contentType: "text/plain\ninvalid" }))
     await expect(storage.serve(request(), "private/original", { cacheControl: "public, max-age=300" })).rejects.toMatchObject({ code: "BLOB_OPERATION_FAILED" })
   })
 
@@ -671,7 +649,7 @@ describe("Blob response transforms", () => {
   })
 
   it("keeps the original deleted when derived-cache cleanup fails", async () => {
-    await (await storage.serve(request(), "private/original", options)).body?.cancel()
+    await serveAndDrain("private/original", options)
     const warning = vi.spyOn(console, "error").mockImplementation(() => {})
     vi.spyOn(driver, "list").mockRejectedValue(new Error("cache listing unavailable"))
     const [error] = await storage.delete("private/original")
@@ -687,6 +665,12 @@ describe("Blob responses for types that a browser opens as a page", () => {
 
   function request(headers?: Record<string, string>, method = "GET") {
     return new Request("https://example.test/file", { headers, method })
+  }
+
+  async function serveAndDrain(pathname: string, serveOptions?: Parameters<BlobStorage["serve"]>[2], headers?: Record<string, string>) {
+    const response = await storage.serve(request(headers), pathname, serveOptions)
+    await response.body?.cancel()
+    return response
   }
 
   beforeEach(async () => {
@@ -729,10 +713,9 @@ describe("Blob responses for types that a browser opens as a page", () => {
     const head = await storage.serve(request(undefined, "HEAD"), "uploads/file")
     expect(head.headers.get("content-security-policy")).toBe("sandbox")
 
-    const range = await storage.serve(request({ range: "bytes=0-1" }), "uploads/file")
+    const range = await serveAndDrain("uploads/file", undefined, { range: "bytes=0-1" })
     expect(range.status).toBe(206)
     expect(range.headers.get("content-security-policy")).toBe("sandbox")
-    await range.body?.cancel()
 
     const conditional = await storage.serve(request({ "if-none-match": served.headers.get("etag")! }), "uploads/file")
     expect(conditional.status).toBe(304)
@@ -741,34 +724,30 @@ describe("Blob responses for types that a browser opens as a page", () => {
 
   it("serves a type guessed from the pathname in a CSP sandbox", async () => {
     await storage.put("uploads/page.html", "content")
-    const served = await storage.serve(request(), "uploads/page.html")
+    const served = await serveAndDrain("uploads/page.html")
     expect(served.headers.get("content-type")).toBe("text/html; charset=utf-8")
     expect(served.headers.get("content-security-policy")).toBe("sandbox")
-    await served.body?.cancel()
   })
 
   it.each(["image/png", "text/plain", "application/pdf", "video/mp4", "application/json"])("sends no CSP for %s", async (contentType) => {
     await storage.put("uploads/file", "content", { contentType })
-    const served = await storage.serve(request(), "uploads/file")
+    const served = await serveAndDrain("uploads/file")
     expect(served.headers.get("content-security-policy")).toBeNull()
-    await served.body?.cancel()
   })
 
   it("adds the sandbox to a CSP from the headers option and does not let it replace the sandbox", async () => {
     await storage.put("uploads/file.svg", "content", { contentType: "image/svg+xml" })
-    const served = await storage.serve(request(), "uploads/file.svg", { headers: { "Content-Security-Policy": "default-src 'self'" } })
+    const served = await serveAndDrain("uploads/file.svg", { headers: { "Content-Security-Policy": "default-src 'self'" } })
     expect(served.headers.get("content-security-policy")).toBe("default-src 'self', sandbox")
-    await served.body?.cancel()
   })
 
   it("serves a transform result by its own type", async () => {
     await storage.put("uploads/source.txt", "content", { contentType: "text/plain" })
-    const served = await storage.serve(request(), "uploads/source.txt", {
+    const served = await serveAndDrain("uploads/source.txt", {
       transform: { key: "as-svg", run: async original => new Blob([await original.text()], { type: "image/svg+xml" }) },
     })
     expect(served.headers.get("content-type")).toBe("image/svg+xml")
     expect(served.headers.get("content-security-policy")).toBe("sandbox")
-    await served.body?.cancel()
   })
 
   it("keeps the sandbox on a 304 for a transform result, with a CSP from the headers option", async () => {
@@ -777,9 +756,8 @@ describe("Blob responses for types that a browser opens as a page", () => {
       headers: { "Content-Security-Policy": "default-src 'self'" },
       transform: { key: "as-html", run: async (original: Blob) => new Blob([await original.text()], { type: "text/html" }) },
     }
-    const served = await storage.serve(request(), "uploads/source.txt", options)
+    const served = await serveAndDrain("uploads/source.txt", options)
     expect(served.headers.get("content-security-policy")).toBe("default-src 'self', sandbox")
-    await served.body?.cancel()
 
     for (const method of ["GET", "HEAD"]) {
       const conditional = await storage.serve(request({ "if-none-match": served.headers.get("etag")! }, method), "uploads/source.txt", options)
@@ -790,9 +768,8 @@ describe("Blob responses for types that a browser opens as a page", () => {
 
   it("sends Content-Disposition: attachment with the pathname file name for download: true", async () => {
     await storage.put("reports/2026/summary.pdf", "content", { contentType: "application/pdf" })
-    const served = await storage.serve(request(), "reports/2026/summary.pdf", { download: true })
+    const served = await serveAndDrain("reports/2026/summary.pdf", { download: true })
     expect(served.headers.get("content-disposition")).toBe("attachment; filename=\"summary.pdf\"; filename*=UTF-8''summary.pdf")
-    await served.body?.cancel()
 
     const conditional = await storage.serve(request({ "if-none-match": served.headers.get("etag")! }), "reports/2026/summary.pdf", { download: true })
     expect(conditional.status).toBe(304)
@@ -801,11 +778,7 @@ describe("Blob responses for types that a browser opens as a page", () => {
 
   it("writes a safe file name for download: string", async () => {
     await storage.put("uploads/file", "content", { contentType: "text/html" })
-    const download = async (name: string) => {
-      const served = await storage.serve(request(), "uploads/file", { download: name })
-      await served.body?.cancel()
-      return served.headers.get("content-disposition")
-    }
+    const download = async (name: string) => (await serveAndDrain("uploads/file", { download: name })).headers.get("content-disposition")
     expect(await download("Résumé (final).html")).toBe("attachment; filename=\"R_sum_ (final).html\"; filename*=UTF-8''R%C3%A9sum%C3%A9%20%28final%29.html")
     expect(await download("a\"b\r\nc.txt")).toBe("attachment; filename=\"a_bc.txt\"; filename*=UTF-8''a%22bc.txt")
     expect(await download("../../etc/report.txt")).toBe("attachment; filename=\"report.txt\"; filename*=UTF-8''report.txt")
