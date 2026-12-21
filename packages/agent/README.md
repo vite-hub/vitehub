@@ -34,7 +34,7 @@ Install only the provider packages an Agent uses:
 
 ```sh
 pnpm add @openai/codex@0.169.0
-pnpm add @anthropic-ai/claude-agent-sdk@0.3.321
+pnpm add @anthropic-ai/claude-agent-sdk@0.3.326
 ```
 
 ViteHub resolves those project dependencies directly. Production self-hosted Node builds on macOS and Linux copy only the build host's native payload, including the Linux libc variant, so build on the same host type used for deployment. Without `@openai/codex`, the Codex Driver keeps using `codex` from the host `PATH`. For Claude Code, ViteHub uses the binary from the Agent SDK package or the host's `claude` command. Configure credentials on the host or pass a gateway. Codex also accepts a `driver.credentials` resolver.
