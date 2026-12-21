@@ -32,6 +32,86 @@ function hookHandler<T>(hook: unknown): T {
   return handler as T
 }
 
+type PluginConfigEnv = { command: "build" | "serve", mode: string }
+type EnvPlugin = ReturnType<typeof hubEnv>
+
+function runPluginConfig(
+  plugin: EnvPlugin,
+  userConfig: Record<string, unknown>,
+  env: PluginConfigEnv = { command: "build", mode: "production" },
+): Promise<unknown> {
+  return hookHandler<(config: Record<string, unknown>, env: PluginConfigEnv) => Promise<unknown>>(plugin.config)(userConfig, env)
+}
+
+async function resolvePlugin(
+  plugin: EnvPlugin,
+  userConfig: Record<string, unknown>,
+  env: PluginConfigEnv = { command: "build", mode: "production" },
+): Promise<unknown> {
+  const result = await runPluginConfig(plugin, userConfig, env)
+  await hookHandler<(config: unknown) => Promise<void> | void>(plugin.configResolved)({
+    ...userConfig,
+    ...(result as object),
+    logger: { info: vi.fn() },
+  })
+  return result
+}
+
+function loadVirtualModule(plugin: EnvPlugin, id: string, context?: unknown): string | undefined {
+  const load = hookHandler<(this: unknown, id: string) => string | undefined>(plugin.load)
+  return context === undefined ? load(id) : load.call(context, id)
+}
+
+function typecheckDiagnostics(rootNames: string[], options: { skipLibCheck?: boolean } = {}): string[] {
+  const program = createProgram({
+    options: {
+      module: ModuleKind.NodeNext,
+      moduleResolution: ModuleResolutionKind.NodeNext,
+      noEmit: true,
+      skipLibCheck: false,
+      strict: true,
+      target: ScriptTarget.ES2022,
+      ...options,
+    },
+    rootNames,
+  })
+  return getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
+}
+
+function resolveSameRootServerEnv(plugin: EnvPlugin, root: string, key: string) {
+  return resolveConfig({
+    [VITEHUB_ENV_SERVER]: { [key]: env({ source: env.source(`${key.toUpperCase()}_TOKEN`) }) },
+    configFile: false,
+    logLevel: "silent",
+    plugins: [plugin],
+    root,
+  } as InlineConfig, "serve", "development")
+}
+
+function buildLibEntry(root: string, entry: string, plugin: EnvPlugin, fileName = "entry.mjs") {
+  return build({
+    build: {
+      emptyOutDir: true,
+      lib: { entry, fileName: () => fileName, formats: ["es"] },
+      outDir: join(root, "dist"),
+    },
+    configFile: false,
+    logLevel: "silent",
+    plugins: [plugin],
+    root,
+  })
+}
+
+function captureError(run: () => void): unknown {
+  try {
+    run()
+  }
+  catch (cause) {
+    return cause
+  }
+  return undefined
+}
+
 const temporaryDirectories: string[] = []
 
 afterAll(async () => {
@@ -81,15 +161,7 @@ describe("Vite plugin", () => {
     const cyclic: Record<string, unknown> = {}
     cyclic.self = cyclic
 
-    let error: unknown
-    try {
-      validateEnvConfigShape({ define: cyclic as never }, "vite")
-    }
-    catch (cause) {
-      error = cause
-    }
-
-    expect(error).toMatchObject({
+    expect(captureError(() => validateEnvConfigShape({ define: cyclic as never }, "vite"))).toMatchObject({
       cause: { message: expect.stringContaining("cannot contain cycles") },
       code: "ENV_DECLARATION_INVALID",
       details: { path: "env.define.self" },
@@ -100,15 +172,7 @@ describe("Vite plugin", () => {
     const cyclic: unknown[] = []
     cyclic.push(cyclic)
 
-    let error: unknown
-    try {
-      validateEnvConfigShape({ define: { values: cyclic } as never }, "vite")
-    }
-    catch (cause) {
-      error = cause
-    }
-
-    expect(error).toMatchObject({
+    expect(captureError(() => validateEnvConfigShape({ define: { values: cyclic } as never }, "vite"))).toMatchObject({
       code: "ENV_DECLARATION_INVALID",
       details: { path: "env.define.values" },
     })
@@ -245,10 +309,7 @@ describe("Vite plugin", () => {
           env.number({ default: "0.6" as never, source: env.custom("test", () => hostValue) }),
         ]) {
           const plugin = hubEnv({ [section]: section === "define" ? { settings: { value: declaration } } : { value: declaration } })
-          const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<unknown>
-          await expect(configHook({
-            root,
-          }, { command: "build", mode: "production" })).rejects.toThrow(`Invalid default for env.${section}.${section === "define" ? "settings." : ""}value: Expected a ${declaration.type} default.`)
+          await expect(runPluginConfig(plugin, { root })).rejects.toThrow(`Invalid default for env.${section}.${section === "define" ? "settings." : ""}value: Expected a ${declaration.type} default.`)
         }
       }
     }
@@ -320,10 +381,7 @@ describe("Vite plugin", () => {
             appType: "SingleTenant",
           },
         } })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const result = await configHook({
-      root,
-    }, { command: "build", mode: "production" })
+    const result = await resolvePlugin(plugin, { root })
 
     expect(result).toMatchObject({
       define: {
@@ -383,13 +441,6 @@ describe("Vite plugin", () => {
       },
     })
 
-    const configResolvedHook = plugin.configResolved as (config: unknown) => Promise<void> | void
-    await configResolvedHook({
-      ...result as object,
-      logger: { info: vi.fn() },
-      root,
-    } as never)
-
     expect(JSON.parse(await readFile(join(root, "package.json"), "utf8"))).toEqual({
       name: "quiver-chat",
       version: "1.2.3",
@@ -427,14 +478,13 @@ describe("Vite plugin", () => {
     expect(serverModuleTypes).toContain("export function deriveSecret(purpose: string, options?: { event?: import(\"@vite-hub/env/internal/server\").ViteHubContext; root?: string }): Promise<string>")
     expect(serverModuleTypes).toContain("runWithServerEnv")
 
-    const loadHook = hookHandler<(id: string) => string | undefined>(plugin.load)
-    const loaded = loadHook("\0virtual:vitehub/env/public")
+    const loaded = loadVirtualModule(plugin, "\0virtual:vitehub/env/public")
     expect(loaded).toContain("Quiver")
     expect(loaded).toContain("usePublicEnv")
     expect(loaded).not.toContain("buildConfig")
     expect(loaded).not.toContain("useSafeBuildConfig")
 
-    const serverLoaded = loadHook("\0#vitehub/env/server")
+    const serverLoaded = loadVirtualModule(plugin, "\0#vitehub/env/server")
     expect(serverLoaded).toContain("resolveServerEnv")
     expect(serverLoaded).toContain("AIRTABLE_TOKEN")
     expect(serverLoaded).toContain("OPTIONAL_SECRET")
@@ -516,10 +566,7 @@ describe("Vite plugin", () => {
     })
     expect(plugin.enforce).toBeUndefined()
     expect(plugin.resolveId).toMatchObject({ order: "pre" })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const result = await configHook({
-      root,
-    }, { command: "build", mode: "production" })
+    const result = await runPluginConfig(plugin, { root })
 
     expect(result).toMatchObject({
       define: {
@@ -540,20 +587,12 @@ describe("Vite plugin", () => {
       runtimeImports: {
         secret: "../../secret.js",
         server: "#app/env/server",
-      }, server: {
-          token: env({ secret: true }),
-        } })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const configResult = await configHook({
-      root,
-    }, { command: "build", mode: "production" })
-
-    const configResolvedHook = plugin.configResolved as (config: unknown) => Promise<void> | void
-    await configResolvedHook({
-      ...configResult as object,
-      logger: { info: vi.fn() },
-      root,
-    } as never)
+      },
+      server: {
+        token: env({ secret: true }),
+      },
+    })
+    await resolvePlugin(plugin, { root })
 
     const serverModule = await readFile(join(root, ".vitehub", "env", "server.mjs"), "utf8")
     expect(serverModule).toContain('from "#app/env/server"')
@@ -568,18 +607,7 @@ describe("Vite plugin", () => {
     await expect(readFile(typesPath, "utf8")).resolves.toContain("import(\"../../secret.js\").SecretEnv<string>")
     await expect(readFile(typesPath, "utf8")).resolves.toContain('import("#app/env/server").EnvAccessContext')
     await expect(readFile(join(root, ".vitehub", "env", "server.d.ts"), "utf8")).resolves.toContain('import("#app/env/server").EnvAccessContext')
-    const program = createProgram({
-      options: {
-        module: ModuleKind.NodeNext,
-        moduleResolution: ModuleResolutionKind.NodeNext,
-        noEmit: true,
-        skipLibCheck: false,
-        strict: true,
-        target: ScriptTarget.ES2022,
-      },
-      rootNames: [typesPath, join(root, ".vitehub", "env", "server.d.ts")],
-    })
-    expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+    expect(typecheckDiagnostics([typesPath, join(root, ".vitehub", "env", "server.d.ts")])).toEqual([])
   })
 
   it("executes generated provider-backed Server Env modules as coherent rotating snapshots", async () => {
@@ -617,14 +645,7 @@ describe("Vite plugin", () => {
         githubToken: env({ secret: true, source: env.provider("secrets", "shared/token") }),
       },
     })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const userConfig = {
-      root,
-    }
-    const configResult = await configHook(userConfig, { command: "build", mode: "production" })
-
-    const configResolvedHook = plugin.configResolved as (config: unknown) => Promise<void> | void
-    await configResolvedHook({ ...userConfig, ...configResult as object, logger: { info: vi.fn() } } as never)
+    await resolvePlugin(plugin, { root })
 
     const serverModule = await readFile(join(root, ".vitehub", "env", "server.mjs"), "utf8")
     const descriptionModule = await readFile(join(root, ".vitehub", "env", "description.mjs"), "utf8")
@@ -642,8 +663,7 @@ describe("Vite plugin", () => {
     expect(serverModule).toContain("shared/token")
     expect(serverModule).not.toContain("gateway-secret")
 
-    const loadHook = hookHandler<(this: unknown, id: string) => string>(plugin.load)
-    const virtualModule = loadHook.call({ environment: { config: { root } } }, "\0#vitehub/env/server")
+    const virtualModule = loadVirtualModule(plugin, "\0#vitehub/env/server", { environment: { config: { root } } })
     expect(virtualModule).toContain(`${root.replace(/\\/g, "/")}/server/env#blue?%/secrets.mjs`)
 
     const serverTypes = await readFile(join(root, ".vitehub", "env", "server.d.ts"), "utf8")
@@ -711,10 +731,7 @@ describe("Vite plugin", () => {
     })
 
     const missing = hubEnv({ server: { token: env({ source: env.provider("secrets", "token") }) } })
-    const missingConfig = missing.config as typeof configHook
-    await expect(missingConfig({
-      root,
-    }, { command: "build", mode: "production" })).rejects.toThrow("hubEnv({ providers })")
+    await expect(runPluginConfig(missing, { root })).rejects.toThrow("hubEnv({ providers })")
   })
 
   it("bundles virtual provider modules with URL-significant paths", async () => {
@@ -730,20 +747,10 @@ describe("Vite plugin", () => {
       ``,
     ].join("\n"), "utf8")
 
-    await build({
-      build: {
-        emptyOutDir: true,
-        lib: { entry, fileName: () => "entry.mjs", formats: ["es"] },
-        outDir: join(root, "dist"),
-      },
-      configFile: false,
-      logLevel: "silent",
-      plugins: [hubEnv({
-        providers: { secrets: "./server/env#blue?%/provider.mjs" },
-        server: { token: env({ source: env.provider("secrets", "token") }) },
-      })],
-      root,
-    })
+    await buildLibEntry(root, entry, hubEnv({
+      providers: { secrets: "./server/env#blue?%/provider.mjs" },
+      server: { token: env({ source: env.provider("secrets", "token") }) },
+    }))
 
     await expect(readFile(join(root, "dist", "entry.mjs"), "utf8")).resolves.toContain("provider-value")
   })
@@ -754,16 +761,10 @@ describe("Vite plugin", () => {
     await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }), "utf8")
     await writeFile(join(root, "provider.mjs"), 'throw new Error("provider must not initialize"); export default {}', "utf8")
     await writeFile(entry, 'export { describeServerEnv } from "#vitehub/env/description"', "utf8")
-    await build({
-      root,
-      configFile: false,
-      logLevel: "silent",
-      plugins: [hubEnv({
-        providers: { vault: "./provider.mjs" },
-        server: { token: env({ secret: true, source: env.provider("vault", "private/key") }) },
-      })],
-      build: { lib: { entry, fileName: () => "entry.mjs", formats: ["es"] }, outDir: join(root, "dist") },
-    })
+    await buildLibEntry(root, entry, hubEnv({
+      providers: { vault: "./provider.mjs" },
+      server: { token: env({ secret: true, source: env.provider("vault", "private/key") }) },
+    }))
     const url = pathToFileURL(join(root, "dist", "entry.mjs")).href
     const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
       const { describeServerEnv } = await import(${JSON.stringify(url)});
@@ -784,27 +785,22 @@ describe("Vite plugin", () => {
         local: "./server/env/provider.mjs",
         packaged: "@example/env-provider",
         unc: uncProvider,
-      }, server: {
-          crossVolumeToken: env({ source: env.provider("crossVolume", "token") }),
-          localToken: env({ source: env.provider("local", "token") }),
-          packagedToken: env({ source: env.provider("packaged", "token") }),
-          uncToken: env({ source: env.provider("unc", "token") }),
-        } })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const userConfig = {
-      root,
-    }
-    const configResult = await configHook(userConfig, { command: "build", mode: "production" })
-
-    const configResolvedHook = plugin.configResolved as (config: unknown) => Promise<void> | void
-    await configResolvedHook({ ...userConfig, ...configResult as object, logger: { info: vi.fn() } } as never)
+      },
+      server: {
+        crossVolumeToken: env({ source: env.provider("crossVolume", "token") }),
+        localToken: env({ source: env.provider("local", "token") }),
+        packagedToken: env({ source: env.provider("packaged", "token") }),
+        uncToken: env({ source: env.provider("unc", "token") }),
+      },
+    })
+    await resolvePlugin(plugin, { root })
 
     const serverModule = await readFile(join(root, ".vitehub", "env", "server.mjs"), "utf8")
     expect(serverModule).toContain(`from "/D:/shared/provider.mjs"`)
     expect(serverModule).toContain(`from "../../server/env/provider.mjs"`)
     expect(serverModule).toContain(`from "@example/env-provider"`)
 
-    const virtualModule = await hookHandler<(id: string) => string>(plugin.load)("\0#vitehub/env/server")
+    const virtualModule = loadVirtualModule(plugin, "\0#vitehub/env/server")
     expect(virtualModule).toContain(`from "/D:/shared/provider.mjs"`)
     expect(virtualModule).toContain(`from "/@fs///server/share/provider.mjs"`)
     expect(virtualModule).toContain(`from ${JSON.stringify(join(root, "server", "env", "provider.mjs").replace(/\\/g, "/"))}`)
@@ -819,19 +815,14 @@ describe("Vite plugin", () => {
     const firstRoot = await temporaryDirectory("vitehub-env-provider-first-")
     const secondRoot = await temporaryDirectory("vitehub-env-provider-second-")
     const plugin = hubEnv({ providers: { secrets: "./server/provider.mjs" }, server: { token: env({ source: env.provider("secrets", "token") }) } })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const config = (root: string) => ({
-      root,
-    })
 
     await Promise.all([
-      configHook(config(firstRoot), { command: "build", mode: "production" }),
-      configHook(config(secondRoot), { command: "build", mode: "production" }),
+      runPluginConfig(plugin, { root: firstRoot }),
+      runPluginConfig(plugin, { root: secondRoot }),
     ])
 
-    const loadHook = hookHandler<(this: unknown, id: string) => string>(plugin.load)
-    const firstModule = loadHook.call({ environment: { config: { root: firstRoot } } }, "\0#vitehub/env/server")
-    const secondModule = loadHook.call({ environment: { config: { root: secondRoot } } }, "\0#vitehub/env/server")
+    const firstModule = loadVirtualModule(plugin, "\0#vitehub/env/server", { environment: { config: { root: firstRoot } } })
+    const secondModule = loadVirtualModule(plugin, "\0#vitehub/env/server", { environment: { config: { root: secondRoot } } })
     expect(firstModule).toContain(`${firstRoot}/server/provider.mjs`)
     expect(firstModule).not.toContain(`${secondRoot}/server/provider.mjs`)
     expect(secondModule).toContain(`${secondRoot}/server/provider.mjs`)
@@ -857,22 +848,17 @@ describe("Vite plugin", () => {
   it("serializes generated files while preserving same-root Env configurations", async () => {
     const root = await temporaryDirectory("vitehub-env-same-root-")
     const plugin = hubEnv()
-    const resolve = (key: string) => resolveConfig({
-      [VITEHUB_ENV_SERVER]: { [key]: env({ source: env.source(`${key.toUpperCase()}_TOKEN`) }) },
-      configFile: false,
-      logLevel: "silent",
-      plugins: [plugin],
-      root,
-    } as InlineConfig, "serve", "development")
 
-    const [first, second] = await Promise.all([resolve("first"), resolve("second")])
+    const [first, second] = await Promise.all([
+      resolveSameRootServerEnv(plugin, root, "first"),
+      resolveSameRootServerEnv(plugin, root, "second"),
+    ])
 
     const generated = await readFile(join(root, ".vitehub", "env", "server.mjs"), "utf8")
     expect(generated.includes("FIRST_TOKEN")).not.toBe(generated.includes("SECOND_TOKEN"))
 
-    const loadHook = hookHandler<(this: unknown, id: string) => string>(plugin.load)
-    const firstModule = loadHook.call({ environment: { config: first } }, "\0#vitehub/env/server")
-    const secondModule = loadHook.call({ environment: { config: second } }, "\0#vitehub/env/server")
+    const firstModule = loadVirtualModule(plugin, "\0#vitehub/env/server", { environment: { config: first } })
+    const secondModule = loadVirtualModule(plugin, "\0#vitehub/env/server", { environment: { config: second } })
     expect(firstModule).toContain("FIRST_TOKEN")
     expect(firstModule).not.toContain("SECOND_TOKEN")
     expect(secondModule).toContain("SECOND_TOKEN")
@@ -882,16 +868,9 @@ describe("Vite plugin", () => {
   it("regenerates Env after completed same-root configuration reuse", async () => {
     const root = await temporaryDirectory("vitehub-env-sequential-root-")
     const plugin = hubEnv()
-    const resolve = (key: string) => resolveConfig({
-      [VITEHUB_ENV_SERVER]: { [key]: env({ source: env.source(`${key.toUpperCase()}_TOKEN`) }) },
-      configFile: false,
-      logLevel: "silent",
-      plugins: [plugin],
-      root,
-    } as InlineConfig, "serve", "development")
 
-    await resolve("first")
-    await resolve("second")
+    await resolveSameRootServerEnv(plugin, root, "first")
+    await resolveSameRootServerEnv(plugin, root, "second")
 
     const generated = await readFile(join(root, ".vitehub", "env", "server.mjs"), "utf8")
     expect(generated).toContain("SECOND_TOKEN")
@@ -901,29 +880,20 @@ describe("Vite plugin", () => {
   it("keeps proxied Vite environments pinned across same-root configuration reuse", async () => {
     const root = await temporaryDirectory("vitehub-env-proxied-environment-")
     const plugin = hubEnv()
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const configResolvedHook = plugin.configResolved as (config: unknown) => Promise<void> | void
     const resolveEnvironment = async (key: string) => {
       const environmentConfig = {}
-      const userConfig = {
+      await resolvePlugin(plugin, {
         [VITEHUB_ENV_SERVER]: { [key]: env({ source: env.source(`${key.toUpperCase()}_TOKEN`) }) },
         environments: { ssr: environmentConfig },
         root,
-      }
-      const configResult = await configHook(userConfig, { command: "serve", mode: "development" })
-      await configResolvedHook({
-        ...userConfig,
-        ...configResult as object,
-        logger: { info: vi.fn() },
-      })
+      }, { command: "serve", mode: "development" })
       return new Proxy(environmentConfig, {})
     }
 
     const firstEnvironment = await resolveEnvironment("first")
     const secondEnvironment = await resolveEnvironment("second")
-    const loadHook = hookHandler<(this: unknown, id: string) => string>(plugin.load)
-    const firstModule = loadHook.call({ environment: { config: firstEnvironment } }, "\0#vitehub/env/server")
-    const secondModule = loadHook.call({ environment: { config: secondEnvironment } }, "\0#vitehub/env/server")
+    const firstModule = loadVirtualModule(plugin, "\0#vitehub/env/server", { environment: { config: firstEnvironment } })
+    const secondModule = loadVirtualModule(plugin, "\0#vitehub/env/server", { environment: { config: secondEnvironment } })
 
     expect(firstModule).toContain("FIRST_TOKEN")
     expect(firstModule).not.toContain("SECOND_TOKEN")
@@ -935,15 +905,15 @@ describe("Vite plugin", () => {
     const root = await temporaryDirectory("vitehub-env-vite-")
     await writeFile(join(root, ".env.production"), "VITEHUB_PUBLIC_APP_NAME=Quiver\n", "utf8")
 
-    const plugin = hubEnv({ prefix: "VITEHUB_", public: {
-          appName: env({
-            schema: stringSchema(),
-          }),
-        } })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    await configHook({
-      root,
-    }, { command: "build", mode: "production" })
+    const plugin = hubEnv({
+      prefix: "VITEHUB_",
+      public: {
+        appName: env({
+          schema: stringSchema(),
+        }),
+      },
+    })
+    await runPluginConfig(plugin, { root })
 
     expect(plugin.api.getPublicEnv()).toEqual({
       appName: "Quiver",
@@ -958,14 +928,9 @@ describe("Vite plugin", () => {
     }
     expect(buildEnvVariableNames(options)).toEqual(["PUBLIC_TITLE", "VITEHUB_PUBLIC_TITLE"])
     vi.stubEnv("PUBLIC_TITLE", "Build only")
-    try {
-      const plugin = hubEnv(options)
-      await hookHandler<(config: { root: string }, env: { command: "build", mode: string }) => Promise<unknown>>(plugin.config)({ root }, { command: "build", mode: "production" })
-      expect(plugin.api.getPublicEnv()).toEqual({ title: "Build only" })
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    const plugin = hubEnv(options)
+    await runPluginConfig(plugin, { root })
+    expect(plugin.api.getPublicEnv()).toEqual({ title: "Build only" })
   })
 
   it("builds and typechecks a consumer without package imports", async () => {
@@ -982,63 +947,15 @@ describe("Vite plugin", () => {
       ``,
     ].join("\n"), "utf8")
 
-    await build({
-      build: {
-        emptyOutDir: true,
-        lib: { entry, fileName: () => "consumer.mjs", formats: ["es"] },
-        outDir: join(root, "dist"),
-      },
-      configFile: false,
-      logLevel: "silent",
-      plugins: [hubEnv({
-        public: { appName: env({ default: "ViteHub" }) },
-        server: { token: env({ secret: true }) },
-      })],
-      root,
-    })
+    await buildLibEntry(root, entry, hubEnv({
+      public: { appName: env({ default: "ViteHub" }) },
+      server: { token: env({ secret: true }) },
+    }), "consumer.mjs")
 
     expect(await readFile(packageJsonPath, "utf8")).toBe(packageJson)
     expect(await readFile(join(root, "dist", "consumer.mjs"), "utf8")).not.toMatch(/from\s+["']#vitehub\/env\//)
-    const typesPath = join(root, ".vitehub", "types", "env.d.ts")
-    const program = createProgram({
-      options: {
-        module: ModuleKind.NodeNext,
-        moduleResolution: ModuleResolutionKind.NodeNext,
-        noEmit: true,
-        skipLibCheck: true,
-        strict: true,
-        target: ScriptTarget.ES2022,
-      },
-      rootNames: [entry, typesPath],
-    })
-    expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+    expect(typecheckDiagnostics([entry, join(root, ".vitehub", "types", "env.d.ts")], { skipLibCheck: true })).toEqual([])
   }, 15_000)
-
-  it("keeps generated env files in project ViteHub state when Vite root is app", async () => {
-    const root = await temporaryDirectory("vitehub-env-vite-app-root-")
-    await mkdir(join(root, "app"), { recursive: true })
-    await mkdir(join(root, "server", "workspaces"), { recursive: true })
-
-    const plugin = hubEnv({
-      server: {
-        airtableToken: env({ secret: true }),
-      },
-    })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const configResult = await configHook({
-      root: join(root, "app"),
-    }, { command: "build", mode: "production" })
-
-    const configResolvedHook = plugin.configResolved as (config: unknown) => Promise<void> | void
-    await configResolvedHook({
-      ...configResult as object,
-      logger: { info: vi.fn() },
-      root: join(root, "app"),
-    } as never)
-
-    await expect(readFile(join(root, ".vitehub", "types", "env.d.ts"), "utf8")).resolves.toContain("\"airtableToken\": import(\"@vite-hub/env\").SecretEnv<string>")
-    await expect(readFile(join(root, "app", ".vitehub", "types", "env.d.ts"), "utf8")).rejects.toThrow()
-  })
 
   it("writes local targets for nested package roots without changing package imports", async () => {
     const root = await temporaryDirectory("vitehub-env-vite-nested-package-")
@@ -1058,22 +975,16 @@ describe("Vite plugin", () => {
     })
     await writeFile(packageJsonPath, packageJson, "utf8")
 
-    const plugin = hubEnv({ runtimeImports: { secret: "../../secret.js" }, public: {
-          appName: env({
-            schema: stringSchema(),
-          }),
-        }, server: { token: env({ secret: true }) } })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const configResult = await configHook({
-      root: appRoot,
-    }, { command: "build", mode: "production" })
-
-    const configResolvedHook = plugin.configResolved as (config: unknown) => Promise<void> | void
-    await configResolvedHook({
-      ...configResult as object,
-      logger: { info: vi.fn() },
-      root: appRoot,
-    } as never)
+    const plugin = hubEnv({
+      runtimeImports: { secret: "../../secret.js" },
+      public: {
+        appName: env({
+          schema: stringSchema(),
+        }),
+      },
+      server: { token: env({ secret: true }) },
+    })
+    await resolvePlugin(plugin, { root: appRoot })
 
     expect(await readFile(packageJsonPath, "utf8")).toBe(packageJson)
     await expect(readFile(join(root, ".vitehub", "env", "public.mjs"), "utf8")).resolves.toContain("Quiver")
@@ -1090,93 +1001,59 @@ describe("Vite plugin", () => {
       `export const serverEnv = useServerEnv()`,
       ``,
     ].join("\n"), "utf8")
-    const program = createProgram({
-      options: {
-        module: ModuleKind.NodeNext,
-        moduleResolution: ModuleResolutionKind.NodeNext,
-        noEmit: true,
-        skipLibCheck: false,
-        strict: true,
-        target: ScriptTarget.ES2022,
-      },
-      rootNames: [entry, projectTypesPath, typesPath, join(root, "runtime.d.ts")],
-    })
-    expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+    expect(typecheckDiagnostics([entry, projectTypesPath, typesPath, join(root, "runtime.d.ts")])).toEqual([])
   })
 
-  it("keeps generated env files in project ViteHub state when Vite root is nested", async () => {
-    const root = await temporaryDirectory("vitehub-env-vite-nested-root-")
-    await mkdir(join(root, "frontend"), { recursive: true })
-    await mkdir(join(root, "server", "workspaces"), { recursive: true })
+  it.each([
+    {
+      label: "Vite root is app",
+      nestedDir: "app",
+      prefix: "vitehub-env-vite-app-root-",
+      projectRoot: undefined,
+      setup: async (root: string) => {
+        await mkdir(join(root, "server", "workspaces"), { recursive: true })
+      },
+    },
+    {
+      label: "Vite root is nested",
+      nestedDir: "frontend",
+      prefix: "vitehub-env-vite-nested-root-",
+      projectRoot: undefined,
+      setup: async (root: string) => {
+        await mkdir(join(root, "server", "workspaces"), { recursive: true })
+      },
+    },
+    {
+      label: "env-only nested Vite roots use the nearest package root",
+      nestedDir: "app",
+      prefix: "vitehub-env-vite-package-root-",
+      projectRoot: undefined,
+      setup: async (root: string) => {
+        await writeFile(join(root, "package.json"), JSON.stringify({ name: "env-only" }), "utf8")
+      },
+    },
+    {
+      label: "env-only nested apps use explicit projectRoot without a package marker",
+      nestedDir: "app",
+      prefix: "vitehub-env-vite-explicit-root-",
+      projectRoot: "..",
+      setup: async () => {},
+    },
+  ])("keeps generated env files in project ViteHub state when $label", async ({ nestedDir, prefix, projectRoot, setup }) => {
+    const root = await temporaryDirectory(prefix)
+    await mkdir(join(root, nestedDir), { recursive: true })
+    await setup(root)
 
     const plugin = hubEnv({
+      ...(projectRoot ? { projectRoot } : {}),
       server: {
         airtableToken: env({ secret: true }),
       },
     })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const configResult = await configHook({
-      root: join(root, "frontend"),
-    }, { command: "build", mode: "production" })
-
-    const configResolvedHook = plugin.configResolved as (config: unknown) => Promise<void> | void
-    await configResolvedHook({
-      ...configResult as object,
-      logger: { info: vi.fn() },
-      root: join(root, "frontend"),
-    } as never)
+    await resolvePlugin(plugin, { root: join(root, nestedDir) })
 
     await expect(readFile(join(root, ".vitehub", "types", "env.d.ts"), "utf8")).resolves.toContain("\"airtableToken\": import(\"@vite-hub/env\").SecretEnv<string>")
-    await expect(readFile(join(root, "frontend", ".vitehub", "types", "env.d.ts"), "utf8")).rejects.toThrow()
-  })
-
-  it("uses the nearest package root for env-only nested Vite roots", async () => {
-    const root = await temporaryDirectory("vitehub-env-vite-package-root-")
-    await mkdir(join(root, "app"), { recursive: true })
-    await writeFile(join(root, "package.json"), JSON.stringify({ name: "env-only" }), "utf8")
-
-    const plugin = hubEnv({
-      server: {
-        airtableToken: env({ secret: true }),
-      },
-    })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const configResult = await configHook({
-      root: join(root, "app"),
-    }, { command: "build", mode: "production" })
-
-    const configResolvedHook = plugin.configResolved as (config: unknown) => Promise<void> | void
-    await configResolvedHook({
-      ...configResult as object,
-      logger: { info: vi.fn() },
-      root: join(root, "app"),
-    } as never)
-
-    await expect(readFile(join(root, ".vitehub", "types", "env.d.ts"), "utf8")).resolves.toContain("\"airtableToken\": import(\"@vite-hub/env\").SecretEnv<string>")
-    await expect(readFile(join(root, "app", ".vitehub", "types", "env.d.ts"), "utf8")).rejects.toThrow()
-  })
-
-  it("uses explicit projectRoot when env-only nested apps have no package marker", async () => {
-    const root = await temporaryDirectory("vitehub-env-vite-explicit-root-")
-    await mkdir(join(root, "app"), { recursive: true })
-
-    const plugin = hubEnv({ projectRoot: "..", server: {
-          airtableToken: env({ secret: true }),
-        } })
-    const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-    const configResult = await configHook({
-      root: join(root, "app"),
-    }, { command: "build", mode: "production" })
-
-    const configResolvedHook = plugin.configResolved as (config: unknown) => Promise<void> | void
-    await configResolvedHook({
-      ...configResult as object,
-      logger: { info: vi.fn() },
-      root: join(root, "app"),
-    } as never)
-
-    await expect(readFile(join(root, ".vitehub", "types", "env.d.ts"), "utf8")).resolves.toContain("\"airtableToken\": import(\"@vite-hub/env\").SecretEnv<string>")
-    await expect(readFile(join(root, "app", ".vitehub", "types", "env.d.ts"), "utf8")).rejects.toThrow()
+    await expect(readFile(join(root, nestedDir, ".vitehub", "types", "env.d.ts"), "utf8")).rejects.toThrow()
   })
 
   it("resolves Server Env from runtime carriers and active Cloudflare env", async () => {
