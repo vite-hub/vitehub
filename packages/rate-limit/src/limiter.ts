@@ -21,26 +21,24 @@ import type { Result } from "@vite-hub/runtime"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
 import { driverFailedFix, operationCapabilities, rateLimitLimited, rateLimitUnavailable, rateLimitUnsupported } from "./errors.ts"
 
-function isDriverError(value: unknown): value is Error {
-  if (typeof value !== "object" || value === null) return false
-  const nativeError = "isError" in Error && typeof Error.isError === "function"
+const driverErrorSchema = v.custom<Error>((value) => {
+  const nativeError = "isError" in Error && v.is(v.function(), Error.isError)
     ? Error.isError(value) === true
-    : value instanceof Error || (
-        Object.getPrototypeOf(value) !== Object.prototype
+    : v.is(v.instance(Error), value) || (v.is(v.object({}), value)
+        && Object.getPrototypeOf(value) !== Object.prototype
         && Object.getPrototypeOf(value) !== null
-        && Object.prototype.toString.call(value) === "[object Error]"
-      )
-  return nativeError && typeof (value as { message?: unknown }).message === "string" && typeof (value as { name?: unknown }).name === "string"
-}
+        && Object.prototype.toString.call(value) === "[object Error]")
+  return nativeError && v.is(v.object({ message: v.string(), name: v.string() }), value)
+})
 
 function isDriverOutcome(value: unknown): value is [undefined, RateLimitDriverResult] | [Error, undefined] {
   if (!Array.isArray(value) || value.length !== 2) return false
-  return value[0] === undefined || (value[1] === undefined && isDriverError(value[0]))
+  return value[0] === undefined || (value[1] === undefined && v.is(driverErrorSchema, value[0]))
 }
 
 function isDriverVoidOutcome(value: unknown): value is [Error | undefined, undefined] {
   if (!Array.isArray(value) || value.length !== 2 || value[1] !== undefined) return false
-  return value[0] === undefined || isDriverError(value[0])
+  return value[0] === undefined || v.is(driverErrorSchema, value[0])
 }
 
 type ResolvedDriverCapabilities = RateLimitDriverCapabilities & { readonly algorithms: readonly RateLimitAlgorithm[] }

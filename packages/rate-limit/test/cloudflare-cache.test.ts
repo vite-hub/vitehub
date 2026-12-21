@@ -94,11 +94,9 @@ describe("Cloudflare Rate Limiter caching", () => {
     }
     expect(limiter.createRateLimiter).toHaveBeenCalledTimes(257)
 
-    // Still cached (entry 257).
     await checkRateLimit(event, "dynamic", { limit: 257, window: "1m" })
     expect(limiter.createRateLimiter).toHaveBeenCalledTimes(257)
 
-    // Evicted oldest entry (entry 1) is recreated on demand.
     await checkRateLimit(event, "dynamic", { limit: 1, window: "1m" })
     expect(limiter.createRateLimiter).toHaveBeenCalledTimes(258)
   })
