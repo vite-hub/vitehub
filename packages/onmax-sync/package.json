@@ -1,0 +1,45 @@
+{
+  "name": "@onmax/sync",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./presence": {
+      "types": "./dist/presence.d.ts",
+      "import": "./dist/presence.js",
+      "default": "./dist/presence.js"
+    },
+    "./document": {
+      "types": "./dist/document.d.ts",
+      "import": "./dist/document.js",
+      "default": "./dist/document.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "typecheck": "node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp test",
+    "bench": "node bench/run.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:tooling",
+    "@types/ws": "8.18.2",
+    "esbuild": "catalog:tooling",
+    "typescript": "catalog:tooling",
+    "vite-plus": "catalog:tooling",
+    "vitest": "catalog:tooling",
+    "ws": "8.23.2",
+    "yjs": "catalog:realtime"
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  }
+}
