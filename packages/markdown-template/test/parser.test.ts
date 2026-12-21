@@ -22,3 +22,12 @@ it("autolinks URLs when the caller adds the linkify plugin", async () => {
   await expect(renderMarkdownTemplate("Try https://example.com", { plugins: [linkify()] }))
     .resolves.toBe("Try <https://example.com>")
 })
+
+it("runs the first plugin of each name once and keeps security last", async () => {
+  const calls: string[] = []
+  const plugin = (name: string, label: string) => ({ name, pre() { calls.push(label) } })
+  await renderMarkdownTemplate("Hello", {
+    plugins: [plugin("security", "check"), plugin("extra", "first"), plugin("extra", "second")],
+  })
+  expect(calls).toEqual(["first", "check"])
+})

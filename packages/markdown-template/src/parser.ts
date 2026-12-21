@@ -31,13 +31,19 @@ const defaultPlugins = [frontmatter, alert, taskList, components, attributes]
  * A plugin in `plugins` replaces the default plugin with the same name, as Comark does.
  */
 export function templatePlugins(...plugins: ComarkPlugin[]): ComarkPlugin[] {
-  const names = new Set(plugins.map(plugin => plugin.name))
-  return [...defaultPlugins.map(plugin => plugin()).filter(plugin => !names.has(plugin.name)), ...plugins]
+  const extras = new Map<string, ComarkPlugin>()
+  for (const plugin of plugins) {
+    if (!extras.has(plugin.name)) extras.set(plugin.name, plugin)
+  }
+  const defaults = defaultPlugins.map(plugin => plugin()).filter(plugin => !extras.has(plugin.name))
+  const security = extras.get("security")
+  extras.delete("security")
+  return [...defaults, ...extras.values(), ...(security ? [security] : [])]
 }
 
 const bindingPlugin = binding()
 
-export const parserOptions = { autoClose: false, autoUnwrap: false, registerDefaultPlugins: false, plugins: templatePlugins(...htmlPlugins, bindingPlugin) }
+export const parserOptions = { autoUnwrap: false, plugins: templatePlugins(...htmlPlugins, bindingPlugin) }
 
 /** Parser options for one render, with the caller's extra plugins. */
 export function templateParserOptions(plugins: readonly ComarkPlugin[] = []) {
