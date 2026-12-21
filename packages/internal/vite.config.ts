@@ -107,6 +107,7 @@ export default defineConfig({
       "src/runtime/client-request-plugin.ts",
       "src/runtime/cloudflare-env.ts",
       "src/runtime/cloudflare-env-lookup.ts",
+      "src/runtime/sqlite-url.ts",
       "src/runtime/sqlite-wasm.ts",
       "src/runtime/client-rate-limit.ts",
       "src/runtime/cloudflare-hosted.ts",
