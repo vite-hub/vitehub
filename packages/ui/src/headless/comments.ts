@@ -689,7 +689,9 @@ export function useComments(options: UseCommentsOptions): CommentsState {
   const people = computed(() => {
     const known = new Map<string, CommentUser>();
     const add = (person: CommentUser | undefined) => {
-      if (person && (!known.has(person.id) || person.name)) known.set(person.id, person);
+      if (!person) return;
+      const previous = known.get(person.id);
+      if (!previous || (!previous.username && (person.username || person.name))) known.set(person.id, person);
     };
     for (const person of found.value.values()) add(person);
     for (const person of toValue(options.people) ?? []) add(person);

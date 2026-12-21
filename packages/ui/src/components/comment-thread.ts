@@ -1,5 +1,5 @@
 import { draftModel } from "../internal/comment-draft.ts";
-import type { CommentDelivery, CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
+import { hasMention, type CommentDelivery, type CommentMessage, type CommentThread as CommentThreadModel, type CommentUser } from "@vite-hub/comments/client";
 import { type Component, computed, defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
 import { RollNumber } from "./motion.ts";
 import {
@@ -201,15 +201,16 @@ export const CommentReply = defineComponent({
       },
     });
     const bodyComponents = { [mentionTag]: MentionChip };
-    const bodyPlugins = computed(() => {
+    const mentionedNames = computed(() => {
       const known = new Map<string, CommentUser>();
       for (const person of [...(comments?.people.value ?? []), ...props.people, ...(props.user ? [props.user] : [])]) known.set(person.id, person);
-      const named = props.message.mentions.flatMap((id) => {
+      return props.message.mentions.flatMap((id) => {
         const person = known.get(id);
-        return person ? [{ id, name: displayName(person) }] : [];
+        const name = props.message.mentionNames?.[id] ?? (person ? displayName(person) : undefined);
+        return name ? [{ id, name }] : [];
       });
-      return [mentionPlugin(named)];
     });
+    const bodyPlugins = computed(() => [mentionPlugin(mentionedNames.value)]);
 
     async function run(task: () => Done): Promise<boolean> {
       if (busy.value) return false;
@@ -235,9 +236,10 @@ export const CommentReply = defineComponent({
       if (!props.onEdit) return;
       const submitted = draft.value;
       const submittedMentions = mentions.value;
-      const savedMentions = submit.body === props.message.body
-        ? [...new Set([...props.message.mentions, ...submit.mentions])]
-        : submit.mentions;
+      const kept = submit.body === props.message.body
+        ? props.message.mentions
+        : mentionedNames.value.filter(({ name }) => hasMention(submit.body, name)).map(({ id }) => id);
+      const savedMentions = [...new Set([...kept, ...submit.mentions])];
       if (await run(() => props.onEdit?.(props.message.id, submit.body, savedMentions))
         && draft.value === submitted && mentions.value === submittedMentions) editing.value = false;
     }

@@ -188,6 +188,8 @@ Select **Edit**, then a marked field, to edit plain text in place. A field that 
 
 The overlay, the server API, the comment operations, the browser client, the Console, and MCP share one model: threads on a subject, numbered `n` in a scope, with Markdown `messages`, mentions as ids, `metadata`, an optional subject `revision`, and attachments. One `authorize` policy decides on every surface.
 
+A custom `people` directory can return `{ id, name, username, image }` from `search` and `byIds`. Search both the display name and the username. Use `kind: "agent"` to mark an agent. When a username is set, write `@username` in the text and pass the person's id in `mentions`. Without a username, write the display name or id after `@`. The server checks the text and access before saving. Messages with usernames keep the original labels in `mentionNames`, keyed by id, so a later rename leaves old mentions intact.
+
 `server/comments.ts` exports one definition, as `comments` or as the default export. Either form runs every surface: the overlay and the Comments API, presence rooms, the MCP tools, and the comment operations of the Console, the CLI, and MCP. See [Comment operations](https://vitehub.dev/docs/comments/operations/get-started). Threads live in `commentsSchema` from `/database`, or `commentsPostgresSchema` from `/database/postgres` with `vitehub({ comments: { dialect: "postgresql" } })`.
 
 ## Browser client

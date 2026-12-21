@@ -22,3 +22,9 @@ export function nameSearchTerms(query: string): string[] {
   const [, first, second, rest = ""] = match
   return [...new Set([query, `${first}${second}${rest}`, `${first}.${second}.${rest}`, `${first}. ${second}.${rest}`])]
 }
+
+/** Match a complete mention token, excluding email addresses and prefixes of longer usernames. */
+export function hasMention(body: string, name: string): boolean {
+  const escaped = name.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return new RegExp(`(^|[^\\p{L}\\p{N}\\p{M}_])@${escaped}(?![\\p{L}\\p{N}\\p{M}_-]|\\.[\\p{L}\\p{N}_])`, "iu").test(body)
+}

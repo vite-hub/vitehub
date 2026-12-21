@@ -9,7 +9,7 @@ import { reportAction, type CommentActionEvent, type CommentWriter } from "./act
 import { builtinCommentSubjects, commentRolesAllow, commentsRoleAllows, defaultPolicy, deniedForMissingPolicy } from "./define.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import { isPagePath } from "./path.ts"
-import { foldName } from "../fold-name.ts"
+import { foldName, hasMention } from "../fold-name.ts"
 import { isGuestId, personOf } from "../identity.ts"
 import { replyMessageId } from "../reply-id.ts"
 
@@ -196,7 +196,7 @@ export async function suggest(runtime: CommentsRuntime, input: { query: string, 
   const people: CommentUser[] = []
   for (const person of found) {
     if (people.length >= input.limit) break
-    if (isGuestId(person.id) || (needle && !foldName(person.name ?? person.id).includes(needle))) continue
+    if (isGuestId(person.id) || (needle && !foldName(person.name ?? person.id).includes(needle) && !foldName(person.username ?? "").includes(needle))) continue
     if (await mayMention(runtime, input.user, person, input)) people.push(personOf(person))
   }
   return people
@@ -209,30 +209,33 @@ export async function mentionedPeople(runtime: CommentsRuntime, reader: Comments
   return (await peopleOf(runtime, reader, gate).byIds(ids)).map(personOf)
 }
 
-function escapeRegExp(value: string): string {
-  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
-/** The mentioned ids must be real people that `user` may mention there, and the text must name each one with `@name`. */
-export async function checkMentions(runtime: CommentsRuntime, input: { body: string, ids: readonly string[] | undefined, user: CommentsUser | null, thread?: CommentThread, subject?: CommentSubject, gate?: CommentsPolicyGate, console?: boolean }): Promise<CommentUser[]> {
+async function checkMentions(runtime: CommentsRuntime, input: { body: string, previous?: CommentMessage, ids: readonly string[] | undefined, user: CommentsUser | null, thread?: CommentThread, subject?: CommentSubject, gate?: CommentsPolicyGate, console?: boolean }) {
   const unique = [...new Set(input.ids ?? [])]
-  if (!unique.length) return []
+  if (!unique.length) return { people: [], mentions: [] }
   if (unique.length > maximumMentions) throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `A message mentions at most ${maximumMentions} people.` }), 400)
   const found = new Map((await peopleOf(runtime, input.user, input.gate, input.console).byIds(unique)).map(person => [person.id, person]))
   const people: CommentUser[] = []
+  const names = new Map<string, string>()
   for (const mentioned of unique) {
     const person = found.get(mentioned)
     if (!person || isGuestId(person.id)) throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `The mentioned user ${JSON.stringify(mentioned)} does not exist.` }), 400)
-    const name = person.name ?? person.id
-    if (!new RegExp(`(^|[^\\p{L}\\p{N}\\p{M}_])@${escapeRegExp(name)}(?=$|[^\\p{L}\\p{N}\\p{M}_])`, "iu").test(input.body)) {
-      throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `The text does not name @${name}, but the comment mentions ${name}.` }), 400)
-    }
     if (!await mayMention(runtime, input.user, person, input)) {
-      throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `${name} may not be mentioned here.` }), 400)
+      throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `${person.name ?? person.id} may not be mentioned here.` }), 400)
     }
+    const display = person.name ?? person.id
+    const previous = input.previous?.mentions.includes(person.id) ? input.previous.mentionNames?.[person.id] ?? display : undefined
+    const name = previous && hasMention(input.body, previous) ? previous : person.username ?? display
+    if (!hasMention(input.body, name)) {
+      throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: `The text does not name @${name}. Select the recipient again.` }), 400)
+    }
+    names.set(person.id, name)
     people.push(personOf(person))
   }
-  return people
+  if (!input.previous?.mentionNames && !people.some(person => person.username)) return { people, mentions: unique }
+  if (new Set([...names.values()].map(name => name.toLowerCase())).size !== names.size) {
+    throw fail(commentsErrorDiagnostics.COMMENTS_R0007({ message: "A mention names two recipients. Select one recipient." }), 400)
+  }
+  return { people, mentions: unique, mentionNames: Object.fromEntries(names) }
 }
 
 const metadataSchema = v.pipe(
@@ -386,7 +389,7 @@ export async function createThread(runtime: CommentsRuntime, input: CreateThread
   const attachments = attachmentsOf(input.attachments)
   const body = cleanBody(runtime, { attachments, body: input.body, subject: input.subject, ...(metadata ? { metadata } : {}) })
   const user = options.user === undefined ? { ...input.author } : options.user
-  const mentioned = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, subject: input.subject, user, ...(options.gate ? { gate: options.gate } : {}) })
+  const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, subject: input.subject, user, ...(options.gate ? { gate: options.gate } : {}) })
   const author = personOf(input.author)
   const threadId = newId("thread")
   const created = await runtime.store.createThread({
@@ -395,7 +398,7 @@ export async function createThread(runtime: CommentsRuntime, input: CreateThread
     author,
     body,
     id: newId("message"),
-    mentions: mentioned.map(person => person.id),
+    ...recipients,
     now: Date.now(),
     scope,
     subject: input.subject,
@@ -443,7 +446,7 @@ export async function replyToThread(runtime: CommentsRuntime, thread: CommentThr
   const attachments = attachmentsOf(input.attachments)
   const body = cleanBody(runtime, { attachments, body: input.body, subject: thread.subject, ...(thread.metadata ? { metadata: thread.metadata } : {}) })
   const user = options.user === undefined ? { ...input.author } : options.user
-  const mentioned = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, thread, user, ...(options.gate ? { gate: options.gate } : {}) })
+  const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, thread, user, ...(options.gate ? { gate: options.gate } : {}) })
   const id = input.requestId === undefined ? newId("message") : await replyMessageId(thread.id, input.requestId)
   let next: CommentThread
   try {
@@ -452,7 +455,7 @@ export async function replyToThread(runtime: CommentsRuntime, thread: CommentThr
       author: personOf(input.author),
       body,
       id,
-      mentions: mentioned.map(person => person.id),
+      ...recipients,
       now: Date.now(),
       ...(input.actor ? { actor: input.actor } : {}),
     }, { allowResolved: options.allowResolved === true })
@@ -479,8 +482,8 @@ export async function editMessage(runtime: CommentsRuntime, thread: CommentThrea
   const target = thread.messages.find(entry => entry.id === messageId)
   if (!target) throw fail(commentsErrorDiagnostics.COMMENTS_R0003({ messageId }), 404)
   const body = cleanBody(runtime, { attachments: target.attachments, body: input.body, subject: thread.subject, ...(thread.metadata ? { metadata: thread.metadata } : {}) })
-  const mentioned = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, thread, user: options.user, ...(options.gate ? { gate: options.gate } : {}) })
-  const next = await runtime.store.editMessage(thread.id, target.id, { body, mentions: mentioned.map(person => person.id), now: Date.now() })
+  const { people: mentioned, ...recipients } = await checkMentions(runtime, { console: options.console, body, ids: input.mentions, previous: target, thread, user: options.user, ...(options.gate ? { gate: options.gate } : {}) })
+  const next = await runtime.store.editMessage(thread.id, target.id, { body, ...recipients, now: Date.now() })
   const fresh = mentioned.filter(person => !target.mentions.includes(person.id))
   await announce(runtime, next, next.messages.find(entry => entry.id === target.id), mentioned, fresh, { comment: false, ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}) })
   await threadChanged(runtime, next, "message.edited", options.writer, target.id)

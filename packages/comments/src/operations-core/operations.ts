@@ -621,7 +621,7 @@ const reopen = defineOperation({
 })
 
 const users = defineOperation({
-  description: "Find people to mention by name. Needs at least two characters, and the right to write.",
+  description: "Find people to mention by name or username. Needs at least two characters and the right to write. Use @username when one is set. Send the selected ids in mentions.",
   input: usersInput,
   kind: "read",
   mcp: { catalog: true },

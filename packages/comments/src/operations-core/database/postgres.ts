@@ -31,7 +31,7 @@ export const commentThreads = pgTable("vitehub_comment_threads", {
   index("vitehub_comment_threads_status").on(table.status, table.updatedAt),
 ])
 
-/** One Markdown message. The first message of a thread is the comment. `mentions` and `attachments` hold JSON lists. */
+/** One Markdown message. The first message of a thread is the comment. `mentions` holds ids and optional names as JSON. `attachments` holds a JSON list. */
 export const commentMessages = pgTable("vitehub_comment_messages", {
   id: text("id").primaryKey(),
   threadId: text("thread_id").notNull(),

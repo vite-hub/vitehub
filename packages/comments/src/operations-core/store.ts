@@ -54,6 +54,11 @@ function chunks<T>(items: readonly T[], size = chunkSize): T[][] {
 }
 
 const stringArraySchema = v.array(v.string())
+const mentionsSchema = v.union([stringArraySchema, v.object({ mentions: stringArraySchema, mentionNames: v.record(v.string(), v.string()) })])
+
+function encodeMentions({ mentions, mentionNames }: Pick<CommentMessage, "mentions" | "mentionNames">): string {
+  return JSON.stringify(mentionNames ? { mentions, mentionNames } : mentions)
+}
 
 const commentActorSchema = v.object({
   id: v.string(),
@@ -166,6 +171,7 @@ function user(id: string, name: string | null, image: string | null): CommentUse
 }
 
 function messageOf(row: MessageRow): CommentMessage {
+  const recipients = parseJson(row.mentions, mentionsSchema, [])
   const actor = parseJson<CommentActor | undefined>(row.actor, commentActorSchema, undefined)
   return {
     attachments: parseJson<string[]>(row.attachments, stringArraySchema, []),
@@ -173,7 +179,7 @@ function messageOf(row: MessageRow): CommentMessage {
     body: row.body,
     createdAt: row.createdAt,
     id: row.id,
-    mentions: parseJson<string[]>(row.mentions, stringArraySchema, []),
+    ...(Array.isArray(recipients) ? { mentions: recipients } : recipients),
     threadId: row.threadId,
     ...(actor ? { actor } : {}),
     ...(row.editedAt === null ? {} : { editedAt: row.editedAt }),
@@ -241,13 +247,12 @@ interface CommentEvent {
   written?: (results: unknown[]) => boolean
 }
 
-export interface NewMessage {
+export interface NewMessage extends Pick<CommentMessage, "mentions" | "mentionNames"> {
   actor?: CommentActor
   attachments: string[]
   author: CommentUser
   body: string
   id: string
-  mentions: string[]
   now: number
 }
 
@@ -288,7 +293,7 @@ export interface CommentsStore {
    * checked in the same statement as the insert. A message id that is already stored fails with `COMMENTS_R0022`.
    */
   addMessage: (threadId: string, input: NewMessage, options?: { allowResolved?: boolean }) => Promise<CommentThread>
-  editMessage: (threadId: string, messageId: string, input: { body: string, mentions: string[], now: number }) => Promise<CommentThread>
+  editMessage: (threadId: string, messageId: string, input: Pick<NewMessage, "body" | "mentions" | "mentionNames" | "now">) => Promise<CommentThread>
   deleteMessage: (threadId: string, messageId: string, now: number) => Promise<CommentThread>
   /** With `ownerId`, delete only if every message still belongs to that owner at mutation time. */
   deleteThread: (threadId: string, ownerId?: string) => Promise<boolean>
@@ -349,10 +354,10 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     return contains(column, JSON.stringify(value))
   }
 
-  function listIncludes(column: SQLWrapper, value: string) {
+  function mentionsUser(column: SQLWrapper, value: string) {
     return postgres
-      ? sql`${column}::jsonb @> jsonb_build_array(${value}::text)`
-      : sql`exists (select 1 from json_each(${column}) where json_each.value = ${value})`
+      ? sql`coalesce(${column}::jsonb -> 'mentions', ${column}::jsonb) @> jsonb_build_array(${value}::text)`
+      : sql`exists (select 1 from json_each(coalesce(json_extract(${column}, '$.mentions'), ${column})) where json_each.value = ${value})`
   }
 
   async function attach(rows: ThreadRow[]): Promise<CommentThread[]> {
@@ -455,7 +460,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       createdAt: input.now,
       editedAt: null,
       id: input.id,
-      mentions: JSON.stringify(input.mentions),
+      mentions: encodeMentions(input),
       threadId,
     }
   }
@@ -546,7 +551,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         ...(query.mine ? [query.userId ? inArray(threads.authorId, [query.userId, ...query.authorIds ?? []]) : sql`1 = 0`] : []),
         ...(query.mentions
           ? [query.userId
-              ? sql`exists (select 1 from ${messages} where ${messages.threadId} = ${threads.id} and ${listIncludes(messages.mentions, query.userId)})`
+              ? sql`exists (select 1 from ${messages} where ${messages.threadId} = ${threads.id} and ${mentionsUser(messages.mentions, query.userId)})`
               : sql`1 = 0`]
           : []),
         ...(before ? [or(lt(threads.updatedAt, before.updatedAt), and(eq(threads.updatedAt, before.updatedAt), lt(threads.id, before.id)))!] : []),
@@ -632,7 +637,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         touching(target, threadId, input.now, {}, allowResolved ? undefined : eq(threads.status, "open")),
         target.insert(messages).select(sql`select
           ${input.id}, ${threadId}, ${input.body}, ${input.author.id}, ${input.author.name ?? null}, ${input.author.image ?? null},
-          ${input.actor ? JSON.stringify(input.actor) : null}, ${JSON.stringify(input.mentions)}, ${JSON.stringify(input.attachments)},
+          ${input.actor ? JSON.stringify(input.actor) : null}, ${encodeMentions(input)}, ${JSON.stringify(input.attachments)},
           ${threads.updatedAt}, null
           from ${threads} where ${threads.id} = ${threadId}${allowResolved ? sql`` : sql` and ${threads.status} = 'open'`}`).returning({ id: messages.id }),
       ], undefined, { thread: threadId, message: input.id, written: results => Array.isArray(results[1]) && results[1].length > 0 }).catch((error: unknown) => {
@@ -648,7 +653,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       if (!found.messages.some(message => message.id === messageId)) throw commentsErrorDiagnostics.COMMENTS_R0003({ messageId })
       await together(target => [
         touching(target, threadId, input.now, {}, sql`exists (select 1 from ${messages} where ${messages.id} = ${messageId} and ${messages.threadId} = ${threadId})`),
-        target.update(messages).set({ body: input.body, editedAt: input.now, mentions: JSON.stringify(input.mentions) }).where(and(eq(messages.id, messageId), eq(messages.threadId, threadId))),
+        target.update(messages).set({ body: input.body, editedAt: input.now, mentions: encodeMentions(input) }).where(and(eq(messages.id, messageId), eq(messages.threadId, threadId))),
       ])
       const after = await one(threadId)
       if (!after.messages.some(message => message.id === messageId)) throw commentsErrorDiagnostics.COMMENTS_R0003({ messageId })

@@ -1,4 +1,4 @@
-import type { CommentUser } from "@vite-hub/comments/client";
+import { hasMention, type CommentUser } from "@vite-hub/comments/client";
 import type { FileUIPart } from "ai";
 import {
   computed,
@@ -247,7 +247,7 @@ export const CommentComposer = defineComponent({
     const knownPeople = computed(() => [...props.people, ...(comments?.people.value ?? [])]);
     const nameOf = (id: string): string | undefined => {
       const person = knownPeople.value.find((entry) => entry.id === id);
-      return picked.get(id) ?? (person ? displayName(person) : undefined);
+      return picked.get(id) ?? (person ? person.username ?? displayName(person) : undefined);
     };
     const search = (): ((query: string) => Promise<CommentUser[]>) | undefined => {
       if (props.users) return props.users;
@@ -370,9 +370,10 @@ export const CommentComposer = defineComponent({
         return;
       }
       const caret = field.selectionStart;
-      const insert = `@${displayName(person)} `;
+      const name = person.username ?? displayName(person);
+      const insert = `@${name} `;
       const next = props.modelValue.slice(0, current.start) + insert + props.modelValue.slice(caret).replace(/^ /u, "");
-      picked.set(person.id, displayName(person));
+      picked.set(person.id, name);
       emit("update:modelValue", next);
       if (!props.mentions.includes(person.id)) emit("update:mentions", [...props.mentions, person.id]);
       menu.value = null;
@@ -451,9 +452,7 @@ export const CommentComposer = defineComponent({
       }
       const mentions = props.mentions.filter((id) => {
         const name = nameOf(id);
-        if (name === undefined) return false;
-        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        return new RegExp(`(^|[^\\p{L}\\p{N}\\p{M}_])@${escaped}(?=$|[^\\p{L}\\p{N}\\p{M}_])`, "iu").test(payload.text);
+        return name !== undefined && hasMention(payload.text, name);
       });
       emit("submit", { body: payload.text, files: sent, mentions: [...mentions] } satisfies CommentComposerSubmit);
     }
@@ -662,7 +661,11 @@ export const CommentComposer = defineComponent({
                       },
                       slots["mention-item"]?.({ active, person }) ?? [
                         h(AvatarStack, { "aria-hidden": "true", people: [toPerson(person)], size: "sm" }),
-                        h("span", { "data-slot": "comment-composer-mention-name" }, displayName(person)),
+                        h("span", { "data-slot": "comment-composer-mention-label" }, [
+                          h("span", { "data-slot": "comment-composer-mention-name" }, displayName(person)),
+                          person.username ? h("span", { "data-slot": "comment-composer-mention-username" }, `@${person.username}`) : null,
+                        ]),
+                        person.kind === "agent" ? h("span", { "data-slot": "comment-composer-mention-kind" }, "Agent") : null,
                       ],
                     );
                   }),

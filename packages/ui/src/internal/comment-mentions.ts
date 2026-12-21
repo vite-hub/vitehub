@@ -29,7 +29,7 @@ export interface RankPeopleOptions {
 }
 
 /**
- * People whose name starts with the query, then people with a later word that starts with it. People of the
+ * People whose name or username starts with the query, then people with a later word that starts with it. People of the
  * conversation come first in each group. A name that matches neither way is left out, so a finished `@Ana Ruiz `
  * does not open the menu again.
  */
@@ -41,7 +41,7 @@ export function rankPeople(people: readonly CommentUser[], query: string, option
   for (const person of people) {
     if (person.id === options.exclude || seen.has(person.id)) continue;
     seen.add(person.id);
-    const tier = rankMentionName(displayName(person), q);
+    const tier = person.username && foldName(person.username).startsWith(q) ? 0 : rankMentionName(displayName(person), q);
     if (tier === 0 || tier === 1) groups[tier * 2 + (participants.has(person.id) ? 0 : 1)]!.push(person);
   }
   return groups.flat().slice(0, options.limit ?? 6);
@@ -55,6 +55,10 @@ export interface MentionName {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+function mentionPattern(known: readonly MentionName[]) {
+  return new RegExp(`@(${known.map((person) => escape(person.name)).join("|")})(?![\\p{L}\\p{N}\\p{M}_-]|\\.[\\p{L}\\p{N}_])`, "iuy");
+}
+
 const pluginPeople = new WeakMap<object, readonly MentionName[]>();
 
 /**
@@ -64,14 +68,14 @@ const pluginPeople = new WeakMap<object, readonly MentionName[]>();
 export function splitMentions(text: string, people: readonly MentionName[]): Array<string | MentionName> {
   const known = [...people].filter((person) => person.name).sort((a, b) => b.name.length - a.name.length);
   if (known.length === 0) return [text];
-  const pattern = new RegExp(`@(${known.map((person) => escape(person.name)).join("|")})(?![\\p{L}\\p{N}_])`, "uy");
+  const pattern = mentionPattern(known);
   const parts: Array<string | MentionName> = [];
   let start = 0;
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
     if (at > 0 && !mentionLead.test(text[at - 1]!)) continue;
     pattern.lastIndex = at;
     const match = pattern.exec(text);
-    const person = match && known.find((entry) => entry.name === match[1]);
+    const person = match && known.find((entry) => entry.name.toLowerCase() === match[1]!.toLowerCase());
     if (!match || !person) continue;
     if (at > start) parts.push(text.slice(start, at));
     parts.push(person);
@@ -96,7 +100,7 @@ export function mentionPlugin(people: readonly MentionName[]): ComarkPlugin {
   const known = [...new Map(people.filter((person) => person.name).map((person) => [person.name, person])).values()]
     .sort((a, b) => b.name.length - a.name.length);
   const pattern = known.length > 0
-    ? new RegExp(`@(${known.map((person) => escape(person.name)).join("|")})(?![\\p{L}\\p{N}_])`, "iuy")
+    ? mentionPattern(known)
     : undefined;
   const plugin: ComarkPlugin = {
     name: "vitehub-comment-mentions",
