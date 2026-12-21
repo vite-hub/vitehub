@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile as writeLocalFile } from "node:fs/promise
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { noExecutionAuthority, unknownExecutionAuthority, ViteHubError } from "@vite-hub/runtime"
 
 import type { ReadonlyWorkspaceFacade, WritableWorkspaceFacade, WorkspaceSourceInput } from "@vite-hub/workspace"
@@ -1393,30 +1393,26 @@ describe("defineAgent workspace option", () => {
     processWithBuiltins.getBuiltinModule = () => undefined
     readFile.mockResolvedValueOnce("Use materialized workspace instructions.\n")
 
-    try {
-      const agent = withExplicitWorkspaceName(defineAgent({
-        workspace: {
-          sourceRootDir: "/runtime/server/agents/support",
-          sources: {
-            __vitehubAgentInstructions: {
-              materialize: "build",
-              mount: "",
-              path: "instructions.md",
-              workspacePath: "AGENTS.md",
-            },
+    onTestFinished(() => { processWithBuiltins.getBuiltinModule = getBuiltinModule })
+    const agent = withExplicitWorkspaceName(defineAgent({
+      workspace: {
+        sourceRootDir: "/runtime/server/agents/support",
+        sources: {
+          __vitehubAgentInstructions: {
+            materialize: "build",
+            mount: "",
+            path: "instructions.md",
+            workspacePath: "AGENTS.md",
           },
         },
-        driver: { model: {} as never },
-      }), { workspace: "docs" })
+      },
+      driver: { model: {} as never },
+    }), { workspace: "docs" })
 
-      await agent.run!(context())
+    await agent.run!(context())
 
-      expect(readFile).toHaveBeenCalledWith("AGENTS.md")
-      expect(agentSettings.at(-1)?.instructions).toBe("Use materialized workspace instructions.")
-    }
-    finally {
-      processWithBuiltins.getBuiltinModule = getBuiltinModule
-    }
+    expect(readFile).toHaveBeenCalledWith("AGENTS.md")
+    expect(agentSettings.at(-1)?.instructions).toBe("Use materialized workspace instructions.")
   })
 
   it("keeps explicit model instructions ahead of colocated instructions.md", async () => {
@@ -3142,13 +3138,9 @@ describe("defineAgent workspace option", () => {
       workspace: { sources: { docs: { name: "docs" } as never } },
     }), { workspace: "support" })
 
-    try {
-      const metadata = await resolveAgentInspectionMetadata(agent, { resolveSources: false })
-      expect(metadata.instructions).toEqual(["Dynamic system instructions resolver configured."])
-    }
-    finally {
-      cwd.mockRestore()
-    }
+    onTestFinished(() => { cwd.mockRestore() })
+    const metadata = await resolveAgentInspectionMetadata(agent, { resolveSources: false })
+    expect(metadata.instructions).toEqual(["Dynamic system instructions resolver configured."])
   })
 
   it("uses embedded colocated instructions without host filesystem access", async () => {
@@ -3158,14 +3150,10 @@ describe("defineAgent workspace option", () => {
       workspace: {},
     }), { workspace: "support" }), "/unavailable", "Use embedded instructions.\n")
 
-    try {
-      await expect(resolveAgentInspectionMetadata(agent, { resolveSources: false })).resolves.toMatchObject({
-        instructions: ["Use embedded instructions."],
-      })
-    }
-    finally {
-      getBuiltinModule.mockRestore()
-    }
+    onTestFinished(() => { getBuiltinModule.mockRestore() })
+    await expect(resolveAgentInspectionMetadata(agent, { resolveSources: false })).resolves.toMatchObject({
+      instructions: ["Use embedded instructions."],
+    })
   })
 
   it("resolves dynamic model metadata for Agent inspection", async () => {
