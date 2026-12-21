@@ -59,3 +59,13 @@ export function rememberConsoleAgentListOpen(open: boolean, storage?: ConsoleAge
     // Browser privacy settings can disable local storage. The panel must still open and close.
   }
 }
+
+export function capabilityLabel(id: string): string {
+  const packageSuffix = id.match(/(?:^|_)s([a-z][a-z0-9-]*)$/i)?.[1]
+  const source = packageSuffix || id.split(/[/:]/).at(-1) || id
+  return source
+    .replace(/^@/, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b(api|github|mcp|ui)\b/gi, value => value.toLowerCase() === "github" ? "GitHub" : value.toUpperCase())
+    .replace(/(^|\s)\p{Ll}/gu, value => value.toUpperCase())
+}

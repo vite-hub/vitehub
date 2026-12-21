@@ -17,6 +17,7 @@ import {
   resolveConsoleNewChatAgent,
 } from "./console-new-chat";
 import {
+  capabilityLabel,
   readConsoleAgentListOpen,
   rememberConsoleAgentListOpen,
   resolveConsoleAgentCatalog,
@@ -554,16 +555,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
-}
-
-function capabilityLabel(id: string): string {
-  const packageSuffix = id.match(/(?:^|_)s([a-z][a-z0-9-]*)$/i)?.[1];
-  const source = packageSuffix || id.split(/[/:]/).at(-1) || id;
-  return source
-    .replace(/^@/, "")
-    .replace(/[_-]+/g, " ")
-    .replace(/\b(api|github|mcp|ui)\b/gi, value => value.toLowerCase() === "github" ? "GitHub" : value.toUpperCase())
-    .replace(/(^|\s)\p{Ll}/gu, value => value.toUpperCase());
 }
 
 function numericValue(value: unknown): number | undefined {
