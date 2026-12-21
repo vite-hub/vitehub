@@ -114,7 +114,7 @@ On Hobby, a cron that runs more than once per day fails the deployment.
 - Neither Vercel nor ViteHub retries a failed cron job. The error goes to the function log with `[vitehub:schedule]`, and the next cron time runs it again. See [Failed runs](/docs/schedule/hosts#failed-runs).
 - Delivery is best effort: a call can be missed or arrive twice. Make `run` safe to repeat, and catch up on work since the last success.
 - A run longer than the interval can overlap the next one. Vercel suggests a lock, such as a Redis lock.
-- Vercel cron calls create no Schedule Run records. Only manual runs and [Process Runtime](/docs/schedule/configure#configure-the-vite-integration) runs do. See [Storage](/docs/schedule/configure#storage).
+- Nitro cron routes record Schedule Runs in the `vitehub_schedule_kv` table when the app has a Default Database. Without a Default Database, or with `providerOutput: 'standalone'`, cron calls record no runs. See [Run history](/docs/schedule/limits-and-errors#run-history).
 
 ## Move the same schedule to another host
 
