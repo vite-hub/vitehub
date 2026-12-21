@@ -7,7 +7,7 @@ import { readViteHubDevServerFile, removeViteHubDevServerFile, writeViteHubDevSe
 import { isRecord } from "../object.ts"
 
 import type { NuxtServerDirOptions } from "./paths.ts"
-import type { ConfigEnv, EnvironmentOptions, UserConfig, ViteDevServer } from "vite"
+import type { ConfigEnv, EnvironmentOptions, ResolvedConfig, UserConfig, ViteDevServer } from "vite"
 
 export type { NuxtServerDirOptions } from "./paths.ts"
 export { addNuxtVueImports, type NuxtVueImportContext } from "./nuxt-vue-imports.ts"
@@ -593,7 +593,7 @@ export function viteHubGeneratedCodeDir(owner: ViteHubGeneratedOwner = "app"): s
 }
 
 /** Nuxt can load a production configuration for tests while its dev server is still running. */
-export function viteHubNitroCodeDir(config: object): string {
+export function viteHubNitroCodeDir(config: UserConfig | ResolvedConfig): string {
   const owner = viteHubGeneratedOwner(config)
   return owner === "app" && Reflect.get(config, "vitehubNuxtBuild") === true ? ".vitehub/nuxt-build" : viteHubGeneratedCodeDir(owner)
 }

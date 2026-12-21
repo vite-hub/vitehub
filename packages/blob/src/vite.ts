@@ -38,7 +38,7 @@ import type { ViteHubDefinitionSummary, ViteHubInspectionContributor } from "@vi
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
 import { findMissingStorePeers } from "./internal/files-sdk-peers.ts"
-import type { Plugin, ResolvedConfig } from "vite"
+import type { Plugin, ResolvedConfig, UserConfig } from "vite"
 
 const operationsModule = ownModule(import.meta.url, "operations")
 const runtimeStateModule = ownModule(import.meta.url, "runtime/state")
@@ -48,7 +48,7 @@ export const blobHealthModule: string = ownModule(import.meta.url, "runtime/stor
 const signedNitroRoute = `${blobSignedRoute}/**`
 
 const RESOLVED_BLOB_VIRTUAL_CONFIG_ID = `\0${BLOB_VIRTUAL_CONFIG_ID}`
-function generatedBlobFiles(config: object) {
+function generatedBlobFiles(config: UserConfig | ResolvedConfig) {
   const dir = viteHubNitroCodeDir(config)
   return {
     plugin: `${dir}/nitro/blob/plugin.ts`,
@@ -174,7 +174,7 @@ function hasLocalStore(blob: BlobViteRuntimeConfig["blob"]): boolean {
   return Object.values(blob.stores ?? { default: blob.store }).some(store => store.driver === "fs" || (store.driver === "cloudflare" && Boolean(store.localFallback)))
 }
 
-function mergeNitroBlobConfig(config: object, value: unknown, serve: BlobServeConfig | undefined, cloudflare: boolean, root?: string, signedRoute = false): Record<string, unknown> {
+function mergeNitroBlobConfig(config: UserConfig | ResolvedConfig, value: unknown, serve: BlobServeConfig | undefined, cloudflare: boolean, root?: string, signedRoute = false): Record<string, unknown> {
   const nitro = cloneNitroConfig(value)
   const files = generatedBlobFiles(config)
   const plugin = root ? resolve(root, files.plugin) : files.plugin

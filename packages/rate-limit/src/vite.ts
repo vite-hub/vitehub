@@ -44,7 +44,7 @@ export { inspectRateLimitDefinitions, type RateLimitInspectionOptions, rateLimit
 
 const packageName = "@vite-hub/rate-limit"
 const pluginName = "@vite-hub/rate-limit/vite"
-function generatedNitroPlugin(config: object) {
+function generatedNitroPlugin(config: RateLimitConfig) {
   return `${viteHubNitroCodeDir(config)}/nitro/rate-limit/plugin.ts`
 }
 const mergeNoExternal = createNoExternalAddition(packageName)
