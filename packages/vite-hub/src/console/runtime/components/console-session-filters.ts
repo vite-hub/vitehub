@@ -1,0 +1,41 @@
+interface SessionFilterItem {
+  id: string;
+  kind: "capability" | "origin" | "triggeredBy";
+  label: string;
+  value: string;
+}
+
+export function sessionFilterGroups(capabilityIds: readonly string[], triggeredByValues: readonly string[], showOrigin: boolean) {
+  return [
+    {
+      id: "capability",
+      label: "Used capability",
+      items: capabilityIds.map((id): SessionFilterItem => ({ id: `capability:${id}`, kind: "capability", label: capabilityLabel(id), value: id })),
+    },
+    {
+      id: "triggeredBy",
+      label: "Triggered by",
+      items: triggeredByValues.map((name): SessionFilterItem => ({ id: `triggeredBy:${name}`, kind: "triggeredBy", label: name, value: name })),
+    },
+    {
+      id: "origin",
+      label: "Origin",
+      items: showOrigin
+        ? [
+            { id: "origin:native", kind: "origin", label: "Native", value: "native" },
+            { id: "origin:otlp", kind: "origin", label: "Ingested", value: "otlp" },
+          ] satisfies SessionFilterItem[]
+        : [],
+    },
+  ].filter((group) => group.items.length);
+}
+
+function capabilityLabel(id: string): string {
+  const packageSuffix = id.match(/(?:^|_)s([a-z][a-z0-9-]*)$/i)?.[1];
+  const source = packageSuffix || id.split(/[/:]/).at(-1) || id;
+  return source
+    .replace(/^@/, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b(api|github|mcp|ui)\b/gi, value => value.toLowerCase() === "github" ? "GitHub" : value.toUpperCase())
+    .replace(/(^|\s)\p{Ll}/gu, value => value.toUpperCase());
+}
