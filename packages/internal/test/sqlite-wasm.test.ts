@@ -255,6 +255,11 @@ describe("localSqliteFilePath", () => {
   it("returns a path only for local files", () => {
     expect(localSqliteFilePath("file:.vitehub/data/app.sqlite")).toBe(join(process.cwd(), ".vitehub/data/app.sqlite"))
     expect(localSqliteFilePath("file:///tmp/a.sqlite")).toBe("/tmp/a.sqlite")
+    expect(localSqliteFilePath("file:journal&mode=memory")).toBe(join(process.cwd(), "journal&mode=memory"))
+    expect(localSqliteFilePath("file:journal?name=?mode=memory")).toBe(join(process.cwd(), "journal"))
+    expect(localSqliteFilePath("file:journal?cache=shared&mode=memory")).toBeUndefined()
+    expect(localSqliteFilePath("file:journal?cache=shared#note&mode=memory")).toBe(join(process.cwd(), "journal"))
+    expect(localSqliteFilePath("file:journal?mode=memory#note")).toBeUndefined()
     expect(localSqliteFilePath(":memory:")).toBeUndefined()
     expect(localSqliteFilePath("file::memory:?cache=shared")).toBeUndefined()
     expect(localSqliteFilePath("libsql://db.turso.io")).toBeUndefined()
