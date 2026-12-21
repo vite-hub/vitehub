@@ -41,9 +41,9 @@ async function withIsolatedNotifiers(run: () => Promise<void>) {
   }
 }
 
-const userTopic = (user: string) => `vitehub:realtime:${JSON.stringify(["docs", "page", `user:${user}`])}`
+const userTopic = (user: string | null) => `vitehub:realtime:${JSON.stringify(["docs", "page", user === null ? "anonymous" : `user:${user}`])}`
 
-function hibernatedSocket(user: string, id = user) {
+function hibernatedSocket(user: string | null, id = user ?? "anonymous") {
   return {
     deserializeAttachment: () => ({ i: id, t: new Set([userTopic(user)]) }),
     send: vi.fn(),
@@ -259,6 +259,10 @@ describe("rooms of a definition without a document", () => {
     await server.connect("counted?notices=1", { headers: { "x-person": "grace" } })
     await settle()
 
+    await server.connect("elsewhere?notices=1", { headers: { "x-person": "bob" } })
+    const room = useRealtime("docs").room("counted")
+    expect(await room.connectedUsers()).toEqual([undefined, ["ada", "grace"]])
+    expect(await useRealtime("docs").room("counted", { user: "ada" }).connectedUsers()).toEqual([undefined, ["ada"]])
     expect(await useRealtime("docs").room("counted", { user: "ada" }).connections()).toEqual([undefined, 2])
     expect(await useRealtime("docs").room("counted", { user: "grace" }).connections()).toEqual([undefined, 1])
     expect(await useRealtime("docs").room("counted", { user: "bob" }).connections()).toEqual([undefined, 0])
@@ -270,11 +274,12 @@ describe("rooms of a definition without a document", () => {
   })
 
   it("counts the sockets that stayed open while the Durable Object hibernated", async () => {
-    const sockets = ["ada", "ada", "grace"].map((id, index) => hibernatedSocket(id, `${id}-${index}`))
+    const sockets = ["ada", "ada", "grace", null].map((id, index) => hibernatedSocket(id, `${id}-${index}`))
     const durable = createDurableServer({ ...presenceDefinition(), scope: "user" }, { context: { getWebSockets: () => sockets } })
 
     const count = (user: string) => durable.run(() => useRealtime("docs").room("page", { user }).connections())
 
+    expect(await durable.run(() => useRealtime("docs").room("page").connectedUsers())).toEqual([undefined, ["ada", "grace", null]])
     expect(await count("ada")).toEqual([undefined, 2])
     expect(await count("grace")).toEqual([undefined, 1])
     expect(await count("bob")).toEqual([undefined, 0])
@@ -324,6 +329,7 @@ describe("rooms of a definition without a document", () => {
 
     vi.setSystemTime(now + 100_000)
     expect(await count()).toEqual([undefined, 0])
+    expect(await durable.run(() => useRealtime("docs").room("page").connectedUsers())).toEqual([undefined, []])
     const restored = crosswsOf(await durable.inside(new Request("https://example.com/_vitehub/realtime/docs/page")))
     restored.message({ id: "silent", send: vi.fn() }, { uint8Array: () => new Uint8Array([0]) })
     expect(await count()).toEqual([undefined, 1])
@@ -338,6 +344,7 @@ describe("rooms of a definition without a document", () => {
 
     for (const client of [ada!, adaAgain!, grace!]) expect(client.closed).toEqual({ code: 4401, reason: "The server closed this room." })
     expect(bob!.closed).toBeUndefined()
+    expect(await useRealtime("docs").room("closing").connectedUsers()).toEqual([undefined, ["bob"]])
     expect(await useRealtime("docs").room("closing", { user: "ada" }).connections()).toEqual([undefined, 0])
     await useRealtime("docs").room("closing").notify("changed", { users: ["ada", "bob"] })
     expect(ada!.notices).toEqual([])
