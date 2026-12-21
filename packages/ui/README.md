@@ -21,6 +21,10 @@ Import `Button` and `Icon` from `@vite-hub/ui`. Use the kit styles. Give an icon
 
 In Nuxt a button with `to` uses Nuxt Link. In Vue it uses an anchor unless you pass a router link to `createViteHubUI({ linkComponent })`. Use `Tooltip` for a hint on an existing control and `TabList` to select an item for an external panel.
 
+## Floating page pill
+
+Import [`PagePill`](https://vitehub.dev/docs/ui/page-pill) from `@vite-hub/ui`. Put the main buttons in the default slot and use `<template v-if="design" #tab>` for contextual actions such as Undo, Redo and Reset. Both rows use the same dark colors as the Drop toolbar.
+
 ## Sidebar footer
 
 Import `SidebarFooter` from `@vite-hub/ui`. Put rows in the default slot, links and buttons in `#actions`, and the last action in `#trailing`. The last action sits at the far end of the row. The registry sidebar stacks the actions when it collapses to icons. In a custom sidebar, set `stacked` when you collapse it.

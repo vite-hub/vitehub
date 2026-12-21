@@ -47,6 +47,7 @@ export { MotionList } from "./components/motion-list.ts";
 export type * from "./components/motion-list.ts";
 export { MorphText, RollNumber, SwapIcon, vRing } from "./components/motion.ts";
 export type * from "./components/motion.ts";
+export * from "./components/page-pill.ts";
 export { Progress } from "./components/progress.ts";
 export type * from "./components/progress.ts";
 export * from "./components/relative-time.ts";
