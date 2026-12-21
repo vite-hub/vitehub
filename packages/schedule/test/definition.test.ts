@@ -54,4 +54,10 @@ describe("defineSchedule", () => {
     }
     expect(() => defineSchedule({ cron: "0 8 * * *", timeZone: "PST", run: () => {} })).toThrow(/timeZone must be an IANA time zone/)
   })
+
+  it("rejects fields and options inherited from a prototype", () => {
+    expect(() => defineSchedule(Object.create({ cron: "0 9 * * *", run: () => "inherited" }))).toThrow(/expects an object with `run`/)
+    const inheritedOption = Object.assign(Object.create({ manual: true }), { cron: "0 9 * * *", run: () => "ok" })
+    expect(() => defineSchedule(inheritedOption)).toThrow(/inherited.*manual|does not support.*manual/)
+  })
 })
