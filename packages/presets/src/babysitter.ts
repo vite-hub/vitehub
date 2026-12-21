@@ -205,6 +205,12 @@ export interface BabysitterOptions {
    */
   priorityLabels: string[];
   /**
+   * Set a GitHub login to prioritize PRs that GitHub links to issues they close. Other authors
+   * come first, then this login, then ordinary PRs. Main repairs and priority labels still lead.
+   * Refreshed during open PR scans. Does not change budgets. Disabled by default.
+   */
+  issuePriorityOwner?: string;
+  /**
    * Head branch prefix of PRs that repair the base branch, such as `"repair-main-"`. These PRs are
    * claimed before every other PR, and `noProgressBudget` never stops them. Defaults to none.
    */
@@ -518,6 +524,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     dailyPassBudget: 16,
     dailyPushBudget: false,
     priorityLabels: [],
+    issuePriorityOwner: undefined,
     mainRepairBranchPrefix: undefined,
     mainRepair: false,
     counterparts: false,
@@ -537,7 +544,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     providerCooldownMs: 5 * 60_000,
     status: {},
   },
-  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, codeReview, dailyPassBudget, dailyPushBudget, priorityLabels, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, webhookPressure, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
+  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, codeReview, dailyPassBudget, dailyPushBudget, priorityLabels, issuePriorityOwner, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, webhookPressure, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "concurrency", expected: "a positive integer" });
     }
@@ -579,6 +586,9 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     }
     if (dailyPushBudget !== false && (!Number.isSafeInteger(dailyPushBudget) || dailyPushBudget < 1)) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "dailyPushBudget", expected: "a positive integer or false" });
+    }
+    if (issuePriorityOwner !== undefined && (!hasRuntimeType(issuePriorityOwner, "string") || !issuePriorityOwner.trim())) {
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "issuePriorityOwner", expected: "a GitHub login" });
     }
     if (!Array.isArray(priorityLabels) || priorityLabels.some(label => !hasRuntimeType(label, "string") || !label.trim())) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "priorityLabels", expected: "a list of GitHub label names" });
