@@ -2,6 +2,7 @@ import { drizzle } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
 
 import { createDriverPostgresDatabase, printPostgresWarning } from "./postgres-database.ts"
+import { postgresPrepareOptions } from "./postgres-env.ts"
 import { keepOwnClient, trackPostgresClient } from "./request-stats.ts"
 
 import type { AnyRelations } from "drizzle-orm"
@@ -11,7 +12,7 @@ import type { LocalPostgresDatabase, PostgresDatabaseDefaults, PostgresDriverCon
 export type { LocalPostgresDatabase, PostgresDatabaseDefaults, PostgresDrizzle } from "./postgres-database.ts"
 
 const connectPostgresJs: PostgresDriverConnect = ({ max, relations, url }) => {
-  const options = { onnotice: printPostgresWarning, ...max === undefined ? {} : { max } }
+  const options = { ...postgresPrepareOptions(url), onnotice: printPostgresWarning, ...max === undefined ? {} : { max } }
   const client = url ? postgres(url, options) : postgres(options)
   return { db: keepOwnClient(drizzle({ client: trackPostgresClient(client), relations }), client), end: () => client.end() }
 }

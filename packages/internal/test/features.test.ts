@@ -19,6 +19,11 @@ function manifest(name: string): OwnerManifest {
 const presets: ViteHubHost[] = ["cloudflare", "deno", "netlify", "node", "vercel"]
 
 describe("feature catalog", () => {
+  it("uses the S3 and Postgres clients for Supabase on Vercel", () => {
+    expect(featurePackages("blob", { driver: "supabase" }, "vercel")).toEqual(featurePackages("blob", { driver: "s3" }, "vercel"))
+    expect(featurePackages("database", { driver: "supabase" }, "vercel")).toContain("postgres")
+  })
+
   it.each([
     ["queue", "postgres", "@vercel/queue"],
     ["workflow", "openworkflow", "@vercel/functions"],

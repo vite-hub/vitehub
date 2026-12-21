@@ -7,9 +7,11 @@ import { defineRelations } from "drizzle-orm"
 import { pgTable, serial, text } from "drizzle-orm/pg-core"
 
 import { defineDatabase } from "../src/definition.ts"
+import { databaseDeploymentEnv } from "../src/deployment-env.ts"
 import { resolveDBViteConfig } from "../src/config.ts"
 import { inspectDatabaseDefinitions } from "../src/inspect.ts"
 import { mergeCloudflareHyperdriveBindings, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "../src/internal/cloudflare.ts"
+import { resolvePostgresTarget } from "../src/internal/migration-plan.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
 import { supportsHostedDatabaseRuntime, writeHostedDatabaseRuntimeModules } from "../src/internal/vite-build.ts"
 import { hubDatabase } from "../src/vite.ts"
@@ -77,6 +79,58 @@ afterEach(() => {
 })
 
 describe("Postgres Database Definitions", () => {
+  it("declares the Supabase secret for implicit and file-based Databases", async () => {
+    const root = await createTempProject()
+    const options = { dialect: "postgresql", driver: "supabase" } as const
+    const implicit = resolveDBViteConfig(options, root)!
+    await writePostgresDefinition(root, "server/databases/default.ts", ["  dialect: 'postgresql', driver: 'supabase',"])
+    for (const config of [implicit, resolveDBViteConfig(undefined, root)!]) {
+      expect(config.databases.default).toMatchObject(options)
+      expect(databaseDeploymentEnv(config, { host: "vercel" })).toEqual([
+        { hasDefault: false, names: ["SUPABASE_DB_URL"], owners: ["database"], required: true, secret: true },
+      ])
+    }
+  })
+
+  it("only migrates the configured Supabase database", async () => {
+    const projectRoot = await createLoadableProject()
+    await writePostgresDefinition(projectRoot, "server/databases/default.ts", [
+      "  dialect: 'postgresql', driver: 'supabase', connection: { url: process.env.ACCOUNTS_URL },",
+    ])
+    const config = resolveDBViteConfig(undefined, projectRoot)!
+    const database = config.databases.default!
+    const env = { PGHOST: "localhost", SUPABASE_DB_URL: "postgresql://other/db" }
+    expect(() => resolvePostgresTarget(database, { env, projectRoot })).toThrow("ACCOUNTS_URL")
+    const url = "postgresql://accounts/db"
+    expect(resolvePostgresTarget(database, { env: { ...env, ACCOUNTS_URL: url }, projectRoot })).toEqual({ kind: "postgres", url })
+    await writeGeneratedDatabaseArtifacts(config)
+    const kit = await readFile(config.generatedDrizzleConfigFile, "utf8")
+    expect(kit).toContain('process.env["ACCOUNTS_URL"]')
+    expect(kit).not.toMatch(/PGHOST|pglite|SUPABASE_DB_URL/)
+  })
+
+  it("does not use an unrelated PGHOST for a missing Supabase connection", () => {
+    vi.stubEnv("SUPABASE_DB_URL", undefined)
+    vi.stubEnv("PGHOST", "localhost")
+    const definition = defineDatabase({ dialect: "postgresql", driver: "supabase", schema: { notes } })
+    const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
+    expect(() => clientOf(db)).toThrow("SUPABASE_DB_URL")
+  })
+
+  it.each([
+    ["aws-0-eu-west-1.pooler.supabase.com:6543", false],
+    ["db.myproject.supabase.co:6543", false],
+    ["aws-0-eu-west-1.pooler.supabase.com:5432", undefined],
+    ["other.example:6543", undefined],
+  ])("configures prepared statements for %s", (host, prepare) => {
+    const url = `postgresql://postgres:password@${host}/postgres?sslmode=require`
+    vi.stubEnv("SUPABASE_DB_URL", url)
+    const definition = defineDatabase({ dialect: "postgresql", driver: "supabase", connection: { max: 2 }, schema: { notes } })
+    clientOf(createPostgresDatabase(definition, { binding: "HYPERDRIVE" }))
+    expect(driver.clients[0]).toMatchObject({ url, options: { max: 2 } })
+    expect(driver.clients[0]!.options.prepare).toBe(prepare)
+  })
+
   it("returns a plain Postgres Definition", () => {
     const definition = defineDatabase({
       cloudflare: { hyperdriveId: "hyperdrive-id" },
@@ -217,6 +271,7 @@ describe("Postgres build configuration", () => {
 
   it.each([
     [undefined, "import(\"postgres\").Sql"],
+    ["supabase", "import(\"postgres\").Sql"],
     ["postgres-js", "import(\"postgres\").Sql"],
     ["node-postgres", "import(\"pg\").Pool"],
     ["pglite", "import(\"@electric-sql/pglite\").PGlite"],

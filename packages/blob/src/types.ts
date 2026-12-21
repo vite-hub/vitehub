@@ -620,6 +620,18 @@ export interface VercelBlobStoreConfig extends HostedBlobStoreConfig {
   token?: string
 }
 
+/** Supabase Storage via its S3 API. Uses the project's server-side S3 credentials, which bypass RLS. */
+export interface SupabaseBlobStoreConfig extends HostedBlobStoreConfig {
+  bucket: string
+  defaultUrlExpiresIn?: number
+  driver: "supabase"
+  /** Supabase S3 endpoint. Defaults to SUPABASE_S3_ENDPOINT or the hosted project in SUPABASE_URL. */
+  endpoint?: string
+  publicBaseUrl?: string
+  /** Project region from Storage settings. Defaults to SUPABASE_S3_REGION. */
+  region?: string
+}
+
 export interface S3BlobStoreConfig extends HostedBlobStoreConfig {
   /**
    * On Cloudflare, the name of a `federated_credentials` binding with `provider: "aws"`. The binding signs each request
@@ -692,6 +704,7 @@ export type BlobStoreConfig =
   | MinioBlobStoreConfig
   | NetlifyBlobsStoreConfig
   | S3BlobStoreConfig
+  | SupabaseBlobStoreConfig
   | VercelBlobStoreConfig
 
 export interface MinioBlobStoreConfig extends HostedBlobStoreConfig {
@@ -737,7 +750,7 @@ export interface ResolvedBlobStoreSecrets {
 }
 
 export type ResolvedBlobStoreConfig = ResolvedBlobStoreSecrets & (
-  | Exclude<BlobStoreConfig, CloudflareR2BlobStoreConfig | FsBlobStoreConfig | MinioBlobStoreConfig | VercelBlobStoreConfig>
+  | Exclude<BlobStoreConfig, CloudflareR2BlobStoreConfig | FsBlobStoreConfig | MinioBlobStoreConfig | SupabaseBlobStoreConfig | VercelBlobStoreConfig>
   | ResolvedCloudflareR2BlobStoreConfig
   | ResolvedFsBlobStoreConfig
   | ResolvedMinioBlobStoreConfig

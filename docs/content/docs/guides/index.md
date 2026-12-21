@@ -24,6 +24,7 @@ Use these after [Installation](/docs/getting-started/installation). End-to-end a
 
 ## Connect a database
 
+- [Use Supabase for Postgres, Auth and Storage](/docs/guides/supabase).
 - [Use Turso with ViteHub and Drizzle](/docs/database/turso).
 - [Use Neon Postgres](/docs/database/neon-postgres).
 - [Use Cloudflare D1](/docs/database/cloudflare-d1).

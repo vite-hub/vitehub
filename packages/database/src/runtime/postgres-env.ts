@@ -1,3 +1,18 @@
+import type { PostgresDatabaseDriver } from "../types.ts"
+
+export function isPostgresDriver(driver: unknown): driver is PostgresDatabaseDriver {
+  return driver === "pglite" || driver === "node-postgres" || driver === "drizzle-postgres" || driver === "postgres-js" || driver === "supabase"
+}
+
+/** Supabase transaction poolers cannot keep prepared statements across transactions. */
+export function postgresPrepareOptions(url: string | undefined) {
+  if (!url || !URL.canParse(url)) return {}
+  const { hostname, port } = new URL(url)
+  return port === "6543" && (hostname.endsWith(".pooler.supabase.com") || /^db\.[a-z0-9-]+\.supabase\.co$/.test(hostname))
+    ? { prepare: false }
+    : {}
+}
+
 export const postgresEnvNames = [
   "PGHOST",
   "PGPORT",

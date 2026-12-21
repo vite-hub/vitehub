@@ -201,7 +201,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_MISSING_CONNECTION: {
       why: ({ database, needs }: { database: string, needs: string }) => `The database "${database}" has no connection. It needs ${needs}.`,
-      fix: "On Cloudflare, add the binding to the Worker configuration. On other hosts, set `connection.url` in the Database Definition or its environment variable. A Postgres database can use the PG* environment variables, such as `PGHOST`, instead.",
+      fix: "On Cloudflare, add the binding to the Worker configuration. On other hosts, set `connection.url` in the Database Definition or its environment variable. For Supabase, set `SUPABASE_DB_URL` unless you override `connection.url`. Other Postgres drivers also accept PG* variables such as `PGHOST`.",
     },
     DATABASE_MISSING_D1_HTTP_CONFIG: {
       why: ({ database, missing }: { database: string, missing: string }) => `The database "${database}" uses D1 HTTP and needs ${missing} at runtime.`,
@@ -305,8 +305,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Build with the Cloudflare or Vercel host, and give each database a D1 binding or a Postgres server. Otherwise, remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy.",
     },
     DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING: {
-      why: ({ databases }: { databases: readonly string[] }) => `\`database.migrateOnDeploy\` applies the Postgres migrations of this deploy build, and the build environment has no migration URL for ${quoteList(databases)}: \`connection.url\` is empty and no PG* variable is set. The deploy stopped before any migration.`,
-      fix: "Set the variable that `connection.url` reads, such as `DATABASE_URL`, or PG* variables such as `PGHOST`, in the build environment: the Vercel build, or the shell of `vitehub deploy`. Use a direct Postgres URL, not the Hyperdrive binding.",
+      why: ({ databases }: { databases: readonly string[] }) => `\`database.migrateOnDeploy\` applies the Postgres migrations of this deploy build, and the build environment has no migration URL for ${quoteList(databases)}. The deploy stopped before any migration.`,
+      fix: "Set the variable that `connection.url` reads in the build environment. For Supabase, this defaults to `SUPABASE_DB_URL`. Other Postgres drivers also accept PG* variables such as `PGHOST`. Use a direct Postgres URL for migrations.",
     },
     DATABASE_MIGRATIONS_MISSING: {
       why: ({ database, dir, tables }: { database: string, dir: string, tables: readonly string[] }) => `The Definitions of the database "${database}" declare tables, and ${dir} has no migrations, so \`vitehub database migrate\` would create none of them:${fileList(tables)}`,
@@ -409,9 +409,9 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_INVALID_DRIVER: {
       why: ({ file }: { file?: string }) => file
-        ? `The Database Definition "${file}" must set \`driver\` to the string literal "postgres-js", "drizzle-postgres", "node-postgres", or "pglite".`
-        : "`defineDatabase().driver` must be `postgres-js`, `drizzle-postgres`, `node-postgres`, or `pglite`.",
-      fix: "Set `driver: 'postgres-js'`, `driver: 'drizzle-postgres'`, `driver: 'node-postgres'`, or `driver: 'pglite'` as a string literal, or remove `driver` to connect with postgres.js and fall back to PGlite without a connection.",
+        ? `The Database Definition "${file}" must set \`driver\` to the string literal "postgres-js", "drizzle-postgres", "node-postgres", "supabase", or "pglite".`
+        : "`defineDatabase().driver` must be `postgres-js`, `drizzle-postgres`, `node-postgres`, `supabase`, or `pglite`.",
+      fix: "Set `driver: 'postgres-js'`, `driver: 'drizzle-postgres'`, `driver: 'node-postgres'`, `driver: 'supabase'`, or `driver: 'pglite'` as a string literal, or remove `driver` to connect with postgres.js and fall back to PGlite without a connection.",
     },
     DATABASE_INVALID_MIGRATIONS_SCHEMA: {
       why: ({ file }: { file?: string }) => file

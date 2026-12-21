@@ -129,6 +129,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   }
 
   function missingConnection(requestScoped: boolean) {
+    if (definition.driver === "supabase") return databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION({ database: definition.name, needs: "`SUPABASE_DB_URL` or `connection.url`" })
     const needs = requestScoped
       ? `the Cloudflare Hyperdrive binding "${bindingName}" or \`connection.url\``
       : `the Cloudflare Hyperdrive binding "${bindingName}", \`connection.url\`, or PG* environment variables such as \`PGHOST\``
@@ -148,7 +149,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     const replicaKey = replicas.length ? `\n${replicas.join("\n")}` : ""
     const url = resolveConfigValue(definition.connection?.url ?? defaults.url)?.trim()
     if (url) return { key: `${url}${replicaKey}`, replicas, url }
-    const envKey = requestScoped ? undefined : readPostgresEnvKey()
+    const envKey = requestScoped || definition.driver === "supabase" ? undefined : readPostgresEnvKey()
     if (envKey) return { key: `${envKey}${replicaKey}`, replicas }
   }
 

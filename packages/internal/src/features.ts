@@ -218,6 +218,8 @@ function starter(dir: string, template: (name: string) => string, options: { def
   }
 }
 
+const s3Packages = ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"]
+
 const definitions: { [K in FeatureId]: FeatureInput<K> } = {
   agent: {
     definition: starter("server/agents", name => `import { defineAgent } from "vite-hub/agent"
@@ -256,7 +258,7 @@ export default defineAgent({
       vercel: native("vercel", "Vercel Blob", "Vercel Blob through the vercel driver."),
     },
     packages: ["@vite-hub/blob"],
-    providerPackages: { driver: { s3: ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"] } },
+    providerPackages: { driver: { s3: s3Packages, supabase: s3Packages } },
     service: "blob",
     summary: "Object storage for files and uploads, with one API on every host.",
     title: "Blob",
@@ -441,6 +443,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
       vercel: explicit("database.connection", "libSQL / D1 / Postgres", "Configure hosted libSQL, D1 over authenticated HTTP, or a PostgreSQL Database Definition. The default local SQLite file is not supported in Vercel functions."),
     },
     packages: ["@vite-hub/database", "drizzle-orm"],
+    providerPackages: { driver: { supabase: ["postgres"] } },
     summary: "Drizzle Databases in `server/databases/` with migrations and a local SQLite in development.",
     title: "Database",
   },

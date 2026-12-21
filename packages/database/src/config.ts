@@ -15,7 +15,7 @@ import { argumentExpression, defaultExportExpression, findCalls, objectPropertie
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { computePackageDir, createImportPath, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 
-import { createRuntimeEnvConfigValue, renderConfigValueExpression, resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
+import { createRuntimeEnvConfigValue, renderConfigValueExpression, resolveConfigValue, supabaseDatabaseUrl, withConfigValueFallback } from "./config-value.ts"
 import { cloudflareOptions, isRemoteLibsqlUrl, resolveCloudflareD1Binding } from "./internal/cloudflare.ts"
 import { mergeCloudflareConfig, resolveCloudflareD1BindingName, resolveCloudflareHyperdriveBindingName } from "./internal/cloudflare-config.ts"
 
@@ -36,6 +36,7 @@ import type {
   ResolvedDrizzleDatabaseConfig,
 } from "./types.ts"
 
+import { isPostgresDriver } from "./runtime/postgres-env.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { implicitDefaultDatabaseContributions, resolveDatabaseContributionTargets, resolveImplicitDefaultDialect, selectMigrationContributions } from "./contributions.ts"
 
@@ -624,7 +625,7 @@ export function readDatabaseDefinitionDriver(file: string): PostgresDatabaseDriv
   const expression = readObjectPropertyValue(readDefinitionObjectBody(file), "driver")
   if (expression === undefined) return
   const driver = readStaticStringLiteral(expression)
-  if (driver === "pglite" || driver === "node-postgres" || driver === "drizzle-postgres" || driver === "postgres-js") return driver
+  if (isPostgresDriver(driver)) return driver
   throw databaseErrorDiagnostics.DATABASE_INVALID_DRIVER({ file })
 }
 
@@ -968,7 +969,7 @@ export function assertDatabaseOptionsDriver(options: { dialect?: unknown, driver
   if (options.dialect !== undefined && options.dialect !== "sqlite" && options.dialect !== "postgresql") throw databaseErrorDiagnostics.DATABASE_INVALID_DIALECT({})
   if (options.driver === undefined) return
   if (options.dialect === "postgresql") {
-    if (options.driver === "pglite" || options.driver === "node-postgres" || options.driver === "drizzle-postgres" || options.driver === "postgres-js") return
+    if (isPostgresDriver(options.driver)) return
     throw databaseErrorDiagnostics.DATABASE_INVALID_DRIVER({})
   }
   if (options.driver === "cloudflare") return
@@ -1016,8 +1017,8 @@ export function resolveDBViteConfig(
     generatedDrizzleConfigFilesByDatabase[definition.name] = createGeneratedDrizzleConfigFile(rootDir, definition.name)
     generatedSchemaFilesByDatabase[definition.name] = generatedSchemaFile
     if (readDatabaseDefinitionDialect(definition.handler) === "postgresql") {
-      const url = readDefinitionConnectionConfig(definition.handler)?.url
       const driver = readDatabaseDefinitionDriver(definition.handler)
+      const url = readDefinitionConnectionConfig(definition.handler)?.url ?? (driver === "supabase" && readDatabaseDefinitionOmitsConnectionUrl(definition.handler) ? supabaseDatabaseUrl() : undefined)
       const migrationsSchema = readDatabaseDefinitionMigrationsSchema(definition.handler)
       databases[definition.name] = {
         connection: url === undefined ? {} : { url },

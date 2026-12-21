@@ -25,6 +25,7 @@ import type {
   ResolvedVercelBlobStoreConfig,
   GcsBlobStoreConfig,
   S3BlobStoreConfig,
+  SupabaseBlobStoreConfig,
   VercelBlobStoreConfig,
   BlobServeOptions,
 } from "./types.ts"
@@ -64,7 +65,7 @@ interface BlobDriverOptions {
   secrets: Record<string, string>
 }
 
-const BLOB_DRIVER_OPTIONS: Record<BlobStoreConfig["driver"], BlobDriverOptions> = {
+const BLOB_DRIVER_OPTIONS: Record<ResolvedBlobStoreConfig["driver"], BlobDriverOptions> = {
   azure: {
     options: ["accountName", "container", "endpoint", "publicBaseUrl"],
     secrets: { accountKey: "AZURE_STORAGE_KEY", connectionString: "AZURE_STORAGE_CONNECTION_STRING", sasToken: "AZURE_STORAGE_SAS_TOKEN" },
@@ -143,7 +144,7 @@ function hideConfiguredSecrets(
   }
   if (!Object.keys(secretEnv).length) return store
   // SAFETY: Only string options of the same driver changed to the mask, so the store keeps its driver-specific shape.
-  return { ...hidden, secretEnv } as ResolvedBlobStoreConfig
+  return { ...hidden, secretEnv: { ...store.secretEnv, ...secretEnv } } as ResolvedBlobStoreConfig
 }
 
 /** Reads a credential from the env variable that `hideConfiguredSecrets()` recorded, or fails with `BLOB_RUNTIME_ENV_MISSING`. */
@@ -320,6 +321,27 @@ export function hasS3BlobEnv(env: Record<string, string | undefined>): boolean {
   return resolveS3EnvStore(env) !== undefined
 }
 
+function resolveSupabaseStore(store: SupabaseBlobStoreConfig, env: Record<string, string | undefined>, path: string): S3BlobStoreConfig & ResolvedBlobStoreSecrets {
+  const project = readEnv(env, "SUPABASE_URL")?.match(/^https:\/\/([a-z0-9-]+)\.supabase\.co\/?$/)?.[1]
+  const endpoint = trimmed(store.endpoint) ?? readEnv(env, "SUPABASE_S3_ENDPOINT") ?? (project && `https://${project}.storage.supabase.co/storage/v1/s3`)
+  const region = trimmed(store.region) ?? readEnv(env, "SUPABASE_S3_REGION")
+  const bucket = trimmed(store.bucket)
+  const invalid = (setting: string) => blobErrorDiagnostics.BLOB_SUPABASE_CONFIG_INVALID({ message: `${path} needs a Supabase Storage ${setting}.` })
+  if (!bucket) throw invalid("bucket")
+  if (!endpoint || !URL.canParse(endpoint) || !/^https?:/.test(endpoint)) throw invalid("S3 endpoint (SUPABASE_S3_ENDPOINT)")
+  if (!region) throw invalid("region (SUPABASE_S3_REGION)")
+  return {
+    ...store,
+    bucket,
+    credentials: { accessKeyId: MASKED_BLOB_RUNTIME_VALUE, secretAccessKey: MASKED_BLOB_RUNTIME_VALUE },
+    driver: "s3",
+    endpoint,
+    forcePathStyle: true,
+    region,
+    secretEnv: { "credentials.accessKeyId": "SUPABASE_S3_ACCESS_KEY_ID", "credentials.secretAccessKey": "SUPABASE_S3_SECRET_ACCESS_KEY" },
+  }
+}
+
 function assertS3CredentialsShape(store: S3BlobStoreConfig, path: string): void {
   for (const option of ["accessKeyId", "secretAccessKey", "sessionToken"]) {
     if (!Object.hasOwn(store, option)) continue
@@ -371,6 +393,8 @@ function resolveExplicitStore(
       return resolveNetlifyStore(store)
     case "vercel":
       return resolveVercelStore(store, env, served, path)
+    case "supabase":
+      return resolveSupabaseStore(store, env, path)
     case "s3":
       assertS3CredentialsShape(store, path)
       assertKeylessOptions(store, path)
@@ -396,6 +420,7 @@ const blobDriverOptions: Record<BlobStoreConfig["driver"], readonly string[]> = 
   "minio": ["accessKeyId", "bucket", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region", "secretAccessKey"],
   "netlify-blobs": ["consistency", "deployScoped", "name", "siteID", "token"],
   "s3": ["binding", "bucket", "credentials", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region", "roleArn"],
+  "supabase": ["bucket", "defaultUrlExpiresIn", "endpoint", "publicBaseUrl", "region"],
   "vercel": ["access", "allowOverwrite", "downloadTimeout", "token"],
 }
 
