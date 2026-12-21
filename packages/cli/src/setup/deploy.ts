@@ -3,7 +3,7 @@ import { createRequire } from "node:module"
 import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 
-import { askOnTerminal, withStdoutOnStderr } from "@vite-hub/internal/cli"
+import { withStdoutOnStderr } from "@vite-hub/internal/cli"
 import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { resolveHostCredentials } from "@vite-hub/internal/host-credentials"
@@ -11,7 +11,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { basename, join } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { interactiveTerminal } from "../interactive.ts"
+import { confirmOnTerminal, interactiveTerminal } from "../interactive.ts"
 import { build, readBuildOutput } from "./build-output.ts"
 import { formatFailedChecks, rollbackFor, runDeployChecks, submitIndexNow } from "./deploy/after.ts"
 import { formatDeployConsole, linkDeployedApp, openDeployConsole, readsConsoleKey } from "./deploy/console.ts"
@@ -310,7 +310,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
     if (!interactive) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub deploy` publishes the app and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, { rerun: rerunCommand(args) })
     }
-    if (!await askOnTerminal(`Deploy ${link?.project.name ?? basename(project.root)} to ${host}${args.preview ? " as a preview" : " production"}? [y/N] `)) {
+    if (!await confirmOnTerminal(`Deploy ${link?.project.name ?? basename(project.root)} to ${host}${args.preview ? " as a preview" : " production"}? [y/N] `)) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The deploy was not confirmed. Nothing was deployed." }), setupExitCodes.error)
     }
   }

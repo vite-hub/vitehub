@@ -1,8 +1,8 @@
-import { askOnTerminal } from "@vite-hub/internal/cli"
 import { planProvisionSteps } from "@vite-hub/internal/provision"
 import { mergeProvisionState, readProvisionState, writeProvisionState } from "@vite-hub/internal/provision-state"
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
+import { confirmOnTerminal } from "../../interactive.ts"
 import { isProvisionHost, provisionActionStatus, provisionHostEnv, provisionStateFile, writeProvisionActions } from "../../provision.ts"
 import { setupFailure, setupExitCodes } from "../envelope.ts"
 
@@ -92,7 +92,7 @@ export async function provisionForDeploy(input: DeployProvisionInput, context: V
       context.stdout.write(`Provision on ${host}:\n`)
       writeProvisionActions(changes.map(change => change.planned), context.stdout)
     }
-    if (!input.yes && !await askOnTerminal(`Create or change ${changes.length} ${changes.length === 1 ? "resource" : "resources"} on ${host}? [y/N] `)) {
+    if (!input.yes && !await confirmOnTerminal(`Create or change ${changes.length} ${changes.length === 1 ? "resource" : "resources"} on ${host}? [y/N] `)) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The resources were not confirmed. Nothing was created or deployed." }), setupExitCodes.error)
     }
   }
