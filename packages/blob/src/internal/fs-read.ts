@@ -44,7 +44,8 @@ export async function streamPayload(path: string, stats: BigIntStats, range?: Bl
     const size = Number(stats.size)
     const bounds = range ? byteRangeBounds(range, size) : size > 0 ? { start: 0, end: size - 1 } : undefined
     if (!bounds) return new Blob([]).stream()
-    const body = Readable.toWeb(file.createReadStream(bounds))
+    // SAFETY: The file stream has no encoding, so toWeb returns a Web stream of byte chunks.
+    const body = Readable.toWeb(file.createReadStream(bounds)) as ReadableStream<Uint8Array>
     streaming = true
     return body
   }
