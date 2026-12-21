@@ -42,18 +42,18 @@ function sourceMessage(message: string, context: string | undefined, comments?: 
   return { message, ...(context ? { context } : {}), hash: messageSegment(message, context).hash, origins: [], ...(comments?.length ? { comments: [...new Set(comments)] } : {}) }
 }
 
+function pushUnique(list: string[], value: string): void {
+  if (!list.includes(value)) list.push(value)
+}
+
 /** Add one extracted message. Messages with the same ID merge their origins. */
 export function addMessage(messages: SourceMessages, message: ExtractedMessage, rootDir: string): void {
   if (message.message === undefined) return
   const entry = messages[message.id] ??= sourceMessage(message.message, message.context)
-  if (message.comment) {
-    const comments = entry.comments ??= []
-    if (!comments.includes(message.comment)) comments.push(message.comment)
-  }
+  if (message.comment) pushUnique(entry.comments ??= [], message.comment)
   if (!message.origin) return
   const [file, line] = message.origin
-  const origin = `${relative(rootDir, file) || file}:${line}`
-  if (!entry.origins.includes(origin)) entry.origins.push(origin)
+  pushUnique(entry.origins, `${relative(rootDir, file) || file}:${line}`)
 }
 
 /** The messages of one source file, read the same way as `vitehub i18n status` reads them. */
@@ -86,11 +86,8 @@ export function mergeMessages(groups: Iterable<SourceMessages>): SourceMessages 
   for (const messages of groups) {
     for (const [id, message] of Object.entries(messages)) {
       const entry = result[id] ??= { ...message, origins: [], ...(message.comments ? { comments: [] } : {}) }
-      for (const origin of message.origins) if (!entry.origins.includes(origin)) entry.origins.push(origin)
-      for (const comment of message.comments ?? []) {
-        const comments = entry.comments ??= []
-        if (!comments.includes(comment)) comments.push(comment)
-      }
+      for (const origin of message.origins) pushUnique(entry.origins, origin)
+      for (const comment of message.comments ?? []) pushUnique(entry.comments ??= [], comment)
     }
   }
   return result

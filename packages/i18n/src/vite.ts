@@ -170,6 +170,14 @@ function assertWorkspaceDefined(workspace: string, plugins: readonly Plugin[]): 
   throw i18nErrorDiagnostics.I18N_UNKNOWN_WORKSPACE({ workspace, workspaces })
 }
 
+function replaceChunk(code: string, pattern: RegExp, replacement: (match: RegExpExecArray) => string): { code: string, map: ReturnType<MagicString["generateMap"]> } {
+  const output = new MagicString(code)
+  for (const match of code.matchAll(pattern)) {
+    output.overwrite(match.index, match.index + match[0].length, replacement(match))
+  }
+  return { code: output.toString(), map: output.generateMap({ hires: "boundary" }) }
+}
+
 /** Vite plugin of ViteHub i18n. `vitehub({ i18n })` and `vite-hub/nuxt` add it for you. */
 export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
   const importBase = (options as InternalOptions).importBase ?? packageName
@@ -400,21 +408,12 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
           [clientIdsMarker]: JSON.stringify(inventory.clientIds),
           [sourcesMarker]: JSON.stringify(inventory.sources),
         }
-        const output = new MagicString(code)
-        for (const match of code.matchAll(new RegExp(`(["'])(${clientIdsMarker}|${sourcesMarker})\\1`, "g"))) {
-          output.overwrite(match.index, match.index + match[0].length, values[match[2]!]!)
-        }
-        return { code: output.toString(), map: output.generateMap({ hires: "boundary" }) }
+        return replaceChunk(code, new RegExp(`(["'])(${clientIdsMarker}|${sourcesMarker})\\1`, "g"), match => values[match[2]!]!)
       }
       if (!this.environment || !code.includes("__VITEHUB_I18N_CATALOG_")) return
       const sources = manifest.environments[this.environment.name] ?? {}
       const records = await (buildRecords ??= readAllRecords())
-      const output = new MagicString(code)
-      for (const match of code.matchAll(catalogMarkerRe)) {
-        const entry = match[1]!
-        output.overwrite(match.index, match.index + match[0].length, JSON.stringify(compileMessages(records[entry] ?? {}, sources)))
-      }
-      return { code: output.toString(), map: output.generateMap({ hires: "boundary" }) }
+      return replaceChunk(code, catalogMarkerRe, match => JSON.stringify(compileMessages(records[match[1]!] ?? {}, sources)))
     },
     async writeBundle() {
       if (!projectRoot) return

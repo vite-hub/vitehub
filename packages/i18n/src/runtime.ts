@@ -172,22 +172,20 @@ function browserDocument(): BrowserDocument | undefined {
   return (globalThis as { document?: BrowserDocument }).document
 }
 
+function pickLocale(cookie: string | undefined, preferred: readonly string[], config: I18nLocaleConfig): string {
+  return (cookie && matchLocale([cookie], config.locales)) || matchLocale(preferred, config.locales) || config.sourceLocale
+}
+
 /** The locale that the browser should start with: the saved cookie, then the browser languages, then the source locale. */
 export function resolveBrowserLocale(config: I18nLocaleConfig): string {
   const page = browserDocument()
-  const cookie = page ? readCookie(page.cookie, config.cookie) : undefined
   const languages = typeof navigator === "undefined" ? [] : navigator.languages ?? [navigator.language]
-  return (cookie && matchLocale([cookie], config.locales))
-    || matchLocale(languages, config.locales)
-    || config.sourceLocale
+  return pickLocale(page ? readCookie(page.cookie, config.cookie) : undefined, languages, config)
 }
 
 /** The locale for a request: the cookie that `setLocale()` wrote, then `Accept-Language`, then the source locale. */
 export function resolveRequestLocale(headers: { get(name: string): string | null }, config: I18nLocaleConfig): string {
-  const picked = readCookie(headers.get("cookie"), config.cookie)
-  return (picked && matchLocale([picked], config.locales))
-    || matchLocale(parseAcceptLanguage(headers.get("accept-language")), config.locales)
-    || config.sourceLocale
+  return pickLocale(readCookie(headers.get("cookie"), config.cookie), parseAcceptLanguage(headers.get("accept-language")), config)
 }
 
 /**

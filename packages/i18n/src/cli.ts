@@ -113,139 +113,122 @@ function importBaseline(comments: string[] = []): string | null | undefined {
 }
 
 export function createI18nCliContributor(resolveConfig: I18nConfigResolver, workspace: () => string | undefined = () => undefined): ViteHubCliContributor {
+  const feature = (
+    name: string,
+    description: string,
+    usageText: string,
+    run: (flags: Flags, config: LinguiConfigNormalized, context: ViteHubCliContext) => Promise<number>,
+  ) => ({
+    name,
+    description,
+    usage: usageText,
+    run: async (args: string[], context: ViteHubCliContext) => {
+      const flags = parseFlags(args)
+      return flags.help ? usage(context, usageText) : run(flags, resolveConfig(context.rootDir), context)
+    },
+  })
+
   return {
     namespaces: [{
       name: "i18n",
       description: "Show translation coverage, and move translations to and from PO files.",
       defaultFeature: "status",
       features: [
-        {
-          name: "status",
-          description: "Read the messages of the code and show how many each locale translates.",
-          usage: usages.status,
-          run: async (args, context) => {
-            const flags = parseFlags(args)
-            if (flags.help) return usage(context, usages.status)
-            const config = resolveConfig(context.rootDir)
-            const status = await inspectI18n(config)
-            if (flags.json) {
-              context.stdout.write(`${JSON.stringify(status.locales, null, 2)}\n`)
-              return 0
-            }
-            context.stdout.write(formatStatus(status))
-            const note = await workspaceNote(context.rootDir, recordsRoot(config.rootDir), workspace())
-            if (note.length) context.stdout.write(`${note.join("\n").trimStart()}\n`)
+        feature("status", "Read the messages of the code and show how many each locale translates.", usages.status, async (flags, config, context) => {
+          const status = await inspectI18n(config)
+          if (flags.json) {
+            context.stdout.write(`${JSON.stringify(status.locales, null, 2)}\n`)
             return 0
-          },
-        },
-        {
-          name: "export",
-          description: "Write the messages and translations of one locale as a PO file, for Poedit or a translation service.",
-          usage: usages.export,
-          run: async (args, context) => {
-            const flags = parseFlags(args)
-            if (flags.help) return usage(context, usages.export)
-            const config = resolveConfig(context.rootDir)
-            const locale = translationLocale(config, flags.positionals[0])
-            if (!locale) return usage(context, `${usages.export}\nThe locale must be one of: ${config.locales.filter(entry => entry !== config.sourceLocale).join(", ")}.`, 1)
-            const status = await inspectI18n(config)
-            const records = status.records[locale] ?? {}
-            const previous = findPreviousTranslations(status.messages, records)
-            const catalog: CatalogType = {}
-            for (const [id, message] of Object.entries(status.messages)) {
-              const carried = previous.get(id)
-              catalog[id] = {
-                message: message.message,
-                ...(message.context ? { context: message.context } : {}),
-                translation: records[id] && isVisible(records[id]) ? records[id].text : carried?.record.text ?? "",
-                comments: [
-                  ...message.comments ?? [],
-                  `${expectedComment}${JSON.stringify(records[id]?.text ?? null)}`,
-                  ...(carried ? [`Previous source: ${carried.record.source}`] : []),
-                ],
-                ...(carried ? { extra: { flags: ["fuzzy"] } } : {}),
-                origin: message.origins.map((origin) => {
-                  const index = origin.lastIndexOf(":")
-                  return index === -1 ? [origin] : [origin.slice(0, index), Number(origin.slice(index + 1))]
-                }),
-              }
+          }
+          context.stdout.write(formatStatus(status))
+          const note = await workspaceNote(context.rootDir, recordsRoot(config.rootDir), workspace())
+          if (note.length) context.stdout.write(`${note.join("\n").trimStart()}\n`)
+          return 0
+        }),
+        feature("export", "Write the messages and translations of one locale as a PO file, for Poedit or a translation service.", usages.export, async (flags, config, context) => {
+          const locale = translationLocale(config, flags.positionals[0])
+          if (!locale) return usage(context, `${usages.export}\nThe locale must be one of: ${config.locales.filter(entry => entry !== config.sourceLocale).join(", ")}.`, 1)
+          const status = await inspectI18n(config)
+          const records = status.records[locale] ?? {}
+          const previous = findPreviousTranslations(status.messages, records)
+          const catalog: CatalogType = {}
+          for (const [id, message] of Object.entries(status.messages)) {
+            const carried = previous.get(id)
+            catalog[id] = {
+              message: message.message,
+              ...(message.context ? { context: message.context } : {}),
+              translation: records[id] && isVisible(records[id]) ? records[id].text : carried?.record.text ?? "",
+              comments: [
+                ...message.comments ?? [],
+                `${expectedComment}${JSON.stringify(records[id]?.text ?? null)}`,
+                ...(carried ? [`Previous source: ${carried.record.source}`] : []),
+              ],
+              ...(carried ? { extra: { flags: ["fuzzy"] } } : {}),
+              origin: message.origins.map((origin) => {
+                const index = origin.lastIndexOf(":")
+                return index === -1 ? [origin] : [origin.slice(0, index), Number(origin.slice(index + 1))]
+              }),
             }
-            const file = flags.output ? resolve(context.cwd, flags.output) : `${locale}.po`
-            const po = await poFormatter({ lineNumbers: true }).serialize(catalog, { locale, sourceLocale: config.sourceLocale, filename: file, existing: undefined })
-            if (flags.output) {
-              await writeFile(file, po)
-              context.stderr.write(`Wrote ${Object.keys(catalog).length} messages to ${flags.output}.\n`)
+          }
+          const file = flags.output ? resolve(context.cwd, flags.output) : `${locale}.po`
+          const po = await poFormatter({ lineNumbers: true }).serialize(catalog, { locale, sourceLocale: config.sourceLocale, filename: file, existing: undefined })
+          if (flags.output) {
+            await writeFile(file, po)
+            context.stderr.write(`Wrote ${Object.keys(catalog).length} messages to ${flags.output}.\n`)
+          }
+          else context.stdout.write(po)
+          return 0
+        }),
+        feature("import", "Save the translations of a PO file as records. Messages without a translation stay as they are, and a translation that loses a placeholder is refused.", usages.import, async (flags, config, context) => {
+          const locale = translationLocale(config, flags.positionals[0])
+          const input = flags.positionals[1]
+          if (!locale || !input) return usage(context, usages.import, 1)
+          const file = resolve(context.cwd, input)
+          const catalog = await poFormatter().parse(await readFile(file, "utf8"), { locale, sourceLocale: config.sourceLocale, filename: file })
+          const root = recordsRoot(config.rootDir)
+          const by = flags.by || userInfo().username
+          const at = new Date().toISOString()
+          let saved = 0
+          let unchanged = 0
+          let fuzzy = 0
+          const refused: { message: string, problem: string }[] = []
+          for (const entry of Object.values(catalog)) {
+            if (!entry.message || !entry.translation) continue
+            const entryFlags = (entry.extra as { flags?: unknown } | undefined)?.flags
+            if (Array.isArray(entryFlags) && entryFlags.includes("fuzzy")) {
+              fuzzy++
+              continue
             }
-            else context.stdout.write(po)
-            return 0
-          },
-        },
-        {
-          name: "import",
-          description: "Save the translations of a PO file as records. Messages without a translation stay as they are, and a translation that loses a placeholder is refused.",
-          usage: usages.import,
-          run: async (args, context) => {
-            const flags = parseFlags(args)
-            if (flags.help) return usage(context, usages.import)
-            const config = resolveConfig(context.rootDir)
-            const locale = translationLocale(config, flags.positionals[0])
-            const input = flags.positionals[1]
-            if (!locale || !input) return usage(context, usages.import, 1)
-            const file = resolve(context.cwd, input)
-            const catalog = await poFormatter().parse(await readFile(file, "utf8"), { locale, sourceLocale: config.sourceLocale, filename: file })
-            const root = recordsRoot(config.rootDir)
-            const by = flags.by || userInfo().username
-            const at = new Date().toISOString()
-            let saved = 0
-            let unchanged = 0
-            let fuzzy = 0
-            const refused: { message: string, problem: string }[] = []
-            for (const entry of Object.values(catalog)) {
-              if (!entry.message || !entry.translation) continue
-              const flags = (entry.extra as { flags?: unknown } | undefined)?.flags
-              if (Array.isArray(flags) && flags.includes("fuzzy")) {
-                fuzzy++
-                continue
-              }
-              const expected = importBaseline(entry.comments)
-              if (expected === undefined) {
-                refused.push({ message: entry.message, problem: "The PO export baseline is invalid. Export the locale again before editing it." })
-                continue
-              }
-              const result = await importTranslation(root, locale, { message: entry.message, context: entry.context }, entry.translation, { by, at, expected })
-              if (result.ok) saved++
-              else if (result.code === "unchanged") unchanged++
-              else refused.push({ message: entry.message, problem: result.message })
+            const expected = importBaseline(entry.comments)
+            if (expected === undefined) {
+              refused.push({ message: entry.message, problem: "The PO export baseline is invalid. Export the locale again before editing it." })
+              continue
             }
-            const lines = refused.map(entry => `  ${JSON.stringify(entry.message)}: ${entry.problem}`)
-            const skipped = fuzzy ? ` Skipped ${fuzzy} fuzzy translations: remove the fuzzy flag after you review them.` : ""
-            context.stdout.write(flags.json
-              ? `${JSON.stringify({ locale, saved, unchanged, fuzzy, refused })}\n`
-              : `Saved ${saved} translations to locales/${locale}. ${unchanged} were already saved.${skipped}\n${refused.length ? `Refused ${refused.length}:\n${lines.join("\n")}\n` : ""}`)
-            return refused.length ? 1 : 0
-          },
-        },
-        {
-          name: "prune",
-          description: "Delete the records of messages that the code no longer has. Lists them unless --yes. Export changed messages first: prune deletes their old translations.",
-          usage: usages.prune,
-          run: async (args, context) => {
-            const flags = parseFlags(args)
-            if (flags.help) return usage(context, usages.prune)
-            const config = resolveConfig(context.rootDir)
-            const status = await inspectI18n(config)
-            const unused = Object.entries(status.records).flatMap(([locale, records]) =>
-              Object.entries(records).filter(([id]) => !(id in status.messages)).map(([, record]) => ({ locale, hash: record.hash, source: record.source })))
-            if (flags.yes) for (const record of unused) await removeRecord(recordsRoot(config.rootDir), record.locale, record.hash)
-            if (flags.json) context.stdout.write(`${JSON.stringify({ deleted: flags.yes, records: unused })}\n`)
-            else if (!unused.length) context.stdout.write("Every record belongs to a message in the code.\n")
-            else {
-              const lines = unused.map(record => `  ${record.locale}  ${JSON.stringify(record.source)}`)
-              context.stdout.write(`${flags.yes ? "Deleted" : "Unused"} ${unused.length} records:\n${lines.join("\n")}\n${flags.yes ? "" : "Run `vitehub i18n prune --yes` to delete them.\n"}`)
-            }
-            return 0
-          },
-        },
+            const result = await importTranslation(root, locale, { message: entry.message, context: entry.context }, entry.translation, { by, at, expected })
+            if (result.ok) saved++
+            else if (result.code === "unchanged") unchanged++
+            else refused.push({ message: entry.message, problem: result.message })
+          }
+          const lines = refused.map(entry => `  ${JSON.stringify(entry.message)}: ${entry.problem}`)
+          const skipped = fuzzy ? ` Skipped ${fuzzy} fuzzy translations: remove the fuzzy flag after you review them.` : ""
+          context.stdout.write(flags.json
+            ? `${JSON.stringify({ locale, saved, unchanged, fuzzy, refused })}\n`
+            : `Saved ${saved} translations to locales/${locale}. ${unchanged} were already saved.${skipped}\n${refused.length ? `Refused ${refused.length}:\n${lines.join("\n")}\n` : ""}`)
+          return refused.length ? 1 : 0
+        }),
+        feature("prune", "Delete the records of messages that the code no longer has. Lists them unless --yes. Export changed messages first: prune deletes their old translations.", usages.prune, async (flags, config, context) => {
+          const status = await inspectI18n(config)
+          const unused = Object.entries(status.records).flatMap(([locale, records]) =>
+            Object.entries(records).filter(([id]) => !(id in status.messages)).map(([, record]) => ({ locale, hash: record.hash, source: record.source })))
+          if (flags.yes) for (const record of unused) await removeRecord(recordsRoot(config.rootDir), record.locale, record.hash)
+          if (flags.json) context.stdout.write(`${JSON.stringify({ deleted: flags.yes, records: unused })}\n`)
+          else if (!unused.length) context.stdout.write("Every record belongs to a message in the code.\n")
+          else {
+            const lines = unused.map(record => `  ${record.locale}  ${JSON.stringify(record.source)}`)
+            context.stdout.write(`${flags.yes ? "Deleted" : "Unused"} ${unused.length} records:\n${lines.join("\n")}\n${flags.yes ? "" : "Run `vitehub i18n prune --yes` to delete them.\n"}`)
+          }
+          return 0
+        }),
       ],
     }],
   }

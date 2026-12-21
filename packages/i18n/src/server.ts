@@ -107,6 +107,14 @@ function resolveRequestI18n(state: RequestI18nState): I18n {
   return state.instance
 }
 
+function lookupRequestI18n(target: unknown, markUsed = false): I18n | undefined {
+  if (!target || typeof target !== "object") return undefined
+  const state = requestStates.get(target)
+  if (!state) return readContextI18n(target)
+  if (markUsed) state.used = true
+  return resolveRequestI18n(state)
+}
+
 function serverState(): ServerState | undefined {
   return (globalThis as typeof globalThis & { [stateKey]?: ServerState })[stateKey]
 }
@@ -218,24 +226,12 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
     }
   }
 
-  setI18nScope(() => {
-    const current = options.current()
-    if (!current || typeof current !== "object") return undefined
-    const state = requestStates.get(current)
-    if (state) {
-      state.used = true
-      return resolveRequestI18n(state)
-    }
-    return readContextI18n(current)
-  })
+  setI18nScope(() => lookupRequestI18n(options.current(), true))
 }
 
 /** The i18n instance that the server created for a request event. */
 export function getRequestI18n(event: unknown): I18n | undefined {
-  if (!event || typeof event !== "object") return undefined
-  const state = requestStates.get(event)
-  if (state) return resolveRequestI18n(state)
-  return readContextI18n(event)
+  return lookupRequestI18n(event)
 }
 
 /**
@@ -355,9 +351,12 @@ function writable(state: ServerState): WritableTranslationsWorkspace {
   return workspace.open("write") as WritableTranslationsWorkspace
 }
 
-async function recordsAt(workspace: TranslationsWorkspace, ref: string, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
-  const head = workspaceData(await workspace.history.head({ ref }))
+async function recordsAtHead(workspace: TranslationsWorkspace, head: { id: string } | null, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
   return head ? await readRevisionRecords(workspaceData(await workspace.history.open(head.id)), locales) : {}
+}
+
+async function recordsAt(workspace: TranslationsWorkspace, ref: string, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
+  return recordsAtHead(workspace, workspaceData(await workspace.history.head({ ref })), locales)
 }
 
 function applyReview(current: TranslationRecord | undefined, transition: ReviewTransition): TranslationRecord | ResultError<"I18N_INVALID_TRANSLATION"> {
@@ -395,8 +394,13 @@ export function useTranslations(): Translations {
   if (!state?.options.workspace) throw i18nErrorDiagnostics.I18N_NO_WORKSPACE()
   const { config } = state.options
   const translated = config.locales.filter(locale => locale !== config.sourceLocale)
-  const match = (locale: string) => translated.find(entry => entry.toLowerCase() === locale.toLowerCase())
-  const unknown = (locale: string) => i18nErrorDiagnostics.I18N_UNKNOWN_LOCALE({ locale, locales: translated })
+  async function withLocale<TResult>(
+    locale: string,
+    run: (entry: string) => Promise<TResult>,
+  ): Promise<TResult | [ResultError<"I18N_UNKNOWN_LOCALE">, undefined]> {
+    const entry = translated.find(candidate => candidate.toLowerCase() === locale.toLowerCase())
+    return entry ? run(entry) : [i18nErrorDiagnostics.I18N_UNKNOWN_LOCALE({ locale, locales: translated }), undefined]
+  }
 
   const sources = state.options.workspace.sources ?? {}
   const drafts = async (locales: readonly string[]) => {
@@ -423,9 +427,7 @@ export function useTranslations(): Translations {
         return { locale, messages: ids.length, published: done.length, drafted: drafted.length, missing: ids.length - covered.size }
       })
     },
-    async missing(locale, options) {
-      const entry = match(locale)
-      if (!entry) return [unknown(locale), undefined]
+    missing: (locale, options) => withLocale(locale, async (entry) => {
       const { published, draft } = await drafts([entry])
       const records = { ...published[entry], ...draft[entry] }
       const previous = findPreviousTranslations(sources, records)
@@ -447,19 +449,15 @@ export function useTranslations(): Translations {
         }
       })
       return [undefined, { items, total: ids.length, cursor: start + limit < ids.length ? page.at(-1)! : null }]
-    },
-    async list(locale, options) {
-      const entry = match(locale)
-      if (!entry) return [unknown(locale), undefined]
+    }),
+    list: (locale, options) => withLocale(locale, async (entry) => {
       const workspace = writable(state)
       const published = await recordsAt(workspace, publishedRef, [entry])
       if (options?.ref !== "draft") return [undefined, published[entry] ?? {}]
       const draft = await recordsAt(workspace, draftRef, [entry])
       return [undefined, { ...published[entry], ...draft[entry] }]
-    },
-    async save(input) {
-      const entry = match(input.locale)
-      if (!entry) return [unknown(input.locale), undefined]
+    }),
+    save: input => withLocale(input.locale, async (entry) => {
       const problem = input.translation === "" ? undefined : translationProblem(input.source, input.translation)
       if (problem) return [i18nErrorDiagnostics.I18N_INVALID_TRANSLATION({ problem }), undefined]
       const workspace = writable(state)
@@ -485,14 +483,14 @@ export function useTranslations(): Translations {
         return [i18nErrorDiagnostics.I18N_SAVE_CONFLICT({ cause: commitError, id, locale: entry }), undefined]
       }
       return [undefined, { id, revision: revision.id }]
-    },
+    }),
     async publish(options) {
       const workspace = writable(state)
       const [draft, publishedHead] = await Promise.all([
         recordsAt(workspace, draftRef, translated),
         workspace.history.head({ ref: publishedRef }).then(workspaceData),
       ])
-      const published = publishedHead ? await readRevisionRecords(workspaceData(await workspace.history.open(publishedHead.id)), translated) : {}
+      const published = await recordsAtHead(workspace, publishedHead, translated)
       const put = recordChanges(draft, published)
       const count = Object.keys(put).length
       if (!count) return { revision: publishedHead?.id ?? null, published: 0 }
