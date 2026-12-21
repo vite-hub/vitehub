@@ -17,14 +17,17 @@ function snapshot(conclusion = "success"): Snapshot {
   };
 }
 
-function reader(responses: { files?: string[][]; compare?: { ahead: number; files?: unknown[] }; activity?: unknown; baseFailures?: string[] }): BaseFreshnessReader & { paths: string[] } {
+function reader(responses: { files?: string[][]; compare?: { ahead: number; files?: unknown[] }; activity?: unknown; baseFailures?: string[]; basePasses?: string[] }): BaseFreshnessReader & { paths: string[] } {
   const paths: string[] = [];
   return {
     paths,
     async rest(path) {
       paths.push(path);
       if (path.includes("/files?")) return (responses.files ?? []).map(([filename, previous_filename]) => ({ filename, previous_filename }));
-      if (path.includes("/check-runs?")) return (responses.baseFailures ?? []).map(name => ({ name, conclusion: "failure" }));
+      if (path.includes("/check-runs?")) return [
+        ...(responses.basePasses ?? ["test"]).map(name => ({ name, conclusion: "success" })),
+        ...(responses.baseFailures ?? []).map(name => ({ name, conclusion: "failure" })),
+      ];
       return [];
     },
     async page(path) {
@@ -97,6 +100,12 @@ describe("Babysitter base freshness", () => {
     expect(await staleBaseOverlap(reader({ files: [["src/a.ts"]], compare: { ahead: 1, files: truncated } }), snapshot(), live, signal)).toEqual(["src/a.ts"]);
   });
 
+  it.each([100, 299])("compares every file of a base that changed %i files", async (count) => {
+    const files = Array.from({ length: count }, (_, index) => `file-${index}`);
+    expect(await staleBaseOverlap(reader({ files: [["src/a.ts"]], compare: { ahead: 1, files } }), snapshot(), live, signal)).toEqual([]);
+    expect(await staleBaseOverlap(reader({ files: [["src/a.ts"], [files.at(-1)!]], compare: { ahead: 1, files } }), snapshot(), live, signal)).toEqual([files.at(-1)]);
+  });
+
   it("treats an empty pull-request metadata array as ambiguous", async () => {
     const read = reader({ files: [["src/a.ts"]] });
     const originalPage = read.page;
@@ -123,5 +132,10 @@ describe("Babysitter base freshness", () => {
     expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 }, baseFailures: ["test"] }), snapshot("failure"), failedConclusions, signal)).toBeUndefined();
     expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 }, baseFailures: ["release"] }), snapshot("failure"), failedConclusions, signal)).toBe(3);
     expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 } }), snapshot("success"), failedConclusions, signal)).toBeUndefined();
+  });
+
+  it("does not retest a failed check that has no passing result on the base", async () => {
+    expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 }, basePasses: [] }), snapshot("failure"), failedConclusions, signal)).toBeUndefined();
+    expect(await baseFixedSinceFailure(reader({ compare: { ahead: 3 }, basePasses: ["lint"] }), snapshot("failure"), failedConclusions, signal)).toBeUndefined();
   });
 });
