@@ -123,14 +123,14 @@ describe("guardRequest", () => {
     const urlEncoded = new Request(`${origin}/_vitehub/forms/contact`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", origin },
-      body: "toString=label&constructor=acme&valueOf=first&valueOf=second",
+      body: "toString=label&constructor=acme&valueOf=first&valueOf=second&valueOf=first",
     })
     const [stopped, guarded] = await guardRequest(urlEncoded, { key: "form:contact" })
     expect(stopped).toBeUndefined()
     expect(guarded?.body).toEqual({
       toString: "label",
       constructor: "acme",
-      valueOf: ["first", "second"],
+      valueOf: ["first", "second", "first"],
     })
 
     const formData = new FormData()
