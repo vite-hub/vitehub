@@ -7,7 +7,7 @@ export interface PresenceOptions {
 
 type Channel = Pick<SyncConnection, "send" | "on" | "status" | "onStatus">
 
-const lastSequenceByChannel = new WeakMap<Channel, number>()
+let lastSequence = 0
 
 export function createPresence<State>(channel: Channel, actor: string, { topic = "presence", timeout = 30_000 }: PresenceOptions = {}) {
   const states = new Map<string, State>()
@@ -22,8 +22,8 @@ export function createPresence<State>(channel: Channel, actor: string, { topic =
   }
 
   function next() {
-    sequence = (lastSequenceByChannel.get(channel) ?? 0) + 1
-    lastSequenceByChannel.set(channel, sequence)
+    sequence = Math.max(Date.now() * 1000, lastSequence + 1)
+    lastSequence = sequence
     return sequence
   }
 

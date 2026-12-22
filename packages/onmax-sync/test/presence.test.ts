@@ -31,7 +31,7 @@ it("discovers peers on join, respects leave and restores local presence after re
 it("refreshes heartbeats without emitting changes, ignores stale states and expires silent peers", ({ onTestFinished }) => {
   vi.useFakeTimers()
   onTestFinished(() => { vi.useRealTimers() })
-  const send = vi.fn(() => true)
+  const send = vi.fn((_topic: string, _message: unknown) => true)
   let deliver: (message: unknown) => void = () => {}
   const channel = {
     send,
@@ -46,9 +46,12 @@ it("refreshes heartbeats without emitting changes, ignores stale states and expi
   const update = vi.fn()
   const off = local.onChange(update)
   local.set(42)
+  const state = send.mock.calls.at(-1)?.[1]
+  const sequence = Array.isArray(state) && state[1]
+  expect(Number.isSafeInteger(sequence)).toBe(true)
   deliver(["b", 2, "visible"])
   vi.advanceTimersByTime(200)
-  expect(send).toHaveBeenLastCalledWith("cursors", ["a", 1, 42])
+  expect(send).toHaveBeenLastCalledWith("cursors", ["a", sequence, 42])
   deliver(["b", 2, "visible"])
   deliver(["a", 2, "forged"])
   deliver(["b", 1, "stale"])
@@ -67,11 +70,13 @@ it("refreshes heartbeats without emitting changes, ignores stale states and expi
   expect(update).toHaveBeenCalledTimes(3)
   local.destroy()
   local.destroy()
-  expect(send).toHaveBeenLastCalledWith("cursors", ["a", 2, null])
+  expect(send).toHaveBeenLastCalledWith("cursors", ["a", expect.any(Number), null])
+  const leave = send.mock.calls.at(-1)?.[1]
+  expect(Array.isArray(leave) && leave[1]).toBeGreaterThan(sequence)
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it("shows a peer that rejoins on the same channel and ignores frames from its previous lifetime", ({ onTestFinished }) => {
+it("shows a peer that rejoins on the same or a new channel and ignores frames from its previous lifetime", ({ onTestFinished }) => {
   vi.useFakeTimers()
   onTestFinished(() => { vi.useRealTimers() })
   let deliver: (message: unknown) => void = () => {}
@@ -108,5 +113,12 @@ it("shows a peer that rejoins on the same channel and ignores frames from its pr
 
   second.destroy()
   expect(alice.states().has("bob")).toBe(false)
+  const reloaded = createPresence<string>({ ...shared }, "bob", { timeout: 300 })
+  reloaded.set("reloaded")
+  expect(alice.states().get("bob")).toBe("reloaded")
+  for (const frame of delayed) deliver(frame)
+  vi.advanceTimersByTime(900)
+  expect(alice.states().get("bob")).toBe("reloaded")
+  reloaded.destroy()
   alice.destroy()
 })
