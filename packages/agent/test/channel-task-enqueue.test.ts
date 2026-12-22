@@ -1,26 +1,19 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { ignored } from "@vite-hub/channels"
 import { channelAdapter, defineChannelTrigger } from "@vite-hub/agent/channels"
 import { defineAgent } from "../src/index.ts"
 import { cancelChannelTask, enqueueChannelTask } from "../src/server.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import * as channelTasks from "../src/channel-tasks.ts"
 import { hubAgent } from "../src/vite.ts"
-
-const cleanups: (() => Promise<void>)[] = []
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
-})
+import { tempDir } from "./support/temp.ts"
+import { tempState } from "./support/temp-state.ts"
 
 async function setup(options: { objected?: () => boolean, prefixedChannel?: boolean, resume?: boolean, sharedTask?: boolean } = {}) {
-  const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-task-"))
-  const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+  const state = await tempState("vitehub-channel-task-")
   const ran: { data: unknown, at: number, runId?: string, annotations?: unknown }[] = []
   const failed = vi.fn()
   const agent = defineAgent({
@@ -82,11 +75,7 @@ async function setup(options: { objected?: () => boolean, prefixedChannel?: bool
   let stop = async () => {}
   const resume = () => stop = handler.resume(routeOptions)
   if (options.resume !== false) resume()
-  cleanups.push(async () => {
-    await stop()
-    await state.disconnect()
-    await rm(stateDir, { force: true, recursive: true })
-  })
+  onTestFinished(() => stop())
   return {
     deliveries: () => handler.deliveries(new Request("https://example.com/api/airtable/webhook", { method: "POST" }), "airtable", routeOptions),
     failed,
@@ -106,8 +95,7 @@ async function setup(options: { objected?: () => boolean, prefixedChannel?: bool
 }
 
 async function installGeneratedHost(resume: () => () => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-channel-task-host-"))
-  cleanups.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-channel-task-host-")
   await mkdir(join(root, "server", "agents"), { recursive: true })
   await writeFile(join(root, "server", "agents", "bot.ts"), "export default {}")
   const plugin = hubAgent({ providers: { state: { driver: "libsql", url: "file:state.sqlite" } } })
@@ -122,7 +110,7 @@ async function installGeneratedHost(resume: () => () => Promise<void>) {
     () => {},
     channelTasks.registerChannelTaskQueueStarter,
     delayedStart,
-    (_app: unknown, _name: string, drain: (context: { timeoutMs: number }) => Promise<void>) => { cleanups.push(() => drain({ timeoutMs: 0 })) },
+    (_app: unknown, _name: string, drain: (context: { timeoutMs: number }) => Promise<void>) => { onTestFinished(() => drain({ timeoutMs: 0 })) },
     async () => {},
     async () => {},
   )

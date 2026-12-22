@@ -36,7 +36,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Daemon | process | Durable Object | Vercel Daemon | — | — | Nitro plugin | process |
 | Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |
 | Device | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB | IndexedDB |
-| Email | Log | Cloudflare Email | Resend | Resend | Resend | Host driver | Resend / SMTP / custom |
+| Email | Log | Cloudflare Email | Resend / PostHog | Resend / PostHog | Resend / PostHog | Host driver | Resend / PostHog / SMTP / custom |
 | KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Host driver | Redis / Postgres / fs-lite |
 | Queue | Local driver | Queues | Vercel Queues | Async Workloads | — | Cloudflare / Netlify / Vercel | Postgres / local driver |
 | Rate Limit | memory | Durable Object | KV (Upstash) | — | — | Cloudflare / KV | memory, or KV |
