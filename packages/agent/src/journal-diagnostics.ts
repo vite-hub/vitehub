@@ -5,6 +5,10 @@ import { agentDiagnosticOptions } from "./agent-diagnostic-options.ts"
 export const journalDiagnostics = /*#__PURE__*/ defineDiagnostics({
   ...agentDiagnosticOptions,
   codes: {
+    AGENT_INVOCATIONS_TABLE_PREFIX_INVALID: {
+      why: "--table-prefix must be alphanumeric.",
+      fix: "Pass `--table-prefix` with letters, digits, and underscores only, such as `vitehub_agent_`.",
+    },
     AGENT_R0622: withFix("Pass a non-empty invocation ID string."),
     AGENT_R1040: {
       why: ({ provider, known }: { provider: unknown, known?: boolean }) => known
@@ -23,10 +27,6 @@ export const journalDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R1043: {
       why: ({ id }: { id: string }) => `[vitehub] importAgentSession() cannot replace Invocation ${id}: it is still pending or running.`,
       fix: "Wait for the existing Invocation to finish, or choose a different runId for the import.",
-    },
-    AGENT_INVOCATIONS_TABLE_PREFIX_INVALID: {
-      why: "--table-prefix must be alphanumeric.",
-      fix: "Pass `--table-prefix` with letters, digits, and underscores only, such as `vitehub_agent_`.",
     },
     AGENT_SESSION_LOG_MULTIPLE_SESSIONS: {
       why: "[vitehub] A provider runtime event log must contain one session per file.",
