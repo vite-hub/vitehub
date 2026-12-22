@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer"
 
+import { CRC32C } from "@google-cloud/storage"
+
 export const LEAKED_BODY = "provider-body-with-secret"
 
 interface StoredObject {
@@ -131,9 +133,16 @@ export function fakeGcs(bucket: string, options: { accessToken?: () => string | 
   const requests: Request[] = []
   const base = `/storage/v1/b/${bucket}/o`
   const error = (status: number) => Response.json({ error: { code: status, message: LEAKED_BODY } }, { status })
+  const checksum = (body: Uint8Array) => {
+    const crc32c = new CRC32C()
+    crc32c.update(Buffer.from(body))
+    return crc32c.toString()
+  }
   const resource = (name: string, object: StoredObject) => ({
     bucket,
     contentType: object.contentType,
+    crc32c: checksum(object.body),
+    etag: `etag-${object.generation}`,
     generation: String(object.generation),
     name,
     size: String(object.body.byteLength),
@@ -151,12 +160,14 @@ export function fakeGcs(bucket: string, options: { accessToken?: () => string | 
     if (request.method === "POST" && url.pathname === `/upload${base}`) {
       const boundary = /boundary=(.+)$/.exec(request.headers.get("content-type") ?? "")?.[1] ?? ""
       const [meta, media] = multipartParts(new Uint8Array(await request.arrayBuffer()), boundary)
-      const fields = JSON.parse(new TextDecoder().decode(meta)) as { cacheControl?: string, contentType: string, metadata?: Record<string, string>, name: string }
+      const fields = JSON.parse(new TextDecoder().decode(meta)) as { cacheControl?: string, contentType: string, metadata?: Record<string, string>, name?: string }
+      const name = fields.name ?? url.searchParams.get("name")
+      if (!name) return error(400)
       const match = url.searchParams.get("ifGenerationMatch")
-      const current = table.objects.get(fields.name)
+      const current = table.objects.get(name)
       if (match !== null && String(current?.generation ?? 0) !== match) return error(412)
-      const object = table.put(fields.name, media!, { cacheControl: fields.cacheControl, contentType: fields.contentType, metadata: fields.metadata ?? {} })
-      return Response.json(resource(fields.name, object))
+      const object = table.put(name, media!, { cacheControl: fields.cacheControl, contentType: fields.contentType, metadata: fields.metadata ?? {} })
+      return Response.json(resource(name, object))
     }
     if (request.method === "GET" && url.pathname === base) {
       const page = table.list(url, { after: "pageToken", delimiter: "delimiter", limit: "maxResults", prefix: "prefix" })

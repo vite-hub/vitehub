@@ -621,9 +621,21 @@ jobs:
           done
           docker logs minio
           exit 1
+      - name: Start Azurite
+        if: ${{ steps.find.outputs.found == 'true' }}
+        run: |
+          docker run -d --name azurite -p 127.0.0.1:10000:10000 mcr.microsoft.com/azure-storage/azurite@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+          for _ in $(seq 1 30); do
+            curl -sS -o /dev/null http://127.0.0.1:10000/ && exit 0
+            sleep 2
+          done
+          docker logs azurite
+          exit 1
       - if: ${{ steps.find.outputs.found == 'true' }}
         run: vp run test:services
         env:
+          # The account and key that Azurite publishes for local use.
+          BLOB_CONFORMANCE_AZURE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;
           BLOB_CONFORMANCE_MINIO_ENDPOINT: http://127.0.0.1:9000
           VITEHUB_TEST_POSTGRES_URL: postgres://postgres:vitehub@127.0.0.1:5432/postgres
           VITEHUB_TEST_REDIS_URL: redis://127.0.0.1:6379
