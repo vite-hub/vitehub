@@ -221,8 +221,8 @@ for (const example of examples) {
     test(`${example}, ${mode}${script.width}: ${frameworks.join(" and ")} match ${reference}`, async () => {
       const [expected, ...actuals] = await Promise.all([reference, ...frameworks].map(framework => run(framework, example, mode, script)))
       const failures = []
-      const accepted = (framework, difference) => {
-        const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === difference.field && (!item.step || item.step === difference.step) && difference.detail.includes(item.match))
+      const leftover = (framework, match) => {
+        const entry = allowed.find(item => (!item.example || item.example === example) && item.framework === framework && item.field === "unmount" && item.match === match)
         if (entry) used.add(entry)
         return entry
       }
@@ -249,6 +249,7 @@ for (const example of examples) {
                 const declarations = value.split("; ").filter(declaration => base.includes(declaration) || !accepted("tree", step.step, declaration.split(": ")[0]))
                 return declarations.length ? ` style="${declarations.join("; ")}"` : ""
               })
+              if (styled.trimStart().startsWith("<option selected ") && !expected.steps[index]?.tree[row]?.includes(" selected ")) return accepted("tree", step.step, "option selected") ? styled.replace(" selected ", " ") : styled
               if (!styled.trimStart().startsWith("<svg ")) return styled
               return styled.replace(/ class="([^"]*)"/, (_, value) => {
                 const classes = value.split(" ").filter(token => !accepted("tree", step.step, token))
@@ -256,7 +257,7 @@ for (const example of examples) {
               })
             }),
           }))
-          const unexpected = differences(expected.steps, normalized).filter(difference => !accepted(framework, difference))
+          const unexpected = differences(expected.steps, normalized)
           if (unexpected.length) failures.push(`${framework} differs from ${reference} in ${unexpected.length} places. Fix the port, or add the difference to allowed-differences.json with a reason:\n${show(unexpected)}`)
         }
         for (const [position, { page }] of [expected, ...actuals].entries()) {
@@ -265,7 +266,7 @@ for (const example of examples) {
             return window.frameworkResources()
           })
           const framework = [reference, ...frameworks][position]
-          const kept = compare(idle, left).filter(detail => !accepted(framework, { detail, field: "unmount", step: "unmount" }))
+          const kept = left.filter((entry, line) => entry !== idle[line] && !leftover(framework, entry))
           if (kept.length) failures.push(`${framework} did not remove these when it unmounted ${example}: ${left.join(", ")}`)
         }
       } finally {
