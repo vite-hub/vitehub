@@ -41,6 +41,7 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
     if (!clientPromise) {
       clientPromise = import("ioredis").then(({ Redis: RedisClient }) => {
         const created = new RedisClient(url, { lazyConnect: true, maxRetriesPerRequest: 3 })
+        created.on("error", () => undefined)
         activeClient = created
         return created
       }, (error: unknown) => {
