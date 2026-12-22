@@ -4,5 +4,33 @@
     "field": "tree",
     "match": "lucide-icon",
     "reason": "@lucide/svelte adds the class lucide-icon to each icon. @lucide/vue and lucide-react do not. No ViteHub style uses the class."
+  },
+  {
+    "framework": "react",
+    "field": "tree",
+    "match": "will-change",
+    "example": "sheet",
+    "reason": "@ui-sdk/core sets will-change: opacity on the sheet backdrop it finds at the moment the drawer opens. From the second open on, @ui-sdk/react has the backdrop at that moment and @ui-sdk/vue does not, so only the port carries the hint. It is a compositing hint: the overlay's opacity and paint are the same."
+  },
+  {
+    "framework": "react",
+    "field": "styles",
+    "match": "will-change",
+    "example": "sheet",
+    "reason": "@ui-sdk/core sets will-change: opacity on the sheet backdrop it finds at the moment the drawer opens. From the second open on, @ui-sdk/react has the backdrop at that moment and @ui-sdk/vue does not, so only the port carries the hint. It is a compositing hint: the overlay's opacity and paint are the same."
+  },
+  {
+    "framework": "svelte",
+    "field": "tree",
+    "match": "will-change",
+    "example": "sheet",
+    "reason": "@ui-sdk/core sets will-change: opacity on the sheet backdrop it finds at the moment the drawer opens. From the second open on, @ui-sdk/svelte has the backdrop at that moment and @ui-sdk/vue does not, so only the port carries the hint. It is a compositing hint: the overlay's opacity and paint are the same."
+  },
+  {
+    "framework": "svelte",
+    "field": "styles",
+    "match": "will-change",
+    "example": "sheet",
+    "reason": "@ui-sdk/core sets will-change: opacity on the sheet backdrop it finds at the moment the drawer opens. From the second open on, @ui-sdk/svelte has the backdrop at that moment and @ui-sdk/vue does not, so only the port carries the hint. It is a compositing hint: the overlay's opacity and paint are the same."
   }
 ]
