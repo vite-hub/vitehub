@@ -71,6 +71,13 @@ describe("generated error log Nitro plugin", () => {
     expect(lines.slice(4).every(line => /^\s+at /.test(line))).toBe(true)
   })
 
+  it("logs the status of a cause that only has a statusCode", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const cause = Object.assign(new Error("Provider failed"), { statusCode: 503 })
+    errorHook()(unhandled(new Error("sync failed", { cause })), {})
+    expect(String(log.mock.calls[0]?.[0]).split("\n").slice(-2)).toEqual(["Caused by: Provider failed", "status: 503"])
+  })
+
   it("logs requests with a relative URL", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const thrown = new Error("request failed")
