@@ -3,7 +3,7 @@ import type { AnalyticsEvent, AnalyticsEventName, AnalyticsField, AnalyticsFunne
 /** A visit ends after this time without an event. */
 export const sessionGap = 30 * 60_000
 
-export const intervalMs = { hour: 3_600_000, day: 86_400_000, week: 7 * 86_400_000 } as const
+export const intervalMs = { __proto__: null, hour: 3_600_000, day: 86_400_000, week: 7 * 86_400_000 } as const
 
 /** The first Monday after the Unix epoch, so weeks start on Monday. */
 export const weekOffset = 4 * 86_400_000
@@ -48,7 +48,7 @@ export function fillSteps(rows: readonly AnalyticsRow[], query: ResolvedAnalytic
 
 /** The text of a field, or `null` when the event has none. */
 export function fieldValue(event: AnalyticsEvent, field: AnalyticsField): string | null {
-  const value = field.startsWith("props.") ? event.props[field.slice(6)] : Reflect.get(event, field) as string | null
+  const value: unknown = field.startsWith("props.") ? event.props[field.slice(6)] : Reflect.get(event, field)
   return value === null || value === undefined ? null : String(value)
 }
 
