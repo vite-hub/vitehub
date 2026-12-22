@@ -603,6 +603,10 @@ export function insertViteHubConfig(file: string, code: string, options: { reado
   if (root.type !== "ObjectExpression") return fail("dynamic-options", root)
 
   const nuxt = isNuxtFile(file)
+  if (nuxt) {
+    const existing = root.properties.find(member => member.type !== "SpreadElement" && keyName(member.key, member.computed) === "vitehub")
+    if (existing) return fail("dynamic-options", existing)
+  }
   const style = detectStyle(code, program)
   const imported = importedNames(program, viteModule, name => name === "vitehub")
   const local = [...imported][0] ?? "vitehub"

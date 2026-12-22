@@ -379,6 +379,11 @@ describe("insertViteHubConfig", () => {
     expect(result.ok && result.code).toBe("export default defineNuxtConfig({\n  devtools: { enabled: true },\n  modules: [\"vite-hub/nuxt\"],\n  vitehub: { host: \"node\" },\n})\n")
   })
 
+  it("leaves existing Nuxt options for manual adoption when the module is missing", () => {
+    const code = "export default defineNuxtConfig({ modules: [], vitehub: { kv: true } })"
+    expect(insertViteHubConfig("nuxt.config.ts", code, { host: "node" })).toMatchObject({ ok: false, reason: "dynamic-options" })
+  })
+
   it.each([
     ["vite.config.ts", "plugins"],
     ["nuxt.config.ts", "modules"],
