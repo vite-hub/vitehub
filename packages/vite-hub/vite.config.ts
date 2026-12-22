@@ -68,6 +68,7 @@ const runtimeEntries = [
   "src/internal/agent-invocations-libsql.ts",
   "src/internal/disabled-upstash-driver.ts",
   "src/internal/disabled-redis-driver.ts",
+  "src/internal/framework-host.ts",
   "src/internal/test-loader.ts",
   "src/internal/test-server.ts",
   "src/_internal/runtime/redirects.ts",

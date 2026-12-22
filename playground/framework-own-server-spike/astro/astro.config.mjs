@@ -1,5 +1,6 @@
 // @ts-check
 import { fileURLToPath } from 'node:url';
+import replace from '@rollup/plugin-replace';
 import { defineConfig } from 'astro/config';
 import { vitehub } from './bridge/astro.ts';
 
@@ -16,6 +17,7 @@ export default defineConfig({
     },
   }],
   vite: {
+    plugins: [replace({ include: ['**/server/api/**'], preventAssignment: true, values: { __USER_PLUGIN__: JSON.stringify('from-the-user-plugin') } })],
     resolve: { alias: { '~shared': fileURLToPath(new URL('./shared', import.meta.url)) } },
     define: { __APP_LABEL__: JSON.stringify('from-the-define') },
     nitro: { routeRules: { '/api/config': { headers: { 'x-user-nitro': 'from-the-nitro-key' } } } },

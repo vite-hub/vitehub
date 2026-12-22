@@ -46,6 +46,8 @@ await attempt("user vite config in server/api", async () => {
   note("server/api: alias", value.alias === "from-the-alias", String(value.alias))
   note("server/api: define", value.define === "from-the-define", String(value.define))
   note("server/api: --mode staging and its .env file", value.mode === "staging" && value.envFile === "staging-file", `${value.mode} ${value.envFile}`)
+  const plugin = await ask("/api/plugin", { headers: { accept: "application/json" } })
+  note("server/api: the app's own Vite plugin transforms the route", plugin.status === 200 && JSON.parse(plugin.text).plugin === "from-the-user-plugin", `HTTP ${plugin.status} ${plugin.text.slice(0, 60)}`)
   note("server/api: route rule from the user's nitro key", config.headers.get("x-user-nitro") === "from-the-nitro-key", String(config.headers.get("x-user-nitro")))
 })
 

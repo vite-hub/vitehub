@@ -2,7 +2,7 @@
 import { fileURLToPath } from "node:url"
 import { frameworkHost } from "./host.ts"
 import type { AstroIntegration } from "astro"
-import type { Plugin } from "vite"
+import type { Plugin, PluginOption } from "vite"
 
 /**
  * Astro's `astro:vite-plugin-file-url` resolves every `file://` id again as a plain path. Nitro's dev environment
@@ -30,10 +30,13 @@ export function vitehub(options: Parameters<typeof frameworkHost>[0] = {}): Astr
   const host = frameworkHost(options)
   let entry = ""
   let publicDir = ""
+  let appPlugins: PluginOption[] = []
   return {
     name: "vitehub",
     hooks: {
-      "astro:config:setup": ({ command, updateConfig }) => {
+      "astro:config:setup": ({ command, config, updateConfig }) => {
+        // `vite.plugins` of the Astro config, before ViteHub adds its own. Astro's core plugins are not in this list.
+        appPlugins = config.vite.plugins ?? []
         // `astro build` starts a short Vite dev server to sync types. Nitro's dev server must not start in it.
         updateConfig({ vite: { plugins: [host.plugins({ dev: command === "dev", service: true }), keepNitroExternals()] } })
       },
@@ -48,7 +51,7 @@ export function vitehub(options: Parameters<typeof frameworkHost>[0] = {}): Astr
           supportedAstroFeatures: { hybridOutput: "stable", staticOutput: "stable", serverOutput: "stable", sharpImageService: "stable" },
         })
       },
-      "astro:build:done": () => host.buildServer({ entry, publicDir }),
+      "astro:build:done": () => host.buildServer({ entry, publicDir, plugins: appPlugins }),
     },
   }
 }

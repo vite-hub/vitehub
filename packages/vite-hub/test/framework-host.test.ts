@@ -1,0 +1,83 @@
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
+
+import { createBuilder, type Plugin } from "vite"
+import { describe, expect, it } from "vitest"
+
+import { frameworkBuild } from "../src/internal/framework-host.ts"
+import { tempDir } from "./support/slice-b/temp-dir.ts"
+
+const options = { agent: false, console: false, database: false, env: false, host: "node", kv: true } as const
+
+async function app(): Promise<string> {
+  const root = await tempDir(".framework-host-", import.meta.dirname)
+  await mkdir(join(root, "server/api"), { recursive: true })
+  await mkdir(join(root, "framework"))
+  await mkdir(join(root, "pages"))
+  await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
+  await writeFile(join(root, "package.json"), '{"private":true,"type":"module"}\n')
+  await writeFile(join(root, "pages/about.html"), "<p>about</p>\n")
+  await writeFile(join(root, "server/api/plugin.get.ts"), `
+    import { defineEventHandler } from "vite-hub/server"
+    export default defineEventHandler(() => ({ plugin: __USER_PLUGIN__ }))
+  `)
+  await writeFile(join(root, "framework/entry.ts"), `
+    import { kv } from "vite-hub/kv"
+    export default { fetch: async () => Response.json({ page: __USER_PLUGIN__, kv: typeof kv.get }) }
+  `)
+  return root
+}
+
+async function outputText(directory: string): Promise<string> {
+  const files = await readdir(directory, { recursive: true, withFileTypes: true })
+  const texts = await Promise.all(files.filter(file => file.isFile() && file.name.endsWith(".mjs")).map(file => readFile(join(file.parentPath, file.name), "utf8")))
+  return texts.join("\n")
+}
+
+describe("the build half of the framework host", () => {
+  it("builds the framework one time, then builds server/ with the app's own Vite plugins", { timeout: 240_000 }, async () => {
+    const root = await app()
+    const seen: string[] = []
+    const environments = new Set<string>()
+    const userPlugin: Plugin = {
+      name: "user-plugin",
+      transform(code, id) {
+        environments.add(this.environment.name)
+        if (!code.includes("__USER_PLUGIN__")) return
+        seen.push(`${this.environment.name}:${id.slice(root.length + 1)}`)
+        return code.replaceAll("__USER_PLUGIN__", '"from-the-user-plugin"')
+      },
+    }
+    const host = frameworkBuild(options)
+
+    const phaseOne = await createBuilder({
+      configFile: false, logLevel: "silent", root,
+      plugins: [[host.plugins()], userPlugin],
+      environments: { ssr: { build: { outDir: "framework-out", rollupOptions: { input: join(root, "framework/entry.ts") } } } },
+    })
+    await phaseOne.build(phaseOne.environments.ssr!)
+
+    expect(Object.keys(phaseOne.environments), "The ViteHub plugins are off in the framework's build.").not.toContain("nitro")
+    expect(host.pluginsBeside()).toEqual([userPlugin])
+    expect(seen).toEqual(["ssr:framework/entry.ts"])
+    const entry = join(root, "framework-out/entry.js")
+    const built = await readFile(entry, "utf8")
+    expect(built).toMatch(/from\s*["']vite-hub\/kv["']/)
+    expect(built).toContain("from-the-user-plugin")
+
+    seen.length = 0
+    environments.clear()
+    await host.buildServer({ entry, publicDir: join(root, "pages"), plugins: host.pluginsBeside() })
+
+    expect(seen).toEqual(["nitro:server/api/plugin.get.ts"])
+    expect([...environments], "Phase one already ran the app's plugins on the framework's code.").toEqual(["nitro"])
+    const server = await outputText(join(root, ".output/server"))
+    expect(server).not.toContain("__USER_PLUGIN__")
+    expect(server.match(/from-the-user-plugin/g)).toHaveLength(2)
+    expect(await readFile(join(root, ".output/public/about/index.html"), "utf8")).toBe("<p>about</p>\n")
+  })
+
+  it("stops when the adapter runs before Vite resolved a config", async () => {
+    await expect(frameworkBuild(options).buildServer({ entry: "entry.js", publicDir: "." })).rejects.toThrow("did not resolve a Vite config")
+  })
+})

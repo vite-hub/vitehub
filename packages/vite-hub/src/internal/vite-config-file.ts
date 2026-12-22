@@ -18,7 +18,7 @@ function applies(plugin: Plugin, config: UserConfig, env: ConfigEnv): boolean {
   return typeof plugin.apply === "function" ? plugin.apply(config, env) : !plugin.apply || plugin.apply === env.command
 }
 
-async function flattenPlugins(options: PluginOption[]): Promise<Plugin[]> {
+export async function flattenPlugins(options: PluginOption[]): Promise<Plugin[]> {
   return (await Promise.all(options.map(async (option) => {
     const plugin = await option
     return Array.isArray(plugin) ? flattenPlugins(plugin) : plugin ? [plugin] : []

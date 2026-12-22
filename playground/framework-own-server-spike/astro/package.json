@@ -23,6 +23,7 @@
     "vite": "8.4.5",
     "wrangler": "^4.176.2",
     "drizzle-kit": "1.0.0-rc.6",
-    "playwright-core": "^1.50.0"
+    "playwright-core": "^1.50.0",
+    "@rollup/plugin-replace": "^6.0.2"
   }
 }

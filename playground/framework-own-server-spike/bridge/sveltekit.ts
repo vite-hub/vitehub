@@ -29,7 +29,8 @@ export function vitehub(options: Parameters<typeof frameworkHost>[0] = {}): Adap
         `}`,
         ``,
       ].join("\n"))
-      await host.buildServer({ entry: `${out}/entry.js`, publicDir: `${out}/client` })
+      // SvelteKit brings ViteHub through its own plugin, so every other entry of `plugins` is the app's own.
+      await host.buildServer({ entry: `${out}/entry.js`, publicDir: `${out}/client`, plugins: host.pluginsBeside() })
     },
   }
 }
